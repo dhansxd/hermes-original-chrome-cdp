@@ -25,6 +25,12 @@ and `describe` with the returned ID to see their named buttons. A mapped
 click reports `source: catalog` whether the button was supplied or learned. A screenshot position can continue an
 existing click only when the plugin returns a screenshot ID.
 
+If a click is dispatched before the page responds, read the result in the
+same tab. The catalog can learn the click from a later control state change
+or when the control disappears and the page shows fresh accessible feedback.
+The catalog stores the UI change, not the message text. Check the actual
+message to tell whether the site completed the requested task.
+
 Use `upload` with an explicit file `path` or `paths` in the same session.
 The plugin uses the page's unique file input or follows a named picker
 `target` through the click path above. `file_selected` confirms selection.

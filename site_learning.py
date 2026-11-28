@@ -75,20 +75,20 @@ const panelVisible = id => {
     const panels = document.querySelectorAll('#' + CSS.escape(id));
     return panels.length === 1 && usable(panels[0]);
 };
-function matchingControl(kind, text) {
+function matchingControl(kind, text, available = usable) {
     const wanted = cleanName(text).toLowerCase();
     if (!wanted) return [];
     const matchesName = element => names(element).some(name => name.toLowerCase() === wanted);
     const search = (root, results, custom) => {
         for (const node of root.querySelectorAll(kind)) {
-            if (usable(node) && matchesName(node)) results.push(node);
+            if (available(node) && matchesName(node)) results.push(node);
         }
         for (const node of root.querySelectorAll('*')) {
             if (node.shadowRoot) search(node.shadowRoot, results, custom);
             // A custom control may attach its listener via JS without a role or tabindex.
             // Only inspect styling for leaf text that already matches the requested name.
             if (kind !== linkSelector && !node.matches(kind) && node.childElementCount === 0 &&
-                cleanName(node.textContent).toLowerCase() === wanted && usable(node) &&
+                cleanName(node.textContent).toLowerCase() === wanted && available(node) &&
                 (typeof node.onclick === 'function' || getComputedStyle(node).cursor === 'pointer')) custom.push(node);
         }
     };
@@ -165,6 +165,23 @@ function observeVisibility(button) {
     };
 }
 
+// Record a change in the UI, never the message or the business outcome it describes.
+function observeFeedback(button) {
+    const notices = '[role=status],[role=alert],output,[aria-live=polite],[aria-live=assertive]';
+    const messages = () => new Set([...document.querySelectorAll(notices)]
+        .filter(surfaceVisible).map(node => cleanName(node.innerText)).filter(text => text && text.length <= 1024));
+    const before = messages();
+    const name = label(button);
+    return () => {
+        if (surfaceVisible(button)) return null;
+        if ([...document.querySelectorAll('[aria-invalid=true]')].some(surfaceVisible)) return null;
+        const added = [...messages()].filter(text => !before.has(text));
+        // A framework may replace a button node while leaving the same control on screen.
+        if (added.length !== 1 || matchingControl(selector, name, visible).length) return null;
+        return {state:'control-feedback', value:'replaced'};
+    };
+}
+
 async function awaitEffect(check) {
     const deadline = performance.now() + 1400;
     let proof = check();
@@ -185,6 +202,17 @@ _OBSERVER = r"""
     const documentId = crypto.getRandomValues(new Uint32Array(2)).join('-');
     let sequence = 0;
     let pending = null;
+    let late = null;
+    const forget = () => { late = null; };
+    for (const name of ['pointerdown','keydown','input','pagehide']) {
+        window.addEventListener(name, forget, {capture:true, passive:true});
+    }
+    globalThis[BINDING + 'Late'] = id => {
+        if (late?.id !== id) return false;
+        const proof = late.inspect();
+        if (proof) forget();
+        return proof;
+    };
     globalThis[BINDING + 'Effect'] = id => {
         if (pending?.id !== id) return null;
         const {inspect} = pending;
@@ -197,6 +225,7 @@ _OBSERVER = r"""
     reportLocation();
     window.navigation?.addEventListener('currententrychange', reportLocation);
     window.addEventListener('click', event => {
+        forget();
         // A pointer click is learned only when the relay matches it to native CDP input.
         if (event.isTrusted && (event.button !== 0 || event.detail !== 1)) return;
         const pointer = {};
@@ -219,7 +248,8 @@ _OBSERVER = r"""
         if (matches.length !== 1 || matches[0] !== button) return;
         const url = locationKey();
         const element = button.id;
-        const observation = event.isTrusted ? documentId + '-' + (++sequence) : null;
+        const id = documentId + '-' + (++sequence);
+        const observation = event.isTrusted ? id : null;
         if (destination) {
             if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
             const receipt = observation ? {observation, ...pointer} : {};
@@ -243,6 +273,9 @@ _OBSERVER = r"""
             }
             return null;
         };
+        const feedback = observeFeedback(button);
+        late = {id, inspect: () => inspect() || feedback()};
+        if (!observation) send({url, label:text, element, watch:id});
         if (observation) {
             // Match the target during the click. The relay checks its effect after the release.
             const visibility = observeVisibility(button);
@@ -327,13 +360,21 @@ _CLICK = r"""
         button.click();
         return visibleMatching(entry.value) ? 'verified' : 'panel_open_dispatched';
     }
+    if (entry.state === 'control-feedback') {
+        const feedback = observeFeedback(button);
+        button.click();
+        return (await awaitEffect(feedback)) || 'unconfirmed';
+    }
     if (entry.state === 'ui-shown' || entry.state === 'ui-hidden' || entry.state === 'unverified') {
         const surface = entry.state === 'unverified' ? null : surfaceElement(entry.value);
         if (entry.state === 'ui-shown' && surface && surfaceVisible(surface)) return 'state_changed';
         if (entry.state === 'ui-hidden' && (!surface || !surfaceVisible(surface) || !surface.contains(button))) return 'unmatched';
         const visibility = observeVisibility(button);
+        const feedback = observeFeedback(button);
         button.click();
         return (await awaitEffect(() => {
+            const notice = feedback();
+            if (notice) return notice;
             if (location.origin !== origin || location.pathname !== path) return null;
             const current = entry.state === 'unverified' ? null : surfaceElement(entry.value);
             if (entry.state === 'ui-shown' && current && surfaceVisible(current)) return 'verified';
@@ -576,9 +617,15 @@ class ClickCatalog:
                     WHERE excluded.active=1''',
                            (key, origin, page, label, element, state, value, secrets.token_hex(8), bool(state)))
 
-                if target and state and target != label:
-                    db.execute('INSERT OR REPLACE INTO control_targets VALUES (?, ?, ?, ?)',
-                               (origin, page, target, key))
+                if target and target != label:
+                    if state:
+                        db.execute('INSERT OR REPLACE INTO control_targets VALUES (?, ?, ?, ?)',
+                                   (origin, page, target, key))
+                    else:
+                        # A matched alias becomes discoverable only when this control gains proof.
+                        db.execute('''INSERT OR IGNORE INTO control_targets
+                            SELECT origin, page, ?, id FROM controls WHERE id=? AND element_id=?''',
+                                   (target, key, element))
                 if target and state:
                     return key
 
@@ -610,6 +657,8 @@ def valid_point(point):
 
 
 def valid_proof(state, value):
+    if state == 'control-feedback':
+        return value == 'replaced'
     if state == 'panel-visible':
         return isinstance(value, str) and 0 < len(value) <= 128 and value.isprintable() and not any(
             letter.isspace() for letter in value)
@@ -632,6 +681,7 @@ class PageLearning:
         self.releasing = {}
         self.awaiting_confirmation = {}
         self.pending_routes = {}
+        self.late_clicks = {}
         self.observations = deque(maxlen=128)
 
     def attach(self, wire, sid):
@@ -656,6 +706,7 @@ class PageLearning:
             if sid not in self.attached:
                 return
             script = self.attached.pop(sid)
+            self.late_clicks.pop(sid, None)
             self.evaluating.discard(sid)
             self.pressed.pop(sid, None)
             self.releasing.pop(sid, None)
@@ -678,10 +729,35 @@ class PageLearning:
         finally:
             with self.lock:
                 self.evaluating.discard(sid)
+            self._check_late_click(wire, sid)
 
     def discard_navigation(self, sid):
         with self.lock:
             self.pending_routes.pop(sid, None)
+            self.late_clicks.pop(sid, None)
+
+    def _check_late_click(self, wire, sid):
+        # Check on ordinary browser activity in the originating attachment. This
+        # reads sensor state; it never dispatches another input or starts a job.
+        with self.lock:
+            saved = self.late_clicks.get(sid)
+            if saved is None:
+                return
+            watch, context, origin, page, label, element = saved
+        expression = 'globalThis[' + json.dumps(self.binding + 'Late') + '](' + json.dumps(watch) + ')'
+        try:
+            result = wire.call('Runtime.evaluate', {'contextId': context, 'expression': expression,
+                               'returnByValue': True}, sid, timeout=.5)
+            remote = result.get('result') if isinstance(result, dict) else None
+            proof = remote.get('value', False) if isinstance(remote, dict) else False
+        except (OSError, RuntimeError, TimeoutError):
+            proof = False
+        with self.lock:
+            if proof is None or self.late_clicks.get(sid) != saved:
+                return
+            self.late_clicks.pop(sid)
+            if isinstance(proof, dict) and valid_proof(proof.get('state'), proof.get('value')):
+                self.observations.append((origin, page, (label, element, proof['state'], proof['value'])))
 
     def pointer(self, wire, method, params, sid):
         phase = params.get('type')
@@ -747,6 +823,14 @@ class PageLearning:
             with self.lock:
                 self.observations.append((origin, page, (label, element, proof['state'], proof['value'])))
 
+    def _watch_click(self, sid, params, origin, page, data, watch):
+        context = params.get('executionContextId')
+        label, element = data['label'], data['element']
+        if (type(context) is int and context > 0 and isinstance(watch, str) and re.fullmatch(r'[0-9-]{1,40}', watch)
+                and isinstance(label, str) and 0 < len(label) <= 100 and label.isprintable()
+                and isinstance(element, str) and len(element) <= 128 and (not element or element.isprintable())):
+            self.late_clicks[sid] = (watch, context, origin, page, label, element)
+
     def _record_location(self, sid, origin, page):
         self.observations.append((origin, page, None))
         route = self.pending_routes.get(sid)
@@ -775,7 +859,9 @@ class PageLearning:
                 origin, page = page_key(data.get('url'))
             except (ValueError, UnicodeError):
                 return True
-            if set(data) == {'url'}:
+            if set(data) == {'url', 'label', 'element', 'watch'} and sid in self.evaluating:
+                self._watch_click(sid, params, origin, page, data, data['watch'])
+            elif set(data) == {'url'}:
                 self._record_location(sid, origin, page)
             elif self._matches_click(sid, data):
                 self.pending_routes.pop(sid, None)
@@ -795,6 +881,7 @@ class PageLearning:
                     context = params.get('executionContextId')
                     if 'observation' in data and type(context) is int and context > 0:
                         self.awaiting_confirmation[sid] = (origin, page, label, element, data['observation'], context)
+                        self._watch_click(sid, params, origin, page, data, data['observation'])
         return True
 
     def flush(self):
@@ -816,7 +903,8 @@ def page_expression(template, value, url):
 def controls_on_page(catalog, url, page, label, run_expression):
     origin = url[0]
     entries = catalog.list(origin, page, label)
-    if label and not entries:
+    matched_name = bool(entries)
+    if label and not matched_name:
         entries = catalog.list(origin, page)
     links = [{key: entry[key] for key in ('id', 'label', 'element_id')}
              for entry in entries if entry['state'] == 'navigation']
@@ -842,7 +930,7 @@ def controls_on_page(catalog, url, page, label, run_expression):
                 item['label'] = display
             item['destination'] = destination if len(destination) <= 180 else destination[:179] + '…'
             suggestions.append(item)
-        if label is None or label in (entry['label'], item['label']):
+        if matched_name or label is None or label in (entry['label'], item['label']):
             controls.append(item)
     result = {'success': True, 'status': 'ok', 'site': origin, 'site_name': urlsplit(origin).hostname,
               'controls': controls}
@@ -1020,9 +1108,16 @@ def click_by_target(catalog, url, page, target, run_expression, package_control,
         opens = mapped.get('opens')
     if status in ('unmatched', 'obscured'):
         source = 'dom'
-        previous = entry if entry and entry['state'] not in ('ui-shown', 'ui-hidden') else None
+        # A reconstructed DOM node can only demonstrate these effects after dispatch.
+        observed_effects = ('ui-shown', 'ui-hidden', 'control-feedback')
+        previous = entry if entry and entry['state'] not in observed_effects else None
         candidate, status = attempt_dom_control(url, target, run_expression, opens=opens, previous=previous)
     if status != 'verified':
+        if (catalog is not None and candidate and status == 'unconfirmed'
+                and candidate['label'] != requested_target and 0 < len(candidate['label']) <= 100
+                and candidate['label'].isprintable()):
+            catalog.record([(origin, page, (candidate['label'], candidate['element_id'], '', ''))],
+                           target=requested_target)
         return {**fallback(status, dispatched=status not in CLICK_NOT_SENT), 'source': source}
     result = {'success': True, 'status': 'ok', 'source': source, 'dispatched': True}
     label = candidate['label']

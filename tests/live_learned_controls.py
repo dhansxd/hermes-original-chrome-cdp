@@ -46,7 +46,40 @@ document.querySelector('button').onclick = event => {{
   document.body.dataset.clicked = event.currentTarget.id;
 }};
 </script>""".encode()
-        if self.path == '/external-link':
+        if self.path in ('/release-click', '/rendered-click'):
+            if self.path == '/release-click':
+                self.server.allow_result.wait(8)
+            else:
+                self.server.rendered.set()
+            self.send_response(204)
+            self.end_headers()
+            return
+        if self.path.startswith('/late-result'):
+            body = """<!doctype html><meta charset=utf-8>
+<section><button type=button aria-label='Transfer item' id=send>Transfer item</button></section>
+<div role=status></div><button id=next>Elsewhere</button>
+<script>
+let clicks = 0;
+const trigger = document.querySelector('#send'), notice = document.querySelector('[role=status]');
+if (location.search === '?toggle') {
+  trigger.setAttribute('aria-pressed','false');
+  trigger.setAttribute('aria-label','Shared switch');
+}
+const result = location.search.slice(1);
+if (result === 'revised') trigger.id = 'send-v2';
+if (result === 'preexisting') notice.textContent = 'fixture-accepted';
+trigger.onclick = async () => {
+  document.body.dataset.clicks = String(++clicks);
+  await fetch('/release-click', {cache:'no-store'});
+  if (result === 'toggle') trigger.setAttribute('aria-pressed','true');
+  if (result === 'rerender') trigger.replaceWith(trigger.cloneNode(true));
+  else if (result !== 'toggle' && result !== 'error') trigger.parentElement.remove();
+  if (result === 'invalid') document.querySelector('#next').setAttribute('aria-invalid','true');
+  notice.textContent = 'fixture-' + (result === 'preexisting' ? 'accepted' : result);
+  await fetch('/rendered-click', {cache:'no-store'});
+};
+</script>""".encode()
+        elif self.path == '/external-link':
             body = (f'<a href="http://localhost:{self.server.server_port}/external-redirect">Leave site</a>'
                     f'<a href="http://localhost:{self.server.server_port}/external-redirect" '
                     'onclick="event.preventDefault()">Canceled external link</a>').encode()
@@ -698,6 +731,42 @@ def exercise_visual_continuation(script, learned, url, provider):
     print('NATIVE_VISUAL_CONTINUATION_PASS', flush=True)
 
 
+def exercise_late_click(learned, script, server, origin, catalog):
+    server.allow_result = threading.Event()
+    server.rendered = threading.Event()
+    target = 'Transfer item'
+
+    def click_and_read(site, route, outcome, source='dom'):
+        server.allow_result.clear()
+        server.rendered.clear()
+        assert learned('navigate', url=site + route + '?' + outcome)['success']
+        clicked = learned('click', target=target)
+        assert clicked.get('dispatched') and clicked.get('source') == source, clicked
+        if outcome == 'other-input':
+            script("""js("document.querySelector('#next').click()")""")
+        server.allow_result.set()
+        assert server.rendered.wait(5), 'The site did not render its response'
+        read = learned('read')
+        assert 'fixture-' in read['output'], read
+        found = learned('list_learned_controls', label=target)
+        script("""assert js("document.body.dataset.clicks") == '1'""")
+        return found['controls']
+
+    for site, outcome in ((origin, 'accepted'), (origin.replace('127.0.0.1', 'localhost'), 'toggle')):
+        first = click_and_read(site, '/late-result', outcome)
+        assert len(first) == 1, (outcome, first)
+        assert target in catalog.labels(site)
+        assert first == click_and_read(site, '/late-result', outcome, 'catalog')
+
+    for outcome in ('error', 'invalid', 'preexisting', 'other-input', 'rerender'):
+        assert not click_and_read(origin, '/late-result-' + outcome, outcome), outcome
+
+    repaired = click_and_read(origin, '/late-result', 'revised')
+    assert len(repaired) == 1, repaired
+    assert repaired == click_and_read(origin, '/late-result', 'revised', 'catalog')
+    assert b'fixture-accepted' not in catalog.path.read_bytes()
+
+
 def exercise(*, visual=False, extension=None, automatic=False, basic=None, visual_continuation=False):
     Fixture.version = 1
     source = Path(__file__).resolve().parents[1]
@@ -773,6 +842,9 @@ plugins:
                             exercise_visual_continuation(script, learned, url, provider)
                             continue
                         if basic:
+                            if basic == 'late-result':
+                                exercise_late_click(learned, script, server, origin, provider.learning_catalog())
+                                continue
                             if basic == 'external-link':
                                 for source_route in ('dom', 'catalog'):
                                     learned('navigate', url=origin + '/external-link')
@@ -930,6 +1002,9 @@ if __name__ == '__main__':
 
 
 class NativeLearnedControls(unittest.TestCase):
+    def test_delayed_click_evidence_across_sites(self):
+        exercise(basic='late-result')
+
     def test_external_link_redirect_and_canceled_link(self):
         exercise(basic='external-link')
 

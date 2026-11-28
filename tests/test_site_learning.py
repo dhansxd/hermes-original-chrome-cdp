@@ -1,10 +1,11 @@
 import json
 import sys
 import tempfile
+import time
 from threading import Timer
 import unittest
 from pathlib import Path
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from site_learning import ClickCatalog, PageLearning, cached_action, page_key
@@ -121,6 +122,47 @@ class SiteLearningTests(unittest.TestCase):
         self.assertFalse(learner.event('tab', {'name': 'other_binding', 'payload': payload}))
         self.assertFalse(learner.observations)
 
+
+    def test_delayed_proof_is_read_only_in_the_original_attachment(self):
+        learner = PageLearning(self.catalog)
+        wire = Mock()
+        wire.call.return_value = {'identifier': 'fixture-observer'}
+        for sid in ('tab', 'peer'):
+            learner.attach(wire, sid)
+        watch = {'name': learner.binding, 'executionContextId': 12, 'payload': json.dumps({
+            'url': self.url, 'label': 'Show details', 'element': 'button-a', 'watch': '12-3-1'
+        })}
+
+        def first(method, params, sid, **kwargs):
+            if params.get('contextId') == 12:
+                return {'result': {'value': None}}
+            learner.event(sid, watch)
+            return {}
+
+        wire.call.side_effect = first
+        learner.evaluate(wire, 'Runtime.evaluate', {}, 'tab')
+        wire.call.reset_mock()
+        wire.call.side_effect = None
+        learner.evaluate(wire, 'Runtime.evaluate', {}, 'peer')
+        self.assertEqual(wire.call.call_count, 1)
+        learner.flush()
+        self.assertEqual(self.catalog.list(self.origin, self.page), [])
+
+        def read(method, params, sid, **kwargs):
+            if 'contextId' in params:
+                self.assertEqual((sid, params['contextId']), ('tab', 12))
+                return {'result': {'value': {'state': 'control-feedback', 'value': 'replaced'}}}
+            return {}
+
+        wire.call.side_effect = read
+        with patch('site_learning.time.monotonic', return_value=time.monotonic() + 600):
+            learner.evaluate(wire, 'Runtime.evaluate', {}, 'tab')
+        learner.flush()
+        control, = self.catalog.list(self.origin, self.page)
+        self.assertEqual(control['state'], 'control-feedback')
+        wire.call.reset_mock()
+        learner.evaluate(wire, 'Runtime.evaluate', {}, 'tab')
+        self.assertEqual(wire.call.call_count, 1)
 
     def test_pointer_learning_matches_the_actual_event_once_in_the_same_attachment(self):
         learner = PageLearning(self.catalog)

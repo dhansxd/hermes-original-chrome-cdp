@@ -53,7 +53,9 @@ deciding to click again.
 
 The plugin selects matching site controls or catalog entries before trying
 DOM and screenshot fallback. Use `read` to check the result of a dispatched
-click. Use `screenshot` when the requested result is an image of the page.
+click in the same tab. That read also lets the catalog verify a delayed UI
+change. Use the page's actual response to distinguish processing, success
+and failure. Use `screenshot` when the requested result is an image of the page.
 A screenshot from that action carries no click continuation ID.
 
 ## Select a file

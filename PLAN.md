@@ -1,10 +1,10 @@
 # PRD — Original Chrome for Hermes dan extension situs
 
-Revisi PRD 32, 28 November 2026.
+Revisi PRD 33, 28 November 2026.
 
 ## 1. Status dan langkah berikutnya
 
-Host 0.19.1 menyediakan browsing umum, kontrol situs, dan tindakan jendela
+Host 0.19.2 menyediakan browsing umum, kontrol situs, dan tindakan jendela
 lintas giliran melalui satu `browser_exec`. Jalur distribusi publik memakai
 [URL Git](README.md#install). Pilih dan pulihkan browser secara manual melalui
 Hermes. [AGENTS.md](AGENTS.md) dan kontrak di bawah menjadi acuan.
@@ -62,6 +62,32 @@ Hermes. [AGENTS.md](AGENTS.md) dan kontrak di bawah menjadi acuan.
   sambung ulang saat relay uji ditutup, sesuai catatan di bawah.
 
 ### Akses browser harness bawaan
+
+**Efek klik yang baru terlihat pada pembacaan berikutnya, 0.19.2.**
+Aturan ini berlaku pada semua situs, termasuk yang sudah dibundel. Pencatatan
+memakai perubahan kontrol di tab asal, tanpa percabangan berdasarkan domain,
+nama tombol, bahasa, atau isi pesan. Klik yang sudah dikirim sekali dapat
+dipelajari saat pembacaan berikutnya memperlihatkan perubahan status kontrol
+atau saat kontrol menghilang dan satu pesan aksesibel baru muncul. Katalog
+menyimpan jenis perubahan UI. Isi pesan tetap dibaca untuk menilai hasil
+tugas. Interaksi berikutnya membatalkan pengamatan klik sebelumnya.
+
+Pembanding `c45e2a8`, Hermes `ae2a81ccc0`, Chrome `158.0.8127.38`,
+Browser Harness `0.1.13` di macOS `27.2.1`. Pada pembanding, uji Chrome
+menemukan katalog kosong setelah halaman menampilkan hasil dan Hermes
+membacanya. Pada kedua revisi uji mengirim respons situs hanya sesudah
+perintah klik mengembalikan kendali. Skenario pembanding yang dipertahankan
+mencakup navigasi lintas origin dengan redirect dan tautan yang dibatalkan.
+Pada 0.19.2, 488 uji otomatis dan 19 skenario kontrol di Chrome lulus.
+Dua origin uji tanpa paket situs memakai kontrol yang berbeda. Uji memeriksa
+satu kejadian klik per aksi, pemakaian ulang dari katalog, perbaikan ID tombol
+yang berubah, dan isolasi antar-tab. Pesan lama, formulir yang masih menandai
+input tidak valid, tombol yang dirender ulang, dan perubahan setelah interaksi
+lain tidak mempromosikan tombol. Uji tidak mengirim unggahan ke layanan publik.
+Pada profil Hermes CLI terisolasi, agen membuka aplikasi uji ketiga dan
+mengarsipkan satu item. Server menghitung satu klik dan menunda tanda terima.
+Agen memakai `browser_exec`, membaca kode acak, dan mengembalikannya.
+SQLite mencatat tombol aktif dengan bukti `control-feedback`.
 
 **Verifikasi navigasi 0.19.1, 28 November 2026.** Pada `8566a71`, Hermes
 CLI profil default membuka Example Domain dan sampai ke IANA lewat “Learn
