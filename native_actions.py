@@ -9,6 +9,42 @@ NATIVE_ACTIONS = ('page_info', 'inspect', 'scroll', 'press_key', 'type_text', 'w
 KEY_TARGET = 'CHROME_KEY_TARGET='
 
 
+def link_click_code(expression, href):
+    """A clicked link can redirect to a download without navigating the tab."""
+    return f'''import json, time
+_frame = cdp('Page.getFrameTree')['frameTree']['frame']['id']
+cdp('Page.enable')
+cdp('Network.enable')
+drain_events()
+_result = js({expression!r})
+if _result in ('navigation_dispatched', 'link_dispatched'):
+    _urls = {{{href!r}}}
+    _requests = set()
+    _deadline = time.monotonic() + 1.5
+    while time.monotonic() < _deadline:
+        for _event in drain_events():
+            _data = _event.get('params', {{}})
+            if _event['method'] == 'Page.frameNavigated' and _data.get('frame', {{}}).get('id') == _frame:
+                break
+            if _data.get('frameId') != _frame:
+                continue
+            if _event['method'] == 'Network.requestWillBeSent' and _data.get('type') == 'Document':
+                _url = _data['request']['url']
+                _id = _data['requestId']
+                if _url == {href!r} or (_id in _requests and _data.get('redirectResponse', {{}}).get('url') in _urls):
+                    _requests.add(_id)
+                    _urls.add(_url)
+            if _event['method'] == 'Page.downloadWillBegin' and _data.get('url') in _urls:
+                _result = 'download_started'
+                break
+        else:
+            wait(.05)
+            continue
+        break
+print(json.dumps(_result))
+'''
+
+
 def browser_url(url):
     if (not isinstance(url, str) or not url.isprintable()
             or any(char.isspace() for char in url) or '\\' in url):

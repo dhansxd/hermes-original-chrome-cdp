@@ -2,7 +2,7 @@
   "api_version": 1,
   "id": "flow",
   "name": "Google Flow",
-  "version": "0.4.7",
+  "version": "0.4.8",
   "profile_policy": "rotate_on_limit",
   "handoff_mode": "manual",
   "click_targets": {

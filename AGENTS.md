@@ -16,7 +16,9 @@ and verification evidence before calling a checklist item complete.
   same contract to Gemini, Google Flow, and every newly visited HTTP(S) origin.
   Register the site on the first observed visit. A verified click adds or
   repairs its button. Reuse it when Hermes next names the target, including
-  when the visible label differs from the requested name. Lookup, repair and
+  when the visible label differs from the requested name. Reuse verified
+  identities across pages, projects and local Chrome profiles on the same origin.
+  Resolve link destinations and confirm effects in the current window. Lookup, repair and
   screenshot continuation all belong to the original named click in the
   agent's owned window. The agent supplies the target; the plugin resolves it.
 - Expose one catalog entry for each visited origin with its initial and learned

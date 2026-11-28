@@ -1,14 +1,51 @@
 # PRD — Original Chrome for Hermes dan extension situs
 
-Revisi PRD 35, 29 November 2026.
+Revisi PRD 36, 29 November 2026.
 
 ## 1. Status dan langkah berikutnya
 
-Host 0.19.5 menyediakan browsing umum, kontrol situs, dan tindakan jendela
+Host 0.19.6 menyediakan browsing umum, kontrol situs, dan tindakan jendela
 lintas giliran melalui satu `browser_exec`. Jalur distribusi publik memakai
 [URL Git](README.md#install). Pilih dan pulihkan browser secara manual melalui
 Hermes. [AGENTS.md](AGENTS.md) dan kontrak di bawah menjadi acuan.
 [HANDOFF.md](HANDOFF.md) mencatat perilaku versi sebelumnya.
+
+### Verifikasi di situs asli, 0.19.6
+
+Pada macOS 27.2.1, Chrome 158.0.8127.38 dan Hermes `a428f5344f`, dua
+proyek Flow asli membuka menu Setelan. Pada `60f5bf2` kedua klik berasal
+dari DOM. Pada kandidat (blob `site_learning.py` `dc9c4cf`), klik pertama
+mempelajari tombol dan klik kedua memakai katalog. Setelan dan Detail akun
+juga membuka panel yang benar dari katalog pada profil Chrome lain.
+Pencarian identitas memakai origin situs. Tujuan tautan, status kontrol dan
+bukti hasil dibaca dari halaman aktif.
+
+Pengujian lewat registri `browser_exec` juga memeriksa kolom Gemini Web
+dengan mengetik dan mengosongkannya, scroll di GitHub, serta integritas ZIP
+yang diunduh melalui menu Code. YouTube Studio menerima MP4 uji di draf dan
+menuntaskan pemeriksaannya. Di Flow, klik sintetis pada Upload menutup menu
+tanpa membuka pemilih file. Klik pointer pada kontrol yang sama menghasilkan
+pilihan file dan gambar tampil di proyek. Operasi upload bawaan Flow juga
+diverifikasi sampai nama file persis muncul di pustaka media.
+
+Di Facebook Reels, klik Unggah pada widget dengan dua input di halaman
+sebelumnya dapat berakhir tanpa pemilih file. Plugin menggunakan input milik
+widget yang dituju, termasuk ketika tombol dibungkus elemen presentasi.
+Pada uji pertama di halaman Reel baru, Facebook menerima MP4 dan berpindah
+dari Buat reel ke Edit reel. Saat diulang pada halaman Reel lain,
+Unggah dan Berikutnya sama-sama melaporkan `source: catalog` dan editor
+terbuka kembali. Pergantian langkah dalam dialog diperiksa melalui perubahan
+judul beserta kemunculan kontrol baru, tanpa menyimpan isi judul.
+
+Di Instagram, Cari muncul dua kali dalam DOM karena tautan membungkus
+indikator pilihan. Setelah keduanya dikenali sebagai satu tombol,
+klik dari katalog membuka `/explore/` dan kolom Cari. Di ElevenLabs,
+dua kartu promosi memiliki tombol Close popup. Video di kartu lain
+membuat screenshot lama ditolak walau posisi tombol tak berubah.
+Kelanjutan klik membandingkan dokumen, viewport, posisi dan sumber video
+serta piksel di luar video yang sedang diputar. Klik di dalam video tetap
+memerlukan kecocokan gambar penuh. Sesudah klik di luar video, kartu
+yang dituju tetap tertutup saat halaman dibuka kembali.
 
 ### Verifikasi pemakaian ulang tombol di dalam operasi situs
 

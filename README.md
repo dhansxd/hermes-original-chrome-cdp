@@ -19,14 +19,15 @@ Use `browser_exec.site_control` for site commands, visual continuation and exist
 Name the UI target for a click, for example `{"action":"click","params":{"target":"Model picker"}}`.
 On the Mac, visiting a site registers it in the local catalog. Gemini, Google
 Flow and newly visited sites use the same named click. The plugin reuses a
-verified button, locates it on the current page if it moves, and saves the
-new mapping once the click has a verified effect. Use `list` to see sites
+verified button across pages and Chrome profiles on the same site. It checks
+the target in the current window and reads any link destination from that page.
+When a button changes, a verified click saves the new mapping. Use `list` to see sites
 and `describe` with the returned ID to see their named buttons. A mapped
 click reports `source: catalog` whether the button was supplied or learned. A screenshot position can continue an
 existing click only when the plugin returns a screenshot ID.
 
 On the Mac, the bundled Flow and Gemini operations also resolve their internal
-buttons against the verified catalog in the current page. They check the project,
+buttons against the same site's verified catalog. They check the active project,
 conversation or composer before dispatch. A verified button remains available to
 ordinary named clicks and to other operations that target the same element.
 

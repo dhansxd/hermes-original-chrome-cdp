@@ -15,7 +15,9 @@ Use `browser_exec.site_control` for structured browser actions and site
 operations in Original Chrome. Pass each request as JSON text and keep the task's session.
 On the Mac, the plugin registers each visited HTTP(S) site. Use the same named
 click for Gemini, Google Flow and a site you are opening for the first time.
-The plugin records and repairs verified buttons automatically. Use `list`
+The plugin records and repairs verified buttons automatically. A named click
+can reuse a button learned on another page or Chrome profile on the same site.
+Use `list`
 to find a site and `describe` with its ID to read its available button names.
 For an existing Gemini chat, `open_chat` can navigate to the requested chat.
 

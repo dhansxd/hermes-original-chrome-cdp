@@ -9,6 +9,7 @@ from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from site_learning import ClickCatalog, PageLearning, cached_action, page_key
+from site_learning import visual_check_code
 
 
 class SiteLearningTests(unittest.TestCase):
@@ -26,6 +27,25 @@ class SiteLearningTests(unittest.TestCase):
         self.assertEqual(self.catalog.list(self.origin, self.page), [])
         with self.catalog.open() as db:
             self.assertEqual(db.execute('SELECT count(*) FROM controls').fetchone()[0], 1)
+
+    def test_shared_buttons_respect_site_and_disabled_state(self):
+        self.record('button-a')
+        other_page = page_key([self.origin, '/another-project'])[1]
+        self.assertEqual([row['element_id'] for row in self.catalog.site_buttons(
+            self.origin, other_page, 'Show details')], ['button-a'])
+        self.assertEqual(self.catalog.site_buttons('https://another.example', other_page), [])
+        self.catalog.set_site_state(self.origin, 'disable')
+        self.assertEqual(self.catalog.site_buttons(self.origin, other_page), [])
+
+    def test_visual_continuation_requires_unchanged_pixels_outside_playing_video(self):
+        before = {'fingerprint':'a', 'static':'same page', 'video_boxes':[[.1,.1,.3,.4]]}
+        for point, still, expected in [([.8,.5], 'same page', True), ([.2,.2], 'same page', False),
+                                       ([.8,.5], 'changed page', False)]:
+            with self.subTest(point=point, still=still):
+                scope = {}
+                exec(visual_check_code(before, point), scope)
+                scope['visual_frame'] = lambda path: {**before, 'fingerprint':'b', 'static':still}
+                self.assertEqual(scope['visual_matches'](), expected)
 
     def test_outdated_click_cannot_clear_newer_learning_for_same_button(self):
         self.record('button-a')
@@ -50,6 +70,36 @@ class SiteLearningTests(unittest.TestCase):
         self.assertEqual(result['status'], 'needs_inspection')
         self.assertEqual(click.call_count, 2)
         self.assertEqual(self.catalog.list(self.origin, self.page), [])
+
+    def test_shared_alias_uses_current_link_and_keeps_source_page_proof(self):
+        old_route = page_key([self.origin, '/previous-result'])[1]
+        old = ('Open report', 'report', 'navigation', old_route)
+        self.catalog.record([(self.origin, self.page, old)], target='Read report')
+        other = [self.origin, '/other-project']
+        destination = '/current-result'
+        current = dict(label='Open report', element_id='report', state='navigation', value=destination)
+        run = Mock(side_effect=[other, current, destination, 'navigation_dispatched', [self.origin, destination]])
+        command = {'action': 'click', 'params': {'target': 'Read report'}}
+        result = cached_action(self.catalog, command, run)
+        self.assertEqual((result['source'], result['success']), ('catalog', True))
+        self.assertIn('"identities": [', run.call_args_list[1].args[0])
+        self.assertEqual(sum(call.kwargs.get('click', False) for call in run.call_args_list), 1)
+        self.assertEqual(self.catalog.list(self.origin, self.page, 'Read report')[0]['value'], old_route)
+        self.assertEqual(self.catalog.list(self.origin, page_key(other)[1], 'Read report')[0]['value'],
+                         page_key([self.origin, destination])[1])
+
+    def test_unconfirmed_shared_click_is_not_repeated_or_forgotten_at_source(self):
+        self.record('button-a')
+        command = {'action': 'click', 'params': {'target': 'Show details'}}
+        other = [self.origin, '/other-project']
+        candidate = dict(label='Show details', element_id='button-a', state='unverified', value='')
+        run = Mock(side_effect=[other, candidate, 'unconfirmed'])
+        result = cached_action(self.catalog, command, run)
+        self.assertEqual((result['source'], result['reason'], result['dispatched']),
+                         ('catalog', 'unconfirmed', True))
+        self.assertEqual(run.call_count, 3)
+        self.assertEqual(len(self.catalog.list(self.origin, self.page)), 1)
+        self.assertFalse(self.catalog.list(self.origin, page_key(other)[1]))
 
     def test_find_links_by_display_label_or_suggest_the_verified_destination(self):
         target = '/explore/'

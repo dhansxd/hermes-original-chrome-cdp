@@ -121,6 +121,15 @@ def upload(ui, directory, path):
             return value
     browser_path = ui.context.stage_reference(destination, digest) if remote else str(destination)
     receipt.write_text(json.dumps({**value, 'version': 2, 'complete': False, 'assignment_intent': False}))
+    ui.click('button[aria-label="Menu tambahkan media"],button[aria-label="Add media menu"]')
+    # Click the menu item after the opening animation leaves it in position.
+    ui.wait("""Array.from(document.querySelectorAll('[role=menuitem]')).some(item=>{
+        if(!item.getClientRects().length || item.querySelector('.label')?.textContent.trim()!=='Upload')return false;
+        for(let node=item;node;node=node.parentElement){
+            if(node.getAnimations().some(a=>a.playState==='running' && Number.isFinite(a.effect?.getTiming().iterations)))return false;
+        }
+        return true;
+    })""")
     ui.execute(f'''import json,time
 from pathlib import Path
 receipt=Path({str(receipt)!r})
@@ -128,7 +137,6 @@ cdp('Page.enable')
 drain_events()
 cdp('Page.setInterceptFileChooserDialog',enabled=True)
 try:
-    flow_click('button[aria-label="Menu tambahkan media"],button[aria-label="Add media menu"]')
     flow_click('[role=menuitem]', 'Upload')
     wait(.1)
     chooser=next((e['params'] for e in drain_events() if e.get('method')=='Page.fileChooserOpened'),None)

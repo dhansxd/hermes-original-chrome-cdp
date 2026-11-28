@@ -38,17 +38,17 @@ OBSERVATION_INTERVAL = 15
 if __package__:
     from .harness_access import native_request
     from .input_guard import insert_setup
-    from .file_controls import UPLOAD_HELP, chooser_upload_code, direct_upload_code, upload_parameters, upload_result
-    from .native_actions import NATIVE_ACTIONS, browser_url, key_target, native_action_code, number, read_dom_code, screenshot_code
-    from .site_learning import (LEARNED_ACTIONS, cached_action, fallback, package_prelude, valid_point,
+    from .file_controls import UPLOAD_HELP, chooser_upload_code, direct_upload_code, named_upload_code, upload_parameters, upload_result
+    from .native_actions import NATIVE_ACTIONS, browser_url, key_target, link_click_code, native_action_code, number, read_dom_code, screenshot_code
+    from .site_learning import (LEARNED_ACTIONS, activate_file_picker, cached_action, fallback, package_prelude, replay_control, valid_point,
                                 visual_capture_code, visual_check_code, visual_dispatch_code)
     from .site_popups import SITE_ORIGINS, guarded_code, popup_result
 else:
     from harness_access import native_request
     from input_guard import insert_setup
-    from file_controls import UPLOAD_HELP, chooser_upload_code, direct_upload_code, upload_parameters, upload_result
-    from native_actions import NATIVE_ACTIONS, browser_url, key_target, native_action_code, number, read_dom_code, screenshot_code
-    from site_learning import (LEARNED_ACTIONS, cached_action, fallback, package_prelude, valid_point,
+    from file_controls import UPLOAD_HELP, chooser_upload_code, direct_upload_code, named_upload_code, upload_parameters, upload_result
+    from native_actions import NATIVE_ACTIONS, browser_url, key_target, link_click_code, native_action_code, number, read_dom_code, screenshot_code
+    from site_learning import (LEARNED_ACTIONS, activate_file_picker, cached_action, fallback, package_prelude, replay_control, valid_point,
                                visual_capture_code, visual_check_code, visual_dispatch_code)
     from site_popups import SITE_ORIGINS, guarded_code, popup_result
 
@@ -754,13 +754,14 @@ class AppHost:
     def execute_learned(self, command, args, native, context, *, files=None):
         import sqlite3
         attempted = False
+        selection_receipt = None
         first = True
         params = command.get('params')
         target = params.get('target') if isinstance(params, dict) else None
         target = ' '.join(target.casefold().split()) if isinstance(target, str) else ''
 
-        def run_expression(expression, *, click=False, until=None, navigation_entry=False):
-            nonlocal attempted, first
+        def run_expression(expression, *, click=False, until=None, navigation_entry=False, download_url=None):
+            nonlocal attempted, first, selection_receipt
             code = 'import json\n'
             if navigation_entry:
                 # Read only the active entry of this task tab. Only the comparison
@@ -785,18 +786,11 @@ class AppHost:
                     '    wait(.1)\n'
                     'print(json.dumps(_observed))'
                 )
+            if download_url is not None:
+                code = link_click_code(expression, download_url)
             if files and click:
                 paths, expected = self.upload_files(files, args['session'], context)
-                code = ('import json\n'
-                        f'_click = cdp("Runtime.evaluate", expression={expression!r}, userGesture=True, '
-                        'awaitPromise=True, returnByValue=True)\n'
-                        'if _click.get("exceptionDetails"):\n'
-                        '    raise RuntimeError("Could not verify the file-picker click.")\n'
-                        '_state = _click.get("result", {}).get("value")\n'
-                        'print(json.dumps(_state))')
-                code = chooser_upload_code(code, paths, expected, dispatched=
-                    "_state not in ('unmatched', 'obscured', 'wrong_page', 'state_changed') and not "
-                    "(isinstance(_state, dict) and _state.get('reason'))")
+                code = named_upload_code(expression, paths, expected)
             if command['action'] == 'click':
                 if first or click:
                     code = guarded_code(code, target=target)
@@ -811,6 +805,9 @@ class AppHost:
                 attempted = already_attempted
                 raise BrowserOutcome(popup)
             if files and (selection := upload_result(data)):
+                if selection.get('success'):
+                    selection_receipt = selection
+                    return 'verified'
                 raise BrowserOutcome(selection)
             if not isinstance(data, dict) or not data.get('success'):
                 raise RuntimeError('Could not verify the current page.')
@@ -827,8 +824,12 @@ class AppHost:
                     return None
                 return self.execute_package_click(origin, target, args['session'], context, hint, path)
 
-            result = cached_action(catalog, command, run_expression, package_control=self.click_mapping,
-                                   package_action=run_package_click)
+            result = cached_action(catalog, command, run_expression,
+                                   package_control=self.click_mapping,
+                                   package_action=run_package_click,
+                                   activate=activate_file_picker if files else replay_control)
+            if selection_receipt:
+                result.update(selection_receipt)
             guarded = result.pop('_guarded_visual', None)
             if (command['action'] == 'click' and not result.get('dispatched')
                     and (guarded or result.get('reason') in {'unmatched', 'obscured'})):
@@ -914,7 +915,7 @@ class AppHost:
             choice.visual_click = None  # Consume the screenshot before any input can be sent.
         if saved.get('package_command'):
             frame = saved['frame']
-            visual = {'check_code': visual_check_code(frame),
+            visual = {'check_code': visual_check_code(frame, point),
                       'point': [ratio * span for ratio, span in zip(point, frame['viewport'])]}
             result = self.run_package_click(saved['package_command'], session, context, visual=visual)
             return {**result, 'source': 'screenshot'}

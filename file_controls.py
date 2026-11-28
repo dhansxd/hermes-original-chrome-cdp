@@ -163,6 +163,29 @@ finally:
 '''
 
 
+def named_upload_code(expression, paths, expected):
+    """Use the file input belonging to the named widget, or open its native chooser."""
+    code = f'''_target = cdp('Runtime.evaluate', expression={expression!r})['result']
+_object = _target.get('objectId')
+_pointer = False
+try:
+    if _target.get('subtype') == 'node':
+        _node = cdp('DOM.describeNode', objectId=_object)['node']['backendNodeId']
+        _select_files({{'backendNodeId': _node}}, False, {paths!r}, {expected!r})
+    elif _target.get('subtype') == 'array':
+        _point = cdp('Runtime.callFunctionOn', objectId=_object, returnByValue=True,
+                     functionDeclaration='function() {{return this.slice()}}')['result']['value']
+        click_at_xy(*_point)
+        _pointer = True
+    else:
+        print(_file_json.dumps(_target.get('value', 'unmatched')))
+finally:
+    if _object:
+        cdp('Runtime.releaseObject', objectId=_object)
+'''
+    return chooser_upload_code(code, paths, expected, dispatched='_pointer')
+
+
 def upload_result(native_result):
     if not isinstance(native_result, dict):
         return None
