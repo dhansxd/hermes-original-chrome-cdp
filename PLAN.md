@@ -1,10 +1,10 @@
 # PRD — Original Chrome for Hermes dan extension situs
 
-Revisi PRD 33, 28 November 2026.
+Revisi PRD 34, 29 November 2026.
 
 ## 1. Status dan langkah berikutnya
 
-Host 0.19.2 menyediakan browsing umum, kontrol situs, dan tindakan jendela
+Host 0.19.3 menyediakan browsing umum, kontrol situs, dan tindakan jendela
 lintas giliran melalui satu `browser_exec`. Jalur distribusi publik memakai
 [URL Git](README.md#install). Pilih dan pulihkan browser secara manual melalui
 Hermes. [AGENTS.md](AGENTS.md) dan kontrak di bawah menjadi acuan.
@@ -62,6 +62,29 @@ Hermes. [AGENTS.md](AGENTS.md) dan kontrak di bawah menjadi acuan.
   sambung ulang saat relay uji ditutup, sesuai catatan di bawah.
 
 ### Akses browser harness bawaan
+
+**Katalog tombol dari DOM dan screenshot, 0.19.3.** Sejak awal, kriteria
+penerimaan ekstensi adalah pemakaian ulang otomatis. Registrasi situs saja
+belum memenuhi kriteria. Pada halaman uji tanpa paket situs, jalankan tindakan,
+periksa efeknya, buka ulang halaman, lalu minta target yang sama melalui
+`browser_exec`. Periksa `source: catalog` dan satu kejadian klik per tindakan.
+
+Pada `28c7a68`, dua uji editor gagal. Setelah tombol diklik melalui DOM
+atau screenshot, editor beserta kontrol pendampingnya menutup dan pembacaan
+berikutnya melihat hasil. Namun katalog masih kosong jika situs menampilkan
+pesan biasa. Detektor klik visual juga melewatkan kontrol kustom yang
+sudah dapat dicari melalui DOM. Perbaikannya berlaku pada jalur klik bersama.
+Uji regresi ketiga menemukan bahwa membuka kembali editor melalui katalog
+berhenti dengan `state_changed` pada pembanding saat wadah kosong masih
+terlihat. Pengecekan kini membedakan wadah generik kosong dari panel yang
+berisi kontrol terlihat. Pada uji editor profil di situs nyata melalui
+`browser_exec`, membuka editor lalu membatalkan bekerja melalui DOM pada
+putaran pertama dan melalui katalog pada putaran kedua. Uji publikasi atau
+penyimpanan perubahan akun tidak termasuk dalam pemeriksaan ini. Pada macOS
+27.2.1, Hermes `a428f5344f` dan Chrome 158.0.8127.38, kandidat lulus
+488 uji lokal dan 22 uji Chrome termasuk tiga regresi di atas. Pada uji
+akun nyata, relay sempat melaporkan penutupan belum terkonfirmasi. Pemeriksaan
+jendela Chrome di macOS menemukan nol jendela uji tertinggal.
 
 **Efek klik yang baru terlihat pada pembacaan berikutnya, 0.19.2.**
 Aturan ini berlaku pada semua situs, termasuk yang sudah dibundel. Pencatatan

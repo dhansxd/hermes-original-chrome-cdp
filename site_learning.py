@@ -75,6 +75,9 @@ const panelVisible = id => {
     const panels = document.querySelectorAll('#' + CSS.escape(id));
     return panels.length === 1 && usable(panels[0]);
 };
+const customLeaf = node => !node.childElementCount &&
+    (typeof node.onclick === 'function' || getComputedStyle(node).cursor === 'pointer');
+
 function matchingControl(kind, text, available = usable) {
     const wanted = cleanName(text).toLowerCase();
     if (!wanted) return [];
@@ -89,7 +92,7 @@ function matchingControl(kind, text, available = usable) {
             // Only inspect styling for leaf text that already matches the requested name.
             if (kind !== linkSelector && !node.matches(kind) && node.childElementCount === 0 &&
                 cleanName(node.textContent).toLowerCase() === wanted && available(node) &&
-                (typeof node.onclick === 'function' || getComputedStyle(node).cursor === 'pointer')) custom.push(node);
+                customLeaf(node)) custom.push(node);
         }
     };
     const results = [], custom = [];
@@ -137,9 +140,12 @@ const surfaceKey = element => {
 };
 const surfaceVisible = element => visible(element) &&
     element.checkVisibility({visibilityProperty:true, opacityProperty:true});
+// A site can keep its portal container mounted after its controls have closed.
+const surfaceOpen = e => surfaceVisible(e) && (e.matches('dialog,[popover]') ||
+    surfaceRoles.includes(e.getAttribute('role')) ||
+    [...e.querySelectorAll(selector + ',' + linkSelector + ',input,textarea,select')].some(visible));
 const visibleSurfaces = () => new Map([...document.querySelectorAll(surfaces)]
-    .filter(e => surfaceVisible(e) && (e.matches('dialog,[popover]') || surfaceRoles.includes(e.getAttribute('role')) ||
-        e.querySelector(selector + ',' + linkSelector + ',input,textarea,select,[role=menuitem],[role=option]')))
+    .filter(surfaceOpen)
     .map(e => [surfaceKey(e), e]).filter(([key]) => key));
 
 function observeVisibility(button) {
@@ -153,9 +159,9 @@ function observeVisibility(button) {
     }
     return () => {
         if (location.origin !== origin || location.pathname !== path) return null;
-        if (containing && !surfaceVisible(before.get(containing))) {
+        if (containing && !surfaceOpen(before.get(containing))) {
             const current = surfaceElement(containing);
-            if (!current || !surfaceVisible(current)) return {state:'ui-hidden', value:containing};
+            if (!current || !surfaceOpen(current)) return {state:'ui-hidden', value:containing};
         }
         if (!button.isConnected) return null;
         const added = [...visibleSurfaces()].filter(([key, e]) =>
@@ -172,13 +178,25 @@ function observeFeedback(button) {
         .filter(surfaceVisible).map(node => cleanName(node.innerText)).filter(text => text && text.length <= 1024));
     const before = messages();
     const name = label(button);
+    const origin = location.origin, path = location.pathname;
+    // Some editors have no accessible status region. Observe the smallest
+    // visible group with another control so a removed button alone is insufficient.
+    let group;
+    for (let node = button.parentElement; node && !node.matches('html,body,main,[role=main]'); node = node.parentElement) {
+        if ([...node.querySelectorAll(selector)].some(peer =>
+            !peer.contains(button) && !button.contains(peer) && surfaceVisible(peer))) {
+            group = node;
+            break;
+        }
+    }
     return () => {
         if (surfaceVisible(button)) return null;
         if ([...document.querySelectorAll('[aria-invalid=true]')].some(surfaceVisible)) return null;
         const added = [...messages()].filter(text => !before.has(text));
         // A framework may replace a button node while leaving the same control on screen.
-        if (added.length !== 1 || matchingControl(selector, name, visible).length) return null;
-        return {state:'control-feedback', value:'replaced'};
+        const groupClosed = group && location.origin === origin && location.pathname === path && !surfaceVisible(group);
+        if ((!groupClosed && added.length !== 1) || matchingControl(selector, name, visible).length) return null;
+        return {state:'control-feedback', value:added.length === 1 ? 'replaced' : 'group-closed'};
     };
 }
 
@@ -237,13 +255,14 @@ _OBSERVER = r"""
                                      event.clientY - viewport.offsetTop]);
             }
         }
-        const button = event.composedPath().find(node => node instanceof Element && node.matches(selector + ',' + linkSelector));
+        const path = event.composedPath().filter(node => node instanceof Element);
+        const button = path.find(node => node.matches(selector + ',' + linkSelector)) || path.find(customLeaf);
         if (!button || !usable(button)) return;
         const text = label(button);
         if (!text || text.length > 100 || button.id.length > 128) return;
         const destination = linkPath(button);
         const kind = destination ? linkSelector : selector;
-        if (!button.matches(kind)) return;
+        if (!button.matches(kind) && (button.matches(linkSelector) || !customLeaf(button))) return;
         const matches = matchingControl(kind, text);
         if (matches.length !== 1 || matches[0] !== button) return;
         const url = locationKey();
@@ -367,8 +386,8 @@ _CLICK = r"""
     }
     if (entry.state === 'ui-shown' || entry.state === 'ui-hidden' || entry.state === 'unverified') {
         const surface = entry.state === 'unverified' ? null : surfaceElement(entry.value);
-        if (entry.state === 'ui-shown' && surface && surfaceVisible(surface)) return 'state_changed';
-        if (entry.state === 'ui-hidden' && (!surface || !surfaceVisible(surface) || !surface.contains(button))) return 'unmatched';
+        if (entry.state === 'ui-shown' && surface && surfaceOpen(surface)) return 'state_changed';
+        if (entry.state === 'ui-hidden' && (!surface || !surfaceOpen(surface) || !surface.contains(button))) return 'unmatched';
         const visibility = observeVisibility(button);
         const feedback = observeFeedback(button);
         button.click();
@@ -377,8 +396,8 @@ _CLICK = r"""
             if (notice) return notice;
             if (location.origin !== origin || location.pathname !== path) return null;
             const current = entry.state === 'unverified' ? null : surfaceElement(entry.value);
-            if (entry.state === 'ui-shown' && current && surfaceVisible(current)) return 'verified';
-            if (entry.state === 'ui-hidden' && !surfaceVisible(surface) && (!current || !surfaceVisible(current))) {
+            if (entry.state === 'ui-shown' && current && surfaceOpen(current)) return 'verified';
+            if (entry.state === 'ui-hidden' && !surfaceOpen(surface) && (!current || !surfaceOpen(current))) {
                 return 'verified';
             }
             return visibility();
@@ -658,7 +677,7 @@ def valid_point(point):
 
 def valid_proof(state, value):
     if state == 'control-feedback':
-        return value == 'replaced'
+        return value in ('replaced', 'group-closed')
     if state == 'panel-visible':
         return isinstance(value, str) and 0 < len(value) <= 128 and value.isprintable() and not any(
             letter.isspace() for letter in value)

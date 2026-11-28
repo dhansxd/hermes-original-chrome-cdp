@@ -54,7 +54,48 @@ document.querySelector('button').onclick = event => {{
             self.send_response(204)
             self.end_headers()
             return
-        if self.path.startswith('/late-result'):
+        if self.path.startswith('/inline-editor'):
+            body = b"""<!doctype html><meta charset=utf-8><title>Record editor</title>
+<style>.commit{display:inline-block;padding:12px;cursor:pointer}</style>
+<main><h1>Records</h1><div class="editor"><input aria-label="Draft">
+<footer><button>Discard</button><button class="commit">Apply update</button></footer></div><aside></aside></main>
+<script>
+const editor = document.querySelector('.editor'), receipt = document.querySelector('aside');
+let apply = document.querySelector('.commit');
+if (location.pathname.endsWith('/visual')) {
+  const custom = document.createElement('span');
+  custom.textContent = apply.textContent; custom.className = 'commit'; apply.replaceWith(custom); apply = custom;
+}
+if (location.search === '?covered') {
+  const b=apply.getBoundingClientRect(), cap=document.createElement('i');
+  cap.style.cssText='position:fixed;width:6px;height:6px;left:'+(b.x+b.width/2-3)+'px;top:'+(b.y+b.height/2-3)+'px';
+  editor.append(cap);
+}
+document.body.dataset.clicks = 0;
+apply.addEventListener('click', async () => {
+  document.body.dataset.clicks = Number(document.body.dataset.clicks) + 1;
+  await fetch('/release-click', {cache:'no-store'});
+  if (location.search === '?replace') editor.replaceWith(editor.cloneNode(true));
+  else if (location.search === '?remove-only') apply.remove();
+  else if (location.search !== '?keep') editor.remove();
+  receipt.textContent = 'Fixture response';
+  await fetch('/rendered-click', {cache:'no-store'});
+});
+</script>"""
+        elif self.path == '/resident-layer':
+            body = b"""<!doctype html><title>Editor</title><button id=open>Open editor</button>
+<div id=layers style="min-height:8px"></div>
+<script>
+const layers = document.querySelector('#layers');
+document.querySelector('#open').onclick = () => {
+  document.body.dataset.opens = Number(document.body.dataset.opens || '0') + 1;
+  const footer = document.createElement('footer');
+  footer.innerHTML = '<button>Close editor</button><button>Accept</button>';
+  layers.append(footer);
+  footer.firstChild.onclick = () => { footer.remove(); layers.innerHTML = '<button hidden>Hidden template</button>'; };
+};
+</script>"""
+        elif self.path.startswith('/late-result'):
             body = """<!doctype html><meta charset=utf-8>
 <section><button type=button aria-label='Transfer item' id=send>Transfer item</button></section>
 <div role=status></div><button id=next>Elsewhere</button>
@@ -731,6 +772,40 @@ def exercise_visual_continuation(script, learned, url, provider):
     print('NATIVE_VISUAL_CONTINUATION_PASS', flush=True)
 
 
+def exercise_inline_editor(learned, script, server, origin, visual):
+    server.allow_result = threading.Event()
+    server.rendered = threading.Event()
+    target = 'Apply update'
+    url = origin + ('/inline-editor/visual' if visual else '/inline-editor/dom')
+
+    def activate(route, query, expected_source):
+        server.allow_result.clear()
+        server.rendered.clear()
+        assert learned('navigate', url=route + query)['success']
+        result = learned('click', target=target)
+        if result.get('_multimodal'):
+            result = json.loads(result['text_summary'])
+        assert result.get('source') == expected_source, result
+        if expected_source == 'screenshot':
+            assert result.get('screenshot_id') and not result['dispatched']
+            point = script("""print(js("(() => {const r=document.querySelector('.commit').getBoundingClientRect();return [(r.x+r.width/4)/innerWidth,(r.y+r.height/2)/innerHeight]})()"))""")
+            result = learned('click', target=target, screenshot_id=result['screenshot_id'],
+                             point=json.loads(point['output']))
+        assert result.get('dispatched'), result
+        server.allow_result.set()
+        assert server.rendered.wait(5)
+        assert 'Fixture response' in learned('read')['output']
+        script("""assert js("document.body.dataset.clicks") == '1'""")
+        return learned('list_learned_controls', label=target)['controls']
+
+    rows = activate(url, '?covered' if visual else '', 'screenshot' if visual else 'dom')
+    assert len(rows) == 1, ('verified editor close missing from catalog', rows)
+    assert activate(url, '', 'catalog') == rows
+    if not visual:
+        for case in ('keep', 'remove-only', 'replace'):
+            assert not activate(url + '/' + case, '?' + case, 'dom'), case
+
+
 def exercise_late_click(learned, script, server, origin, catalog):
     server.allow_result = threading.Event()
     server.rendered = threading.Event()
@@ -842,6 +917,22 @@ plugins:
                             exercise_visual_continuation(script, learned, url, provider)
                             continue
                         if basic:
+                            if basic == 'resident-layer':
+                                assert learned('navigate', url=origin + '/resident-layer')['success']
+                                for source_route in ('dom', 'catalog'):
+                                    opened = learned('click', target='Open editor')
+                                    assert opened.get('success') and opened.get('source') == source_route, opened
+                                    already_open = learned('click', target='Open editor')
+                                    assert already_open.get('dispatched') is False, already_open
+                                    closed = learned('click', target='Close editor')
+                                    assert closed.get('dispatched'), closed
+                                    if source_route == 'catalog':
+                                        assert closed.get('success') and closed.get('source') == source_route, closed
+                                script("""assert js("document.body.dataset.opens") == '2'""")
+                                continue
+                            if basic in ('inline-editor', 'inline-editor-visual'):
+                                exercise_inline_editor(learned, script, server, origin, basic.endswith('-visual'))
+                                continue
                             if basic == 'late-result':
                                 exercise_late_click(learned, script, server, origin, provider.learning_catalog())
                                 continue
@@ -1002,6 +1093,15 @@ if __name__ == '__main__':
 
 
 class NativeLearnedControls(unittest.TestCase):
+    def test_cached_editor_reopens_in_a_persistent_container(self):
+        exercise(basic='resident-layer')
+
+    def test_editor_close_is_learned_from_dom(self):
+        exercise(basic='inline-editor')
+
+    def test_editor_close_is_learned_from_visual_click(self):
+        exercise(basic='inline-editor-visual')
+
     def test_delayed_click_evidence_across_sites(self):
         exercise(basic='late-result')
 

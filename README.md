@@ -28,6 +28,8 @@ existing click only when the plugin returns a screenshot ID.
 If a click is dispatched before the page responds, read the result in the
 same tab. The catalog can learn the click from a later control state change
 or when the control disappears and the page shows fresh accessible feedback.
+Closing the group that contained the clicked button and its companion controls
+also provides evidence, including in editors with no accessible status message.
 The catalog stores the UI change, not the message text. Check the actual
 message to tell whether the site completed the requested task.
 
