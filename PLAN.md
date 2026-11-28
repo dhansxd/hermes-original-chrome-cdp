@@ -27,9 +27,16 @@ Seluruh nama operasi dan kontrol yang pernah tercantum dalam riwayat
 `site_apps/flow/app.json` dan `site_apps/gemini/app.json` hingga
 `ca7e6fb` tetap terdaftar. Untuk menguji alur akun, jalankan
 `test_signup_and_login_through_public_browser_tool` pada
-`live_learned_controls`. Uji itu memakai akun lokal sementara. AutoFill dari
-Apple Passwords memerlukan ekstensi iCloud Passwords aktif di profil Chrome
-yang memakai akun tersebut.
+`live_learned_controls`. Uji itu memakai akun lokal sementara dan mencakup
+pengisian kolom sandi pada halaman web.
+
+Alur Apple Passwords yang diminta menggunakan kunci sandi (passkey).
+Pada contoh login manual yang diamati, pengguna memilih akun di Chrome.
+Dialog masuk menawarkan kunci sandi dari **Kata Sandi**. Setelah pengguna
+memilih **Lanjutkan**, macOS meminta sandi akun Mac dan menampilkan tombol
+**Buka**. Setelah konfirmasi itu, login berlanjut di Chrome. Saat menguji
+Hermes, verifikasi bahwa situs tujuan benar-benar menampilkan sesi yang
+sudah masuk. Alur passkey ini baru diamati secara manual.
 
 Bukti rilis `881a0b9` pada profil default Hermes. Agen CLI membuka proyek
 Flow asli, mengeklik Setelan, dan membaca “Tampilkan detail kartu”. Pada
