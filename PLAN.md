@@ -4,7 +4,7 @@ Revisi PRD 32, 28 November 2026.
 
 ## 1. Status dan langkah berikutnya
 
-Host 0.19.0 menyediakan browsing umum, kontrol situs, dan tindakan jendela
+Host 0.19.1 menyediakan browsing umum, kontrol situs, dan tindakan jendela
 lintas giliran melalui satu `browser_exec`. Jalur distribusi publik memakai
 [URL Git](README.md#install). Pilih dan pulihkan browser secara manual melalui
 Hermes. [AGENTS.md](AGENTS.md) dan kontrak di bawah menjadi acuan.
@@ -62,6 +62,16 @@ Hermes. [AGENTS.md](AGENTS.md) dan kontrak di bawah menjadi acuan.
   sambung ulang saat relay uji ditutup, sesuai catatan di bawah.
 
 ### Akses browser harness bawaan
+
+**Verifikasi navigasi 0.19.1, 28 November 2026.** Pada `8566a71`, Hermes
+CLI profil default membuka Example Domain dan sampai ke IANA lewat “Learn
+more”, tetapi klik menghasilkan `needs_inspection` setelah redirect. Pada
+fixture dua origin, uji yang sama gagal di `8566a71`. Untuk tautan di tab
+yang sama, plugin mencocokkan ID entri navigasi baru, tipe transisi link, dan
+URL yang diklik menurut riwayat Chrome. Katalog menyimpan hash tujuan. Uji
+mencakup redirect, penggunaan kembali klik katalog dan tautan yang dibatalkan
+halaman. Klik yang dibatalkan tidak dicatat berhasil. Pada versi 0.19.1,
+487 unit test dan seluruh 18 skenario Chrome dalam suite kontrol lulus.
 
 **Verifikasi 0.19.0, 28 November 2026.** Pembanding `a97a243`, Hermes
 `ae2a81ccc0`, Browser Harness `0.1.13`, Chrome `158.0.8127.38`, macOS

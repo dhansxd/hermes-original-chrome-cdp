@@ -755,16 +755,25 @@ class AppHost:
         target = params.get('target') if isinstance(params, dict) else None
         target = ' '.join(target.casefold().split()) if isinstance(target, str) else ''
 
-        def run_expression(expression, *, click=False, until=None):
+        def run_expression(expression, *, click=False, until=None, navigation_entry=False):
             nonlocal attempted, first
             code = 'import json\n'
+            if navigation_entry:
+                # Read only the active entry of this task tab. Only the comparison
+                # result or entry ID is returned to the caller.
+                code += ("def _entry():\n"
+                         "    history = cdp('Page.getNavigationHistory')\n"
+                         "    return history['entries'][history['currentIndex']]\n")
+                read = f'(lambda entry: {expression})(_entry())'
+            else:
+                read = f'js({expression!r})'
             if until is None:
-                code += 'print(json.dumps(js(' + repr(expression) + ')))'
+                code += f'print(json.dumps({read}))'
             else:
                 code += (
                     'for _attempt in range(15):\n'
                     '    try:\n'
-                    '        _observed = js(' + repr(expression) + ')\n'
+                    f'        _observed = {read}\n'
                     '    except Exception:\n'
                     '        _observed = None\n'
                     '    if _observed == ' + repr(until) + ':\n'

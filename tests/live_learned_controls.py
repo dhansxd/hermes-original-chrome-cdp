@@ -46,7 +46,16 @@ document.querySelector('button').onclick = event => {{
   document.body.dataset.clicked = event.currentTarget.id;
 }};
 </script>""".encode()
-        if self.path.startswith('/new-controls'):
+        if self.path == '/external-link':
+            body = (f'<a href="http://localhost:{self.server.server_port}/external-redirect">Leave site</a>'
+                    f'<a href="http://localhost:{self.server.server_port}/external-redirect" '
+                    'onclick="event.preventDefault()">Canceled external link</a>').encode()
+        elif self.path == '/external-redirect':
+            self.send_response(302)
+            self.send_header('Location', f'http://127.0.0.1:{self.server.server_port}/external-final')
+            self.end_headers()
+            return
+        elif self.path.startswith('/new-controls'):
             body = b"""<!doctype html><title>Site controls</title>
 <button aria-controls="options" id="open-panel" style="background:rgb(17,203,101);margin:42px">
 Open options</button>
@@ -764,6 +773,17 @@ plugins:
                             exercise_visual_continuation(script, learned, url, provider)
                             continue
                         if basic:
+                            if basic == 'external-link':
+                                for source_route in ('dom', 'catalog'):
+                                    learned('navigate', url=origin + '/external-link')
+                                    clicked = learned('click', target='Leave site')
+                                    assert clicked.get('success') and clicked.get('source') == source_route, clicked
+                                    assert '/external-final' in learned('page_info')['output']
+                                learned('navigate', url=origin + '/external-link')
+                                canceled = learned('click', target='Canceled external link')
+                                assert not canceled.get('success') and canceled.get('dispatched'), canceled
+                                assert '/external-link' in learned('page_info')['output']
+                                continue
                             if basic == 'shadow-control':
                                 for source_route in ('dom', 'catalog'):
                                     learned('navigate', url=origin + '/semantic-form')
@@ -910,6 +930,9 @@ if __name__ == '__main__':
 
 
 class NativeLearnedControls(unittest.TestCase):
+    def test_external_link_redirect_and_canceled_link(self):
+        exercise(basic='external-link')
+
     def test_custom_shadow_control_uses_the_same_named_click(self):
         exercise(basic='shadow-control')
 

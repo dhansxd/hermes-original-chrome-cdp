@@ -44,17 +44,17 @@ const visible = element => {
     return style.visibility === 'visible' && style.display !== 'none';
 };
 const usable = element => visible(element) && !element.matches(':disabled,[aria-disabled="true"]');
+const sameTabHref = link => {
+    if (!link.matches(linkSelector) || link.hasAttribute('download')) return null;
+    const target = link.target || document.querySelector('base[target]')?.target || '_self';
+    if (target.toLowerCase() !== '_self' || !['http:', 'https:'].includes(link.protocol) ||
+        !link.hostname || link.username || link.password) return null;
+    return link.href;
+};
 const linkPath = element => {
-    if (!element.matches(linkSelector) || element.hasAttribute('download')) return null;
-    const target = element.target || document.querySelector('base[target]')?.target || '_self';
-    if (target.toLowerCase() !== '_self') return null;
-    try {
-        const url = new URL(element.href);
-        return url.origin === location.origin && url.pathname !== location.pathname &&
-            !url.search && !url.hash && url.pathname.length <= 2048 ? url.pathname : null;
-    } catch {
-        return null;
-    }
+    if (!sameTabHref(element)) return null;
+    return element.origin === location.origin && element.pathname !== location.pathname &&
+        !element.search && !element.hash && element.pathname.length <= 2048 ? element.pathname : null;
 };
 const formDestination = button => {
     const form = button.form;
@@ -294,7 +294,7 @@ _CLICK = r"""
 (async (entry, origin, path) => {
     if (location.origin !== origin || location.pathname !== path) return 'wrong_page';
     const candidates = entry.selector ? [...document.querySelectorAll(entry.selector)].filter(usable)
-        : matchingControl(entry.state === 'navigation' ? linkSelector : selector, entry.label);
+        : matchingControl(['navigation','link-entry'].includes(entry.state) ? linkSelector : selector, entry.label);
     if (candidates.length !== 1 || candidates[0].id !== entry.element_id) return 'unmatched';
     const button = candidates[0];
     if (!names(button).includes(entry.label)) return 'unmatched';
@@ -303,6 +303,11 @@ _CLICK = r"""
         if (linkPath(button) !== entry.value) return 'unmatched';
         button.click();
         return 'navigation_dispatched';
+    }
+    if (entry.state === 'link-entry') {
+        if (sameTabHref(button) !== entry.value) return 'unmatched';
+        button.click();
+        return 'link_dispatched';
     }
     if (entry.state === 'form-navigation') {
         if (formDestination(button) !== entry.value) return 'unmatched';
@@ -344,6 +349,15 @@ _CLICK = r"""
     button.click();
     return (await awaitEffect(() => button.isConnected && button.getAttribute(entry.state) === entry.value
         ? 'verified' : visibility())) || 'unconfirmed';
+})(ENTRY, ORIGIN, ROUTE)
+"""
+
+_LINK_HREF = r"""
+((entry, origin, path) => {
+    if (location.origin !== origin || location.pathname !== path) return null;
+    const nodes = entry.selector ? [...document.querySelectorAll(entry.selector)].filter(usable)
+        : matchingControl(linkSelector, entry.label);
+    return nodes.length === 1 && nodes[0].id === entry.element_id ? sameTabHref(nodes[0]) : null;
 })(ENTRY, ORIGIN, ROUTE)
 """
 
@@ -396,6 +410,8 @@ _FIND_DOM_CONTROL = r"""
     const info = {label:label(button), element_id:button.id};
     const destination = linkPath(button);
     if (destination) return {...info, state:'navigation', value:destination};
+    const href = sameTabHref(button);
+    if (href) return {...info, state:'link-entry', value:href};
     const formPath = formDestination(button);
     if (formPath) return {...info, state:'form-navigation', value:formPath};
     if (!button.matches(selector + ',' + linkSelector) && typeof button.onclick !== 'function' &&
@@ -848,6 +864,24 @@ def replay_control(entry, url, run_expression):
                 or page_key([origin, destination])[1] != data['value']):
             return 'unmatched'
         data['value'] = destination
+    if data['state'] == 'link-entry':
+        href = run_expression(page_expression(_LINK_HREF, data, url))
+        if not isinstance(href, str) or hashlib.sha256(href.encode()).hexdigest() != data['value']:
+            return 'unmatched'
+        entry_id = run_expression("entry['id']", navigation_entry=True)
+        if type(entry_id) is not int:
+            return 'unmatched'
+        data['value'] = href
+        try:
+            status = run_expression(page_expression(_CLICK, data, url), click=True)
+        except RuntimeError:
+            # Chrome can commit the navigation before the renderer answers.
+            status = 'link_dispatched'
+        if status != 'link_dispatched':
+            return status
+        committed = (f"entry['id'] != {entry_id} and entry['transitionType'] == 'link' "
+                     f"and entry['userTypedURL'] == {href!r}")
+        return 'verified' if run_expression(committed, navigation_entry=True, until=True) is True else 'unconfirmed'
     if data['state'] == 'form-navigation':
         before = run_expression(page_expression(_FORM_BEFORE, data, url))
         if (not isinstance(before, list) or len(before) != 2 or not isinstance(before[0], str)
@@ -906,6 +940,8 @@ def attempt_dom_control(url, target, run_expression, *, mapping=None, opens=None
         return None, candidate['reason']
     if candidate['state'] in ('navigation', 'form-navigation'):
         _, candidate['value'] = page_key([url[0], candidate['value']])
+    elif candidate['state'] == 'link-entry':
+        candidate['value'] = hashlib.sha256(candidate['value'].encode()).hexdigest()
     if previous and (candidate['state'], candidate['value']) != (previous['state'], previous['value']):
         # Check the verified effect before retrying under a changed DOM.
         return None, 'state_changed'
