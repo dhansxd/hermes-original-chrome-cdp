@@ -255,6 +255,25 @@ function openActions() {
     }, 190);
 }
 </script>'''
+        if self.path == '/account-form':
+            body = b"""<!doctype html><form autocomplete="off">
+<label>Username<input id="user" autocomplete="off" required></label>
+<label>Password<input id="pass" type="password" autocomplete="off" required></label>
+<button id="submit" aria-expanded="false">Create account</button></form><output role="status"></output>
+<script>
+const form = document.querySelector('form'), submit = document.querySelector('button');
+let account, pass;
+form.onsubmit = e => {
+  e.preventDefault();
+  const user = form.querySelector('#user'), password = form.querySelector('#pass');
+  if (!account) {
+    account = user.value; pass = password.value; form.reset();
+    submit.textContent = 'Sign in'; document.querySelector('output').textContent = 'Account created';
+  } else if (user.value === account && password.value === pass) {
+    form.reset(); form.hidden = true; document.querySelector('output').textContent = 'Signed in';
+  }
+};
+</script>"""
         if self.path == '/harness-actions':
             body = b'''<!doctype html><title>Harness actions</title>
 <input id="edit" value="awal">
@@ -917,6 +936,20 @@ plugins:
                             exercise_visual_continuation(script, learned, url, provider)
                             continue
                         if basic:
+                            if basic == 'account-form':
+                                secret = uuid.uuid4().hex
+                                assert learned('navigate', url=origin + '/account-form')['success']
+                                for target, expected in [('Create account', 'Account created'), ('Sign in', 'Signed in')]:
+                                    assert learned('type', selector='#user', text='fixture-user')['success']
+                                    assert learned('type', selector='#pass', text=secret)['success']
+                                    clicked = learned('click', target=target)
+                                    assert clicked.get('dispatched'), clicked
+                                    result = learned('read', selector='output')
+                                    assert expected in result['output'], result
+                                catalog = provider.learning_catalog()
+                                assert secret.encode() not in catalog.path.read_bytes()
+                                print('NATIVE_FORM_SIGNUP_LOGIN_PASS', flush=True)
+                                continue
                             if basic == 'resident-layer':
                                 assert learned('navigate', url=origin + '/resident-layer')['success']
                                 for source_route in ('dom', 'catalog'):
@@ -1093,6 +1126,9 @@ if __name__ == '__main__':
 
 
 class NativeLearnedControls(unittest.TestCase):
+    def test_signup_and_login_through_public_browser_tool(self):
+        exercise(basic='account-form')
+
     def test_cached_editor_reopens_in_a_persistent_container(self):
         exercise(basic='resident-layer')
 

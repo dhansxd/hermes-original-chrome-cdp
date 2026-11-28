@@ -1,4 +1,4 @@
-(origin, chat, snapshot, control) => {
+(origin, chat, snapshot, control, pick = find => find()) => {
     const page = snapshot(origin);
     if (location.origin !== origin || page.page === 'signed_out' ||
         (chat !== null && page.chat_id !== chat)) return {chat_id: page.chat_id};
@@ -6,9 +6,13 @@
     const visible = node => node && node.getClientRects().length > 0 &&
         getComputedStyle(node).visibility === 'visible' && !node.closest('[aria-hidden="true"]');
     const matching = selector => Array.from(document.querySelectorAll(selector)).filter(visible);
-    const editors = matching('[role="textbox"][contenteditable="true"]');
+    function targets(name, selector) {
+        const find = () => matching(selector);
+        return control === name ? pick(find, node => node.matches(selector) && visible(node) && find().length === 1) : find();
+    }
+    const editors = targets('editor', '[role="textbox"][contenteditable="true"]');
     const editor = editors.length === 1 ? editors[0] : null;
-    const sends = matching('button[aria-label="Send message"],button[aria-label="Kirim pesan"]');
+    const sends = targets('send', 'button[aria-label="Send message"],button[aria-label="Kirim pesan"]');
     const stop = matching('button[aria-label="Stop response"],button[aria-label="Hentikan respons"]');
 
     function point(node) {

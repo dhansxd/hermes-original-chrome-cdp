@@ -9,6 +9,8 @@ import secrets
 import sqlite3
 import threading
 import time
+from functools import partial
+from pathlib import Path
 from textwrap import indent
 from urllib.parse import urlsplit
 
@@ -98,6 +100,20 @@ function matchingControl(kind, text, available = usable) {
     const results = [], custom = [];
     search(document, results, custom);
     return results.length ? results : custom;
+}
+// Reuse only a unique, usable element that still has its recorded identity.
+function catalogButton(entry, scoped = false) {
+    // Package operations also verify the current composer, project or result.
+    // Resolve a known ID directly before searching the page by accessible name.
+    if (scoped && entry.element_id) {
+        const nodes = document.querySelectorAll('#' + CSS.escape(entry.element_id));
+        if (nodes.length === 1 && usable(nodes[0]) && names(nodes[0]).includes(entry.label)) return nodes[0];
+    }
+    const kind = ['navigation','link-entry'].includes(entry.state) ? linkSelector : selector;
+    const candidates = entry.selector ? [...document.querySelectorAll(entry.selector)].filter(usable)
+        : matchingControl(kind, entry.label);
+    if (candidates.length !== 1 || candidates[0].id !== entry.element_id) return null;
+    return names(candidates[0]).includes(entry.label) ? candidates[0] : null;
 }
 const knownLink = entry => {
     const candidates = matchingControl(linkSelector, entry.label);
@@ -345,11 +361,8 @@ _DESCRIBE_LINKS = r"""
 _CLICK = r"""
 (async (entry, origin, path) => {
     if (location.origin !== origin || location.pathname !== path) return 'wrong_page';
-    const candidates = entry.selector ? [...document.querySelectorAll(entry.selector)].filter(usable)
-        : matchingControl(['navigation','link-entry'].includes(entry.state) ? linkSelector : selector, entry.label);
-    if (candidates.length !== 1 || candidates[0].id !== entry.element_id) return 'unmatched';
-    const button = candidates[0];
-    if (!names(button).includes(entry.label)) return 'unmatched';
+    const button = catalogButton(entry);
+    if (!button) return 'unmatched';
     if (!unobscured(button)) return 'obscured';
     if (entry.state === 'navigation') {
         if (linkPath(button) !== entry.value) return 'unmatched';
@@ -604,7 +617,17 @@ class ClickCatalog:
         with self.open() as db:
             return [row[0] for row in db.execute('''SELECT label FROM controls WHERE origin=? AND active=1
                 UNION SELECT target FROM control_targets JOIN controls ON controls.id=control_targets.control_id
-                WHERE controls.origin=? AND active=1 ORDER BY 1''', (origin, origin))]
+                WHERE controls.origin=? AND active=1 AND typeof(target)='text' ORDER BY 1''', (origin, origin))]
+
+    def bind_package_target(self, origin, page, key, label):
+        # This private alias becomes usable only once Chrome observes a verified
+        # effect for the control. It must never appear as a user-facing button.
+        control = hashlib.sha256(json.dumps([origin, page, label]).encode()).hexdigest()[:24]
+        with self.open() as db:
+            db.execute('''INSERT INTO control_targets SELECT ?,?,?,? WHERE NOT EXISTS
+                (SELECT 1 FROM site_preferences WHERE origin=?)
+                ON CONFLICT(origin,page,target) DO UPDATE SET control_id=excluded.control_id
+                WHERE control_id!=excluded.control_id''', (origin, page, key, control, origin))
 
     def set_site_state(self, origin, action):
         with self.open() as db:
@@ -648,14 +671,14 @@ class ClickCatalog:
                 if target and state:
                     return key
 
-    def list(self, origin, page, label=None):
+    def list(self, origin, page, label=None, *, limit=25):
         with self.open() as db:
             return [dict(row) for row in db.execute(
                 '''SELECT id, label, element_id, state, value FROM controls WHERE origin=? AND page=? AND active=1
                 AND NOT EXISTS (SELECT 1 FROM site_preferences WHERE origin=controls.origin)
                 AND (? IS NULL OR label=? OR id IN (SELECT control_id FROM control_targets
-                WHERE origin=controls.origin AND page=controls.page AND target=?)) ORDER BY label LIMIT 25''',
-                (origin, page, label, label, label))]
+                WHERE origin=controls.origin AND page=controls.page AND target=?)) ORDER BY label LIMIT ?''',
+                (origin, page, label, label, label, limit))]
 
     def get(self, control_id, origin, page):
         with self.open() as db:
@@ -684,6 +707,77 @@ def valid_proof(state, value):
     if state in ('ui-shown', 'ui-hidden'):
         return isinstance(value, str) and re.fullmatch(r'(id:[A-Za-z0-9_:.-]{1,128}|(?:role|tag):[a-z][a-z0-9-]{0,127})', value) is not None
     return state in STATES and value in ('true', 'false')
+
+
+def package_key(package, step):
+    return hashlib.sha256(json.dumps([package, step], ensure_ascii=False).encode()).digest()
+
+
+def package_eval(js, catalog, package, step, expression):
+    """Resolve a package's UI target in the same catalog as a native named click.
+
+    The package retains its project, editor and duplicate-submission checks. The
+    resolver never dispatches a click. Its callback supplies the trusted UI scope.
+    """
+    fallback = '(() => {const packagePick = find => find(); return ' + expression + '})()'
+    if catalog is None:
+        return js(fallback)
+    url = js('[location.origin,location.pathname]')
+    key = package_key(package, step)
+    try:
+        origin, page = page_key(url)
+        hints = catalog.list(origin, page, key)
+        known = [] if hints else catalog.list(origin, page, limit=-1)
+    except (ValueError, OSError, sqlite3.Error):
+        return js(fallback)
+    hint = {field: hints[0][field] for field in ('label', 'element_id', 'state')} if len(hints) == 1 else None
+    code = r"""
+    let selected = null;
+    const packagePick = (find, allowed) => {
+        if (location.origin !== origin || location.pathname !== path) return [];
+        const cached = hint && catalogButton(hint, true);
+        if (cached && allowed(cached)) return [cached];
+        // A public click can have learned this control before the package's
+        // first invocation. Use the same entry, including its current identity.
+        for (const entry of known) {
+            let node;
+            if (entry.element_id) {
+                node = document.getElementById(entry.element_id);
+            } else {
+                const named = document.querySelectorAll('[aria-label=' + CSS.escape(entry.label) + ']');
+                node = named.length === 1 ? named[0] : null;
+            }
+            if (node && allowed(node) && catalogButton(entry, true) === node) {
+                selected = entry.label;
+                return [node];
+            }
+        }
+        const found = find();
+        if (found.length === 1 && usable(found[0])) selected = label(found[0]);
+        return found;
+    };
+    """
+    identities = [{field: row[field] for field in ('label', 'element_id', 'state')} for row in known]
+    prefix = 'const [origin,path,hint,known]=' + json.dumps([*url, hint, identities]) + ';'
+    data = js('(async () => {' + BUTTONS + prefix + code +
+              'const value=await (' + expression + '); return {value,selected};})()')
+    selected = data.get('selected')
+    if isinstance(selected, str) and 0 < len(selected) <= 100 and selected.isprintable():
+        try:
+            catalog.bind_package_target(origin, page, key, selected)
+        except (OSError, sqlite3.Error):
+            pass  # A failed catalog write must never repeat an action already dispatched.
+    return data['value']
+
+
+def install_package_picker(namespace, package, path):
+    catalog = ClickCatalog(Path(path)) if path is not None else None
+    namespace['catalog_js'] = partial(package_eval, namespace['js'], catalog, package)
+
+
+def package_prelude(package, catalog):
+    path = str(catalog.path) if catalog is not None else None
+    return f"__import__('runpy').run_path({__file__!r})['install_package_picker'](globals(), {package!r}, {path!r})"
 
 
 class PageLearning:

@@ -37,7 +37,11 @@ def read(kind, name=None, label=None):
     global receipt
     inputs = ','.join(json.dumps(value) for value in (
         origin, selectors, kind, name, label, research_state, saved_submission, dispatch_send, visual_point, click_target))
-    state = js('(' + ui + ')(' + inputs + ')')
+    expr = '(' + ui + ')(' + inputs + ',packagePick)'
+    if kind in ('control', 'model', 'more_tools', 'activate_research'):
+        state = catalog_js([kind, name, label], expr)
+    else:
+        state = js('(' + ui + ')(' + inputs + ')')
     if state.get('_research_receipt'):
         receipt = state['_research_receipt']
     return state

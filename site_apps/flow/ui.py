@@ -77,7 +77,7 @@ NATIVE_INPUT = f'PROJECT_LOCATION = {PROJECT_LOCATION!r}\n' + r"""import json,ti
 def flow_click(selector, text=None, timeout=10, project=None):
     deadline = time.monotonic() + timeout
     while True:
-        point = js(r'''(() => {
+        point = catalog_js(['flow_click', selector, text], r'''(() => {
               const project = %s;
               if (project !== null && %s !== project) return false;
               const label = e => {
@@ -87,9 +87,11 @@ def flow_click(selector, text=None, timeout=10, project=None):
                 copy.querySelectorAll('mat-icon,svg,[aria-hidden=true]').forEach(n => n.remove());
                 return copy.textContent.trim().replace(/\s+/g,' ').replace(/^🍌\s*/,'');
               };
-              const nodes = Array.from(document.querySelectorAll(%s)).filter(e =>
-                e.getClientRects().length && getComputedStyle(e).visibility !== 'hidden' &&
-                (%s === null || label(e) === %s));
+              const selector = %s, text = %s;
+              const available = e => e.getClientRects().length && getComputedStyle(e).visibility !== 'hidden' &&
+                (text === null || label(e) === text);
+              const find = () => Array.from(document.querySelectorAll(selector)).filter(available);
+              const nodes = packagePick(find, e => e.matches(selector) && available(e) && find().length === 1);
               if (nodes.length > 1) throw Error('Flow control matches multiple visible elements: ' + %s);
               const e = nodes[0];
               if (!e || e.disabled || e.getAttribute('aria-disabled') === 'true') return null;
@@ -98,7 +100,7 @@ def flow_click(selector, text=None, timeout=10, project=None):
               const x = r.x + r.width / 2, y = r.y + r.height / 2;
               return r.width && r.height && e.contains(document.elementFromPoint(x,y)) ? [x,y] : null;
             })()''' % (json.dumps(project), PROJECT_LOCATION, json.dumps(selector),
-                        json.dumps(text), json.dumps(text), json.dumps(selector + ' ' + str(text))))
+                       json.dumps(text), json.dumps(selector + ' ' + str(text))))
         if point is False:
             return False
         if point is not None:

@@ -450,7 +450,55 @@ def verify_kept_window(call, run, provider, turns):
     assert call('research', action='list_windows')['windows'] == []
 
 
-def verify(*, research_only=False, click_only=False):
+def verify_package_buttons(call, origin):
+    # Both helpers click this one real control. Count verified-ID lookups in
+    # the page's main world, separately from the isolated click observer.
+    url = origin + '/app/catalog'
+    session = call('parent', action='navigate', params={'url': url})['session']
+    def js(expression):
+        return call('parent', session=session, code=f'print(js({expression!r}))')['output'].strip()
+
+    js("""document.body.innerHTML='<button id="site-button" aria-label="Tools" aria-expanded="false">Tools</button>';
+        window.presses = 0; window.lookups = 0; window.watched = '#site-button';
+        document.querySelector('button').onclick = e => {
+          window.presses++; const b = e.currentTarget;
+          b.setAttribute('aria-expanded', b.getAttribute('aria-expanded') === 'false');
+        };
+        const query = document.querySelectorAll.bind(document);
+        document.querySelectorAll = sel => {
+          if (sel === window.watched) window.lookups++; return query(sel);
+        };""")
+    def operate(helper, ok=True):
+        return call('parent', session=session, action='run', app='fixture', operation='inspect',
+                    params={'helper': helper, 'origin': origin}, require_success=ok)
+    operate('flow')
+    assert js('window.presses') == '1'
+    verified = call('parent', session=session, action='list_learned_controls', params={'label': 'Tools'})
+    assert any(row['label'] == 'Tools' for row in verified['controls']), verified
+    missed = []
+    for index, helper in enumerate(('flow', 'gemini'), start=2):
+        js('window.lookups=0')
+        operate(helper)
+        assert js('window.presses') == str(index), helper
+        if int(js('window.lookups')) == 0:
+            missed.append(helper)
+    js("""const other=document.querySelector('button').cloneNode(true);
+        other.id='decoy'; other.onclick=()=>window.presses++; document.body.append(other)""")
+    for helper in ('flow', 'gemini'):
+        result = operate(helper, ok=False)
+        assert not result.get('success') or result.get('status') == 'needs_inspection', result
+    assert js('window.presses') == '3', 'ambiguous target dispatched an extra click'
+    assert not missed, f'Clicked without resolving the verified control ID: {missed}'
+    js("document.getElementById('decoy').remove(); document.getElementById('site-button').id='changed-button'")
+    operate('flow')
+    assert js('window.presses') == '4'
+    js("window.lookups=0; window.watched='#changed-button'")
+    operate('gemini')
+    assert js('window.presses') == '5' and int(js('window.lookups')) > 0
+    print('FLOW_GEMINI_SHARED_VERIFIED_BUTTON_PASS', flush=True)
+
+
+def verify(*, research_only=False, click_only=False, package_only=False):
     source = Path(__file__).resolve().parents[1]
     server = ThreadingHTTPServer(('127.0.0.1', 0), Fixture)
     threading.Thread(target=server.serve_forever, daemon=True).start()
@@ -461,6 +509,18 @@ def verify(*, research_only=False, click_only=False):
         packages = home / 'apps'
         directory = package(packages, 'fixture')
         (directory / 'SKILL.md').write_text('Local fixture guide')
+        if package_only:
+            for relative in ('flow/ui.py', 'gemini/controls.py', 'gemini/controls.js'):
+                shutil.copy(source / 'site_apps' / relative, directory)
+            (directory / 'app.py').write_text("""from .ui import UI
+from .controls import execute
+
+def run(context, operation, params):
+    if params['helper'] == 'gemini':
+        return execute(context, params['origin'], 'click', 'tools_menu')
+    UI(context).click('button[aria-label="Tools"]')
+    return {'status':'ok'}
+""")
         # Point the installed fixture bundle at the local page, just as a new Git revision would.
         source = shutil.copytree(source, home / 'plugin', ignore=shutil.ignore_patterns('.git', '__pycache__'))
         local_gemini = source / 'site_apps/gemini'
@@ -524,6 +584,9 @@ plugins:
                 assert call('parent', action='describe', app='fixture')['guide'] == 'Local fixture guide'
                 assert not provider.sessions and not provider.owners
                 report['discovery_and_guide_without_browser'] = True
+                if package_only:
+                    verify_package_buttons(call, url)
+                    return {'internal_package_clicks_reused_the_verified_button': True}
                 research_session = verify_research_fallback(call, url)
                 report['mapped_send_and_native_fallback_share_one_window'] = True
                 if click_only:
@@ -713,4 +776,5 @@ plugins:
 
 
 if __name__ == '__main__':
-    print(json.dumps(verify(research_only='--research-only' in sys.argv, click_only='--click-only' in sys.argv), indent=2))
+    print(json.dumps(verify(research_only='--research-only' in sys.argv, click_only='--click-only' in sys.argv,
+                            package_only='--package-only' in sys.argv), indent=2))

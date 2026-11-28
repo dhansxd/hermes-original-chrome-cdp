@@ -25,6 +25,11 @@ and `describe` with the returned ID to see their named buttons. A mapped
 click reports `source: catalog` whether the button was supplied or learned. A screenshot position can continue an
 existing click only when the plugin returns a screenshot ID.
 
+On the Mac, the bundled Flow and Gemini operations also resolve their internal
+buttons against the verified catalog in the current page. They check the project,
+conversation or composer before dispatch. A verified button remains available to
+ordinary named clicks and to other operations that target the same element.
+
 If a click is dispatched before the page responds, read the result in the
 same tab. The catalog can learn the click from a later control state change
 or when the control disappears and the page shows fresh accessible feedback.

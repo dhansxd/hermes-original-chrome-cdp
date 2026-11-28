@@ -1,4 +1,4 @@
-async (origin, selectors, kind, name, label, researchState = null, savedSubmission = null, dispatchSend = false, visualPoint = null, clickTarget = null) => {
+async (origin, selectors, kind, name, label, researchState = null, savedSubmission = null, dispatchSend = false, visualPoint = null, clickTarget = null, pick = find => find()) => {
     const route = location.pathname.match(/^(\/(?:u\/\d+\/)?app)(?:\/([a-zA-Z0-9-]+))?\/?$/);
     const chatId = route?.[2] ? 'c_' + route[2] : null;
     if (location.origin !== origin || !/^\/(?:u\/\d+\/)?app(?:\/|$)/.test(location.pathname)) {
@@ -214,21 +214,30 @@ async (origin, selectors, kind, name, label, researchState = null, savedSubmissi
         }
     }
 
+    function fromSelector(selector, matches = () => true) {
+        const find = () => all(selector).filter(matches);
+        return pick(find, node => node.matches(selector) && visible(node) && matches(node) && find().length === 1);
+    }
     let nodes;
     if (Object.hasOwn(labels, name)) {
-        nodes = name === 'open_research_report' ? reportButtons : researchButtons(name);
+        const find = () => name === 'open_research_report' ? reportButtons : researchButtons(name);
+        nodes = pick(find, node => {
+            if (!turn?.contains(node)) return false;
+            const buttons = find();
+            return buttons.length === 1 && buttons[0] === node;
+        });
         if (turn?.[clicked]?.has(name)) return {reason: 'already_clicked'};
         if (name === 'open_research_report' && nodes.length === 1 && nodes[0].matches(cardSelector + '.selected')) {
             return {reason: 'already_clicked'};
         }
     } else if (kind === 'model') {
-        nodes = all('gem-menu-item[data-mode-id], [role="menu"] [role="menuitemradio"], ' +
-                    '[role="listbox"] [role="option"]').filter((node) => matchesLabel(node, label));
+        nodes = fromSelector('gem-menu-item[data-mode-id], [role="menu"] [role="menuitemradio"], ' +
+                             '[role="listbox"] [role="option"]', node => matchesLabel(node, label));
     } else if (kind === 'more_tools') {
-        nodes = all('[role="menu"] button, [role="menu"] [role="menuitem"], gem-menu-item')
-            .filter((node) => matchesLabel(node, 'More tools') || matchesLabel(node, 'Alat lainnya'));
+        nodes = fromSelector('[role="menu"] button, [role="menu"] [role="menuitem"], gem-menu-item',
+                             node => matchesLabel(node, 'More tools') || matchesLabel(node, 'Alat lainnya'));
     } else {
-        nodes = all(selectors[name]);
+        nodes = fromSelector(selectors[name]);
         // Keep research and delivery checks in this operation when a site's button markup changes.
         if (kind === 'control' && name !== 'send' && clickTarget?.path === location.pathname &&
                 !['tools_menu', 'composer', 'model_picker'].includes(name)) {
@@ -259,6 +268,7 @@ async (origin, selectors, kind, name, label, researchState = null, savedSubmissi
         nodes = nodes.filter(node => node.contains(hit));
         if (nodes.length !== 1) return {reason: 'visual_target_mismatch'};
     }
+
     if (!nodes.length) return {reason: 'missing'};
     if (nodes.length !== 1) return {reason: 'ambiguous'};
     const node = nodes[0];

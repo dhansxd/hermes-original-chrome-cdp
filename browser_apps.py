@@ -37,16 +37,18 @@ OBSERVATION_INTERVAL = 15
 
 if __package__:
     from .harness_access import native_request
+    from .input_guard import insert_setup
     from .file_controls import UPLOAD_HELP, chooser_upload_code, direct_upload_code, upload_parameters, upload_result
     from .native_actions import NATIVE_ACTIONS, browser_url, key_target, native_action_code, number, read_dom_code, screenshot_code
-    from .site_learning import (LEARNED_ACTIONS, cached_action, fallback, valid_point,
+    from .site_learning import (LEARNED_ACTIONS, cached_action, fallback, package_prelude, valid_point,
                                 visual_capture_code, visual_check_code, visual_dispatch_code)
     from .site_popups import SITE_ORIGINS, guarded_code, popup_result
 else:
     from harness_access import native_request
+    from input_guard import insert_setup
     from file_controls import UPLOAD_HELP, chooser_upload_code, direct_upload_code, upload_parameters, upload_result
     from native_actions import NATIVE_ACTIONS, browser_url, key_target, native_action_code, number, read_dom_code, screenshot_code
-    from site_learning import (LEARNED_ACTIONS, cached_action, fallback, valid_point,
+    from site_learning import (LEARNED_ACTIONS, cached_action, fallback, package_prelude, valid_point,
                                visual_capture_code, visual_check_code, visual_dispatch_code)
     from site_popups import SITE_ORIGINS, guarded_code, popup_result
 
@@ -447,6 +449,8 @@ class AppContext:
         self._choice()
         if self.app == 'flow':
             code = guarded_code(code)
+        if 'catalog_js(' in code:
+            code = insert_setup(code, package_prelude(self.app, self.host.provider.learning_catalog()))
         result = self.host.dispatch('browser_exec', {
             'session': self.session, 'code': self.host.prepare_code(code),
             'timeout_s': timeout_s,

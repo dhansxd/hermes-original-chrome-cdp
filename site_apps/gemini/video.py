@@ -18,7 +18,9 @@ BUTTON = r"""(expected => {
     const turn = [...document.querySelectorAll('model-response')].at(-1);
     const videos = turn?.querySelectorAll('generated-video') || [];
     if (!chat || videos.length !== 1) return null;
-    const buttons = videos[0].querySelectorAll('button[aria-label="Download video" i],button[aria-label="Unduh video" i]');
+    const selector = 'button[aria-label="Download video" i],button[aria-label="Unduh video" i]';
+    const find = () => [...videos[0].querySelectorAll(selector)];
+    const buttons = packagePick(find, node => videos[0].contains(node) && node.matches(selector) && find().length === 1);
     const button = buttons.length === 1 ? buttons[0] : null;
     const id = turn.closest('.conversation-container[id]')?.id || turn.querySelector('message-content[id]')?.id;
     if (!id || !button || button.disabled || button.closest('[aria-disabled="true"]')) return null;
@@ -35,7 +37,7 @@ BUTTON = r"""(expected => {
 
 def button(context, key=None):
     expression = BUTTON + '(' + json.dumps(key) + ')'
-    response = context.browser_exec('import json\nprint(json.dumps(js(' + repr(expression) + ')))')
+    response = context.browser_exec('import json\nprint(json.dumps(catalog_js("download_video", ' + repr(expression) + ')))')
     if not response.get('success') or response.get('exit_code', 0):
         raise RuntimeError('Gemini could not confirm the video control in the owned page.')
     return json.loads(response['output'])
@@ -191,7 +193,7 @@ def remote_video(context, pending, selected, key):
 
     save(pending, selected)
     expression = BUTTON + '(' + json.dumps(selected['key']) + ')'
-    action = f'if not js({expression!r}):\n    raise RuntimeError("The selected Gemini result changed.")'
+    action = f'if not catalog_js("download_video", {expression!r}):\n    raise RuntimeError("The selected Gemini result changed.")'
     file = context.remote_download('gemini-video-' + key, action, execute)
     if file.get('pending'):
         return {'status': 'running', 'data': {'stage': 'downloading'}}

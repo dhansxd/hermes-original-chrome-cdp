@@ -4,11 +4,32 @@ Revisi PRD 34, 29 November 2026.
 
 ## 1. Status dan langkah berikutnya
 
-Host 0.19.3 menyediakan browsing umum, kontrol situs, dan tindakan jendela
+Host 0.19.4 menyediakan browsing umum, kontrol situs, dan tindakan jendela
 lintas giliran melalui satu `browser_exec`. Jalur distribusi publik memakai
 [URL Git](README.md#install). Pilih dan pulihkan browser secara manual melalui
 Hermes. [AGENTS.md](AGENTS.md) dan kontrak di bawah menjadi acuan.
 [HANDOFF.md](HANDOFF.md) mencatat perilaku versi sebelumnya.
+
+### Verifikasi pemakaian ulang tombol di dalam operasi situs
+
+Pada 29 November 2026, uji `tests/live_apps.py --package-only` dijalankan
+lewat registri `browser_exec` Hermes 0.23.5 (`a428f5344f`) pada macOS 27.2.1
+dan Chrome 158.0.8127.38. Di `ca7e6fb`, Flow berhasil mengeklik tombol dan pengamat
+menyimpan hasilnya. Pada klik berikutnya helper Flow dan Gemini tetap
+melewati identitas tombol yang tercatat. Di 0.19.4, keduanya menggunakan
+entri yang sama dan setiap permintaan menghasilkan satu klik. Ketika ada dua
+tombol yang cocok dalam lingkup operasi, jumlah klik tidak bertambah.
+Ketika ID tombol berubah, Flow menemukannya lagi dan klik Gemini berikutnya
+memakai ID baru.
+Gunakan skenario ini ketika mengubah pemetaan tombol atau memperbarui Hermes.
+Pertahankan pemeriksaan proyek, percakapan, dan hasil sebelum klik.
+Seluruh nama operasi dan kontrol yang pernah tercantum dalam riwayat
+`site_apps/flow/app.json` dan `site_apps/gemini/app.json` hingga
+`ca7e6fb` tetap terdaftar. Untuk menguji alur akun, jalankan
+`test_signup_and_login_through_public_browser_tool` pada
+`live_learned_controls`. Uji itu memakai akun lokal sementara. AutoFill dari
+Apple Passwords memerlukan ekstensi iCloud Passwords aktif di profil Chrome
+yang memakai akun tersebut.
 
 ### Prioritas berikutnya — lifecycle instalasi plugin
 

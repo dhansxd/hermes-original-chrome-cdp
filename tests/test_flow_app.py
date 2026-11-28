@@ -365,7 +365,7 @@ class FlowAppTests(unittest.TestCase):
         self.app.UI(context).execute('pass')
         code = context.browser_exec.call_args.args[0]
         self.assertNotIn('runpy', code)
-        scope = {'js': Mock(return_value=[10, 20]), 'click_at_xy': Mock()}
+        scope = {'catalog_js': Mock(return_value=[10, 20]), 'click_at_xy': Mock()}
         exec(code, scope)
         scope['flow_click']('button', 'label')
         scope['click_at_xy'].assert_called_once_with(10, 20)

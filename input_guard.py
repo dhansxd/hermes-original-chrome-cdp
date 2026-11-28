@@ -29,7 +29,12 @@ def install(namespace):
 
 
 def prepare_code(code):
-    """Load the plugin's check through pre_tool_call, keeping Python's leading imports legal."""
+    load = f"__import__('runpy').run_path({str(Path(__file__).resolve())!r})['install'](globals())"
+    return insert_setup(code, load)
+
+
+def insert_setup(code, load):
+    """Install native helpers after any Python docstring and future imports."""
     if not isinstance(code, str) or not code.strip():
         return code
     try:
@@ -44,7 +49,6 @@ def prepare_code(code):
             last = node
         else:
             break
-    load = f"__import__('runpy').run_path({str(Path(__file__).resolve())!r})['install'](globals())"
     if last is None:
         return load + '\n' + code
     # AST columns are UTF-8 byte offsets. Insert before a trailing semicolon/comment,

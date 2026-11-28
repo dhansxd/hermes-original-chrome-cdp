@@ -18,6 +18,8 @@ import hashlib, json, re, time
 
 def read(control=None):
     args = [json.dumps(origin), json.dumps(chat), '(' + snapshot + ')', json.dumps(control)]
+    if control in ('editor', 'send'):
+        return catalog_js(['reply', control], '(' + ui + ')(' + ','.join(args) + ',packagePick)')
     return js('(' + ui + ')(' + ','.join(args) + ')')
 
 def digest(value):
