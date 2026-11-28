@@ -1,16 +1,34 @@
 # PRD — Original Chrome for Hermes dan extension situs
 
-Revisi PRD 34, 29 November 2026.
+Revisi PRD 35, 29 November 2026.
 
 ## 1. Status dan langkah berikutnya
 
-Host 0.19.4 menyediakan browsing umum, kontrol situs, dan tindakan jendela
+Host 0.19.5 menyediakan browsing umum, kontrol situs, dan tindakan jendela
 lintas giliran melalui satu `browser_exec`. Jalur distribusi publik memakai
 [URL Git](README.md#install). Pilih dan pulihkan browser secara manual melalui
 Hermes. [AGENTS.md](AGENTS.md) dan kontrak di bawah menjadi acuan.
 [HANDOFF.md](HANDOFF.md) mencatat perilaku versi sebelumnya.
 
 ### Verifikasi pemakaian ulang tombol di dalam operasi situs
+
+Di 0.19.5, uji `tests/live_apps.py --package-only` juga mencakup tombol yang
+namanya berasal dari teks atau `aria-labelledby` dan tidak punya ID. Di situs uji
+lokal, dua tombol dipelajari lewat klik publik. Satu operasi situs lalu memakai
+tombol pertama, tombol kedua, dan tombol kedua lagi. Pada `339a1fd` (kode klik
+identik dengan instalasi `7cfc4d7`), tiga permintaan menghasilkan tiga klik
+tetapi memanggil pencarian cadangan dua kali. Pada kandidat 0.19.5
+(`site_learning.py` blob `8231905`), ketiga klik memakai katalog, dengan nol
+pencarian cadangan. Uji lama Flow dan Gemini untuk tombol ber-ID tetap berlaku.
+
+Uji `test_click_by_visible_link_name_searches_beyond_the_display_list`
+menempatkan tautan terverifikasi setelah 25 entri lain. Judul yang diminta berbeda
+dari nama aksesibilitas yang tersimpan. Versi lama melewatkan tautan itu. Pada
+kandidat, klik memakai ID katalog tautan yang benar dan dikirim sekali.
+Lingkungan pembanding dan kandidat menggunakan macOS 27.2.1, Chrome
+158.0.8127.38, serta Hermes `a428f5344f`. Sebanyak 23 skenario
+`live_learned_controls` lulus pada instalasi pembanding `7cfc4d7` dan
+pada kandidat. Seluruh 490 uji otomatis kandidat juga lulus.
 
 Pada 29 November 2026, uji `tests/live_apps.py --package-only` dijalankan
 lewat registri `browser_exec` Hermes 0.23.5 (`a428f5344f`) pada macOS 27.2.1

@@ -497,6 +497,24 @@ def verify_package_buttons(call, origin):
     assert js('window.presses') == '5' and int(js('window.lookups')) > 0
     print('FLOW_GEMINI_SHARED_VERIFIED_BUTTON_PASS', flush=True)
 
+    # Learn two buttons through the public tool before a site's operation first uses either.
+    # Their accessible names come from text and aria-labelledby, with no ID on either button.
+    js("""document.body.innerHTML='<button data-current aria-pressed="false">Details</button>' +
+        '<span id="more-name">More</span><button aria-labelledby="more-name" aria-pressed="false"></button>';
+        window.presses=0; window.fallbacks=0;
+        document.body.onclick=e=>{window.presses++; e.target.setAttribute('aria-pressed',
+          e.target.getAttribute('aria-pressed') !== 'true');};""")
+    for name in ('Details', 'More'):
+        learned = call('parent', session=session, action='click', params={'target': name})
+        assert learned['dispatched'] and learned['control'], learned
+    results = []
+    for index in (0, 1, 1):
+        js(f"document.querySelector('[data-current]').removeAttribute('data-current');"
+           f"document.querySelectorAll('button')[{index}].setAttribute('data-current','')")
+        operate('current')
+        results.append((int(js('window.presses')), int(js('window.fallbacks'))))
+    assert results == [(3, 0), (4, 0), (5, 0)], ('clicks and fallback searches', results)
+
 
 def verify(*, research_only=False, click_only=False, package_only=False):
     source = Path(__file__).resolve().parents[1]
@@ -518,6 +536,17 @@ from .controls import execute
 def run(context, operation, params):
     if params['helper'] == 'gemini':
         return execute(context, params['origin'], 'click', 'tools_menu')
+    if params['helper'] == 'current':
+        expression = '''(() => {
+            const found = packagePick(
+                () => { window.fallbacks++; return [...document.querySelectorAll('button[data-current]')]; },
+                node => node.matches('button[data-current]'));
+            if (found.length !== 1) return false;
+            found[0].click();
+            return true;
+        })()'''
+        result = context.browser_exec("assert catalog_js('current', " + repr(expression) + ")")
+        return {'status': 'ok' if result['success'] else 'failed', 'data': result}
     UI(context).click('button[aria-label="Tools"]')
     return {'status':'ok'}
 """)

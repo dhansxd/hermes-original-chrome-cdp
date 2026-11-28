@@ -71,6 +71,22 @@ class SiteLearningTests(unittest.TestCase):
         self.assertFalse(result.get('suggestions'))
         self.assertFalse(result['controls'])
 
+    def test_click_by_visible_link_name_searches_beyond_the_display_list(self):
+        destination = '/explore/'
+        _, route_hash = page_key([self.origin, destination])
+        rows = [('A link', 'first', 'navigation', route_hash)]
+        rows.extend((f'Button {i}', f'b{i}', 'aria-expanded', 'true') for i in range(25))
+        rows.append(('SearchSearch', 'nav-icon', 'navigation', route_hash))
+        self.catalog.record([(self.origin, self.page, row) for row in rows])
+        entry, = self.catalog.list(self.origin, self.page, 'SearchSearch')
+        details = {entry['id']: {'label': 'Search', 'destination': destination}}
+        run = Mock(side_effect=[self.url, details, destination, 'navigation_dispatched',
+                                [self.origin, destination]])
+        result = cached_action(self.catalog, {'action': 'click', 'params': {'target': 'Search'}}, run)
+        self.assertTrue(result['success'], result)
+        self.assertEqual((result['source'], result['control']), ('catalog', entry['id']))
+        self.assertEqual(sum(call.kwargs.get('click', False) for call in run.call_args_list), 1)
+
     def test_named_target_reuses_the_verified_visible_label_and_repairs_it(self):
         command = {'action': 'click', 'params': {'target': 'Model picker'}}
         mapping = Mock(return_value={'selector': '#old-model', 'opens': '#menu'})

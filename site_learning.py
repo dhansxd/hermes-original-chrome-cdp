@@ -671,14 +671,15 @@ class ClickCatalog:
                 if target and state:
                     return key
 
-    def list(self, origin, page, label=None, *, limit=25):
+    def list(self, origin, page, label=None, *, limit=25, state=None):
         with self.open() as db:
             return [dict(row) for row in db.execute(
                 '''SELECT id, label, element_id, state, value FROM controls WHERE origin=? AND page=? AND active=1
                 AND NOT EXISTS (SELECT 1 FROM site_preferences WHERE origin=controls.origin)
+                AND (? IS NULL OR state=?)
                 AND (? IS NULL OR label=? OR id IN (SELECT control_id FROM control_targets
                 WHERE origin=controls.origin AND page=controls.page AND target=?)) ORDER BY label LIMIT ?''',
-                (origin, page, label, label, label, limit))]
+                (origin, page, state, state, label, label, label, limit))]
 
     def get(self, control_id, origin, page):
         with self.open() as db:
@@ -727,7 +728,7 @@ def package_eval(js, catalog, package, step, expression):
     try:
         origin, page = page_key(url)
         hints = catalog.list(origin, page, key)
-        known = [] if hints else catalog.list(origin, page, limit=-1)
+        known = catalog.list(origin, page, limit=-1)
     except (ValueError, OSError, sqlite3.Error):
         return js(fallback)
     hint = {field: hints[0][field] for field in ('label', 'element_id', 'state')} if len(hints) == 1 else None
@@ -740,14 +741,9 @@ def package_eval(js, catalog, package, step, expression):
         // A public click can have learned this control before the package's
         // first invocation. Use the same entry, including its current identity.
         for (const entry of known) {
-            let node;
-            if (entry.element_id) {
-                node = document.getElementById(entry.element_id);
-            } else {
-                const named = document.querySelectorAll('[aria-label=' + CSS.escape(entry.label) + ']');
-                node = named.length === 1 ? named[0] : null;
-            }
-            if (node && allowed(node) && catalogButton(entry, true) === node) {
+            if (hint && entry.label === hint.label) continue;
+            const node = catalogButton(entry, true);
+            if (node && allowed(node)) {
                 selected = entry.label;
                 return [node];
             }
@@ -1018,7 +1014,8 @@ def controls_on_page(catalog, url, page, label, run_expression):
     entries = catalog.list(origin, page, label)
     matched_name = bool(entries)
     if label and not matched_name:
-        entries = catalog.list(origin, page)
+        # A link's visible title can differ from its recorded accessible name.
+        entries = catalog.list(origin, page, state='navigation', limit=-1)
     links = [{key: entry[key] for key in ('id', 'label', 'element_id')}
              for entry in entries if entry['state'] == 'navigation']
     details = run_expression(page_expression(_DESCRIBE_LINKS, links, url)) if links else {}
@@ -1048,7 +1045,7 @@ def controls_on_page(catalog, url, page, label, run_expression):
     result = {'success': True, 'status': 'ok', 'site': origin, 'site_name': urlsplit(origin).hostname,
               'controls': controls}
     if label and not controls and suggestions:
-        result['suggestions'] = suggestions
+        result['suggestions'] = suggestions[:25]
     return result
 
 
