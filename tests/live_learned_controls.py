@@ -186,7 +186,20 @@ function openMenu() {
   document.querySelector('#click-count').textContent = Number(document.querySelector('#click-count').textContent)+1;
 }
 </script>'''.replace(b'PORT', str(self.server.server_port).encode())
-        elif self.path == '/fixture-frame':
+        elif self.path == '/semantic-form':
+            body = b"""<!doctype html><meta charset=utf-8><title>General browser fixture</title>
+<div id="component"></div><script>
+const root=document.querySelector('#component').attachShadow({mode:'open'});
+root.innerHTML='<div id="expand" style="cursor:pointer" aria-expanded="false">More options</div>';
+root.getElementById('expand').addEventListener('click', event=>event.target.setAttribute('aria-expanded','true'));
+</script>
+<form action="/fixture-frame"><button>Continue with form</button></form>
+<span id="tab-caption">Reels</span><input id="draft" aria-label="Draft">
+<div id="pick-tab" role="tab" tabindex="0" aria-labelledby="tab-caption" aria-selected="false"
+ onclick="this.setAttribute('aria-selected',this.getAttribute('aria-selected')==='false')">R</div>
+<input type="file" id="audio"><input type="file" id="video"
+ onchange="document.querySelector('output').textContent=this.files[0].name"><output></output>"""
+        elif self.path.partition('?')[0] == '/fixture-frame':
             body = b'<!doctype html><title>Frame title</title><label id="inside">Text in the owned iframe</label>'
         if self.path.startswith('/file-actions'):
             body = b'''<!doctype html><title>File input fixture</title>
@@ -751,6 +764,43 @@ plugins:
                             exercise_visual_continuation(script, learned, url, provider)
                             continue
                         if basic:
+                            if basic == 'shadow-control':
+                                for source_route in ('dom', 'catalog'):
+                                    learned('navigate', url=origin + '/semantic-form')
+                                    clicked = learned('click', target='More options')
+                                    assert clicked.get('success') and clicked.get('source') == source_route, clicked.get('status')
+                                    assert clicked.get('control')
+                                continue
+                            if basic == 'form-submit':
+                                for source_route in ('dom', 'catalog'):
+                                    learned('navigate', url=origin + '/semantic-form')
+                                    clicked = learned('click', target='Continue with form')
+                                    assert clicked.get('success') and clicked.get('control') and clicked['source'] == source_route, clicked
+                                    assert 'Text in the owned iframe' in learned('read')['output']
+                                continue
+                            if basic == 'accessible-target':
+                                learned('navigate', url=origin + '/semantic-form')
+                                first = learned('click', target='Reels')
+                                assert first.get('source') == 'dom' and first.get('control'), first.get('status')
+                                script("""assert js("document.querySelector('[role=tab]').getAttribute('aria-selected')") == 'true'""")
+                                learned('navigate', url=origin + '/semantic-form')
+                                second = learned('click', target='Reels')
+                                assert second.get('source') == 'catalog' and second.get('success'), second
+                                continue
+                            if basic == 'native-entry':
+                                result = call(code=f"goto_url({(origin + '/semantic-form')!r}); wait_for_load(); print(page_info()['title'])")
+                                assert result.get('success') and 'General browser fixture' in result['output'], result
+                                denied = call(code="print(js(\"document.querySelector('[role=tab]').click()\"))")
+                                assert not denied.get('success'), denied
+                                untouched = call(code="print(js(\"document.querySelector('[role=tab]').getAttribute('aria-selected')\"))")
+                                assert untouched.get('output', '').strip() == 'false', untouched
+                                selected = home / 'sample.txt'
+                                selected.write_text('browser fixture')
+                                result = call(code=f"fill_input('#draft', 'Ready'); upload_file('#video', {str(selected)!r}); print(js(\"document.querySelector('#draft').value\"))")
+                                assert result.get('success') and 'Ready' in result.get('output', ''), result
+                                result = call(code="print(js(\"document.querySelector('output').textContent\"))")
+                                assert result.get('success') and 'sample.txt' in result['output'], result
+                                continue
                             if basic == 'flow-project-title':
                                 exercise_flow_project_title(script, learned, origin, provider)
                                 continue
@@ -860,6 +910,18 @@ if __name__ == '__main__':
 
 
 class NativeLearnedControls(unittest.TestCase):
+    def test_custom_shadow_control_uses_the_same_named_click(self):
+        exercise(basic='shadow-control')
+
+    def test_form_navigation_verified_then_learned(self):
+        exercise(basic='form-submit')
+
+    def test_accessible_target_learned_and_reused(self):
+        exercise(basic='accessible-target')
+
+    def test_native_entry_and_file_selection_on_unmapped_site(self):
+        exercise(basic='native-entry')
+
     def test_supported_native_helpers_share_the_task_window(self):
         exercise(basic='harness-actions')
 

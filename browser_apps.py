@@ -36,14 +36,16 @@ OBSERVATION_INTERVAL = 15
 
 
 if __package__:
+    from .harness_access import native_request
     from .file_controls import UPLOAD_HELP, chooser_upload_code, direct_upload_code, upload_parameters, upload_result
-    from .native_actions import NATIVE_ACTIONS, browser_url, key_target, native_action_code, read_dom_code, screenshot_code
+    from .native_actions import NATIVE_ACTIONS, browser_url, key_target, native_action_code, number, read_dom_code, screenshot_code
     from .site_learning import (LEARNED_ACTIONS, cached_action, fallback, valid_point,
                                 visual_capture_code, visual_check_code, visual_dispatch_code)
     from .site_popups import SITE_ORIGINS, guarded_code, popup_result
 else:
+    from harness_access import native_request
     from file_controls import UPLOAD_HELP, chooser_upload_code, direct_upload_code, upload_parameters, upload_result
-    from native_actions import NATIVE_ACTIONS, browser_url, key_target, native_action_code, read_dom_code, screenshot_code
+    from native_actions import NATIVE_ACTIONS, browser_url, key_target, native_action_code, number, read_dom_code, screenshot_code
     from site_learning import (LEARNED_ACTIONS, cached_action, fallback, valid_point,
                                visual_capture_code, visual_check_code, visual_dispatch_code)
     from site_popups import SITE_ORIGINS, guarded_code, popup_result
@@ -88,6 +90,8 @@ def progress_control(app, can_read_result):
 
 
 def site_request(args):
+    if args.get('code') and not args.get('site_control'):
+        return native_request(args['code'])
     if args.get('code') or not args.get('site_control'):
         raise ValueError(PUBLIC_BROWSER_ERROR)
     command = args['site_control']
@@ -167,7 +171,9 @@ def browser_action_code(command):
 
     selector, text = params.get('selector'), params.get('text')
     clear_first = params.get('clear_first', True)
-    if (set(params) - {'selector', 'text', 'clear_first'}
+    timeout = params.get('timeout', 0)
+    if (set(params) - {'selector', 'text', 'clear_first', 'timeout'}
+            or not number(timeout) or timeout < 0
             or not isinstance(selector, str) or not selector.strip()
             or not isinstance(text, str) or not isinstance(clear_first, bool)):
         raise ValueError('Pass a CSS selector, text and optional boolean clear_first to type.')
@@ -178,7 +184,8 @@ def browser_action_code(command):
         "(field.tagName === 'INPUT' && ['text','search','email','tel','url','password','number']"
         ".includes(field.type)));})()"
     )
-    return (f'if js({editable!r}) is not True:\n'
+    wait = f'wait_for_element({selector!r}, timeout={timeout!r})\n' if timeout else ''
+    return (wait + f'if js({editable!r}) is not True:\n'
             "    raise RuntimeError('Select one editable field before typing.')\n"
             f'fill_input({selector!r}, {text!r}, clear_first={clear_first!r})')
 
@@ -589,24 +596,29 @@ class AppHost:
             return {'action': 'block', 'message': 'Enable the plugin’s tools.override capability in Hermes to use site controls.'}
         try:
             command = site_request(args)
-            if command['action'] in BROWSER_ACTIONS:
-                browser_action_code(command)
-            elif command['action'] == 'upload':
-                upload_parameters(command.get('params'))
+            for step in command.get('commands', [command]):
+                if step['action'] in BROWSER_ACTIONS:
+                    browser_action_code(step)
+                elif step['action'] == 'upload':
+                    upload_parameters(step.get('params'))
+            if command['action'] == '_batch':
+                command = command['commands'][0]
         except ValueError as error:
             return {'action': 'block', 'message': str(error)}
         if 'session' in command:
             if args.get('session') and args['session'] != command['session']:
                 return {'action': 'block', 'message': 'Use one browser session for this control.'}
             args = {**args, 'session': command['session']}
+        if command['action'] == '_native_helpers':
+            return self.provider.prepare_call(tool_name, {'session': args.get('session'), 'local': args.get('local')},
+                                              task_id, allow_current_app=True, **context)
         if command['action'] in BROWSER_ACTIONS:
             route = {'session': args.get('session'), 'local': args.get('local')}
-            if command['action'] in {'read', 'screenshot', *NATIVE_ACTIONS}:
+            opens_tab = command['action'] == 'tabs' and command.get('params', {}).get('mode') in ('open', 'ensure')
+            if command['action'] in {'read', 'screenshot', *NATIVE_ACTIONS} and not opens_tab:
                 context.update(require_existing=True, allow_current_app=True)
             return self.provider.prepare_call(tool_name, route, task_id, **context)
         if command['action'] in (*LEARNED_ACTIONS, 'upload'):
-            if args.get('code'):
-                return {'action': 'block', 'message': 'Call a learned control or run native code separately.'}
             return self.provider.prepare_call(tool_name, {'session': args.get('session')}, task_id,
                                               require_existing=True, allow_current_app=True, **context)
         if command['action'] not in {'run', 'observe', 'record_missing_control'}:
@@ -635,23 +647,49 @@ class AppHost:
             return json.dumps({'success': False, 'error': 'Site controls use the selected Original Chrome provider.'})
         try:
             command = site_request(args)
+        except ValueError as error:
+            return json.dumps({'success': False, 'error': str(error)})
+        if command['action'] != '_batch':
+            return self._execute_command(command, args, native, context)
+
+        output = []
+        for index, step in enumerate(command['commands']):
+            result = self._execute_command(step, args, native, context)
+            data = json.loads(result) if isinstance(result, str) else result
+            if not isinstance(data, dict) or not data.get('success') or data.get('_multimodal'):
+                if isinstance(data, dict):
+                    data = {**data, 'completed_before': index}
+                    return data if not isinstance(result, str) else json.dumps(data)
+                return result
+            if data.get('output'):
+                output.append(data['output'])
+        return json.dumps({**data, 'completed': len(command['commands']), 'output': ''.join(output)})
+
+    def _execute_command(self, command, args, native, context):
+        try:
             if command['action'] in BROWSER_ACTIONS:
                 code = browser_action_code(command)
             elif command['action'] == 'upload':
                 files, upload_target = upload_parameters(command.get('params'))
         except ValueError as error:
             return json.dumps({'success': False, 'error': str(error)})
-        if command['action'] in BROWSER_ACTIONS:
+        if command['action'] in (*BROWSER_ACTIONS, '_native_helpers', *LEARNED_ACTIONS, 'upload'):
+            with self.provider.lock:
+                if not self.owned_browser_choice(args.get('session'), context):
+                    return json.dumps({'success': False, 'error': 'Use the current owned Chrome window.'})
+        if command['action'] in (*BROWSER_ACTIONS, '_native_helpers'):
             route = {key: value for key, value in args.items() if key != 'site_control'}
             guarded = False
-            if command['action'] in {'type', 'press_key'}:
-                code = guarded_code(code)
-                guarded = True
+            if command['action'] == '_native_helpers':
+                code = command['code']
+                guarded = command['navigates']
             elif command['action'] == 'navigate':
                 parsed = urlsplit(command['params']['url'])
-                if f'{parsed.scheme}://{parsed.netloc}' in SITE_ORIGINS.values():
-                    code = guarded_code(code, after=True)
-                    guarded = True
+                guarded = f'{parsed.scheme}://{parsed.netloc}' in SITE_ORIGINS.values()
+            else:
+                guarded = command['action'] in {'type', 'press_key', 'type_text'}
+            if guarded:
+                code = guarded_code(code, after=command['action'] in {'navigate', '_native_helpers'})
             result = native({**route, 'code': self.prepare_code(code)}, **context)
             if guarded:
                 data = json.loads(result) if isinstance(result, str) else result
@@ -669,7 +707,8 @@ class AppHost:
             try:
                 paths, expected = self.upload_files(files, args['session'], context)
                 route = {key: value for key, value in args.items() if key != 'site_control'}
-                result = native({**route, 'code': guarded_code(direct_upload_code(paths, expected))}, **context)
+                code = direct_upload_code(paths, expected, selector=command.get('params', {}).get('selector'))
+                result = native({**route, 'code': guarded_code(code)}, **context)
                 data = json.loads(result) if isinstance(result, str) else result
                 outcome = popup_result(data) or upload_result(data)
                 return json.dumps(outcome) if outcome else result

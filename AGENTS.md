@@ -55,7 +55,7 @@ and verification evidence before calling a checklist item complete.
   A full reinstall starts with an empty learned catalog. Update and disable keep
   the catalog. Keep all other Hermes data and Chrome profiles out of that
   step. Follow the active lifecycle checklist in PLAN.md.
-- Keep a single public click path in `browser_exec.site_control`. The agent
+- Keep one click implementation in `browser_exec`. Native `click(target)` and existing structured callers dispatch the same named click. General native helpers run in the owned task window without a required site command. The agent
   names the UI target. The plugin chooses the installed controls, learned
   catalog, DOM and screenshot fallback for that target. A screenshot position
   is accepted only to continue a click that returned a screenshot ID. Verify

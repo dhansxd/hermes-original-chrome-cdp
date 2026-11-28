@@ -6,7 +6,16 @@ native `browser_exec` tool. Original Chrome supplies profile and window ownershi
 and mapped site controls. The [native harness contract](PLAN.md#akses-browser-harness-bawaan)
 records the target for native helper access and the current release's gaps.
 
-Use `browser_exec.site_control` for structured actions and site operations.
+Pass native browser helpers in `browser_exec.code` for ordinary browsing in the selected Chrome window.
+For example, `goto_url("https://example.com"); wait_for_load(); print(page_info())` opens a page
+and reads it. `click("Upload")` resolves a UI target. `upload_file("#video", "/absolute/demo.mp4")`
+selects a file by its input even when the page contains several pickers. Normal form submission
+and the final upload receipt are separate site events. Check the site for the requested outcome.
+
+The code input accepts native observation, navigation and UI helper calls, data assignments and
+print. DOM expressions use Chrome's side-effect-checked evaluator. File selection, keyboard
+activation, tab ownership and named clicks share the implementations used by structured actions.
+Use `browser_exec.site_control` for site commands, visual continuation and existing structured callers.
 Name the UI target for a click, for example `{"action":"click","params":{"target":"Model picker"}}`.
 On the Mac, visiting a site registers it in the local catalog. Gemini, Google
 Flow and newly visited sites use the same named click. The plugin reuses a

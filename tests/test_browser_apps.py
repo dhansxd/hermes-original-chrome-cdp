@@ -212,15 +212,50 @@ class BrowserAppTests(unittest.TestCase):
         self.assertFalse(json.loads(self.host.handle({'action': 'describe', 'app': 'gemini'}))['success'])
         self.assertIsNone(self.host.click_mapping('https://example.org', 'Send', '/'))
 
-    def test_public_tool_schema_exposes_only_structured_browser_execution(self):
+    def test_public_tool_preserves_native_helpers_and_one_named_click(self):
         native = {'description': 'Run Python', 'parameters': {'type': 'object',
                   'properties': {'code': {'type': 'string'}, 'local': {'type': 'boolean'},
                                  'session': {'type': 'string'}, 'timeout_s': {'type': 'number'}},
                   'required': ['code']}}
         schema = plugin.with_site_controls(native)
-        self.assertEqual(set(schema['parameters']['properties']), {'site_control', 'session', 'timeout_s'})
-        self.assertEqual(schema['parameters']['required'], ['site_control'])
+        self.assertEqual(set(schema['parameters']['properties']), {'code', 'site_control', 'session', 'timeout_s'})
+        self.assertNotIn('site_control', schema['parameters'].get('required', []))
         self.assertEqual(native['parameters']['required'], ['code'])
+
+    def test_native_read_helpers_run_in_the_existing_owned_site_session(self):
+        self.package()
+        session = self.invoke()['session']
+        native = Mock(return_value='{"success":true,"output":"test"}')
+        code = "info = page_info()\nprint(info['title'])"
+        result = self.dispatch_native({'session': session, 'code': code}, native,
+                                      task_id='A', session_id='chat-A', turn_id='turn')
+        self.assertEqual(result, native.return_value)
+        args = native.call_args.args[0]
+        self.assertEqual(args['session'], session)
+        self.assertIn('page_info()', args['code'])
+        self.assertNotIn('site_control', args)
+
+    def test_native_batch_cannot_drive_another_owners_window(self):
+        self.package()
+        session = self.invoke()['session']
+        native = Mock(return_value='{"success":true}')
+        with patch('hermes_cli.config.load_config_readonly', return_value=self.config):
+            result = self.host.execute({'session': session, 'code': 'fill_input("#name", "sample"); print(page_info())'},
+                                       native, task_id='B', session_id='chat-B')
+        self.assertFalse(json.loads(result)['success'])
+        native.assert_not_called()
+
+    def test_native_batch_stops_after_an_uncertain_click(self):
+        self.package()
+        session = self.invoke()['session']
+        result = json.dumps({'success': False, 'status': 'needs_inspection', 'dispatched': True})
+        native = Mock()
+        with patch.object(self.host, 'execute_learned', return_value=result) as clicked:
+            data = self.dispatch_native({'session': session, 'code': 'click("Send"); fill_input("#q", "next")'},
+                                        native, task_id='A', session_id='chat-A', turn_id='turn')
+        self.assertEqual(json.loads(data)['completed_before'], 0)
+        clicked.assert_called_once()
+        native.assert_not_called()
 
     def test_original_chrome_rejects_alternate_click_entry_points(self):
         self.package()
@@ -615,7 +650,10 @@ class BrowserAppTests(unittest.TestCase):
                 'action': '', 'job': '', 'target_profile': '', 'session': None, 'params': {}}}
         self.assertEqual(browser_apps.site_request(args), {'app': 'fixture', 'operation': 'inspect',
                                                            'action': 'run', 'params': {}})
-        for control in [None, '', 'null', '{}']:
+        for control in [None, '']:
+            self.assertEqual(browser_apps.site_request({'code': 'print(page_info())', 'site_control': control})['action'],
+                             '_native_helpers')
+        for control in ['null', '{}']:
             with self.assertRaises(ValueError):
                 browser_apps.site_request({'code': 'print(page_info())', 'site_control': control})
 

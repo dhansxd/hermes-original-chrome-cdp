@@ -5,7 +5,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 
-NATIVE_ACTIONS = ('page_info', 'inspect', 'scroll', 'press_key', 'wait', 'tabs', 'events')
+NATIVE_ACTIONS = ('page_info', 'inspect', 'scroll', 'press_key', 'type_text', 'wait', 'tabs', 'events')
 KEY_TARGET = 'CHROME_KEY_TARGET='
 
 
@@ -236,6 +236,8 @@ def native_action_code(action, params):
         x, y = params.get('x', 'innerWidth/2'), params.get('y', 'innerHeight/2')
         dx, dy = params.get('dx', 0), params.get('dy', 300)
         return f'_x, _y = js("[{x},{y}]")\nscroll(_x, _y, dy={dy!r}, dx={dx!r})'
+    if action == 'type_text' and set(params) == {'text'} and isinstance(params['text'], str):
+        return f'type_text({params["text"]!r})'
     if action == 'press_key' and set(params) <= {'key', 'modifiers'}:
         key, modifiers = params.get('key'), params.get('modifiers', 0)
         if (not isinstance(key, str) or not key or not key.isprintable()

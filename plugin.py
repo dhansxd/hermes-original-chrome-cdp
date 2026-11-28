@@ -758,7 +758,12 @@ def prepare_call(tool_name, args, task_id, *, session_id='', turn_id='', provide
     return {'action': 'modify', 'args': changes}
 
 
-SITE_HELP = ('Drive the task’s Original Chrome window with browser_exec.site_control. '
+SITE_HELP = ('Drive the task’s selected Chrome via browser_exec. Use code with native helpers, e.g. '
+             'goto_url("https://example.com"); wait_for_load(); print(page_info()). '
+             'Inspect the current DOM with print(js("document.title")). For UI input use click("visible name"), '
+             'fill_input(selector, text), upload_file(selector, path), new_tab(url), press_key(key) or '
+             'capture_screenshot(). Named clicks use the same catalog and fallback for all sites. '
+             'Use site_control for structured actions, window management and site operations. '
              f'{UPLOAD_HELP} Use page_info, inspect, '
              'scroll, press_key, wait, tabs and events for general browsing. '
              'Use navigate to open URLs, read to inspect visible page text, type for fields, and '
@@ -773,10 +778,15 @@ SITE_HELP = ('Drive the task’s Original Chrome window with browser_exec.site_c
 def with_site_controls(schema):
     parameters = schema['parameters']
     fields = {key: value for key, value in parameters['properties'].items()
-              if key not in {'code', 'local'}}
+              if key != 'local'}
+    if 'code' in fields:
+        fields['code'] = {**fields['code'], 'description': (
+            'Native browser helper calls, local data assignments and print. Read the current DOM with '
+            'js(expression). Use click("name") for a UI control. Use upload_file(selector, path) for '
+            'a file input. Calls in sequence stop on an uncertain action.')}
     return {**schema, 'description': SITE_HELP, 'parameters': {
         **parameters, 'properties': {**fields, 'site_control': CONTROL_SCHEMA},
-        'required': ['site_control'],
+        'required': [],
     }}
 
 

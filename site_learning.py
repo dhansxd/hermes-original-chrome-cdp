@@ -18,10 +18,25 @@ STATES = ('aria-expanded', 'aria-pressed', 'aria-checked', 'aria-selected')
 
 # Reuse an unambiguous control with a repeatable, verifiable outcome.
 BUTTONS = r"""
-const selector = 'button,[role="button"]';
+// Match interactive HTML and ARIA controls by the name exposed to the user.
+const selector = 'button,summary,label[for],input:is([type=submit],[type=button],[type=reset],'
+    + '[type=checkbox],[type=radio],[type=image]),[role=button],[role=link],[role=tab],'
+    + '[role=menuitem],[role=menuitemcheckbox],[role=menuitemradio],[role=option],[role=switch],'
+    + '[role=checkbox],[role=radio],[role=treeitem],[role=combobox],[tabindex],[onclick],'
+    + '[aria-expanded],[aria-pressed],[aria-checked],[aria-selected],[aria-haspopup]';
 const linkSelector = 'a[href]';
-const label = element => (element.getAttribute('aria-label') || element.textContent || '')
-    .trim().replace(/\s+/g, ' ');
+const cleanName = text => (text || '').trim().replace(/\s+/g, ' ');
+const names = element => {
+    const refs = (element.getAttribute('aria-labelledby') || '').trim().split(/\s+/).filter(Boolean);
+    const root = element.getRootNode();
+    const referenced = refs.map(id => root.getElementById(id)?.textContent || '').join(' ');
+    const formLabel = [...(element.labels || [])].map(node => node.innerText || node.textContent).join(' ');
+    const actionValue = element.matches('input:is([type=button],[type=reset],[type=submit])') ? element.value : '';
+    return [referenced, element.getAttribute('aria-label'), formLabel, actionValue,
+        element.innerText, element.getAttribute('alt'), element.getAttribute('title'),
+        element.querySelector('svg title')?.textContent, element.textContent].map(cleanName).filter(Boolean);
+};
+const label = element => names(element)[0] || '';
 const visible = element => {
     if (!element.isConnected || !element.getClientRects().length ||
         element.closest('[inert],[hidden],[aria-hidden="true"]')) return false;
@@ -41,6 +56,17 @@ const linkPath = element => {
         return null;
     }
 };
+const formDestination = button => {
+    const form = button.form;
+    if (!form || !['submit','image'].includes(button.type) ||
+        !(form.hasAttribute('action') || button.hasAttribute('formaction'))) return null;
+    const target = button.getAttribute('formtarget') || form.target || document.querySelector('base[target]')?.target || '_self';
+    if (target.toLowerCase() !== '_self' || (button.getAttribute('formmethod') || form.method) === 'dialog') return null;
+    try {
+        const url = new URL(button.getAttribute('formaction') || form.action, document.baseURI);
+        return url.origin === location.origin ? url.pathname : null;
+    } catch { return null; }
+};
 const panelId = element => {
     const id = element.getAttribute('aria-controls') || element.getAttribute('popovertarget') || '';
     return id.length <= 128 && id && !/\s/.test(id) ? id : null;
@@ -49,15 +75,40 @@ const panelVisible = id => {
     const panels = document.querySelectorAll('#' + CSS.escape(id));
     return panels.length === 1 && usable(panels[0]);
 };
-const matchingControl = (kind, text) => [...document.querySelectorAll(kind)]
-    .filter(item => label(item) === text && usable(item));
+function matchingControl(kind, text) {
+    const wanted = cleanName(text).toLowerCase();
+    if (!wanted) return [];
+    const matchesName = element => names(element).some(name => name.toLowerCase() === wanted);
+    const search = (root, results, custom) => {
+        for (const node of root.querySelectorAll(kind)) {
+            if (usable(node) && matchesName(node)) results.push(node);
+        }
+        for (const node of root.querySelectorAll('*')) {
+            if (node.shadowRoot) search(node.shadowRoot, results, custom);
+            // A custom control may attach its listener via JS without a role or tabindex.
+            // Only inspect styling for leaf text that already matches the requested name.
+            if (kind !== linkSelector && !node.matches(kind) && node.childElementCount === 0 &&
+                cleanName(node.textContent).toLowerCase() === wanted && usable(node) &&
+                (typeof node.onclick === 'function' || getComputedStyle(node).cursor === 'pointer')) custom.push(node);
+        }
+    };
+    const results = [], custom = [];
+    search(document, results, custom);
+    return results.length ? results : custom;
+}
 const knownLink = entry => {
     const candidates = matchingControl(linkSelector, entry.label);
     return candidates.length === 1 && candidates[0].id === entry.element_id ? candidates[0] : null;
 };
 const unobscured = element => {
     const rect = element.getBoundingClientRect();
-    const top = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
+    const x = rect.left + rect.width / 2, y = rect.top + rect.height / 2;
+    let top = document.elementFromPoint(x, y);
+    while (top && !element.contains(top) && top.shadowRoot) {
+        const next = top.shadowRoot.elementFromPoint(x, y);
+        if (next === top) break;
+        top = next;
+    }
     return element.contains(top);
 };
 const visibleMatching = selector => [...document.querySelectorAll(selector)].some(visible);
@@ -157,7 +208,7 @@ _OBSERVER = r"""
                                      event.clientY - viewport.offsetTop]);
             }
         }
-        const button = event.target instanceof Element && event.target.closest(selector + ',' + linkSelector);
+        const button = event.composedPath().find(node => node instanceof Element && node.matches(selector + ',' + linkSelector));
         if (!button || !usable(button)) return;
         const text = label(button);
         if (!text || text.length > 100 || button.id.length > 128) return;
@@ -246,12 +297,17 @@ _CLICK = r"""
         : matchingControl(entry.state === 'navigation' ? linkSelector : selector, entry.label);
     if (candidates.length !== 1 || candidates[0].id !== entry.element_id) return 'unmatched';
     const button = candidates[0];
-    if (label(button) !== entry.label) return 'unmatched';
+    if (!names(button).includes(entry.label)) return 'unmatched';
     if (!unobscured(button)) return 'obscured';
     if (entry.state === 'navigation') {
         if (linkPath(button) !== entry.value) return 'unmatched';
         button.click();
         return 'navigation_dispatched';
+    }
+    if (entry.state === 'form-navigation') {
+        if (formDestination(button) !== entry.value) return 'unmatched';
+        button.click();
+        return 'form_dispatched';
     }
     if (entry.state === 'panel-visible') {
         if (panelId(button) !== entry.value) return 'unmatched';
@@ -288,6 +344,17 @@ _CLICK = r"""
     button.click();
     return (await awaitEffect(() => button.isConnected && button.getAttribute(entry.state) === entry.value
         ? 'verified' : visibility())) || 'unconfirmed';
+})(ENTRY, ORIGIN, ROUTE)
+"""
+
+_FORM_BEFORE = r"""
+((entry, origin, path) => {
+    if (location.origin !== origin || location.pathname !== path) return null;
+    const buttons = entry.selector ? [...document.querySelectorAll(entry.selector)].filter(usable)
+        : matchingControl(selector, entry.label);
+    if (buttons.length !== 1 || buttons[0].id !== entry.element_id) return null;
+    const destination = formDestination(buttons[0]);
+    return destination ? [destination, performance.timeOrigin] : null;
 })(ENTRY, ORIGIN, ROUTE)
 """
 
@@ -329,7 +396,10 @@ _FIND_DOM_CONTROL = r"""
     const info = {label:label(button), element_id:button.id};
     const destination = linkPath(button);
     if (destination) return {...info, state:'navigation', value:destination};
-    if (!button.matches(selector)) return {reason:'unmatched'};
+    const formPath = formDestination(button);
+    if (formPath) return {...info, state:'form-navigation', value:formPath};
+    if (!button.matches(selector + ',' + linkSelector) && typeof button.onclick !== 'function' &&
+        getComputedStyle(button).cursor !== 'pointer') return {reason:'unmatched'};
     if (request.opens) {
         if (visibleMatching(request.opens)) return {reason:'state_changed'};
         return {...info, state:'selector-visible', value:request.opens};
@@ -778,6 +848,23 @@ def replay_control(entry, url, run_expression):
                 or page_key([origin, destination])[1] != data['value']):
             return 'unmatched'
         data['value'] = destination
+    if data['state'] == 'form-navigation':
+        before = run_expression(page_expression(_FORM_BEFORE, data, url))
+        if (not isinstance(before, list) or len(before) != 2 or not isinstance(before[0], str)
+                or page_key([origin, before[0]])[1] != data['value'] or type(before[1]) not in (int, float)):
+            return 'unmatched'
+        destination, document_time = before
+        data['value'] = destination
+        try:
+            status = run_expression(page_expression(_CLICK, data, url), click=True)
+        except RuntimeError:
+            # Submitting can destroy the execution context before Chrome returns the click result.
+            status = 'form_dispatched'
+        if status != 'form_dispatched':
+            return status
+        arrived = (f'location.origin === {json.dumps(origin)} && location.pathname === {json.dumps(destination)}'
+                   f' && performance.timeOrigin !== {json.dumps(document_time)}')
+        return 'verified' if run_expression(arrived, until=True) is True else 'unconfirmed'
     status = run_expression(page_expression(_CLICK, data, url), click=True)
     if isinstance(status, dict) and valid_proof(status.get('state'), status.get('value')):
         entry.update(state=status['state'], value=status['value'])
@@ -817,7 +904,7 @@ def attempt_dom_control(url, target, run_expression, *, mapping=None, opens=None
         return None, 'unmatched'
     if candidate.get('reason'):
         return None, candidate['reason']
-    if candidate['state'] == 'navigation':
+    if candidate['state'] in ('navigation', 'form-navigation'):
         _, candidate['value'] = page_key([url[0], candidate['value']])
     if previous and (candidate['state'], candidate['value']) != (previous['state'], previous['value']):
         # Check the verified effect before retrying under a changed DOM.

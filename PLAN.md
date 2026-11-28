@@ -1,10 +1,10 @@
 # PRD — Original Chrome for Hermes dan extension situs
 
-Revisi PRD 31, 22 November 2026.
+Revisi PRD 32, 28 November 2026.
 
 ## 1. Status dan langkah berikutnya
 
-Host 0.18.0 menyediakan browsing umum, kontrol situs, dan tindakan jendela
+Host 0.19.0 menyediakan browsing umum, kontrol situs, dan tindakan jendela
 lintas giliran melalui satu `browser_exec`. Jalur distribusi publik memakai
 [URL Git](README.md#install). Pilih dan pulihkan browser secara manual melalui
 Hermes. [AGENTS.md](AGENTS.md) dan kontrak di bawah menjadi acuan.
@@ -63,6 +63,37 @@ Hermes. [AGENTS.md](AGENTS.md) dan kontrak di bawah menjadi acuan.
 
 ### Akses browser harness bawaan
 
+**Verifikasi 0.19.0, 28 November 2026.** Pembanding `a97a243`, Hermes
+`ae2a81ccc0`, Browser Harness `0.1.13`, Chrome `158.0.8127.38`, macOS
+`27.2.1` pada Apple Silicon.
+
+- Pada pembanding, 484 unit test lulus. Uji lewat tool asli mereproduksi
+  penolakan helper native, tab dengan nama dari `aria-labelledby` yang gagal
+  dicocokkan, serta hasil klik submit yang tak terkonfirmasi setelah berpindah
+  dokumen. Ketiga skenario lulus pada 0.19.0. Pemilihan di antara dua file
+  input dan kontrol di dalam shadow DOM juga diuji melalui tool publik.
+- Pada 0.19.0, 487 unit test dan 17 skenario Chrome nyata lulus. Skenario Chrome yang dipertahankan dan
+  dijalankan pada kedua revisi mencakup iframe, pemilih file, kelanjutan klik
+  visual, popup dan pembukaan proyek Flow pada fixture. Jalankan suite Chrome
+  dengan `python -m unittest live_learned_controls` dari `tests/` menggunakan
+  Python milik Hermes. `tests/live_native.py` pada kandidat memverifikasi empat
+  jendela agen, penghentian satu tugas dan preservasi jendela manual.
+- Hermes chat CLI menyelesaikan pendaftaran, login memakai kredensial sintetis
+  dari vault Hermes, lalu submit berkas di portal HTTP lokal tanpa paket situs.
+  Server mencocokkan SHA-256 isi multipart dan mengeluarkan tanda terima acak
+  yang berhasil dibaca kembali oleh agen. Uji ini tidak memublikasikan
+  konten atau memakai akun layanan pihak ketiga.
+- `hermes plugins validate` pada kedua revisi menandai benturan nama dengan
+  `browser_exec` bawaan. Pemindaian keamanan dan pemeriksaan modifikasi core
+  lulus. Instalasi melalui URL Git dengan izin `tools.override` memakai
+  mekanisme resmi untuk mempertahankan satu tool browser.
+
+- Koreksi implementasi. Untuk browsing umum `browser_exec` menerima helper
+  native melalui `code`. Klik bernama dan pilihan berkas memakai pelaksana
+  yang sama dengan pemanggilan terstruktur. Katalog, pencarian DOM, fallback
+  visual, dan kepemilikan jendela berlaku dalam satu sesi. JS untuk membaca
+  DOM berjalan dengan pemeriksaan efek samping Chrome. Pengujian membandingkan
+  revisi lama dan kandidat pada skenario yang sama.
 - Koreksi kontrak 28 November 2026. Browser harness tetap menjadi fondasi
   browsing. Original Chrome memilih perangkat dan profil, memiliki jendela
   dan tab per tugas, serta memberi kontrol siap pakai melalui `site_control`.
@@ -74,9 +105,9 @@ Hermes. [AGENTS.md](AGENTS.md) dan kontrak di bawah menjadi acuan.
   atau katalog, lalu DOM dan screenshot saat diperlukan. Screenshot boleh
   melanjutkan klik yang sama dengan ID dari plugin. Penerusan `code` bebas
   akan memungkinkan pilihan klik langsung lewat `js`, input mouse atau CDP.
-  Uji syarat satu jalur sebelum memutuskan cara membuka helper native.
+  Uji syarat satu jalur juga melalui masukan helper native.
 - Audit `94f72bc` pada Hermes `ae2a81ccc0` dan browser-harness `0.1.13`.
-  Skema upstream menerima `code`, `session` dan `timeout_s`. Plugin sedang
+  Skema upstream menerima `code`, `session` dan `timeout_s`. Pada revisi itu plugin
   menghapus `code`, mewajibkan `site_control` dan menolak kode di hook serta
   handler. Probe `upload_file`, scroll, JavaScript DOM dan aksi `upload`
   berhenti sebelum mencapai eksekutor native.
@@ -101,7 +132,7 @@ Hermes. [AGENTS.md](AGENTS.md) dan kontrak di bawah menjadi acuan.
 - [x] Pulihkan kemampuan helper native lewat eksekutor Hermes dalam sesi
   Chrome milik tugas. Pertahankan `site_control` untuk aksi terstruktur,
   kontrol siap pakai, pembelajaran katalog dan laporan progres paket.
-  Aksi `upload` memakai `upload_file` bila inputnya tunggal. Pemilih dinamis
+  Aksi `upload` memakai input tunggal atau selector yang cocok dengan satu input. Pemilih dinamis
   memakai event Chrome dalam sesi yang sama dan klik bernama. Lanjutan
   screenshot membawa permintaan berkas dari klik asal. Status `file_selected`
   menyatakan pilihan berkas. Progres upload dibaca dari situs.

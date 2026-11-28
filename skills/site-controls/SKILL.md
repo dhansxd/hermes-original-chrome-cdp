@@ -5,6 +5,12 @@ description: Browse websites in Original Chrome with browser_exec, use mapped si
 
 # Browsing in Original Chrome
 
+Use `browser_exec.code` for ordinary browsing. Example: `goto_url("https://example.com"); wait_for_load(); print(page_info())`.
+Read the current DOM with `print(js("document.title"))`, fill a field with `fill_input(selector, text)`,
+and request a button with `click("visible name")`. A named click always uses the site's catalog first.
+Use `upload_file(selector, path)` for a specific file input, including a hidden input. After a form
+submit or file selection, verify the requested result on the site. Use Hermes's normal vault for credentials.
+
 Use `browser_exec.site_control` for structured browser actions and site
 operations in Original Chrome. Pass each request as JSON text and keep the task's session.
 On the Mac, the plugin registers each visited HTTP(S) site. Use the same named

@@ -13,13 +13,15 @@ UPLOAD_HELP = (
 
 
 def upload_parameters(params):
-    if not isinstance(params, dict) or set(params) - {'path', 'paths', 'target'}:
+    if not isinstance(params, dict) or set(params) - {'path', 'paths', 'target', 'selector'}:
         raise ValueError('Pass path or paths and an optional named file-picker target.')
     paths = [params['path']] if 'path' in params and 'paths' not in params else params.get('paths')
     if ('path' in params and 'paths' in params or not isinstance(paths, list) or not paths
             or not all(isinstance(path, str) and path.strip() and '\x00' not in path for path in paths)):
         raise ValueError('Pass one absolute file path or a list of absolute file paths.')
     target = params.get('target')
+    if 'selector' in params and (target is not None or not isinstance(params['selector'], str) or not params['selector'].strip()):
+        raise ValueError('Choose a single file input selector or a named file-picker target.')
     if 'target' in params and (not isinstance(target, str) or not 0 < len(target.strip()) <= 100
                                or not target.strip().isprintable()):
         raise ValueError('Pass the visible name of the file-picker control.')
@@ -112,8 +114,8 @@ def _select_files(node, backend, files, expected, *, selector=None):
 '''
 
 
-def direct_upload_code(paths, expected):
-    selector = 'input[type=file]:not(:disabled)'
+def direct_upload_code(paths, expected, *, selector=None):
+    selector = selector or 'input[type=file]:not(:disabled)'
     return _SELECT_FILES + f'''
 _selector = {selector!r}
 _document = cdp('DOM.getDocument')['root']['nodeId']
