@@ -31,6 +31,14 @@ Seluruh nama operasi dan kontrol yang pernah tercantum dalam riwayat
 Apple Passwords memerlukan ekstensi iCloud Passwords aktif di profil Chrome
 yang memakai akun tersebut.
 
+Bukti rilis `881a0b9` pada profil default Hermes. Agen CLI membuka proyek
+Flow asli, mengeklik Setelan, dan membaca “Tampilkan detail kartu”. Pada
+kunjungan berikutnya, klik melalui `browser_exec` menghasilkan
+`source=catalog`, `dispatched=true`, dan `status=ok`. Opsi itu terlihat
+kembali. Pengujian hanya membuka menu. Sebanyak 489 uji otomatis dan suite
+23 skenario kontrol di Chrome lulus. Perilaku daftar, masuk, dan pemilih
+file juga lulus di `ca7e6fb` dan kandidat.
+
 ### Prioritas berikutnya — lifecycle instalasi plugin
 
 - Keputusan pengguna pada 28 November 2026. Original Chrome, Gemini, dan
