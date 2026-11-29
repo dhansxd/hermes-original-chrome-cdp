@@ -59,3 +59,19 @@ lewat Hermes dengan situs asli. Periksa hasil klik di UI, bukti file untuk
 unggahan dan unduhan, serta pemakaian ulang oleh sesi kedua di halaman dan
 profil Chrome berbeda. Pastikan jendela lain tetap utuh.
 Riwayat pengujian hingga 0.19.9 tersimpan di [revisi pembanding](https://github.com/dhansxd/hermes-original-chrome-cdp/blob/17b122d4da32512096b52fa2bcd80d09bc9c2341/PLAN.md).
+
+### Hasil uji di Mac, 29 November 2026
+
+Pengujian menggunakan Hermes 0.23.5 dan Google Chrome 158.0.8127.38 pada macOS 27.2.1.
+Pembanding produksi `17b122d4`, kandidat kode `84b1490`.
+
+| Skenario | Hasil yang diamati |
+| --- | --- |
+| Tombol IANA diberi nama melalui screenshot, lalu diakses dari halaman, sesi dan profil lain | Pembanding meminta screenshot lagi. Kandidat memakai katalog dan membuka halaman Domains. |
+| Tombol untuk memilih file diberi nama melalui screenshot | Sebelum perbaikan terakhir, nama itu tidak dikenali pada percobaan kedua. Kandidat memakainya lagi. |
+| Backup JSON dipulihkan ke katalog terpisah | Sesi berikutnya memakai pemetaan hasil pemulihan pada situs IANA. |
+| Unggah, unduh, ketik, scroll | Validator W3C menerima file. Arsip PyPI 34.031 byte cocok dengan SHA-256 yang diterbitkan. Teks terisi di dokumentasi Python dan halaman RFC bergeser 420 piksel. |
+| Kepemilikan jendela | Enam agen mendapat jendela terpisah, termasuk saat memakai profil yang sama. Jendela yang sengaja dipertahankan bisa dilanjutkan dan ditutup oleh pemiliknya. |
+
+Pemeriksaan Windows pada revisi ini mencakup kode dan pengujian transport.
+Pengujian memakai perangkat Windows fisik masih ditunda.
