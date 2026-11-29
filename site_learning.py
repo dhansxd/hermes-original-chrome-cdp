@@ -1138,6 +1138,8 @@ class PageLearning:
                 if not (isinstance(label, str) and 0 < len(label) <= 100 and label.isprintable()
                         and isinstance(element, str) and len(element) <= 128 and (not element or element.isprintable())):
                     return True
+                if receipt is not None:
+                    receipt['button'] = (origin, page, label, element)
                 if state == 'navigation':
                     if isinstance(value, str) and 0 < len(value) <= 2048 and value.startswith('/'):
                         _, destination = page_key([origin, value])

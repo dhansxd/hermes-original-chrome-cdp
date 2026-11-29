@@ -666,6 +666,13 @@ class AppHost:
             if popup := popup_result(result):
                 return popup
             if 'files' in saved and (selection := upload_result(result)):
+                if selection['success'] and receipt and receipt.get('button'):
+                    origin, page, label, element = receipt['button']
+                    try:
+                        observer.catalog.record([(origin, page, (label, element, 'file-picker', ''))],
+                                                target=saved['target'])
+                    except (OSError, sqlite3.Error):
+                        pass  # Chrome's file selection remains valid if the catalog is unavailable.
                 return {**selection, 'source': 'screenshot'}
             if isinstance(result, dict) and result.get('success'):
                 output = result.get('output')

@@ -163,14 +163,12 @@ class LiveCatalogTransfer(unittest.TestCase):
                         offer = json.loads(offer['text_summary'])
                     self.assertEqual(offer.get('source'), 'screenshot', offer)
                     # The public top navigation supplies stable geometry for the test pointer.
-                    geometry = """(() => {
-                        const links = [...document.querySelectorAll('a[href]')].filter(a =>
-                            a.pathname === '/domains' && a.innerText.trim() === 'Domains' && a.getClientRects().length);
-                        if (links.length !== 1) return null;
-                        const r = links[0].getBoundingClientRect();
-                        return [(r.x + r.width/2)/innerWidth, (r.y + r.height/2)/innerHeight];
-                    })()"""
-                    point = first.call('browser_exec', code=f'print(js({geometry!r}))')
+                    geometry = """root = cdp('DOM.getDocument')['root']['nodeId']
+node = cdp('DOM.querySelector', nodeId=root, selector='.navigation a[href="/domains"]')['nodeId']
+quad = cdp('DOM.getBoxModel', nodeId=node)['model']['content']
+viewport = cdp('Page.getLayoutMetrics')['cssVisualViewport']
+print([sum(quad[::2]) / (4 * viewport['clientWidth']), sum(quad[1::2]) / (4 * viewport['clientHeight'])])"""
+                    point = first.call('browser_exec', code=geometry)
                     xy = ast.literal_eval(point['output'])
                     self.assertIsInstance(xy, list)
                     action['params'].update(screenshot_id=offer['screenshot_id'], point=xy)

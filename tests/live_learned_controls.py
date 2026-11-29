@@ -651,6 +651,11 @@ def exercise_upload(script, learned, origin, home):
     assert not learned('click', **args).get('dispatched')
     script('assert js("document.body.dataset.clicks") == "1"')
 
+    assert learned('navigate', url=url)['success']
+    again = learned('upload', path=str(sample), target='Select the asset')
+    assert again.get('source') == 'catalog' and again.get('status') == 'file_selected', again
+    script('assert js("document.body.dataset.clicks") == "1"')
+
     for params in ({}, {'target': 'Pick a file'}):
         assert learned('navigate', url=url + '?reset')['success']
         script('assert wait_for_element("#direct", timeout=8)')
