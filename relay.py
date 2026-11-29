@@ -161,6 +161,7 @@ class ChromeSession:
         self.cleanup_complete = False
         self.cleanup_file = None
         self.clients = {}
+        self.accepted_client = False
         self.learning = None
         self.uploads = {}
         self.path = '/devtools/browser/' + secrets.token_urlsafe(32)
@@ -581,6 +582,7 @@ class ChromeSession:
             closed = self.closed
             if not closed:
                 self.clients[ws] = {}
+                self.accepted_client = True
         if closed:
             ws.close(1001, 'Browser session is closed.')
             return

@@ -156,6 +156,17 @@ class ChromeProvider(BrowserProvider):
         return [(ident, session) for ident, session in self.sessions.items()
                 if session.cache_key.split('@', 1)[0] == key]
 
+    def _task_owns_window(self, name, choice, session):
+        if (self.unloading or name in self.finishing or choice is None or choice.finished
+                or choice.switching or choice.browser_name != name or self.owners.get(name) != choice.owner):
+            return False
+        if choice.kept_title is not None:
+            return session.kept_window_exists()
+        with session.lock:
+            # A prestarted endpoint discarded before publication never served a Hermes client.
+            return (session.accepted_client and session.ready and not session.closed
+                    and not session.disconnected and bool(session.owned))
+
     def learning_catalog(self):
         if self.learning_directory is None:
             return None
@@ -187,13 +198,11 @@ class ChromeProvider(BrowserProvider):
                 self.require_device(device)
             except (ValueError, RuntimeError):
                 return self._unavailable_session()
-            kept = self._kept_choice(name)
-            if kept and not kept.finished and not self.unloading and name not in self.finishing:
-                for identifier, session in self._browser_sessions(name):
-                    if session.cache_key == task_id and session.kept_window_exists():
-                        return self._session_info(identifier, session)
+            for identifier, session in self._browser_sessions(name):
+                if session.cache_key == task_id and self._task_owns_window(name, choice, session):
+                    return self._session_info(identifier, session)
             # Finalization removes the hook's admission for this exact native name.
-            if (self.unloading or kept or name in self.finishing
+            if (self.unloading or self._kept_choice(name) or name in self.finishing
                     or (task_id.startswith('bu-named-') and name not in self.owners)):
                 return self._unavailable_session()
             identifier = uuid.uuid4().hex
@@ -234,10 +243,11 @@ class ChromeProvider(BrowserProvider):
                 return True
             name = session.cache_key.removeprefix('bu-named-').split('@', 1)[0]
             owner = self.owners.get(name)
-            choice = self._kept_choice(name)
-            if (choice and not choice.finished and not self.unloading and not force
-                    and name not in self.finishing and session.kept_window_exists()):
-                return True  # Hermes may evict its idle cache entry while this window is kept.
+            choice = self.profile_choices.get(self.profile_routes.get(name))
+            # Hermes may release its idle cache entry between two calls of the same turn.
+            # The task's end/Stop hooks still own the physical window and its cleanup.
+            if not force and self._task_owns_window(name, choice, session):
+                return True
             with session.lock:
                 session.closed = True
             peers = list(self.sessions.values())

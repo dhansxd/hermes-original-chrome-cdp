@@ -186,6 +186,40 @@ class ProviderTests(unittest.TestCase):
         self.assertNotEqual(old['args']['session'], new['args']['session'])
         self.assertEqual(new, repeated)
 
+    def test_live_turn_reuses_its_exact_endpoint_after_native_release(self):
+        provider = plugin.ChromeProvider()
+        self.addCleanup(provider.unload)
+        name = provider.prepare_call('browser_exec', {}, 'task', session_id='chat',
+                                     turn_id='turn', config=self.config())['args']['session']
+        key = 'bu-named-' + name + '@home'
+        original = provider.create_session(key)
+        session = provider.sessions[original['bb_session_id']]
+        self.addCleanup(session.close)
+        with (patch.object(session, 'wire', Mock(closed=False)), patch.object(session, 'ready', True),
+              patch.object(session, 'accepted_client', True), patch.object(session, 'owned', {'original-page'}),
+              patch.object(session, 'close', return_value=True)):
+            self.assertTrue(provider.close_session(original['bb_session_id']))
+            self.assertEqual(provider.create_session(key), original)
+            self.assertNotEqual(provider.create_session(key + '-other'), original)
+            self.assertEqual(provider.window_control('list_windows', None, 'task', 'chat')['windows'], [])
+            provider.emergency_cleanup(original['bb_session_id'])
+            self.assertNotIn(original['bb_session_id'], provider.sessions)
+            session.close.assert_called_once()
+
+    def test_release_of_unpublished_ready_endpoint_closes_its_window(self):
+        # Remote startup can open its seed before Hermes publishes the cache entry.
+        provider = plugin.ChromeProvider()
+        self.addCleanup(provider.unload)
+        name = provider.prepare_call('browser_exec', {}, 'task', session_id='chat',
+                                     turn_id='turn', config=self.config())['args']['session']
+        info = provider.create_session('bu-named-' + name + '@home')
+        session = provider.sessions[info['bb_session_id']]
+        self.addCleanup(session.close)
+        with (patch.object(session, 'wire', Mock(closed=False)), patch.object(session, 'ready', True),
+              patch.object(session, 'owned', {'seed'}), patch.object(session, 'close', return_value=True)):
+            provider.close_session(info['bb_session_id'])
+            session.close.assert_called_once()
+
     def test_cleanup_releases_the_task_supervisor_only_for_its_own_endpoint(self):
         from tools.browser_supervisor import SUPERVISOR_REGISTRY
         for same_endpoint in (True, False):
