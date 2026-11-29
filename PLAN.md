@@ -1,6 +1,6 @@
 # PRD — Original Chrome for Hermes dan extension situs
 
-Revisi PRD 36, 29 November 2026.
+Revisi PRD 37, 29 November 2026.
 
 ## 1. Status dan langkah berikutnya
 
@@ -114,6 +114,30 @@ hasil menyebut nama berkas yang diunggah dan melaporkan validasi tanpa
 error. Respons klik Check pada kedua revisi adalah `unconfirmed`, sehingga
 status unggahan dipastikan melalui pembacaan halaman hasil setelah klik.
 Generasi konten dan Chrome Windows berada di luar sesi penerimaan ini.
+
+### Konfirmasi pengiriman formulir melalui klik, 0.19.9
+
+Di Chrome asli, kedua validator W3C menampilkan **Check** sebagai tautan
+di dalam formulir. Pada `5453402`, satu klik mengirim berkas tetapi plugin
+menunggu navigasi tautan. Chrome mencatat pengiriman formulir. Pada kandidat
+(`site_learning.py` blob `e22c995`), plugin memeriksa entri riwayat baru di tab
+tugas dan mencocokkan alamat pengiriman awal dengan formulir yang diklik.
+Pemeriksaan ini tetap berlaku saat server mengalihkan halaman hasil.
+Konfirmasi klik membuktikan pengiriman formulir. Hasil validasi dibaca di
+halaman tujuan.
+
+Pengujian melalui `browser_exec` di Hermes pada macOS 27.2.1, Chrome
+158.0.8127.38 dan Hermes `a428f5344f77` memakai berkas HTML dan CSS sintetik.
+Pada pembanding, kedua klik mengembalikan `unconfirmed`. Pada kandidat,
+keduanya mengembalikan `ok`. Nu Html Checker menyebut berkas HTML dan
+melaporkan validasi tanpa error. CSS Validator juga menyebut berkas CSS
+dan menyatakan hasilnya valid. Jumlah jendela Chrome kembali ke angka awal.
+
+Regresi tambahan menghitung permintaan yang benar-benar diterima server.
+Klik pertama dan klik ulang dari katalog masing-masing mengirim satu POST,
+baik melalui tombol HTML maupun tautan di dalam formulir. Klik yang dibatalkan
+dan POST ke formulir lain tetap tidak terkonfirmasi. Seluruh 504 tes lokal
+dan 25 skenario Chrome dalam `live_learned_controls` lulus.
 
 ### Pemulihan pembacaan native dan klik dalam satu sesi
 

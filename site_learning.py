@@ -72,16 +72,24 @@ const linkPath = element => {
     return element.origin === location.origin && element.pathname !== location.pathname &&
         !element.search && !element.hash && element.pathname.length <= 2048 ? element.pathname : null;
 };
-const formDestination = button => {
-    const form = button.form;
-    if (!form || !['submit','image'].includes(button.type) ||
-        !(form.hasAttribute('action') || button.hasAttribute('formaction'))) return null;
-    const target = button.getAttribute('formtarget') || form.target || document.querySelector('base[target]')?.target || '_self';
-    if (target.toLowerCase() !== '_self' || (button.getAttribute('formmethod') || form.method) === 'dialog') return null;
+const formSubmission = button => {
+    const link = button.matches(linkSelector);
+    const form = link ? button.closest('form') : button.form;
+    if (!form || (!link && !['submit','image'].includes(button.type))) return null;
+    const target = button.getAttribute('formtarget') || form.getAttribute('target') || document.querySelector('base[target]')?.target || '_self';
+    const method = (button.getAttribute('formmethod') || form.getAttribute('method') || 'get').toLowerCase();
+    if (target.toLowerCase() !== '_self' || method === 'dialog') return null;
     try {
-        const url = new URL(button.getAttribute('formaction') || form.action, document.baseURI);
-        return url.origin === location.origin ? url.pathname : null;
+        const raw = button.getAttribute('formaction') ?? form.getAttribute('action');
+        const action = new URL(raw || document.URL, document.baseURI);
+        if (action.origin !== location.origin) return null;
+        action.hash = '';
+        return {action:action.href, method:method === 'post' ? 'post' : 'get', path:action.pathname};
     } catch { return null; }
+};
+const formDestination = button => {
+    if (!button.form || !(button.form.hasAttribute('action') || button.hasAttribute('formaction'))) return null;
+    return formSubmission(button)?.path || null;
 };
 const panelId = element => {
     const id = element.getAttribute('aria-controls') || element.getAttribute('popovertarget') || '';
@@ -494,23 +502,11 @@ _CLICK = r"""
 })(ENTRY, ORIGIN, ROUTE)
 """
 
-_LINK_HREF = r"""
+_NAVIGATION_BEFORE = r"""
 ((entry, origin, path) => {
     if (location.origin !== origin || location.pathname !== path) return null;
-    const nodes = entry.selector ? [...document.querySelectorAll(entry.selector)].filter(usable)
-        : matchingControl(linkSelector, entry.label);
-    return nodes.length === 1 && nodes[0].id === entry.element_id ? sameTabHref(nodes[0]) : null;
-})(ENTRY, ORIGIN, ROUTE)
-"""
-
-_FORM_BEFORE = r"""
-((entry, origin, path) => {
-    if (location.origin !== origin || location.pathname !== path) return null;
-    const buttons = entry.selector ? [...document.querySelectorAll(entry.selector)].filter(usable)
-        : matchingControl(selector, entry.label);
-    if (buttons.length !== 1 || buttons[0].id !== entry.element_id) return null;
-    const destination = formDestination(buttons[0]);
-    return destination ? [destination, performance.timeOrigin] : null;
+    const button = catalogButton(entry);
+    return button ? {href:sameTabHref(button), form:formSubmission(button)} : null;
 })(ENTRY, ORIGIN, ROUTE)
 """
 
@@ -1305,44 +1301,47 @@ def replay_control(entry, url, run_expression):
                 or page_key([origin, destination])[1] != data['value']):
             return 'unmatched'
         data['value'] = destination
-    if data['state'] == 'link-entry':
-        href = run_expression(page_expression(_LINK_HREF, data, url))
-        if not isinstance(href, str) or hashlib.sha256(href.encode()).hexdigest() != data['value']:
+    if data['state'] in ('link-entry', 'form-navigation'):
+        before = run_expression(page_expression(_NAVIGATION_BEFORE, data, url))
+        if not isinstance(before, dict):
             return 'unmatched'
+        href, form = before['href'], before['form']
+        checks = []
+        if data['state'] == 'link-entry':
+            if not href or hashlib.sha256(href.encode()).hexdigest() != data['value']:
+                return 'unmatched'
+            data['value'] = href
+            dispatched = 'link_dispatched'
+            checks.append(f"(entry['transitionType'] == 'link' and entry['userTypedURL'] == {href!r})")
+        else:
+            if not form or page_key([origin, form['path']])[1] != data['value']:
+                return 'unmatched'
+            data['value'] = form['path']
+            dispatched = 'form_dispatched'
+        if form:
+            # Chrome keeps the original form action in history across server redirects.
+            # GET replaces its query with the form fields. POST preserves the action query.
+            original = "entry['userTypedURL'].partition('#')[0]"
+            action = form['action']
+            if form['method'] == 'get':
+                original += ".partition('?')[0]"
+                action = action.partition('?')[0]
+            checks.append(f"(entry['transitionType'] == 'form_submit' and {original} == {action!r})")
         entry_id = run_expression("entry['id']", navigation_entry=True)
         if type(entry_id) is not int:
             return 'unmatched'
-        data['value'] = href
         try:
             status = run_expression(page_expression(_CLICK, data, url), click=True, download_url=href)
         except RuntimeError:
             # Chrome can commit the navigation before the renderer answers.
-            status = 'link_dispatched'
+            status = dispatched
         if status == 'download_started':
             entry['download_started'] = True
             return 'verified'
-        if status != 'link_dispatched':
+        if status != dispatched:
             return status
-        committed = (f"entry['id'] != {entry_id} and entry['transitionType'] == 'link' "
-                     f"and entry['userTypedURL'] == {href!r}")
+        committed = f"entry['id'] != {entry_id} and (" + ' or '.join(checks) + ')'
         return 'verified' if run_expression(committed, navigation_entry=True, until=True) is True else 'unconfirmed'
-    if data['state'] == 'form-navigation':
-        before = run_expression(page_expression(_FORM_BEFORE, data, url))
-        if (not isinstance(before, list) or len(before) != 2 or not isinstance(before[0], str)
-                or page_key([origin, before[0]])[1] != data['value'] or type(before[1]) not in (int, float)):
-            return 'unmatched'
-        destination, document_time = before
-        data['value'] = destination
-        try:
-            status = run_expression(page_expression(_CLICK, data, url), click=True)
-        except RuntimeError:
-            # Submitting can destroy the execution context before Chrome returns the click result.
-            status = 'form_dispatched'
-        if status != 'form_dispatched':
-            return status
-        arrived = (f'location.origin === {json.dumps(origin)} && location.pathname === {json.dumps(destination)}'
-                   f' && performance.timeOrigin !== {json.dumps(document_time)}')
-        return 'verified' if run_expression(arrived, until=True) is True else 'unconfirmed'
     options = {'download_url': origin + data['value']} if data['state'] == 'navigation' else {}
     status = run_expression(page_expression(_CLICK, data, url), click=True, **options)
     if status == 'download_started':

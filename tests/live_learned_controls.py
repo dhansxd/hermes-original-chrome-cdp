@@ -28,6 +28,16 @@ class Fixture(BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
 
+    def do_POST(self):
+        if self.path.partition('?')[0] != '/receive':
+            self.send_error(404)
+            return
+        self.rfile.read(int(self.headers.get('Content-Length', 0)))
+        self.server.form_submissions.append(self.path)
+        self.send_response(303)
+        self.send_header('Location', '/fixture-frame')
+        self.end_headers()
+
     def do_GET(self):
         body = f"""<!doctype html><title>Learned controls fixture</title>
 <style>
@@ -299,6 +309,13 @@ function openMenu() {
   document.querySelector('#click-count').textContent = Number(document.querySelector('#click-count').textContent)+1;
 }
 </script>'''.replace(b'PORT', str(self.server.server_port).encode())
+        elif self.path == '/redirecting-form':
+            body = b'''<!doctype html><form method="post" action="/receive?kind=one">
+<button>Submit button</button>
+<a href="#" onclick="event.preventDefault();this.closest('form').requestSubmit()">Submit link</a>
+<a href="#" onclick="event.preventDefault()">Canceled link</a>
+<a href="#" onclick="event.preventDefault();document.getElementById('other').requestSubmit()">Other form</a>
+</form><form id="other" method="post" action="/receive?kind=two"></form>'''
         elif self.path == '/semantic-form':
             body = b"""<!doctype html><meta charset=utf-8><title>General browser fixture</title>
 <div id="component"></div><script>
@@ -1002,6 +1019,23 @@ plugins:
                                     assert clicked.get('success') and clicked.get('source') == source_route, clicked.get('status')
                                     assert clicked.get('control')
                                 continue
+                            if basic == 'redirecting-form':
+                                server.form_submissions = []
+                                for target in ('Submit link', 'Submit button'):
+                                    for route in ('dom', 'catalog'):
+                                        learned('navigate', url=origin + '/redirecting-form')
+                                        submission_count = len(server.form_submissions)
+                                        clicked = learned('click', target=target)
+                                        assert server.form_submissions[submission_count:] == ['/receive?kind=one']
+                                        assert clicked.get('success') and clicked['source'] == route, clicked
+                                        assert 'Text in the owned iframe' in learned('read')['output']
+                                for target, sent in [('Canceled link', []), ('Other form', ['/receive?kind=two'])]:
+                                    learned('navigate', url=origin + '/redirecting-form')
+                                    submission_count = len(server.form_submissions)
+                                    clicked = learned('click', target=target)
+                                    assert not clicked.get('success') and clicked.get('dispatched'), clicked
+                                    assert server.form_submissions[submission_count:] == sent
+                                continue
                             if basic == 'form-submit':
                                 for source_route in ('dom', 'catalog'):
                                     learned('navigate', url=origin + '/semantic-form')
@@ -1191,6 +1225,9 @@ class NativeLearnedControls(unittest.TestCase):
 
     def test_custom_shadow_control_uses_the_same_named_click(self):
         exercise(basic='shadow-control')
+
+    def test_redirected_form_click_matches_its_submission_once(self):
+        exercise(basic='redirecting-form')
 
     def test_form_navigation_verified_then_learned(self):
         exercise(basic='form-submit')
