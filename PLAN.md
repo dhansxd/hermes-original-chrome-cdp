@@ -34,6 +34,30 @@ memeriksa UI. [OpenBrowser](https://github.com/dylansantwani/openbrowser#the-too
 [Chrome DevTools Recorder](https://developer.chrome.com/docs/devtools/recorder/reference#selector-priority) ·
 [Stagehand](https://www.browserbase.com/blog/stagehand-caching)
 
+### Portabilitas dan distribusi katalog tombol
+
+Katalog hasil belajar harus bisa dicadangkan, dipulihkan, dipindah ke
+perangkat lain, dan dibagikan ke pengguna lain. Dukung ekspor seluruh katalog
+atau situs pilihan. Repo menyediakan katalog publik yang bisa diunduh
+terpisah dari plugin dan langsung diimpor dengan format yang sama.
+
+Gunakan berkas JSON berversi yang membawa identitas situs, nama tombol,
+dan data yang diperlukan untuk menemukan tombol. Berkas berisi data saja.
+Jangan sertakan kode yang dapat dijalankan, cookie, kredensial, identitas
+akun, isi form, URL privat di dalam situs, atau penyimpanan profil Chrome.
+Publikasi katalog dilakukan dengan memilih datanya secara eksplisit.
+
+Impor ke katalog yang sudah berisi tombol menambahkan entri baru dan
+mempertahankan pemetaan lokal jika terjadi benturan. Di perangkat tujuan,
+pemetaan impor ikut dipakai otomatis oleh resolver klik yang sama setelah
+dicocokkan dengan UI aktif. Jika UI berubah, jalur DOM dan screenshot
+tetap tersedia untuk menemukan ulang dan memperbaiki pemetaan.
+
+- [ ] Buktikan ekspor dan pemulihan katalog ke instalasi kosong, penggabungan
+  ke katalog yang sudah ada, serta pemakaian tombol impor lewat
+  `browser_exec` pada halaman lain di situs yang sama. Verifikasi berkas
+  publik dapat diunduh terpisah dari paket plugin.
+
 ### Pemulihan pembacaan native dan klik dalam satu sesi
 
 Kandidat berbasis `819dac6` memakai interpreter Browser Harness untuk
