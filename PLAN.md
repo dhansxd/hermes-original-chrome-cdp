@@ -10,6 +10,30 @@ lintas giliran melalui satu `browser_exec`. Jalur distribusi publik memakai
 Hermes. [AGENTS.md](AGENTS.md) dan kontrak di bawah menjadi acuan.
 [HANDOFF.md](HANDOFF.md) mencatat perilaku versi sebelumnya.
 
+### Arah perombakan katalog tombol
+
+Ekstensi situs adalah data tombol siap pakai. Satu katalog mendaftarkan setiap
+origin HTTP(S) pada kunjungan pertama. Hermes menyebut target lewat
+`browser_exec`, lalu resolver yang sama memeriksa pemetaan terhadap UI aktif.
+Pemakaian ulang berlaku lintas halaman, proyek, dan profil Chrome pada origin
+yang sama selama kontrolnya cocok. Saat pemetaan belum tersedia atau berubah,
+klik yang sama berlanjut melalui DOM, lalu screenshot bila perlu. Simpan
+pemetaan setelah efek klik terverifikasi.
+
+Google Flow dan Gemini mengikuti aturan katalog yang sama. Pemetaan lama yang
+bisa divalidasi masuk sebagai data tombol biasa. Perombakan mengeluarkan
+handler khusus situs dari jalur klik umum. Prioritas pengujian adalah
+pendaftaran otomatis, pemakaian ulang lintas halaman, dan perbaikan pemetaan
+saat UI berubah, melalui `browser_exec` di jendela tugas. Catatan paket dan
+pengujian lama di bawah mendokumentasikan implementasi sebelumnya.
+
+OpenBrowser memberi contoh pencarian elemen dan verifikasi setelah klik.
+Chrome DevTools Recorder memberi contoh penyimpanan selector yang dapat
+dipakai ulang. Stagehand memberi contoh penggunaan ulang selector setelah
+memeriksa UI. [OpenBrowser](https://github.com/dylansantwani/openbrowser#the-tools) ·
+[Chrome DevTools Recorder](https://developer.chrome.com/docs/devtools/recorder/reference#selector-priority) ·
+[Stagehand](https://www.browserbase.com/blog/stagehand-caching)
+
 ### Pemulihan pembacaan native dan klik dalam satu sesi
 
 Kandidat berbasis `819dac6` memakai interpreter Browser Harness untuk
