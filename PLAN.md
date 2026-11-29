@@ -92,3 +92,24 @@ melalui `browser_exec` bawaan Hermes.
 Pada kandidat ini, 292 uji unit dan 27 skenario regresi di Chrome lulus.
 Uji di IANA juga memakai dua profil Chrome untuk memeriksa pemakaian ulang
 pada halaman berbeda serta pemulihan katalog JSON.
+
+### Pemakaian ulang tombol dan masukan multibaris pada 0.20.2
+
+Pembanding `8c63ff7` dan kode kandidat `9ec1fa9` diuji di Mac mini
+dengan Hermes 0.23.5, Chrome 158.0.8127.38, dan macOS 27.2.1.
+
+| Skenario | Pembanding | Hasil perbaikan |
+| --- | --- | --- |
+| Efek klik terverifikasi sebelumnya terlambat tampil | Entri aktif dihapus setelah satu hasil `unconfirmed`. | Entri dipertahankan. Klik dikirim sekali dan hasil saat itu masih dilaporkan belum terkonfirmasi. |
+| Tombol simpan dan tampilan detail di dokumen terpisah | Pembacaan halaman detail belum mempelajari tombol. | Di pengujian Chrome, hasil edit yang tampil pada detail terkait mengonfirmasi tombol. Klik berikutnya memakai katalog. Membuka data lain, mengirim nilai lama, dan penolakan simpan tidak menghasilkan pemetaan. |
+| Tautan footer di Python.org | Tombol yang berada di bawah layar dilaporkan tertutup dan meminta screenshot. | Chrome menggulir ke tombol. Dua tugas membuka Privacy Notice berturut-turut melalui DOM dan katalog. |
+| Teks Arab dan Indonesia dengan satu baris kosong di formulir publik httpbin | Isi kolom tersambung menjadi satu baris. | Nilai textarea terbaca kembali persis. Di editor teks kaya, penggantian seleksi juga mempertahankan teks di kedua sisinya. |
+
+Alur edit dan detail Instagram diperiksa dengan membaca UI akun. Pengujian
+penyimpanan memakai editor uji terpisah. Katalog menyimpan identitas tombol
+dan jenis efek UI. Teks formulir dan URL verifikasi tidak masuk ke ekspor.
+
+Pembanding dan kandidat juga lulus uji unggah ke W3C, unduh dari PyPI,
+pemakaian lintas profil di IANA, pemulihan katalog JSON, dan enam tugas
+paralel dengan jendela masing-masing. Setelah pengujian, daftar jendela
+Chrome kembali ke keadaan awal.
