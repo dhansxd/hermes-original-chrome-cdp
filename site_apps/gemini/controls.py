@@ -108,8 +108,9 @@ def run():
                 data['stage'] = state['stage']
             result = {'status': 'running', 'data': data}
             if state.get('control'):
-                result['next_control'] = {'app': 'gemini', 'operation': 'click',
-                                          'params': {'control': state['control']}}
+                target = {'start_research': 'Start research', 'open_research_report': 'Open research report'}
+                if state['control'] in target:
+                    result['next_control'] = {'action': 'click', 'params': {'target': target[state['control']]}}
             return result
         if state['reason'] not in {'ready', 'research_no_plan'}:
             return blocked('result', state)

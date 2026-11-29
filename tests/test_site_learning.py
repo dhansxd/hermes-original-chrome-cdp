@@ -50,6 +50,61 @@ class SiteLearningTests(unittest.TestCase):
         self.catalog.set_site_state(self.origin, 'disable')
         self.assertEqual(self.catalog.site_buttons(self.origin, other_page), [])
 
+    def test_shared_button_carries_its_verified_panel_selector_to_other_pages(self):
+        self.record('settings', state='selector-visible', value='settings-panel')
+        other_page = page_key([self.origin, '/another-project'])[1]
+        control, = self.catalog.site_buttons(self.origin, other_page, 'Show details')
+        self.assertEqual(control['opens'], 'settings-panel')
+
+    def test_portable_catalog_reuses_verified_alias_on_a_new_device(self):
+        self.catalog.record([(self.origin, self.page,
+                              ('Show details', 'private-dynamic-id', 'aria-expanded', 'true'))],
+                            target='Open panel')
+        self.record('pending-id', '', '')
+        data = self.catalog.export_buttons()
+        self.assertEqual(data, {'version': 1, 'sites': {self.origin: [
+            {'target': 'Open panel', 'label': 'Show details'},
+            {'target': 'Show details', 'label': 'Show details'},
+        ]}})
+        self.assertNotIn(self.page, json.dumps(data))
+        other = ClickCatalog(self.catalog.path.with_name('other.sqlite3'))
+        self.assertEqual(other.import_buttons(data), 2)
+        self.assertEqual(other.import_buttons(data), 0)
+        self.assertEqual(other.labels(self.origin), ['Open panel', 'Show details'])
+        current = [self.origin, '/another-project']
+        candidate = dict(label='Show details', element_id='new-profile-id', state='aria-expanded', value='true')
+        run = Mock(side_effect=[current, candidate, 'verified'])
+        result = cached_action(other, {'action': 'click', 'params': {'target': 'Open panel'}}, run)
+        self.assertEqual((result['success'], result['source']), (True, 'catalog'))
+        self.assertIn('Show details', run.call_args_list[1].args[0])
+        self.assertEqual(sum(call.kwargs.get('click', False) for call in run.call_args_list), 1)
+
+    def test_catalog_import_keeps_local_controls_and_rejects_partial_invalid_import(self):
+        self.record('button-a')
+        self.catalog.import_buttons({'version': 1, 'sites': {self.origin: [
+            {'target': 'show details', 'label': 'Different'},
+            {'target': 'Open project', 'label': 'Open project', 'link': True},
+        ]}})
+        self.assertEqual(self.catalog.button_hints(self.origin, 'Show details'), [])
+        self.assertEqual(self.catalog.labels(self.origin), ['Open project', 'Show details'])
+        with self.assertRaises(ValueError):
+            self.catalog.import_buttons({'version': 1, 'sites': {
+                'https://example.net': [{'target': 'Okay', 'label': 'Okay'}],
+                'https://example.org': [{'target': 'Okay', 'code': 'do something'}],
+            }})
+        self.assertNotIn('https://example.net', self.catalog.sites())
+
+    def test_learning_retries_a_transient_write_lock_without_losing_peer_updates(self):
+        learner = PageLearning(self.catalog)
+        first = (self.origin, self.page, ('First', 'one', 'aria-expanded', 'true'))
+        second = (self.origin, self.page, ('Second', 'two', 'aria-expanded', 'true'))
+        learner.observations.append(first)
+        with patch.object(self.catalog, 'record', side_effect=sqlite3.OperationalError('database is locked')):
+            learner.flush()
+        ClickCatalog(self.catalog.path).record([second])
+        learner.flush()
+        self.assertEqual(self.catalog.labels(self.origin), ['First', 'Second'])
+
     def test_visual_continuation_requires_unchanged_pixels_outside_playing_video(self):
         before = {'fingerprint':'a', 'static':'same page', 'video_boxes':[[.1,.1,.3,.4]]}
         for point, still, expected in [([.8,.5], 'same page', True), ([.2,.2], 'same page', False),
@@ -167,16 +222,18 @@ class SiteLearningTests(unittest.TestCase):
         run = Mock(side_effect=[self.url, 'verified'])
         self.assertEqual(cached_action(self.catalog, command, run)['source'], 'catalog')
 
-    def test_stale_command_rejoins_same_click_without_repeating_uncertain_dispatch(self):
+    def test_stale_button_hint_rejoins_same_click_without_repeating_uncertain_dispatch(self):
         target = {'action': 'click', 'params': {'target': 'Show details'}}
-        package = Mock(return_value={'status':'needs_inspection','reason':'unmatched','dispatched':False})
         candidate = {'label':'Show details','element_id':'b','state':'aria-expanded','value':'true'}
-        run = Mock(side_effect=[self.url, candidate, 'verified'])
-        self.assertTrue(cached_action(self.catalog, target, run, package_action=package)['success'])
-        uncertain = {'status':'needs_inspection', 'reason':'unconfirmed','dispatched':True}
+        hints = lambda *_: [{'target': 'Show details', 'label': 'Old UI'}]
+        run = Mock(side_effect=[self.url, {'reason': 'unmatched'}, candidate, 'verified'])
+        repaired = cached_action(self.catalog, target, run, button_hints=hints)
+        self.assertTrue(repaired['success'])
+        self.assertTrue(repaired['repaired'])
         fresh = ClickCatalog(self.catalog.path.with_name('other.sqlite3'))
-        run = Mock(side_effect=[self.url])
-        self.assertEqual(cached_action(fresh, target, run, package_action=lambda *_: uncertain), uncertain)
+        run = Mock(side_effect=[self.url, candidate, 'unconfirmed'])
+        uncertain = cached_action(fresh, target, run, button_hints=hints)
+        self.assertEqual((uncertain['reason'], uncertain['dispatched'], run.call_count), ('unconfirmed', True, 3))
 
     def test_gemini_picker_waits_for_its_button_before_falling_back(self):
         url = ['https://gemini.google.com', '/app']

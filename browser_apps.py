@@ -19,6 +19,7 @@ from urllib.parse import urlsplit
 from hermes_constants import get_hermes_home
 
 if __package__:
+    from .catalog_files import PUBLIC_CATALOG, read_catalog
     from .site_apps.flow.downloads import verify as verify_media
     from .rolling import HANDOFF_MODES, JobStore, RollingJob
     from .remote_downloads import collect as collect_remote_download
@@ -41,15 +42,16 @@ if __package__:
     from .file_controls import UPLOAD_HELP, chooser_upload_code, direct_upload_code, named_upload_code, upload_parameters, upload_result
     from .native_actions import NATIVE_ACTIONS, browser_url, key_target, link_click_code, native_action_code, number, read_dom_code, screenshot_code
     from .site_learning import (LEARNED_ACTIONS, activate_file_picker, cached_action, fallback, package_prelude, replay_control, valid_point,
-                                visual_capture_code, visual_check_code, visual_dispatch_code)
+                                visual_capture_code, visual_dispatch_code)
     from .site_popups import SITE_ORIGINS, guarded_code, popup_result
 else:
+    from catalog_files import PUBLIC_CATALOG, read_catalog
     from harness_access import native_request
     from input_guard import insert_setup
     from file_controls import UPLOAD_HELP, chooser_upload_code, direct_upload_code, named_upload_code, upload_parameters, upload_result
     from native_actions import NATIVE_ACTIONS, browser_url, key_target, link_click_code, native_action_code, number, read_dom_code, screenshot_code
     from site_learning import (LEARNED_ACTIONS, activate_file_picker, cached_action, fallback, package_prelude, replay_control, valid_point,
-                               visual_capture_code, visual_check_code, visual_dispatch_code)
+                               visual_capture_code, visual_dispatch_code)
     from site_popups import SITE_ORIGINS, guarded_code, popup_result
 
 
@@ -817,24 +819,16 @@ class AppHost:
             catalog = self.provider.learning_catalog()
             if command['action'] == 'click' and isinstance(params, dict) and 'screenshot_id' in params:
                 return json.dumps(self.continue_visual_click(params, args, native, context), ensure_ascii=False)
-            def run_package_click(origin, target, hint, path):
-                if files:
-                    if self.site_click_mapping(origin, target, commands=True):
-                        return fallback('Choose the visible control that opens the file picker.', dispatched=False)
-                    return None
-                return self.execute_package_click(origin, target, args['session'], context, hint, path)
-
             result = cached_action(catalog, command, run_expression,
                                    package_control=self.click_mapping,
-                                   package_action=run_package_click,
+                                   button_hints=self.bundled_button_hints,
                                    activate=activate_file_picker if files else replay_control)
             if selection_receipt:
                 result.update(selection_receipt)
-            guarded = result.pop('_guarded_visual', None)
             if (command['action'] == 'click' and not result.get('dispatched')
-                    and (guarded or result.get('reason') in {'unmatched', 'obscured'})):
+                    and result.get('reason') in {'unmatched', 'obscured'}):
                 result = self.offer_visual_click(result, params['target'].strip(), args, native, context,
-                                                 package_command=guarded, files=files)
+                                                 files=files)
                 if result.get('_multimodal'):
                     return result
         except BrowserOutcome as error:
@@ -855,7 +849,7 @@ class AppHost:
             return None
         return choice
 
-    def offer_visual_click(self, result, target, args, native, context, *, package_command=None, files=None):
+    def offer_visual_click(self, result, target, args, native, context, *, files=None):
         session = args['session']
         with self.provider.lock:
             choice = self.owned_browser_choice(session, context)
@@ -884,7 +878,7 @@ class AppHost:
             if self.owned_browser_choice(session, context) is not choice or choice.turn_id != turn:
                 return result
             choice.visual_click = {'id': identifier, 'target': target, 'frame': capture['frame'],
-                                   'turn': turn, 'package_command': package_command}
+                                   'turn': turn}
             if files:
                 choice.visual_click['files'] = files
         result.update(source='screenshot', screenshot_path=capture['path'], screenshot_id=identifier,
@@ -913,12 +907,6 @@ class AppHost:
                     or saved['target'] != params['target'].strip() or saved['turn'] != choice.turn_id):
                 return expired
             choice.visual_click = None  # Consume the screenshot before any input can be sent.
-        if saved.get('package_command'):
-            frame = saved['frame']
-            visual = {'check_code': visual_check_code(frame, point),
-                      'point': [ratio * span for ratio, span in zip(point, frame['viewport'])]}
-            result = self.run_package_click(saved['package_command'], session, context, visual=visual)
-            return {**result, 'source': 'screenshot'}
         target = ' '.join(saved['target'].casefold().split())
         try:
             wrap = None
@@ -940,34 +928,28 @@ class AppHost:
             pass  # The native handler may have sent the input before failing.
         return {**fallback('check_visible_result', dispatched=True), 'source': 'screenshot'}
 
-    def execute_package_click(self, origin, target, session, context, hint, path):
-        command = self.site_click_mapping(origin, target, commands=True)
-        if command is None:
-            return None
-        command['_click_target'] = {'target': target, 'path': path, 'hint': hint}
-        result = self.run_package_click(command, session, context)
-        if result.pop('_visual_fallback', False):
-            result['_guarded_visual'] = command
-        return {**result, 'source': 'catalog'}
-
-    def run_package_click(self, command, session, context, *, visual=None):
-        with self.provider.lock:
-            choice = self.owned_browser_choice(session, context)
-            if choice is None:
-                return fallback('Use the current owned page for this control.', dispatched=False)
-            prepared = self.provider.prepare_call(
-                'browser_exec', {'session': session, 'app': command['app']}, context['task_id'],
-                session_id=context['session_id'], session_key=choice.owner[2], turn_id=choice.turn_id,
-                require_existing=True)
-        if not prepared or prepared.get('args', {}).get('session') != session:
-            message = (prepared or {}).get('message', 'The selected site control requires the current window.')
-            return fallback(message, dispatched=False)
-        return json.loads(self.handle({**command, 'session': session, '_visual_click': visual}, **context))
+    def bundled_button_hints(self, origin, target=None):
+        if self.bundled_source is None:
+            return []
+        path = self.bundled_source.parent / PUBLIC_CATALOG
+        try:
+            buttons = read_catalog(path)['sites'].get(origin, ())
+        except (OSError, ValueError):
+            return []
+        if not buttons:
+            return []
+        for identifier in self.package_ids(include_removed=True):
+            if identifier not in self.changing and not self.get_setting('apps_disabled.' + identifier):
+                continue
+            try:
+                _, metadata, _ = read_package(self.package_root(identifier), identifier)
+            except (OSError, RuntimeError, ValueError):
+                continue
+            if self.site_origin(metadata) == origin:
+                return []
+        return [spec for spec in buttons if target is None or spec['target'].casefold() == target.casefold()]
 
     def click_mapping(self, origin, target, path):
-        return self.site_click_mapping(origin, target, path=path)
-
-    def site_click_mapping(self, origin, target, *, commands=False, path=None):
 
         """Find the enabled package for the current site without executing it."""
         matches = []
@@ -980,14 +962,6 @@ class AppHost:
                 continue
             mapping = metadata.get('click_targets')
             if not isinstance(mapping, dict) or mapping.get('origin') != origin:
-                continue
-            if commands:
-                labels = metadata.get('click_commands')
-                control = next((value for label, value in labels.items()
-                                if label.casefold() == target.casefold()), None) if isinstance(labels, dict) else None
-                if isinstance(control, str) and 'click' in metadata['operations']:
-                    matches.append({'action': 'run', 'app': identifier, 'operation': 'click',
-                                    'params': {'control': control}})
                 continue
             titled_link = metadata.get('titled_link')
             if (isinstance(titled_link, dict) and titled_link.get('path') == path
@@ -1125,6 +1099,7 @@ class AppHost:
                     public['origin'] = origin
                     labels = set(metadata.get('click_commands') or {})
                     labels.update((metadata.get('click_targets') or {}).get('controls') or {})
+                    labels.update(spec['target'] for spec in self.bundled_button_hints(origin))
                     if origin and catalog is not None:
                         labels.update(catalog.labels(origin))
                     public['named_clicks'] = sorted(labels)
@@ -1162,8 +1137,6 @@ class AppHost:
                         if identifier in self.changing:
                             raise RuntimeError('This extension is changing lifecycle state.')
                         context = AppContext(self, identifier, args.get('session', ''), task_id, session_id)
-                        context.visual_click = args.get('_visual_click')
-                        context.click_target = args.get('_click_target')
                         context._binding = context._choice()
                         if action == 'observe':
                             # Hermes supplies the turn in pre_tool_call; its native handler can omit it.

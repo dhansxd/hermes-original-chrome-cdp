@@ -1,0 +1,152 @@
+{
+  "version": 1,
+  "sites": {
+    "https://gemini.google.com": [
+      {
+        "target": "Tools",
+        "selector": "button[aria-haspopup=menu]:has(mat-icon[fonticon=plus]),button[aria-label=Tools],button[aria-label=Alat],button[aria-label='Upload and tools'],button[aria-label='Upload & alat']",
+        "opens": "gem-menu-item:has(mat-icon[fonticon=image_create]),[role=menu] [aria-label='Create image'],[role=menu] [aria-label='Buat gambar']"
+      },
+      {
+        "target": "Model picker",
+        "selector": "[data-test-id=bard-mode-menu-button],button[aria-label^=\"Select model\"],button[aria-label^=\"Pilih model\"]",
+        "opens": "gem-menu-item[data-mode-id],[role=menu] [role=menuitemradio],[role=listbox] [role=option]"
+      },
+      {
+        "target": "Create image",
+        "selector": "gem-menu-item:has(mat-icon[fonticon=image_create]),[aria-label=\"Create image\"],[aria-label=\"Buat gambar\"]"
+      },
+      {
+        "target": "Buat gambar",
+        "selector": "gem-menu-item:has(mat-icon[fonticon=image_create]),[aria-label=\"Create image\"],[aria-label=\"Buat gambar\"]"
+      },
+      {
+        "target": "Create video",
+        "selector": "gem-menu-item:has(mat-icon[fonticon=movie]),[aria-label=\"Create video\"],[aria-label=\"Buat video\"]"
+      },
+      {
+        "target": "Buat video",
+        "selector": "gem-menu-item:has(mat-icon[fonticon=movie]),[aria-label=\"Create video\"],[aria-label=\"Buat video\"]"
+      },
+      {
+        "target": "Deep Research",
+        "selector": "gem-menu-item:has(mat-icon[fonticon=deep_research]),gem-menu-item[aria-label=\"Deep Research\"],[role=menu] [aria-label=\"Deep Research\"]"
+      },
+      {
+        "target": "Create music",
+        "selector": "gem-menu-item:has(mat-icon[fonticon=music]),[aria-label=\"Create music\"],[aria-label=\"Buat musik\"]"
+      },
+      {
+        "target": "Buat musik",
+        "selector": "gem-menu-item:has(mat-icon[fonticon=music]),[aria-label=\"Create music\"],[aria-label=\"Buat musik\"]"
+      },
+      {
+        "target": "Send",
+        "selector": ":is(input-area-v2,input-area,fieldset,form) button:is([aria-label=\"Send message\"],[aria-label=\"Kirim pesan\"])"
+      },
+      {
+        "target": "Send message",
+        "selector": ":is(input-area-v2,input-area,fieldset,form) button:is([aria-label=\"Send message\"],[aria-label=\"Kirim pesan\"])"
+      },
+      {
+        "target": "Kirim",
+        "selector": ":is(input-area-v2,input-area,fieldset,form) button:is([aria-label=\"Send message\"],[aria-label=\"Kirim pesan\"])"
+      },
+      {
+        "target": "Kirim pesan",
+        "selector": ":is(input-area-v2,input-area,fieldset,form) button:is([aria-label=\"Send message\"],[aria-label=\"Kirim pesan\"])"
+      },
+      {
+        "target": "Download video",
+        "selector": "generated-video button:is([aria-label=\"Download video\" i],[aria-label=\"Unduh video\" i])"
+      },
+      {
+        "target": "Unduh video",
+        "selector": "generated-video button:is([aria-label=\"Download video\" i],[aria-label=\"Unduh video\" i])"
+      },
+      {
+        "target": "Start research",
+        "label": "Start research"
+      },
+      {
+        "target": "Start research",
+        "label": "Mulai riset"
+      },
+      {
+        "target": "Start research",
+        "label": "Mulai penelitian"
+      },
+      {
+        "target": "Mulai riset",
+        "label": "Mulai riset"
+      },
+      {
+        "target": "Mulai penelitian",
+        "label": "Mulai penelitian"
+      },
+      {
+        "target": "Open research report",
+        "label": "Open research report"
+      },
+      {
+        "target": "Open research report",
+        "label": "Open report"
+      },
+      {
+        "target": "Open research report",
+        "label": "View report"
+      },
+      {
+        "target": "Open research report",
+        "label": "Buka laporan"
+      },
+      {
+        "target": "Open research report",
+        "label": "Lihat laporan"
+      },
+      {
+        "target": "Open report",
+        "label": "Open report"
+      },
+      {
+        "target": "View report",
+        "label": "View report"
+      },
+      {
+        "target": "Buka laporan",
+        "label": "Buka laporan"
+      },
+      {
+        "target": "Lihat laporan",
+        "label": "Lihat laporan"
+      }
+    ],
+    "https://flow.google.com": [
+      {
+        "target": "Settings",
+        "selector": "button.settings-trigger-button",
+        "opens": "flow-prompt-box-settings"
+      },
+      {
+        "target": "Classic model picker",
+        "selector": "flow-prompt-box-settings button[aria-haspopup=menu]",
+        "opens": "[role=menuitem]"
+      },
+      {
+        "target": "Agent settings",
+        "selector": "flow-agent-panel button:is([aria-label=\"Setelan\" i],[aria-label=\"Setelan agen\" i],[aria-label=\"Settings\" i],[aria-label=\"Agent settings\" i])",
+        "opens": "flow-settings-view,flow-unified-settings-view"
+      },
+      {
+        "target": "Image defaults",
+        "selector": "flow-unified-settings-view button.image-defaults-row",
+        "opens": "flow-generation-defaults-view"
+      },
+      {
+        "target": "Video defaults",
+        "selector": "flow-unified-settings-view button.video-defaults-row",
+        "opens": "flow-generation-defaults-view"
+      }
+    ]
+  }
+}

@@ -14,6 +14,11 @@ from pathlib import Path
 from textwrap import indent
 from urllib.parse import urlsplit
 
+if __package__:
+    from .catalog_files import button_text, origin_name, validate_catalog
+else:
+    from catalog_files import button_text, origin_name, validate_catalog
+
 
 LEARNED_ACTIONS = ('list_learned_controls', 'click')
 STATES = ('aria-expanded', 'aria-pressed', 'aria-checked', 'aria-selected')
@@ -133,15 +138,37 @@ function catalogButton(entry, scoped = false) {
         if (nodes.length === 1 && usable(nodes[0]) && names(nodes[0]).includes(entry.label)) return nodes[0];
     }
     const kind = ['navigation','link-entry'].includes(entry.state) ? linkSelector : selector;
-    const candidates = entry.selector ? [...document.querySelectorAll(entry.selector)].filter(usable)
+    const candidates = entry.selector ? [...document.querySelectorAll(entry.selector)].filter(node =>
+        usable(node) && (entry.label ? names(node).includes(entry.label) : !label(node)))
         : matchingControl(kind, entry.label);
     if (candidates.length !== 1 || candidates[0].id !== entry.element_id) return null;
-    return names(candidates[0]).includes(entry.label) ? candidates[0] : null;
+    return entry.selector || names(candidates[0]).includes(entry.label) ? candidates[0] : null;
 }
 const knownLink = entry => {
+    if (entry.selector) return catalogButton(entry);
     const candidates = matchingControl(linkSelector, entry.label);
     return candidates.length === 1 && candidates[0].id === entry.element_id ? candidates[0] : null;
 };
+function findHint(request) {
+    const found = new Map();
+    for (const hint of request.hints) {
+        const kind = hint.link ? linkSelector : selector + ',' + linkSelector;
+        let candidates;
+        try {
+            candidates = hint.selector
+                ? [...document.querySelectorAll(hint.selector)].filter(node => usable(node) &&
+                    (!hint.label || names(node).includes(hint.label)))
+                : matchingControl(kind, hint.label);
+        } catch (error) {
+            if (error.name !== 'SyntaxError') throw error;
+            continue;
+        }
+        for (const node of candidates) {
+            if (!found.has(node)) found.set(node, hint);
+        }
+    }
+    return [...found];
+}
 const unobscured = element => {
     const rect = element.getBoundingClientRect();
     const x = rect.left + rect.width / 2, y = rect.top + rect.height / 2;
@@ -517,7 +544,9 @@ _CLICK_TITLED_LINK = r"""
 _FIND_DOM_CONTROL = r"""
 ((request, origin, path) => {
     if (location.origin !== origin || location.pathname !== path) return {reason:'wrong_page'};
-    const candidates = request.identities
+    const hinted = request.hints ? findHint(request) : [];
+    const candidates = request.hints ? hinted.map(([node]) => node)
+        : request.identities
         ? [...new Set(request.identities.map(entry => catalogButton(entry)).filter(Boolean))]
         : request.selector ? [...document.querySelectorAll(request.selector)].filter(usable)
         : matchingControl(selector + ',' + linkSelector, request.target);
@@ -525,7 +554,9 @@ _FIND_DOM_CONTROL = r"""
     const button = candidates[0];
     if (request.selector && !button.matches(request.selector)) return {reason:'unmatched'};
     if (!unobscured(button)) return {reason:'obscured'};
+    const hint = hinted[0]?.[1];
     const info = {label:label(button), element_id:button.id};
+    if (hint?.selector) info.selector = hint.selector;
     const destination = linkPath(button);
     if (destination) return {...info, state:'navigation', value:destination};
     const href = sameTabHref(button);
@@ -534,9 +565,16 @@ _FIND_DOM_CONTROL = r"""
     if (formPath) return {...info, state:'form-navigation', value:formPath};
     if (!button.matches(selector + ',' + linkSelector) && typeof button.onclick !== 'function' &&
         getComputedStyle(button).cursor !== 'pointer') return {reason:'unmatched'};
-    if (request.opens) {
-        if (visibleMatching(request.opens)) return {reason:'state_changed'};
-        return {...info, state:'selector-visible', value:request.opens};
+    const learnedEffect = request.identities?.find(entry => entry.opens && catalogButton(entry) === button);
+    const effect = hint?.opens || request.opens || learnedEffect?.opens;
+    if (effect) {
+        try {
+            if (visibleMatching(effect)) return {reason:'state_changed'};
+        } catch (error) {
+            if (error.name !== 'SyntaxError') throw error;
+            return {reason:'unmatched'};
+        }
+        return {...info, state:'selector-visible', value:effect};
     }
     for (const state of CLICK_STATES) {
         const before = button.getAttribute(state);
@@ -676,6 +714,10 @@ class ClickCatalog:
                 origin TEXT, page TEXT, target TEXT, control_id TEXT, PRIMARY KEY(origin, page, target)
             )''')
             db.execute('CREATE TABLE IF NOT EXISTS site_preferences (origin TEXT PRIMARY KEY, state TEXT)')
+            db.execute('''CREATE TABLE IF NOT EXISTS button_hints (
+                origin TEXT NOT NULL, target TEXT NOT NULL, spec TEXT NOT NULL,
+                PRIMARY KEY(origin, target, spec)
+            )''')
             yield db
 
     def sites(self):
@@ -689,9 +731,76 @@ class ClickCatalog:
         if not self.path.is_file():
             return []
         with self.open() as db:
-            return [row[0] for row in db.execute('''SELECT label FROM controls WHERE origin=? AND active=1
+            labels = {row[0] for row in db.execute('''SELECT label FROM controls WHERE origin=? AND active=1
                 UNION SELECT target FROM control_targets JOIN controls ON controls.id=control_targets.control_id
-                WHERE controls.origin=? AND active=1 AND typeof(target)='text' ORDER BY 1''', (origin, origin))]
+                WHERE controls.origin=? AND active=1 AND typeof(target)='text' ''', (origin, origin))}
+            labels.update(json.loads(row[0])['target'] for row in db.execute(
+                'SELECT spec FROM button_hints WHERE origin=?', (origin,)))
+            return sorted(labels)
+
+    def button_hints(self, origin, target):
+        if not self.path.is_file():
+            return []
+        with self.open() as db:
+            return [json.loads(row[0]) for row in db.execute(
+                '''SELECT spec FROM button_hints WHERE origin=? AND target=?
+                AND NOT EXISTS (SELECT 1 FROM site_preferences WHERE origin=?) ORDER BY spec''',
+                (origin, target.casefold(), origin))]
+
+    def import_buttons(self, data):
+        sites = validate_catalog(data)
+        inserted = 0
+        with self.open() as db:
+            db.execute('BEGIN IMMEDIATE')
+            for origin, buttons in sites.items():
+                db.execute('INSERT OR IGNORE INTO sites VALUES (?, ?)', (origin, origin_name(origin)))
+                local = {row[0].casefold() for row in db.execute(
+                    '''SELECT label FROM controls WHERE origin=? AND active=1
+                    UNION SELECT target FROM control_targets AS t JOIN controls AS c ON c.id=t.control_id
+                    WHERE c.origin=? AND c.active=1 AND typeof(target)='text'
+                    UNION SELECT target FROM button_hints WHERE origin=?''', (origin, origin, origin))}
+                for spec in buttons:
+                    target = spec['target'].casefold()
+                    if target not in local:
+                        row = db.execute('INSERT OR IGNORE INTO button_hints VALUES (?, ?, ?)',
+                                         (origin, target, json.dumps(spec, sort_keys=True, ensure_ascii=False)))
+                        inserted += row.rowcount
+        return inserted
+
+    def export_buttons(self, origins=()):
+        for origin in origins:
+            origin_name(origin)
+        exported = {'version': 1, 'sites': {}}
+        if not self.path.is_file():
+            return exported
+        with self.open() as db:
+            db.execute('BEGIN')
+            for (origin,) in db.execute('SELECT origin FROM sites ORDER BY origin'):
+                if origins and origin not in origins:
+                    continue
+                try:
+                    origin_name(origin)
+                except ValueError:
+                    continue
+                buttons = {}
+                for row in db.execute('''SELECT label, label AS target, state FROM controls
+                    WHERE origin=? AND active=1
+                    UNION SELECT c.label, t.target, c.state FROM control_targets AS t JOIN controls AS c
+                    ON c.id=t.control_id WHERE c.origin=? AND c.active=1 AND typeof(t.target)='text' ''',
+                                      (origin, origin)):
+                    if button_text(row['target']) and button_text(row['label']):
+                        spec = {'target': row['target'], 'label': row['label']}
+                        if row['state'] in ('navigation', 'link-entry'):
+                            spec['link'] = True
+                        buttons[json.dumps(spec, sort_keys=True)] = spec
+                local_targets = {spec['target'].casefold() for spec in buttons.values()}
+                for target, spec in db.execute('SELECT target, spec FROM button_hints WHERE origin=?', (origin,)):
+                    if target not in local_targets:
+                        spec = json.loads(spec)
+                        buttons[json.dumps(spec, sort_keys=True)] = spec
+                exported['sites'][origin] = sorted(buttons.values(), key=lambda spec: (
+                    spec['target'], json.dumps(spec, sort_keys=True)))
+        return exported
 
     def bind_package_target(self, origin, page, key, label):
         # This private alias becomes usable only once Chrome observes a verified
@@ -714,11 +823,13 @@ class ClickCatalog:
                 if action == 'remove':
                     db.execute('DELETE FROM control_targets WHERE origin=?', (origin,))
                     db.execute('DELETE FROM controls WHERE origin=?', (origin,))
+                    db.execute('DELETE FROM button_hints WHERE origin=?', (origin,))
 
     def record(self, observations, *, target=None):
         if not observations:
             return
         with self.open() as db:
+            db.execute('BEGIN IMMEDIATE')
             for origin, page, control in observations:
                 if db.execute('SELECT 1 FROM site_preferences WHERE origin=?', (origin,)).fetchone():
                     continue
@@ -759,7 +870,8 @@ class ClickCatalog:
         """Return verified identities from other pages; the current UI supplies the effect."""
         with self.open() as db:
             return [dict(row) for row in db.execute(
-                """SELECT DISTINCT label, element_id, state FROM controls AS c
+                """SELECT DISTINCT label, element_id, state,
+                   CASE WHEN state='selector-visible' THEN value END AS opens FROM controls AS c
                    WHERE origin=? AND page<>? AND active=1
                    AND NOT EXISTS (SELECT 1 FROM site_preferences WHERE origin=c.origin)
                    AND (? IS NULL OR label=? OR EXISTS (
@@ -1089,6 +1201,11 @@ class PageLearning:
             self.observations.clear()
         try:
             self.catalog.record(pending)
+        except sqlite3.OperationalError as error:
+            if getattr(error, 'sqlite_errorcode', sqlite3.SQLITE_BUSY) & 0xff in (
+                    sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED):
+                with self.lock:
+                    self.observations.extendleft(reversed(pending))
         except (OSError, sqlite3.Error, UnicodeError):
             pass  # Catalog I/O cannot interrupt native browsing.
 
@@ -1256,15 +1373,18 @@ def catalog_outcome(catalog, entry, status):
     return fallback(status, dispatched=status not in CLICK_NOT_SENT)
 
 
-def attempt_dom_control(url, target, run_expression, *, mapping=None, opens=None, previous=None, identities=None, activate=replay_control):
+def attempt_dom_control(url, target, run_expression, *, mapping=None, opens=None, previous=None,
+                        identities=None, hints=None, activate=replay_control):
     request = {'target': target, **(mapping or {})}
     if identities:
         request['identities'] = identities
+    if hints:
+        request['hints'] = hints
     if opens:
         request['opens'] = opens
     expression = page_expression(_FIND_DOM_CONTROL, request, url)
     candidate = run_expression(expression)
-    if mapping and isinstance(candidate, dict) and candidate.get('reason') == 'unmatched':
+    if (mapping or any('selector' in hint for hint in hints or ())) and isinstance(candidate, dict) and candidate.get('reason') == 'unmatched':
         # A site can render its shell before a mapped control mounts.
         if run_expression(f'Boolean(({expression})?.state)', until=True) is True:
             candidate = run_expression(expression)
@@ -1305,27 +1425,13 @@ def click_titled_link(url, target, mapping, run_expression):
     return {'success': True, 'status': 'ok', 'source': 'catalog', 'dispatched': True}
 
 
-def click_by_target(catalog, url, page, target, run_expression, package_control, package_action, activate):
+def click_by_target(catalog, url, page, target, run_expression, package_control, button_hints, activate):
     """Prefer a verified mapping, then inspect for the same target in the owned tab."""
     origin = url[0]
     try:
         controls = catalog.list(origin, page, target) if catalog is not None else []
-        shared = catalog.site_buttons(origin, page, target) if catalog is not None else []
     except (OSError, sqlite3.Error):
-        catalog, controls, shared = None, [], []
-    if package_action:
-        hint = None
-        choices = controls or shared
-        if len(choices) == 1:
-            hint = {key: choices[0][key] for key in ('label', 'element_id')}
-        result = package_action(origin, target, hint, url[1])
-        if result is not None:
-            # Some buttons must verify the active editor, task or delivery after locating the target.
-            # Only rediscover a command outside its handler if it explicitly reports a missing target.
-            missing = (result.get('dispatched') is False and result.get('reason') in
-                       {'unmatched', 'obscured'} and not result.get('_guarded_visual'))
-            if not missing:
-                return result
+        catalog, controls = None, []
     try:
         if catalog is not None and not controls:
             controls = controls_on_page(catalog, url, page, target, run_expression)['controls']
@@ -1352,26 +1458,34 @@ def click_by_target(catalog, url, page, target, run_expression, package_control,
     # Use the original label for lookups after the display name of a cached link was resolved.
     requested_target = target
     target = entry['label'] if entry else target
-    mapped = package_control(origin, requested_target, url[1]) if package_control else None
-    if mapped and 'card' in mapped and activate is not replay_control:
-        mapped = None
-    if mapped and 'card' in mapped:
-        outcome = click_titled_link(url, target, mapped, run_expression)
-        if outcome is not None:
-            return outcome
-        mapped = None
+    shared, hints = [], []
+    if catalog is not None:
+        with suppress(OSError, sqlite3.Error):
+            shared = catalog.site_buttons(origin, page, requested_target)
+            hints = catalog.button_hints(origin, requested_target)
+    if button_hints:
+        hints += button_hints(origin, requested_target)
     opens = entry['value'] if entry and entry['state'] == 'selector-visible' else None
     source = 'catalog'
     candidate, status = None, 'unmatched'
     if shared:
-        candidate, status = attempt_dom_control(url, target, run_expression, mapping=mapped,
+        candidate, status = attempt_dom_control(url, target, run_expression,
                                                 identities=shared, activate=activate)
         labels = {row['label'] for row in shared}
         if not entry and len(labels) == 1:
             target = next(iter(labels))
-    if status in ('unmatched', 'obscured') and mapped and (not entry or requested_target != target):
-        candidate, status = attempt_dom_control(url, target, run_expression, mapping=mapped, activate=activate)
-        opens = mapped.get('opens')
+    if status in ('unmatched', 'obscured') and hints:
+        candidate, status = attempt_dom_control(url, target, run_expression, hints=hints, activate=activate)
+    if status in ('unmatched', 'obscured') and package_control:
+        mapped = package_control(origin, requested_target, url[1])
+        if mapped and 'card' in mapped:
+            if activate is replay_control:
+                outcome = click_titled_link(url, target, mapped, run_expression)
+                if outcome is not None:
+                    return outcome
+        elif mapped and (not entry or requested_target != target):
+            candidate, status = attempt_dom_control(url, target, run_expression, mapping=mapped, activate=activate)
+            opens = mapped.get('opens')
     if status in ('unmatched', 'obscured'):
         source = 'dom'
         # A reconstructed DOM node can only demonstrate these effects after dispatch.
@@ -1396,11 +1510,11 @@ def click_by_target(catalog, url, page, target, run_expression, package_control,
     with suppress(OSError, sqlite3.Error):
         control_id = catalog.record([(origin, page, proof)], target=requested_target)
         if control_id is not None:
-            result.update(control=control_id, repaired=entry is not None)
+            result.update(control=control_id, repaired=entry is not None or (source == 'dom' and bool(hints)))
     return result
 
 
-def cached_action(catalog, command, run_expression, *, package_control=None, package_action=None, activate=replay_control):
+def cached_action(catalog, command, run_expression, *, package_control=None, button_hints=None, activate=replay_control):
     params = command.get('params', {})
     action = command['action']
     if not isinstance(params, dict):
@@ -1413,7 +1527,7 @@ def cached_action(catalog, command, run_expression, *, package_control=None, pac
         url = run_expression('[location.origin, location.pathname]')
         _, page = page_key(url)
         target = target.strip()
-        return click_by_target(catalog, url, page, target, run_expression, package_control, package_action, activate)
+        return click_by_target(catalog, url, page, target, run_expression, package_control, button_hints, activate)
     if (action != 'list_learned_controls' or set(params) - {'label'} or
             ('label' in params and (not isinstance(params['label'], str) or not 0 < len(params['label']) <= 100))):
         raise ValueError('Pass an optional exact label to list_learned_controls.')

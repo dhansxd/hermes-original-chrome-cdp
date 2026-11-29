@@ -6,42 +6,7 @@
   "profile_policy": "rotate_on_limit",
   "handoff_mode": "manual",
   "rolling_parameters": {"reply": "continuation"},
-  "click_targets": {
-    "origin": "https://gemini.google.com",
-    "controls": {
-      "Tools": {
-        "selector": "button[aria-haspopup=menu]:has(mat-icon[fonticon=plus]),button[aria-label=Tools],button[aria-label=Alat],button[aria-label='Upload and tools'],button[aria-label='Upload & alat']",
-        "opens": "gem-menu-item:has(mat-icon[fonticon=image_create]),[role=menu] [aria-label='Create image'],[role=menu] [aria-label='Buat gambar']"
-      },
-      "Model picker": {
-        "selector": "[data-test-id=bard-mode-menu-button],button[aria-label^=\"Select model\"],button[aria-label^=\"Pilih model\"]",
-        "opens": "gem-menu-item[data-mode-id],[role=menu] [role=menuitemradio],[role=listbox] [role=option]"
-      }
-    }
-  },
-  "click_commands": {
-    "Create image": "create_image",
-    "Create video": "create_video",
-    "Deep Research": "deep_research",
-    "Create music": "create_music",
-    "Send": "send",
-    "Send message": "send",
-    "Download video": "download_video",
-    "Start research": "start_research",
-    "Mulai penelitian": "start_research",
-    "Open research report": "open_research_report",
-    "Open report": "open_research_report",
-    "View report": "open_research_report",
-    "Lihat laporan": "open_research_report",
-    "Buat gambar": "create_image",
-    "Buat video": "create_video",
-    "Buat musik": "create_music",
-    "Kirim": "send",
-    "Kirim pesan": "send",
-    "Unduh video": "download_video",
-    "Mulai riset": "start_research",
-    "Buka laporan": "open_research_report"
-  },
+  "click_targets": {"origin": "https://gemini.google.com"},
   "operations": {
     "open_chat": {
       "description": "Open Gemini Web or an existing conversation by ID in this Chrome session. Return only the current chat ID.",
@@ -85,6 +50,10 @@
     },
     "read_result": {
       "description": "Read the visible Gemini response or verified research report, up to 4,000 characters. Follow next_control while research is pending. A bound Deep Research response with only text returns research_no_plan.",
+      "parameters": {"type": "object", "properties": {}, "additionalProperties": false}
+    },
+    "download_video": {
+      "description": "Download the video in the active Gemini response and verify the Chrome download before returning the file.",
       "parameters": {"type": "object", "properties": {}, "additionalProperties": false}
     },
     "inspect": {

@@ -66,7 +66,7 @@ class GeminiAppTests(ChromeFixture):
         entry = next(app for app in listing['apps'] if app['id'] == 'gemini')
         self.assertTrue(entry['enabled'])
         self.assertEqual(entry['operations'], [
-            'open_chat', 'type_prompt', 'select_model', 'read_result', 'inspect', 'reply',
+            'open_chat', 'type_prompt', 'select_model', 'read_result', 'download_video', 'inspect', 'reply',
         ])
         details = json.loads(self.host.handle({'action': 'describe', 'app': 'gemini'}))
         self.assertIn('Choose an existing Chrome profile', details['guide'])

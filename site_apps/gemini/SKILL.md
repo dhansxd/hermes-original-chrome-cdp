@@ -16,9 +16,8 @@ open a menu with a named click in that same session:
 {"action":"click","params":{"target":"Model picker"}}
 ```
 
-Read any required labels from the open menu using `read`.
-Use the package's mapped operations below for composing, selecting a tool or
-model, and following a submission.
+Open the relevant menu before clicking an item inside it. Use `read` if
+you need to see current menu labels.
 
 For an existing Deep Research report, open its conversation and call
 `read_result`. Follow the offered `Open research report` control and read
@@ -26,11 +25,9 @@ the report in that same session.
 
 To start Deep Research, use the topic from the request or the conversation. Ask for
 the topic if it is missing. Select `Deep Research`, enter the topic, then send it
-once. A confirmed selection returns `mode_active: true`. If Send reports that
-Deep Research is inactive, inspect the composer in the same window and confirm
-the selection before sending. Use the same composer actions for a research
-follow-up. Follow `next_control` while Gemini is preparing the plan, including
-when Send reports `research_submission_pending`. Use the browser progress
+once. Confirm that Deep Research is selected in the composer before
+sending. Use the same composer actions for a research follow-up.
+Follow `next_control` while Gemini is preparing the plan. Use the browser progress
 checks in the same window during the wait. After a reload, check the existing
 submission there. For a request to run the research, use the start
 button when Gemini presents the plan. Open a completed report when offered,
@@ -44,9 +41,10 @@ fallback.
 | --- | --- |
 | `open_chat` | Open Gemini Web or an existing conversation by ID |
 | `type_prompt` | Fill the empty composer without submitting |
-| `click` | Request a UI target such as `Create image`, `Deep Research`, or `Send`. Send reports `running` while Gemini prepares the result. |
+| Named click | Request a UI target such as `Create image`, `Deep Research`, or `Send` in the current page. |
 | `select_model` | Click the model matching the visible label |
 | `read_result` | Read the latest visible text response or report that it is still running |
+| `download_video` | Download and verify the video in the active response |
 
 For example, select a mapped tool in the open chat using:
 
@@ -54,14 +52,12 @@ For example, select a mapped tool in the open chat using:
 {"action":"click","session":"work","params":{"target":"Create image"}}
 ```
 
-For Send and Start research, the plugin looks for the requested button in
-the composer or research turn. Continue any returned `screenshot_id` with
-the same click target and a point on the image in that session. The package
-rechecks the button and the submission state before clicking. If a result
+Continue any returned `screenshot_id` with the same click target and
+a point on the image in that session. If a result
 is unconfirmed, check progress in the chat before retrying. Verify the new
 result and finish any requested download before ending the turn.
-For an existing or newly generated video, call `click` with `target: Download video`
-on the requested response. Follow `read_result` while Chrome finishes its download.
+For a video in the active response, use `{"app":"gemini","operation":"download_video"}`.
+Follow `read_result` while Chrome finishes its download.
 Use the verified `data.file.path` for the current channel's requested attachment.
 A “video ready” message only confirms generation. If verification fails, report the
 download error and keep the real site as the source.

@@ -25,6 +25,10 @@ and verification evidence before calling a checklist item complete.
   buttons together. Keep private page paths out of the directory. Clicking a
   named control may require checking the current composer or a previous
   submission. Preserve those checks when a site's markup changes.
+- Publish the button catalog as a separate, downloadable data file. Export
+  and import the same format for backup, migration and sharing. Preserve
+  local mappings on import. Share verified controls between active tasks
+  as soon as they are saved, with each task operating in its own window.
 - Check general browsing on a site without an extension. Judge each mapped
   control by what it does in the site UI. A site's service behavior or the
   completion of one example task does not define general browser acceptance.

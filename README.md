@@ -28,10 +28,10 @@ and `describe` with the returned ID to see their named buttons. A mapped
 click reports `source: catalog` whether the button was supplied or learned. A screenshot position can continue an
 existing click only when the plugin returns a screenshot ID.
 
-On the Mac, the bundled Flow and Gemini operations also resolve their internal
-buttons against the same site's verified catalog. They check the active project,
-conversation or composer before dispatch. A verified button remains available to
-ordinary named clicks and to other operations that target the same element.
+The bundled Flow and Gemini mappings are entries in the same browser catalog.
+Their explicit workflow operations can reuse the catalog while checking the
+active project, conversation or composer. A verified button is available to
+other tasks as soon as its catalog entry is saved.
 
 If a click is dispatched before the page responds, read the result in the
 same tab. The catalog can learn the click from a later control state change
@@ -388,6 +388,27 @@ Keep any page content or screenshots produced during that check local.
 The [step-by-step tutorial](docs/TUTORIAL.md) covers installation checks, profile
 changes, parallel sessions, updates, and switching back to the built-in browser.
 
+## Back up and share the button catalog
+
+[Download the public catalog JSON](catalogs/original-chrome-buttons.json)
+from the repository using **Download raw file**. Use the same command to
+import that file or restore a catalog from another Hermes installation.
+
+```sh
+python3 ~/.hermes/plugins/original-chrome-default/catalog_transfer.py export ~/chrome-buttons.json
+python3 ~/.hermes/plugins/original-chrome-default/catalog_transfer.py import ~/chrome-buttons.json
+```
+
+Add `--origin https://flow.google.com` to export one site. Repeat `--origin`
+to export several sites. Use `--profile NAME` to select a Hermes profile.
+The export creates a new file. Button labels are included. Review the file
+before sharing it. Chrome profiles, cookies, account metadata, form values
+and private page URLs are outside the catalog format.
+
+Import preserves mappings the destination already has. New mappings are
+used automatically by named clicks after matching the current page. The
+same catalog serves concurrent tasks, each in its own Chrome window.
+
 ## Keep a window available across turns
 
 After the requested page or action is ready, use `{"action":"keep_window"}` in
@@ -583,6 +604,7 @@ deadline after the single close action.
 For real Chrome acceptance, run this command with the Python environment used by Hermes.
 
 ```sh
+hermes --run-module unittest discover -s tests -p live_catalog_transfer.py
 python tests/live_native.py --check-native-focus --require-unmodified-harness
 python tests/live_profiles.py
 python tests/live_apps.py

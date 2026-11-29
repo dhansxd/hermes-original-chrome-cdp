@@ -53,10 +53,36 @@ pemetaan impor ikut dipakai otomatis oleh resolver klik yang sama setelah
 dicocokkan dengan UI aktif. Jika UI berubah, jalur DOM dan screenshot
 tetap tersedia untuk menemukan ulang dan memperbaiki pemetaan.
 
-- [ ] Buktikan ekspor dan pemulihan katalog ke instalasi kosong, penggabungan
+- [x] Buktikan ekspor dan pemulihan katalog ke instalasi kosong, penggabungan
   ke katalog yang sudah ada, serta pemakaian tombol impor lewat
-  `browser_exec` pada halaman lain di situs yang sama. Verifikasi berkas
-  publik dapat diunduh terpisah dari paket plugin.
+  `browser_exec` pada halaman lain di situs yang sama. Berkas publik
+  [tersedia sebagai JSON tersendiri](catalogs/original-chrome-buttons.json).
+
+Kandidat 0.19.8 memuat pemetaan Gemini dan Flow dari JSON yang sama dengan
+format impor. Pemetaan terverifikasi lokal diprioritaskan. Impor
+memvalidasi berkas sebelum transaksi dan menyimpan petunjuk sebagai data.
+Ekspor hasil belajar membawa nama dan jenis kontrol yang dapat dipakai
+lintas halaman. Tujuan navigasi, ID elemen dinamis, dan bukti hasil khusus
+halaman diperiksa kembali di perangkat tujuan.
+
+Pada Chrome 158.0.8127.38, macOS 27.2.1, Hermes `a428f5344f77`, dan Browser
+Harness 0.1.13, skenario [IANA](https://www.iana.org/about) dijalankan pada
+pembanding `1bb4335` dan kandidat. Agent pertama mempelajari Domains dari
+DOM. Agent kedua memakai katalog di halaman dan profil Chrome berbeda
+saat jendela pertama masih terbuka. Klik paralel untuk About dan Numbers
+menyimpan keduanya. Setelah cleanup pertama, agent kedua masih bisa memakai
+katalog. Pembanding belum punya ekspor-impor. Pada kandidat, profil Hermes
+kosong mengimpor backup serta JSON publik dan memakai Domains lewat
+`browser_exec`. Inventori akhir kedua versi tidak menyisakan jendela uji.
+
+Regresi SQLite mereproduksi hilangnya observasi saat database terkunci.
+Kandidat menyimpan ulang observasi tertunda pada kesempatan berikutnya.
+Regresi popup di kandidat awal menemukan Setelan lintas halaman tidak
+terkonfirmasi. Setelah katalog membawa kembali bukti panel yang relevan,
+skenario yang sama lulus di Chrome. Suite lokal lulus 504 tes. Uji pengelola
+plugin resmi di Hermes terpisah juga lulus untuk pemasangan versi pembanding,
+update yang membawa kedua berkas katalog, disable, serta uninstall bersih
+sambil mempertahankan JSON yang telah diekspor.
 
 ### Pemulihan pembacaan native dan klik dalam satu sesi
 

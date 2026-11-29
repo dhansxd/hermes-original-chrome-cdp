@@ -41,6 +41,10 @@ elif not base or ({fresh!r} and route['path'].rstrip('/') != home):
 
 
 def run(context, operation, params):
+    if operation == 'download_video':
+        if params:
+            raise ValueError('Gemini download_video takes no parameters.')
+        return video.download(context, context.directory / 'pending-video.json')
     if operation == 'open_chat':
         if set(params) - {'chat'}:
             raise ValueError('Gemini open_chat accepts only an optional chat ID.')

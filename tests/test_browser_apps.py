@@ -512,12 +512,12 @@ class BrowserAppTests(unittest.TestCase):
         self.assertTrue(manage('remove')['removed'])
         self.assertEqual(ids(), {'my-site', 'flow'})
         self.assertFalse(manage('describe')['success'])
-        self.assertIsNone(self.host.site_click_mapping('https://gemini.google.com', 'Send', commands=True))
+        self.assertFalse(self.host.bundled_button_hints('https://gemini.google.com', 'Send'))
         self.assertEqual((stale / 'local.txt').read_text(), 'user')
         self.assertTrue(manage('enable')['enabled'])
         self.assertEqual(ids(), {'gemini', 'my-site', 'flow'})
-        self.assertEqual(self.host.site_click_mapping(
-            'https://gemini.google.com', 'Send', commands=True)['params'], {'control': 'send'})
+        self.assertEqual([spec['target'] for spec in self.host.bundled_button_hints(
+            'https://gemini.google.com', 'Send')], ['Send'])
 
     def test_bad_package_does_not_hide_healthy_packages(self):
         self.package('healthy')

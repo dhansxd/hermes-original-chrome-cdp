@@ -891,6 +891,10 @@ def exercise(*, visual=False, extension=None, automatic=False, basic=None, visua
             }))
             (package / 'app.py').write_text('def run(context, operation, params):\n    raise RuntimeError("Unexpected package operation")\n')
             source = shutil.copytree(source, home / 'plugin', ignore=shutil.ignore_patterns('.git', '__pycache__'))
+            controls_path = source / 'catalogs' / 'original-chrome-buttons.json'
+            seeds = json.loads(controls_path.read_text())
+            seeds['sites'] = {origin: [spec for buttons in seeds['sites'].values() for spec in buttons]}
+            controls_path.write_text(json.dumps(seeds))
             for app in ('gemini', 'flow'):
                 bundled = json.loads((source / 'site_apps' / app / 'app.json').read_text())
                 bundled['click_targets']['origin'] = origin
