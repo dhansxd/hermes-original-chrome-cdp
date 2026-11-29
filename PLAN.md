@@ -124,10 +124,19 @@ Chrome milik tugas tertutup. Pembacaan berikutnya dalam giliran yang sama
 menghasilkan `about:blank`. Uji memakai profil Hermes sementara. Setelah
 tugas selesai, daftar jendela Chrome kembali ke keadaan awal.
 
-Temuan ini masih terbuka. Hermes memanggil `provider.close_session` saat
-membersihkan sesi idle. Plugin juga memakai penutupan sesi untuk melepaskan
-jendela ketika tugas selesai. Perbaikan perlu mempertahankan halaman selama
-giliran aktif sekaligus menjaga cleanup akhir, Stop, dan retensi eksplisit.
+Perbaikan ada di plugin 0.20.3, revisi `4d8ce0d`. Hermes tetap membersihkan
+cache yang idle. Saat giliran pemilik masih aktif, plugin dapat memberikan
+kembali koneksi ke jendela yang sama. Stop dan akhir giliran tetap melepaskan
+jendela tugas. Retensi lintas giliran tetap memerlukan `keep_window`.
+
+Uji `tests/live_idle_window.py` memakai Hermes 0.23.5, Chrome 158.0.8127.38
+dan macOS 27.2.1. Tugas membuka dua tab IANA di satu jendela. Pada revisi
+pembanding `4c4e9d9`, panggilan berikutnya mendapat `about:blank` setelah
+150 detik. Pada kandidat, sesudah 147 detik, URL, waktu pemuatan dokumen,
+sesi provider, dan jendela fisik tetap sama. Stop menutup jendela tugas,
+tugas lain tetap bisa membaca halamannya, lalu akhir tugas kedua menutup
+jendelanya. Uji retensi eksplisit lintas giliran lulus di kedua revisi.
+294 uji unit lulus pada kandidat. Uji ini menggunakan Chrome lokal di Mac.
 
 Panduan verifikasi Simpan kini meminta Hermes membaca nilai pada item yang
 sama setelah refresh yang aman, atau membuka kembali editor dan membaca
