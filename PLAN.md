@@ -75,3 +75,20 @@ Pembanding produksi `17b122d4`, kandidat kode `84b1490`.
 
 Pemeriksaan Windows pada revisi ini mencakup kode dan pengujian transport.
 Pengujian memakai perangkat Windows fisik masih ditunda.
+
+### Pemakaian ulang klik dan penutupan koneksi pada 0.20.1
+
+Pembanding `ffd7219b` (0.20.0) dan kandidat `7ff2176` (0.20.1) memakai
+Hermes 0.23.5, Chrome 158.0.8127.38, dan macOS 27.2.1. Klik dijalankan
+melalui `browser_exec` bawaan Hermes.
+
+| Skenario | Pembanding | Kandidat |
+| --- | --- | --- |
+| Membuka editor dari kartu video di proyek yang sudah ada pada situs asli | Klik dari screenshot berhasil, lalu sesi kedua meminta screenshot lagi. | Sesi kedua membuka editor melalui katalog. Setelah JSON dipulihkan ke katalog kosong, tugas baru juga berhasil membuka editor. |
+| Judul kartu atau jumlah kartu berubah di halaman lain | Klik yang terpelajari belum bisa dipakai kembali. | Ikon unik tetap bisa dipakai setelah judul berubah. Jika dua kartu memiliki ikon yang sama, keduanya tetap utuh sampai target jelas. |
+| Editor mengonfirmasi kiriman setelah klik selesai | Tombol masih belum tercatat sesudah draf kosong dan tombol kirim nonaktif. | Di halaman uji Chrome, pembacaan berikutnya mengonfirmasi klik, termasuk ketika situs mengganti elemen editor dan tombol. Hanya mengosongkan draf belum cukup untuk mengaktifkan pemetaan. Uji ini tidak mengirim permintaan pembuatan media baru. |
+| Menutup jendela milik tugas | Koneksi CDP mencoba tersambung lagi sesudah jendela ditutup. | Di proyek asli, jendela uji ditutup dan supervisor tugas dilepas. Uji pergantian koneksi memeriksa bahwa koneksi pengganti tetap hidup. |
+
+Pada kandidat ini, 292 uji unit dan 27 skenario regresi di Chrome lulus.
+Uji di IANA juga memakai dua profil Chrome untuk memeriksa pemakaian ulang
+pada halaman berbeda serta pemulihan katalog JSON.
