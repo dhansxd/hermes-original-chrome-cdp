@@ -146,6 +146,12 @@
         "target": "Video defaults",
         "selector": "flow-unified-settings-view button.video-defaults-row",
         "opens": "flow-generation-defaults-view"
+      },
+      {
+        "target": "Open project by title",
+        "card": "flow-project-card",
+        "title": ".project-title-text",
+        "selector": "a.project-thumbnail-container[href^=\"/project/\"]"
       }
     ]
   }

@@ -1,11 +1,13 @@
 """Collect an owned page's native Chrome download across the SSH connection."""
 import json
 import re
-from pathlib import PureWindowsPath
+from dataclasses import dataclass
+from pathlib import Path, PureWindowsPath
+from typing import Callable
 from uuid import UUID
 
 
-READ_EVENTS = """
+_RECORD = """
 import json, time
 from pathlib import Path
 record = Path(%r)
@@ -14,6 +16,9 @@ def save():
     temporary = record.with_suffix('.tmp')
     temporary.write_text(json.dumps(state))
     temporary.replace(record)
+"""
+
+ARM_EVENTS = _RECORD + """
 def frame_ids(node):
     return {node['frame']['id']}.union(*(frame_ids(c) for c in node.get('childFrames', [])))
 cdp('Page.enable')
@@ -22,7 +27,10 @@ if not state.get('clicked'):
     drain_events()
     state.update(clicked=True, frames=list(frames))
     save()
-    exec(%r, globals())
+"""
+
+
+READ_EVENTS = _RECORD + """
 deadline = time.monotonic() + %r
 while time.monotonic() < deadline:
     for event in drain_events():
@@ -63,30 +71,54 @@ def history_progress(desktop, profile, browser, history):
             'history_path': receipt['path']}
 
 
-def collect(context, record, action, execute, save, timeout):
-    desktop = context.host.provider.desktop(context.device)
+@dataclass
+class DownloadSource:
+    desktop: object
+    profile: str
+    browser: object
+    directory: Path
+    check_owner: Callable
+
+
+def save(record, state):
+    temporary = record.with_suffix('.tmp')
+    temporary.write_text(json.dumps(state))
+    temporary.replace(record)
+
+
+def collect(context, record, dispatch, execute, timeout):
+    desktop = context.desktop
     profile = context.profile
     record.parent.mkdir(exist_ok=True)
     if record.exists():
         state = json.loads(record.read_text())
     else:
+        if dispatch is None:
+            raise ValueError('This download receipt does not belong to the current task window.')
         state = {'before': {row['name']: row for row in desktop.download_files(profile)}}
-        page = context._remote_browser().unique_download_page()
+        page = context.browser.unique_download_page()
         if page:
             receipts = desktop.download_receipts(profile, page)
             if receipts is not None:
                 state['history'] = {'page': page, 'after': receipts[0]['id'] if receipts else 0}
         save(record, state)
+    if not state.get('clicked'):
+        execute(ARM_EVENTS % str(record), 15)
+        if dispatch is None:
+            raise ValueError('The download click was not started.')
+        outcome = dispatch()
+        if not outcome.get('dispatched'):
+            return outcome
     if state.get('file'):
         return state['file']
     if state.get('progress', {}).get('state') != 'completed':
         # Page events remain the primary receipt. Chrome History can provide
         # the receipt for a download that did not produce those events.
         observe = min(timeout, 8) if state.get('history') and not state.get('guid') else timeout
-        execute(READ_EVENTS % (str(record), action, observe), timeout + 15)
+        execute(READ_EVENTS % (str(record), observe), timeout + 15)
         state = json.loads(record.read_text())
         if not state.get('guid') and state.get('history'):
-            state.update(history_progress(desktop, profile, context._remote_browser(), state['history']))
+            state.update(history_progress(desktop, profile, context.browser, state['history']))
             save(record, state)
     progress = state.get('progress', {})
     pending = {'pending': True, 'guid': state.get('guid')}
@@ -110,7 +142,7 @@ def collect(context, record, action, execute, save, timeout):
     folder.mkdir(exist_ok=True)
     suffix = PureWindowsPath(candidates[0]['name']).suffix
     target = folder / (record.stem + suffix)
-    file = desktop.fetch_download(profile, candidates[0], target, context._choice,
+    file = desktop.fetch_download(profile, candidates[0], target, context.check_owner,
                                   expected_path=state.get('history_path'))
     state['file'] = {**file, 'guid': state['guid']}
     save(record, state)

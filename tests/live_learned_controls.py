@@ -1,5 +1,6 @@
 """Original Chrome learns DOM and screenshot clicks through native Hermes browser_exec."""
 import json
+import os
 import sqlite3
 import shutil
 import sys
@@ -559,9 +560,12 @@ def exercise_site_popups(script, learned, origin):
     assert learned('navigate', url=origin + '/app/speech-synthesis/text-to-speech')['success']
     script('assert wait_for_element(".settings-trigger-button", timeout=8)')
     script(f'js({eleven!r})')
-    assert learned('click', target='Settings')['success']
+    opened = learned('click', target='Settings')
+    assert opened['success'], opened
     script('assert js("document.body.dataset.order") == "intro,studio,black-friday,v4"')
     script('assert js("!document.querySelector(\'flow-prompt-box-settings\').hidden")')
+    registered = {item['label'] for item in learned('list_learned_controls')['controls']}
+    assert 'Got it' in registered and 'Dismiss' in registered, registered
     print('NATIVE_SITE_POPUP_ORDER_PASS', flush=True)
 
 
@@ -813,7 +817,7 @@ def exercise_visual_continuation(script, learned, url, provider):
     duplicate = learned('click', **fresh)
     assert not duplicate.get('dispatched'), duplicate
     script(f'goto_url({url!r}); assert wait_for_element("button", timeout=8)')
-    replayed = learned('click', target='Show details')
+    replayed = learned('click', target=target)
     assert replayed.get('success') and replayed.get('source') == 'catalog' and replayed.get('control') == row['id'], replayed
     assert list(provider.sessions.values()) == [owned]
     print('NATIVE_VISUAL_CONTINUATION_PASS', flush=True)
@@ -891,7 +895,7 @@ def exercise_late_click(learned, script, server, origin, catalog):
 
 def exercise(*, visual=False, extension=None, automatic=False, basic=None, visual_continuation=False):
     Fixture.version = 1
-    source = Path(__file__).resolve().parents[1]
+    source = Path(os.environ.get('ORIGINAL_CHROME_TEST_SOURCE', Path(__file__).resolve().parents[1]))
     before = window_keys()
     with ThreadingHTTPServer(('127.0.0.1', 0), Fixture) as server, tempfile.TemporaryDirectory() as temp:
         threading.Thread(target=server.serve_forever, daemon=True).start()
@@ -899,25 +903,12 @@ def exercise(*, visual=False, extension=None, automatic=False, basic=None, visua
         url = origin + ('/new-controls' if extension else '/settings?private=must-not-be-persisted')
         home = Path(temp).resolve()
         if automatic or basic in ('flow-project-title', 'site-popups'):
-            package = home / 'browser-apps' / 'fixture'
-            package.mkdir(parents=True)
-            (package / 'app.json').write_text(json.dumps({
-                'api_version': 1, 'id': 'fixture', 'name': 'Fixture', 'operations': {},
-                'click_targets': {'origin': origin,
-                                  'controls': {'Show details': {'selector': '#details-1'}}},
-            }))
-            (package / 'app.py').write_text('def run(context, operation, params):\n    raise RuntimeError("Unexpected package operation")\n')
             source = shutil.copytree(source, home / 'plugin', ignore=shutil.ignore_patterns('.git', '__pycache__'))
             controls_path = source / 'catalogs' / 'original-chrome-buttons.json'
             seeds = json.loads(controls_path.read_text())
             seeds['sites'] = {origin: [spec for buttons in seeds['sites'].values() for spec in buttons]}
+            seeds['sites'][origin].append({'target': 'Show details', 'selector': '#details-1'})
             controls_path.write_text(json.dumps(seeds))
-            for app in ('gemini', 'flow'):
-                bundled = json.loads((source / 'site_apps' / app / 'app.json').read_text())
-                bundled['click_targets']['origin'] = origin
-                fixture = source / 'site_apps' / app
-                (fixture / 'app.json').write_text(json.dumps(bundled))
-                (fixture / 'app.py').write_text('def run(context, operation, params):\n    raise RuntimeError("Unexpected package operation")\n')
         (home / 'config.yaml').write_text('''browser:
   cloud_provider: original-chrome-default
   auto_local_for_private_urls: false
@@ -1109,12 +1100,7 @@ print(js("document.querySelector('#inside').textContent", target_id=frame))
                                 assert frame.get('success') and frame['output'].strip() == 'Text in the owned iframe', frame
                                 continue
                             if basic == 'site-popups':
-                                module = sys.modules.get(type(provider).__module__.rsplit('.', 1)[0] + '.site_popups')
-                                if module:
-                                    with patch.dict(module.SITE_ORIGINS, flow=origin, elevenlabs=origin):
-                                        exercise_site_popups(script, learned, origin)
-                                else:
-                                    exercise_site_popups(script, learned, origin)
+                                exercise_site_popups(script, learned, origin)
                                 continue
                             if basic == 'structured':
                                 direct = call(code='click_at_xy(10, 10)')

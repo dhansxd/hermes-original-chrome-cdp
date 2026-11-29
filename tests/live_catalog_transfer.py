@@ -1,4 +1,5 @@
 """Exercise a shared and restored catalog through Hermes on the public IANA site."""
+import ast
 import json
 import os
 import subprocess
@@ -51,21 +52,23 @@ class Task:
     def __init__(self, home):
         self.home = home
         self.id = uuid.uuid4().hex
+        self.turn_id = self.id
 
-    def call(self, name, **args):
+    def call(self, name, *, expect_success=True, **args):
         with set_hermes_home_override(self.home):
             tokens = set_session_vars(platform='cli', session_key=self.id, session_id=self.id)
             try:
                 result = handle_function_call(name, {'session': 'catalog', **args}, task_id=self.id,
-                                              session_id=self.id, turn_id=self.id, tool_call_id=uuid.uuid4().hex)
+                                              session_id=self.id, turn_id=self.turn_id, tool_call_id=uuid.uuid4().hex)
             finally:
                 clear_session_vars(tokens)
         result = json.loads(result) if isinstance(result, str) else result
-        assert result.get('success'), result
+        if expect_success:
+            assert result.get('success'), result
         return result
 
     def browser(self, action, **params):
-        return self.call('browser_exec', site_control=json.dumps({'action': action, 'params': params}))
+        return self.call('browser_exec', site_control=json.dumps({'action': action, **({'params': params} if params else {})}))
 
     def select(self, profile):
         self.call('chrome_profiles', action='select', profile=profile)
@@ -80,7 +83,7 @@ class Task:
 
     def end(self):
         with set_hermes_home_override(self.home):
-            invoke_hook('on_session_end', task_id=self.id, session_id=self.id, turn_id=self.id,
+            invoke_hook('on_session_end', task_id=self.id, session_id=self.id, turn_id=self.turn_id,
                         completed=True, failed=False, interrupted=False)
 
 
@@ -141,6 +144,48 @@ def verify(source):
 
 
 class LiveCatalogTransfer(unittest.TestCase):
+    def test_screenshot_name_reused_on_another_page_and_profile(self):
+        before = window_keys()
+        source = Path(os.environ.get('ORIGINAL_CHROME_TEST_SOURCE', Path(__file__).resolve().parents[1]))
+        with tempfile.TemporaryDirectory() as temp:
+            home = Path(temp) / 'home'
+            with test_host(home, source):
+                first, second = Task(home), Task(home)
+                try:
+                    profiles = first.call('chrome_profiles', action='list')['profiles']
+                    first.select(profiles[0]['id'])
+                    second.select(profiles[1]['id'])
+                    first.browser('navigate', url=ORIGIN + '/about')
+                    name = 'Buka direktori domain'
+                    action = {'action': 'click', 'params': {'target': name}}
+                    offer = first.call('browser_exec', site_control=json.dumps(action), expect_success=False)
+                    if offer.get('_multimodal'):
+                        offer = json.loads(offer['text_summary'])
+                    self.assertEqual(offer.get('source'), 'screenshot', offer)
+                    # The public top navigation supplies stable geometry for the test pointer.
+                    geometry = """(() => {
+                        const links = [...document.querySelectorAll('a[href]')].filter(a =>
+                            a.pathname === '/domains' && a.innerText.trim() === 'Domains' && a.getClientRects().length);
+                        if (links.length !== 1) return null;
+                        const r = links[0].getBoundingClientRect();
+                        return [(r.x + r.width/2)/innerWidth, (r.y + r.height/2)/innerHeight];
+                    })()"""
+                    point = first.call('browser_exec', code=f'print(js({geometry!r}))')
+                    xy = ast.literal_eval(point['output'])
+                    self.assertIsInstance(xy, list)
+                    action['params'].update(screenshot_id=offer['screenshot_id'], point=xy)
+                    clicked = first.call('browser_exec', site_control=json.dumps(action), expect_success=False)
+                    self.assertTrue(clicked['dispatched'], clicked)
+                    observed = first.call('browser_exec', code='print(js("location.pathname"))')
+                    self.assertEqual(observed['output'].strip(), '/domains')
+                    second.browser('navigate', url=ORIGIN + '/numbers')
+                    second.click(name, '/domains', 'catalog')
+                    print('IANA_VISUAL_NAME_REUSED_ACROSS_PROFILES', flush=True)
+                finally:
+                    first.end()
+                    second.end()
+        verify_cleanup(before)
+
     def test_catalog_reused_concurrently_and_after_restore(self):
         source = os.environ.get('ORIGINAL_CHROME_TEST_SOURCE', Path(__file__).resolve().parents[1])
         verify(Path(source).resolve())

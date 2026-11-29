@@ -1,4 +1,4 @@
-"""Original Chrome as a native Hermes browser provider, without tool replacements."""
+"""Original Chrome as a native Hermes browser provider, with one browser tool."""
 import atexit
 from contextvars import copy_context
 import hashlib
@@ -21,7 +21,7 @@ if __package__:
     from .relay import ChromeSession, DISCONNECTED
     from .startup import CHROME, PERSONAL
     from .profiles import ChromeProfile, get_profile, list_profiles, profile_directory, verify_profile
-    from .browser_apps import AppHost, CONTROL_SCHEMA, app_identifier
+    from .browser_apps import AppHost, CONTROL_SCHEMA
     from .file_controls import UPLOAD_HELP
     from .package_lifecycle import retire_legacy_packages
     from .profile_rules import ProfileRules
@@ -32,7 +32,7 @@ else:
     from relay import ChromeSession, DISCONNECTED
     from startup import CHROME, PERSONAL
     from profiles import ChromeProfile, get_profile, list_profiles, profile_directory, verify_profile
-    from browser_apps import AppHost, CONTROL_SCHEMA, app_identifier
+    from browser_apps import AppHost, CONTROL_SCHEMA
     from file_controls import UPLOAD_HELP
     from package_lifecycle import retire_legacy_packages
     from profile_rules import ProfileRules
@@ -50,18 +50,10 @@ class SessionProfile:
     browser_name: str | None = None
     switching: bool = False
     finished: bool = False
-    app_id: str = ''
     turn_id: str = ''
     alias: str = 'default'
     platform: str = ''
-    pending: bool = False
-    running: tuple[str, str | None] | None = None
-    can_read_result: bool = False
-    running_since: float = 0.0
-    last_observation: float = 0.0
-    result_selector: str = ''
     active: int = 0
-    directory_key: str = ''
     kept_title: str | None = None
     parked: bool = False
     device: str = 'local'
@@ -86,7 +78,6 @@ class ChromeProvider(BrowserProvider):
         self.profile_routes = {}
         self.rules = ProfileRules(get_setting, set_setting)
         self.parents = {}
-        self.app_instances = {}
         self.windows_devices = {}
         self.lock = threading.RLock()
         self.unloading = False
@@ -152,7 +143,7 @@ class ChromeProvider(BrowserProvider):
     @staticmethod
     def rule_namespace(choice):
         device = choice.device
-        return choice.app_id if device == 'local' else 'windows/' + device + '/' + choice.app_id
+        return '' if device == 'local' else 'windows/' + device + '/'
 
     def _kept_choice(self, name):
         choice = self.profile_choices.get(self.profile_routes.get(name))
@@ -164,7 +155,7 @@ class ChromeProvider(BrowserProvider):
                 if session.cache_key.split('@', 1)[0] == key]
 
     def learning_catalog(self):
-        if self.learning_directory is None or self.default_device() != 'local':
+        if self.learning_directory is None:
             return None
         directory = self.learning_directory()
         if not isinstance(directory, (str, os.PathLike)):
@@ -221,7 +212,7 @@ class ChromeProvider(BrowserProvider):
                 return self._unavailable_session()
             session.cache_key = task_id
             session.cleanup_file = cleanup_file
-            if device == 'local' and self.learning_directory is not None:
+            if self.learning_directory is not None:
                 session.set_learning(self.learning_catalog())
             self.sessions[identifier] = session
         if desktop:
@@ -298,9 +289,9 @@ class ChromeProvider(BrowserProvider):
                 return {'action': 'block', 'message': 'Original Chrome provider is unloading.'}
             from gateway.session_context import get_session_env
             route = session_key or get_session_env('HERMES_SESSION_KEY', '') or session_id
-            app_id = ''
+            if args.get('app'):
+                return {'action': 'block', 'message': 'Chrome profiles belong to the selected browser device.'}
             try:
-                app_id = app_identifier(args.get('app')) if args.get('app') else ''
                 alias = args.get('session') or 'default'
                 owner = (task_id, session_id, route)
                 turn = kwargs.get('turn_id', '')
@@ -310,7 +301,7 @@ class ChromeProvider(BrowserProvider):
                                if item.owner == owner and item.turn_id == turn and item.alias == alias
                                and not item.finished]
                     existing = next((item for item in matches if item.browser_name in self.owners), None)
-                    if tool_name == 'browser_exec' and not app_id:
+                    if tool_name == 'browser_exec':
                         # A profile can be selected before its first browser call owns a window.
                         selected = [item for item in matches if item.profile is not None
                                     and item.browser_name and item.browser_name not in self.owners]
@@ -330,20 +321,9 @@ class ChromeProvider(BrowserProvider):
                     reuse = True
                 elif existing is not None and existing.kept_title is not None and not reuse:
                     return {'action': 'block', 'message': 'The kept Chrome window belongs to an active turn.'}
-                if tool_name == PROFILE_TOOL and app_id and existing and existing.app_id != app_id:
-                    reuse = False  # Independent profile rules apply when starting a new task window.
-                if kwargs.get('require_existing') and (
-                        not reuse or (existing.app_id not in ('', app_id) and not kwargs.get('allow_current_app'))):
-                    return {'action': 'block', 'message': 'Use the current owned site window for this action.'}
-                if reuse:
-                    if app_id and existing.app_id and app_id != existing.app_id and (existing.pending or existing.active):
-                        return {'action': 'block', 'message': 'Finish the active site operation in this window first.'}
-                    app_id = app_id or existing.app_id
-                if app_id and self.get_setting('apps_disabled.' + app_id):
-                    return {'action': 'block', 'message': 'This website extension is disabled.'}
+                if kwargs.get('require_existing') and not reuse:
+                    return {'action': 'block', 'message': 'Use the current owned window for this action.'}
                 namespace = self.instance_id
-                if app_id:
-                    namespace += '\0app\0' + app_id + '\0' + self.app_instances.get(app_id, '')
                 if tool_name == PROFILE_TOOL:
                     name = private_session_name(alias, task_id, session_id, kwargs.get('turn_id', ''), namespace)
                     result = {'action': 'modify', 'args': {'session': name}}
@@ -360,9 +340,6 @@ class ChromeProvider(BrowserProvider):
                     return {'action': 'block', 'message': 'This browser session is finishing or changing Chrome profile.'}
                 choice.owner = owner
                 choice.parked = False
-                if choice.app_id != app_id:
-                    choice.directory_key = ''
-                choice.app_id = app_id
                 choice.turn_id = kwargs.get('turn_id', '')
                 choice.platform = get_session_env('HERMES_SESSION_PLATFORM', '')
                 if tool_name == PROFILE_TOOL:
@@ -370,11 +347,7 @@ class ChromeProvider(BrowserProvider):
                     return result
                 try:
                     self.require_device(choice.device)
-                    if app_id and kwargs.get('defer_profile'):
-                        if choice.browser_name is None:
-                            choice.browser_name = base
-                            self.profile_routes[base] = base
-                    elif choice.profile is None:
+                    if choice.profile is None:
                         choice.profile = self.choose_profile(choice)
                         choice.browser_name = base
                         self.profile_routes[base] = base
@@ -385,11 +358,7 @@ class ChromeProvider(BrowserProvider):
                 name = choice.browser_name
                 if name in self.finishing:
                     return {'action': 'block', 'message': 'Original Chrome session is closing.'}
-                # A pending site operation owns its original document. Ordinary browsing
-                # can start a new window after the exact old session has been retired.
-                if app_id or not any(session.disconnected
-                                     for session in self.sessions.values()
-                                     if session.cache_key.split('@', 1)[0] == 'bu-named-' + name):
+                if not any(session.disconnected for _, session in self._browser_sessions(name)):
                     self.owners[name] = owner
                     result['args']['session'] = name
                     return result
@@ -428,7 +397,7 @@ class ChromeProvider(BrowserProvider):
                 raise RuntimeError('Chrome window controls require the calling Hermes conversation.')
             if action == 'list_windows':
                 windows = [{'session': choice.browser_name, 'title': choice.kept_title,
-                            'alias': choice.alias, 'app': choice.app_id or None,
+                            'alias': choice.alias,
                             'state': 'parked' if choice.parked else 'active'}
                            for choice in self.profile_choices.values() if choice.kept_title is not None
                            and not choice.finished and choice.owner[1:] == owner[1:]
@@ -527,7 +496,6 @@ class ChromeProvider(BrowserProvider):
                             'device': device,
                             'default_profile': default_profile, 'default_rule': default,
                             'selected_profile': choice.profile.id if choice.profile and device == choice.device else None,
-                            'app': choice.app_id or None,
                             'rule': rule, 'rule_source': source,
                             'profiles': [{'id': item.id, 'name': item.name} for item in profiles]}
                 if action in {'set_rule', 'clear_rule'}:
@@ -552,7 +520,7 @@ class ChromeProvider(BrowserProvider):
                         return {'success': True, 'rule': self.rules.apply(rule_change),
                                 'applied_to_current_session': False}
                     profile = self.choose_profile(choice, proposed=rule_change)
-                    if choice.pending or choice.kept_title is not None:
+                    if choice.kept_title is not None:
                         return {'success': True, 'rule': self.rules.apply(rule_change),
                                 'applied_to_current_session': False,
                                 'pending_source_profile': choice.profile.id}
@@ -563,10 +531,10 @@ class ChromeProvider(BrowserProvider):
                 else:
                     raise ValueError('Choose list, select, set_default, set_rule or clear_rule.')
                 if action == 'set_default':
-                    if choice.app_id or device != 'local':
+                    if device != 'local':
                         self.rules.change(namespace, 'default', '*', '',
                                           {'mode': 'fixed', 'profile': profile.id, 'identity': list(profile.identity)})
-                        return {'success': True, 'app': choice.app_id or None, 'default_profile': profile.id, 'device': device}
+                        return {'success': True, 'default_profile': profile.id, 'device': device}
                     if self.set_setting is None:
                         raise RuntimeError('The plugin configuration writer is unavailable.')
                     self.set_setting('profile_directory', profile.id)
@@ -578,15 +546,12 @@ class ChromeProvider(BrowserProvider):
                     if rule_change is not None:
                         self.rules.apply(rule_change)
                     choice.profile = profile
-                    return {'success': True, 'session': base, 'selected_profile': profile.id}
-                if choice.pending:
-                    raise RuntimeError('This app is still observing a result in its source profile. '
-                                       'Finish that result or stop its session before switching this alias.')
+                    return {'success': True, 'session': choice.browser_name or base, 'selected_profile': profile.id}
                 if choice.kept_title is not None:
                     raise RuntimeError('Close the kept Chrome window before switching its profile.')
                 choice.switching = True
             self._replace_browser(base, choice, profile, rule_change=rule_change)
-            return {'success': True, 'session': base, 'selected_profile': profile.id}
+            return {'success': True, 'session': choice.browser_name or base, 'selected_profile': profile.id}
         except (OSError, ValueError, RuntimeError, KeyError) as error:
             return {'success': False, 'error': str(error)}
 
@@ -763,15 +728,15 @@ SITE_HELP = ('Drive the task’s selected Chrome via browser_exec. Use code with
              'Inspect the current DOM with print(js("document.title")). For UI input use click("visible name"), '
              'fill_input(selector, text), upload_file(selector, path), new_tab(url), press_key(key) or '
              'capture_screenshot(). Named clicks use the same catalog and fallback for all sites. '
-             'Use site_control for structured actions, window management and site operations. '
+             'Use site_control for structured actions, window management and catalog inspection. '
              f'{UPLOAD_HELP} Use page_info, inspect, '
              'scroll, press_key, wait, tabs and events for general browsing. '
              'Use navigate to open URLs, read to inspect visible page text, type for fields, and '
-             'click with the desired UI target. The plugin selects site controls, the learned catalog, '
+             'click with the desired UI target. The plugin tries the site catalog, then '
              'DOM, and screenshot fallback in the current window. When click asks for a screenshot '
              'position, continue the same click with its screenshot ID. Check an uncertain result before '
              'repeating. Use screenshot alone when the user needs an image of the page. '
-             'Use describe with a site ID for its guide and operations. Use keep_window, list_windows, '
+             'Use describe with a site ID for its named buttons. Use keep_window, list_windows, '
              'and close_window for windows the user explicitly wants to keep or resume.')
 
 
@@ -803,11 +768,6 @@ def register_site_controls(ctx, apps):
     def browser_control(args, **context):
         return apps.execute(args, native.handler, **context)
 
-    def dispatch_package_browser(_tool_name, args, **context):
-        return native.handler(args, **context)
-
-    apps.dispatch = dispatch_package_browser
-
     def browser_schema():
         overrides = native.dynamic_schema_overrides() if native.dynamic_schema_overrides else {}
         from hermes_cli.config import load_config_readonly
@@ -834,11 +794,11 @@ def register(ctx):
                               cleanup_directory=lambda: ctx.state.data_dir / 'windows-cleanup')
     ctx.register_browser_provider(provider)
     root = Path(__file__).parent
-    apps = AppHost(provider, ctx.get_config, ctx.dispatch_tool, prepare_code,
-                   lambda: ctx.state.data_dir, bundled_source=root / 'site_apps')
+    apps = AppHost(provider, prepare_code, lambda: ctx.state.data_dir)
     if root.resolve() == (get_hermes_home() / 'plugins' / NAME).resolve():
         try:
-            external = apps.root
+            setting = ctx.get_config('apps_directory')
+            external = Path(setting).expanduser() if setting else get_hermes_home() / 'browser-apps'
             if not external.resolve().is_relative_to(root.resolve()):
                 retire_legacy_packages(external, ctx.get_config, ctx.set_config)
         except (OSError, ValueError, RuntimeError) as error:
@@ -846,8 +806,6 @@ def register(ctx):
     apps.controls_enabled = bool(ctx.has_capability('tools.override'))
     if apps.controls_enabled:
         provider.learning_directory = lambda: ctx.state.data_dir
-        if root.resolve() == (get_hermes_home() / 'plugins' / NAME).resolve():
-            apps.restore_site_preferences()
         register_site_controls(ctx, apps)
     if hasattr(ctx, 'register_skill'):
         ctx.register_skill('site-controls', root / 'skills' / 'site-controls' / 'SKILL.md',
@@ -865,20 +823,16 @@ def register(ctx):
         'description': 'Select one Chrome device for Original Chrome, and choose profiles within that device. '
                        'list_devices shows the active device. Use set_device only when the user requests a switch. '
                        'Every agent uses the selected device. A device failure is reported without switching. '
-                       'For Gemini Web and Google Flow actions from older '
-                       'browser_app conversations, call browser_exec with site_control. '
                        'list refreshes directory IDs and display names from Chrome, reflecting profile additions, '
                        'removals and renames. Agents can share a profile or choose different profiles with separate '
                        'windows. select stores a choice for your session. Switching to a different profile closes '
                        'that session\'s current windows and tabs. The next browser_exec using the same session alias '
                        'opens the chosen profile directly. A session uses the saved default on its first '
                        'browser_exec, with explicit selections taking precedence. '
-                       'Pass app to manage a website extension profile independently of ordinary browsing. '
                        'set_rule persists fixed/default/random policy for a session, agent, subagent '
                        'role, platform or default. Rules resolve in that order, followed by parent '
-                       'inheritance and the service default. Random is chosen once for an active session. '
-                       'clear_rule restores inherited policy. Defaults affect new sessions. '
-                       'A pending app result keeps its source profile until observed or stopped.',
+                       'inheritance and the device default. Random is chosen once for an active session. '
+                       'clear_rule restores inherited policy. Defaults affect new sessions.',
         'parameters': {'type': 'object', 'properties': {
             'action': {'type': 'string', 'enum': ['list', 'list_devices', 'set_device', 'select', 'set_default', 'set_rule', 'clear_rule'], 'default': 'list',
                        'description': 'list returns current profiles. select chooses or switches your named '
@@ -888,11 +842,10 @@ def register(ctx):
                         'description': 'For select and set_default, pass a profile\'s id field from list, '
                                        'such as Default or Profile 2.'},
             'device': {'type': 'string', 'description': 'For set_device, choose local or a configured Windows ID from list_devices.'},
-            'app': {'type': 'string', 'description': 'Website package ID. Omit for ordinary browser sessions.'},
             'mode': {'type': 'string', 'enum': ['fixed', 'default', 'random'],
                      'description': 'For set_rule. fixed needs profile. default uses profile_directory. random chooses from fresh inventory.'},
             'scope': {'type': 'string', 'enum': ['session', 'agent', 'subagent', 'platform', 'default'],
-                      'default': 'session', 'description': 'Policy scope. session persists for this conversation and alias. agent targets the current task. subagent targets a role or *. platform targets a channel. default is specific to app or ordinary browsing.'},
+                      'default': 'session', 'description': 'Policy scope. session persists for this conversation and alias. agent targets the current task. subagent targets a role or *. platform targets a channel. default applies on the selected device.'},
             'target': {'type': 'string', 'description': 'Optional scope target. Defaults to the caller conversation/task/platform, current child role or *, or * for default.'},
             'session': {'type': 'string',
                         'description': 'Your session alias, defaulting to default. Use the same alias in '

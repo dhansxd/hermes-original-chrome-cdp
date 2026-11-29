@@ -1,15 +1,14 @@
-"""Dismiss known informational overlays in the owned Chrome tab."""
+"""Dismiss informational overlays in the owned Chrome tab."""
 import json
 from textwrap import indent
 
 
-SITE_ORIGINS = {'flow': 'https://flow.google.com', 'elevenlabs': 'https://elevenlabs.io'}
 MARKER = 'ORIGINAL_CHROME_POPUP='
 
-_OVERLAY = r"""(function (sites, expected) {
+NOTICE = r"""(function (target, expected, nodeOnly) {
     const page = [location.origin, location.pathname, performance.timeOrigin];
     const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
-    if (expected && !same(page, expected.page)) return {changed: true};
+    if (expected && !same(page, expected.page)) return null;
     const visible = e => e.getClientRects().length &&
         e.checkVisibility({visibilityProperty: true, opacityProperty: true});
     const clean = text => (text || '').trim().replace(/\s+/g, ' ').toLowerCase();
@@ -19,40 +18,25 @@ _OVERLAY = r"""(function (sites, expected) {
     const headings = 'h1, h2, h3, h4, [role="heading"]';
     const matching = (root, labels) => all(root, controls).filter(e => labels.includes(label(e)));
 
-    function nearby(mark, labels, text = '') {
-        let root = mark.parentElement;
-        for (let depth = 0; root && root !== document.body && depth < 6; depth++, root = root.parentElement) {
-            if (text && !clean(root.innerText).includes(text)) continue;
-            const buttons = matching(root, labels);
-            if (buttons.length) return buttons;
-        }
-        return [];
-    }
-
     function inspect() {
-        if (page[0] === sites.flow && page[1].startsWith('/project/')) {
-            const dialogs = all(document, 'mat-dialog-container, [role="dialog"]')
-                .filter(e => all(e, 'iframe[src*="/changelogs/"], a[href*="changelog"]').length ||
-                    all(e, headings).some(h => ['yang baru', "what's new", 'what’s new'].includes(label(h))));
-            if (dialogs.length) return ['flow-changelog', dialogs.flatMap(e => matching(e, ['mulai', 'get started']))];
+        // A working editor, login form, or confirmation needs the user's intended
+        // interaction. Only resolve a distinct informational notice here.
+        const notices = all(document, 'dialog[open],[role=dialog],[aria-modal=true],[popover]:popover-open,aside,[role=alert],section');
+        const dismiss = ['dismiss', 'close popup', 'close notification', 'got it', 'mengerti', 'tutup notifikasi'];
+        for (const button of matching(document, dismiss)) {
+            if (button.parentElement && !notices.includes(button.parentElement)) notices.push(button.parentElement);
         }
-        if (page[0] === sites.elevenlabs && page[1].startsWith('/app/')) {
-            const intro = all(document, headings).filter(e => label(e) === 'introducing eleven v4');
-            if (intro.length) return ['elevenlabs-intro', intro.flatMap(e => nearby(e, ['got it']))];
-            const studio = matching(document, ['try studio']);
-            if (studio.length) {
-                const close = studio.flatMap(e => nearby(e, ['close popup']));
-                if (close.length) return ['elevenlabs-studio', close];
-            }
-            const links = all(document, 'a[href]');
-            for (const [kind, link, heading] of [
-                ['elevenlabs-offer', 'get the offer', 'black friday'],
-                ['elevenlabs-v4', 'try it out', 'eleven v4 is here']
-            ]) {
-                const dismiss = links.filter(e => label(e) === link)
-                    .flatMap(e => nearby(e, ['dismiss'], heading));
-                if (dismiss.length) return [kind, dismiss];
-            }
+        for (const notice of notices) {
+            if (notice.querySelector('form,input,select,textarea,[contenteditable=true]')) continue;
+            const heading = clean(notice.querySelector(headings)?.textContent);
+            const info = /what.s new|yang baru|changelog|introducing|welcome|selamat datang/.test(heading);
+            const labels = info ? [...dismiss, 'close', 'tutup', 'get started', 'mulai'] : dismiss;
+            const buttons = matching(notice, labels);
+            if (!buttons.length) continue;
+            if (target && all(notice, 'button,a[href],[role=button]').some(e =>
+                label(e) === target)) continue;
+            const kind = [notice.tagName, notice.id, heading, label(buttons[0])].join('|');
+            return [kind, buttons];
         }
         return null;
     }
@@ -62,65 +46,22 @@ _OVERLAY = r"""(function (sites, expected) {
     const [kind, matches] = overlay;
     const buttons = [...new Set(matches)];
     const button = buttons.length === 1 ? buttons[0] : null;
-    const observed = {page, kind, label: button ? label(button) : null};
-    if (!expected) return observed;
-    if (kind !== expected.kind || observed.label !== expected.label) return {changed: true};
-    if (!button || button.matches(':disabled, [aria-disabled="true"]')) return observed;
-    const bounds = button.getBoundingClientRect();
-    if (!button.contains(document.elementFromPoint(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2))) {
-        return observed;
+    if (nodeOnly) {
+        if (expected && expected.kind !== kind) return null;
+        return button;
     }
-    button.click();
-    return {...observed, clicked: true};
+    const name = button && (button.getAttribute('aria-label') || button.innerText || '').trim();
+    return {page, kind, label: name};
 })"""
 
 
 def guarded_code(code, *, target='', after=False):
-    """Keep popup handling inside the current native execution and page attachment."""
-    probe = f'{_OVERLAY}({json.dumps(SITE_ORIGINS)}, null)'
-    click = f'{_OVERLAY}({json.dumps(SITE_ORIGINS)}, '
-    guard = f'''import json as _popup_json
-
-def _resolve_site_popup():
-    _page_expression = '[location.origin, location.pathname, performance.timeOrigin]'
-    _known = js(_page_expression)
-    if not _known or _known[0] not in {tuple(SITE_ORIGINS.values())!r}:
-        return None
-    if {after!r}:
-        wait(.35)
-    _overlay = js({probe!r})
-    _closed = set()
-    _target_closed = False
-    while _overlay and _overlay['kind'] not in _closed:
-        _clicked = js({click!r} + _popup_json.dumps(_overlay) + ')')
-        if not _clicked or not _clicked.get('clicked'):
-            if not _clicked and js(_page_expression) == _overlay['page']:
-                _overlay = js({probe!r})
-            break
-        _kind = _overlay['kind']
-        _closed.add(_kind)
-        for _check in range(8):
-            wait(.1)
-            _overlay = js({probe!r})
-            if _overlay is None and _check == 0:
-                continue
-            if _overlay is None or _overlay['kind'] != _kind:
-                break
-        if js(_page_expression) != _clicked['page']:
-            _overlay = {{'kind': 'page_changed_during_popup'}}
-            break
-        if _overlay is None or _overlay['kind'] != _kind:
-            _target_closed |= _clicked['label'] == {target!r}
-    if _overlay:
-        return {{'success': False, 'status': 'needs_inspection', 'source': 'popup',
-                'reason': _overlay['kind'], 'dispatched': {after!r},
-                'next': 'Inspect the visible popup in this window before continuing.'}}
-    if _target_closed:
-        return {{'success': True, 'status': 'ok', 'source': 'popup', 'dispatched': True}}
-
-_popup_result = _resolve_site_popup()
-if _popup_result is not None:
-    print({MARKER!r} + _popup_json.dumps(_popup_result))'''
+    probe = f'{NOTICE}({json.dumps(target)}, null, false)'
+    check = f"_notice = js({probe!r})"
+    if after:
+        # A background Chrome tab may coalesce the site's first post-navigation timer.
+        check += f"\nfor _notice_poll in range(6):\n    if _notice: break\n    wait(.2)\n    _notice = js({probe!r})"
+    guard = check + f"\nif _notice:\n    print({MARKER!r} + __import__('json').dumps(_notice))"
     if after:
         return f'{code}\n{guard}'
     return f'{guard}\nelse:\n{indent(code, "    ")}'
@@ -133,3 +74,13 @@ def popup_result(native_result):
         if line.startswith(MARKER):
             return json.loads(line[len(MARKER):])
     return None
+
+
+def scoped_expression(expression, notice):
+    # Limit the ordinary resolver to the exact dismiss control observed in this document.
+    # The next evaluation rechecks the node before sending input.
+    marker = 'const usable = element => visible(element)'
+    if marker not in expression:
+        return expression
+    lookup = f"const popupNode = ({NOTICE})('', {json.dumps(notice)}, true);"
+    return expression.replace(marker, lookup + 'const usable = element => element === popupNode && visible(element)')

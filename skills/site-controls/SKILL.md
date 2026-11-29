@@ -13,15 +13,12 @@ Use Python loops to process results. Use `cdp("Page.getFrameTree")` and
 Use `upload_file(selector, path)` for a specific file input, including a hidden input. After a form
 submit or file selection, verify the requested result on the site. Use Hermes's normal vault for credentials.
 
-Use `browser_exec.site_control` for structured browser actions and site
-operations in Original Chrome. Pass each request as JSON text and keep the task's session.
-On the Mac, the plugin registers each visited HTTP(S) site. Use the same named
-click for Gemini, Google Flow and a site you are opening for the first time.
-The plugin records and repairs verified buttons automatically. A named click
-can reuse a button learned on another page or Chrome profile on the same site.
-Use `list`
-to find a site and `describe` with its ID to read its available button names.
-For an existing Gemini chat, `open_chat` can navigate to the requested chat.
+All sites share one catalog of button mappings. Name the UI target once.
+The plugin tries the mapping in the current window, then uses DOM and screenshot
+continuation if necessary. Chrome confirms the effect before the mapping can be
+reused on another page, account or Chrome profile at the same site.
+Use `list` for origins and `describe` with the returned origin for button names.
+Use `browser_exec.site_control` for structured actions in the task’s session.
 
 Use these actions in `site_control` to open a known address and fill a field
 that can be identified by one CSS selector on the current page:
@@ -55,7 +52,7 @@ corner. Use the same browser session. For `stale_screenshot`, request the
 named click again. Once the click is dispatched, inspect the outcome before
 deciding to click again.
 
-The plugin selects matching site controls or catalog entries before trying
+The plugin selects matching catalog entries before trying
 DOM and screenshot fallback. Use `read` to check the result of a dispatched
 click in the same tab. That read also lets the catalog verify a delayed UI
 change. Use the page's actual response to distinguish processing, success
@@ -92,29 +89,15 @@ unconfirmed selection.
 - `screenshot` accepts optional `full`, `max_dim`, and a new absolute PNG
   `path`.
 
-For a request naming a site section, open the site first and request the
-named control. For an explicit URL, open that address. Use
-`{"action":"describe","app":"gemini"}` or `{"action":"describe","app":"flow"}`
-for site-specific operations. Select profiles only on the active Chrome
-device with the task's session alias. Report an unavailable device.
+Open the requested site in the selected profile. Handle a visible welcome or
+informational popup in the same window before continuing. After submitting,
+check progress on the current page. Verify the result and complete requested
+downloads and delivery. If an action was sent, check its effect before retrying.
 
-For a confirmed UI gap on a site with a package, use `record_missing_control`
-with the site ID, page or mode, control and fallback. The report records the
-finding in the same session.
-
-After submitting once, follow `next_control` in that session while the site
-reports `running`. The plugin spaces out these progress checks.
-If a running task has no usable mapped reader, use the returned `observe`
-control to read the live page. Identify the finished result of this submission using
-the relevant DOM or screenshot. Supply its unique CSS selector in
-`params.result_selector` on the same `observe` control. The plugin reuses it
-on subsequent checks. For an existing job ID, follow its package's job check.
-The visible match is an observation. Use the page or job evidence to verify
-that it belongs to this submission.
-
-Confirm the new result and finish any requested download and delivery before reporting
-completion. If the requested site fails, report what blocked it there and
-ask before substituting another generator or service.
+When a download originates on Windows and the file is needed on the Hermes host,
+use `download` with the button's `target`. If the transfer is pending, use
+`download` with its `receipt` in the same window. A completed transfer supplies
+a local file path and SHA-256.
 
 ## Keep a Chrome window available
 

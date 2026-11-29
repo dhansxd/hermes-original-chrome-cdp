@@ -4,7 +4,7 @@ Use your installed, signed-in Google Chrome as the browser backend for Hermes Ag
 Choose **Original Chrome · CDP** in Hermes's Browser Automation picker, then use the
 native `browser_exec` tool. Original Chrome supplies profile and window ownership
 and mapped site controls. The [native harness contract](PLAN.md#akses-browser-harness-bawaan)
-records the target for native helper access and the current release's gaps.
+describes how native helpers and reusable site buttons work in the same task window.
 
 Pass native browser helpers in `browser_exec.code` for ordinary browsing in the selected Chrome window.
 For example, `goto_url("https://example.com"); wait_for_load(); print(page_info())` opens a page
@@ -17,21 +17,14 @@ Use `cdp("Page.getFrameTree")` to inspect the task's page and `js(expression, ta
 to read an attached iframe. Chrome checks DOM expressions for side effects in the selected target.
 File selection, keyboard
 activation, tab ownership and named clicks share the implementations used by structured actions.
-Use `browser_exec.site_control` for site commands, visual continuation and existing structured callers.
+Use `browser_exec.site_control` for browser actions, visual continuation and existing structured callers.
 Name the UI target for a click, for example `{"action":"click","params":{"target":"Model picker"}}`.
-On the Mac, visiting a site registers it in the local catalog. Gemini, Google
-Flow and newly visited sites use the same named click. The plugin reuses a
-verified button across pages and Chrome profiles on the same site. It checks
-the target in the current window and reads any link destination from that page.
-When a button changes, a verified click saves the new mapping. Use `list` to see sites
-and `describe` with the returned ID to see their named buttons. A mapped
-click reports `source: catalog` whether the button was supplied or learned. A screenshot position can continue an
-existing click only when the plugin returns a screenshot ID.
-
-The bundled Flow and Gemini mappings are entries in the same browser catalog.
-Their explicit workflow operations can reuse the catalog while checking the
-active project, conversation or composer. A verified button is available to
-other tasks as soon as its catalog entry is saved.
+A visit registers the site in the catalog. A named click tries its verified
+mapping on the current page. Chrome confirms the effect before the plugin
+stores a new or repaired mapping. Other sessions, accounts and Chrome profiles
+can reuse it on different pages of the same site. Use `list` for sites and
+`describe` with the returned origin for button names. If a named click needs
+visual input, continue it using the screenshot ID it returns.
 
 If a click is dispatched before the page responds, read the result in the
 same tab. The catalog can learn the click from a later control state change
@@ -48,8 +41,7 @@ Read the site's progress to verify the upload. The [site controls guide](skills/
 lists scroll, keyboard, tab, iframe inspection, wait, event and screenshot
 options.
 
-The [project handoff](HANDOFF.md) records the verified baseline and recovery
-steps for a fresh Mac installation. The active plan records current open work.
+Start with the [tutorial](docs/TUTORIAL.md) for a fresh installation or the [project plan](PLAN.md) for the catalog contract.
 
 The plugin connects through Chrome DevTools Protocol (CDP). Each agent session gets
 its own Chrome window and owned tabs in the selected existing profile. Saved website
@@ -62,27 +54,6 @@ choose the same profile or different profiles, each with their own windows.
 
 The [Windows setup guide](docs/WINDOWS.md) covers selecting the single Chrome
 device used by the plugin. Windows connects through OpenSSH over LAN or Tailscale.
-
-Use `site_control` in `browser_exec` to discover and run website controls for
-any site in the catalog, including Gemini and Google Flow. Read a site's
-current guide with `{"action":"describe","app":"flow"}`.
-
-Gemini and Flow ship inside the plugin. Hermes updates their code, manifests,
-and guides with the host in one Git revision. On activation, 0.17.1 retires
-unchanged copies seeded by older versions. Edited copies stay on disk for their
-owner. Give a custom extension its own directory and manifest ID to use it.
-
-Flow uses native UI actions in the extension's owned Chrome window. Settings and
-progress are read through targeted DOM queries. Downloads use Chrome's original
-download action and a page-bound download GUID. Collected files include SHA-256
-and decoded metadata. Install FFmpeg and ffprobe on the Hermes process PATH for
-these media checks. Credit fields report the balance displayed in that page.
-Concurrent activity in another window can make a displayed balance stale.
-
-Agent settings expose model, aspect and output-count defaults. The package also
-includes these choices in the Agent instruction. Duration and resolution on the
-inspected Agent UI are prompt requests. Classic uses the numeric controls exposed
-by the chosen model. The package guide describes the current acceptance scope.
 
 ## Requirements
 
@@ -178,7 +149,6 @@ current IDs and display names from Chrome metadata. The final component of
 | `browser.auto_local_for_private_urls: false` | Keeps Hermes's private-URL sidecar from choosing another browser backend |
 | `browser.use_real_profile: false` | Leaves profile attachment to this provider |
 | `plugins.entries.original-chrome-default.settings.profile_directory` | Default existing Chrome profile for new sessions |
-| `plugins.entries.original-chrome-default.settings.apps_directory` | External package root, defaulting to `browser-apps/` in the active Hermes profile |
 
 Clear competing `browser.cdp_url`, `BROWSER_CDP_URL`, `BU_CDP_URL`, and `BU_CDP_WS`
 overrides when selecting this provider. Hermes's normal private-URL permissions
@@ -246,129 +216,6 @@ directory identity. Changes that switch an active browser session are saved
 after cleanup succeeds. Changes deferred by an in-progress site operation
 report that they apply to future browsing.
 
-## User-owned website extensions
-
-The plugin registers the [site-controls skill](skills/site-controls/SKILL.md) as
-`original-chrome-default:site-controls`. It points Hermes to mapped browser
-actions when the request names a site such as Gemini Web or Google Flow.
-
-The Gemini Web package provides mapped actions for opening a conversation,
-entering a prompt, selecting a tool or model, sending, and reading the result.
-Use the package's named session for related actions. If a control needs inspection,
-use the same native `browser_exec` session to use the
-same window. See the [Gemini package guide](site_apps/gemini/SKILL.md).
-
-Gemini Web can show that it is preparing a Deep Research plan and then reply
-that it is only a language model. The extension returns that reply as shown.
-A plan is ready for confirmation when Gemini displays its Start research button.
-
-The `site_control` request accepts `list`, `describe`, `run`, `enable`, `disable`,
-`remove`, and `record_missing_control`. Discovery and help read package metadata. Pass each request below as JSON text in
-`browser_exec.site_control`. Reuse the task's session for mapped actions and
-structured browsing. Distinct agent tasks own
-independent windows even when they use the same Chrome profile.
-
-```json
-{"action": "list"}
-{"action": "describe", "app": "my-site"}
-{"action": "run", "app": "my-site", "operation": "inspect", "session": "work", "params": {}}
-```
-
-Create packages in `browser-apps/<id>/` within the active Hermes profile, or
-configure `apps_directory`.
-The package contains `app.json`, `app.py`, and an optional `SKILL.md`. The ID must
-match its directory and use letters, numbers, underscores, or hyphens. The first
-character is a letter or number. `describe` supplies operation parameter schemas
-and the current guide to the agent. Package code receives the supplied parameter
-object and validates the operation's required values.
-
-Use the same alias for related calls. Pass the returned private `session` to
-native `browser_exec` for DOM inspection, screenshots or other unmapped UI
-actions in the same Chrome window. While the package reports pending work,
-continue the task in that session until the requested result is ready and any
-requested delivery is complete. For a running request, use the package's
-`read_result` if it takes no required arguments. When the response points to
-`{"action":"observe","app":"…"}`, that control reads the visible status and text
-in the owned page. Supply `params.result_selector` once you identify a CSS
-selector specific to the finished result of this submission. The plugin retains
-it across checks and returns the visible match as an observation. Verify that
-it belongs to this submission before delivering it. A job with its own ID uses
-the package's job result check. The package
-decides when navigation is necessary. The host loads
-the current source on each call and preserves the loaded module during an active
-operation. Relative imports such as `from .helpers import inspect_page` use the
-package's own namespace and current source. Files beside `app.py` can be located
-using `Path(__file__).parent`.
-
-After using DOM or screenshot fallback for a confirmed unmapped control, Hermes
-records the page or mode and the control in `missing-controls.jsonl` under that
-package's `data_directory`. Submit the report for the same app and exact session with
-`site_control` action `record_missing_control`.
-
-Packages execute trusted local Python code with the permissions of the Hermes
-process. The bound browser context is valid during `run`. Its browser helpers use
-the native dispatch and the plugin's target ownership and input checks.
-
-Pass `app` to `chrome_profiles` to select or configure a website package's profile.
-Service-specific profile policies select the starting profile for new work.
-
-```json
-{"action": "select", "app": "my-site", "profile": "Profile 2", "session": "work"}
-{"action": "set_rule", "app": "my-site", "scope": "session", "mode": "fixed", "profile": "Profile 2", "session": "work"}
-{"action": "set_rule", "app": "my-site", "scope": "default", "mode": "random"}
-```
-
-Use `set_rule` for persistent `fixed`, `default`, or `random` policy and
-`clear_rule` to restore inherited policy. Resolution follows session/agent,
-subagent role, platform, parent, and service default. `random` chooses once for
-an active session from current Chrome inventory. `default` uses the legacy
-`profile_directory`. Session rules persist for the conversation and alias.
-Agent rules address the current Hermes task ID. Platform rules target a channel
-such as `whatsapp` or `telegram`. Subagent rules target a public role name or `*`.
-Parent choices come from the public `subagent_start` hook. Each service has its
-own policy namespace. Defaults affect new sessions, while an explicit current
-selection uses the existing owned-session switching path.
-
-`list` returns `selected_profile`, the resolved `rule`/`rule_source`, and the
-`default_rule`. A random default reports `default_profile` as null and its active
-choice through `selected_profile`.
-
-Packages declaring `profile_policy: rotate_on_limit` can use generic account
-rolling. Their UI callbacks identify the service account, supply quota evidence,
-prepare destination references and reconcile source requests. Host jobs preserve
-the source profile and provider receipt across interruption. `describe` lists
-recoverable jobs, and `run` accepts a returned `job` ID. The current account is
-remembered for the conversation/alias until exhaustion. See the
-[rolling contract](docs/ROLLING.md) for callbacks, evidence and recovery.
-
-While the Hermes turn is active, use the same app and alias to observe a result
-reported as `running` or `needs_inspection`. The pending result stays with its
-source profile. A newly saved policy takes effect after the pending result.
-At turn end the plugin releases the owned Chrome window unless it was explicitly
-[kept for a later turn](#keep-a-window-available-across-turns). Stop on the
-active task, package disable, and host unload release their owned resources.
-`context.checkpoint(value)` saves the package's work position, and `result.json`
-remains beside its artifacts.
-
-```json
-{"action": "disable", "app": "my-site"}
-{"action": "enable", "app": "my-site"}
-{"action": "remove", "app": "my-site"}
-```
-
-Disable persists availability and releases that package's sessions owned by the
-serving Hermes process. Every bound browser call checks availability. Other
-Hermes processes observe the saved flag on their next call. An in-flight command
-in another process follows that process's own lifecycle. `cleanup_pending` means
-an active invocation or unconfirmed cleanup remains. Retry the action after it
-settles. Re-enabling starts a fresh owned session. Removing an external
-extension deletes its source directory or unlinks its package symlink. Removing a
-bundled extension hides it from the catalog until explicitly enabled again.
-Checkpoints and artifacts remain in the plugin's profile data.
-
-See the [extension package tutorial](docs/TUTORIAL.md#create-a-website-extension)
-for a complete example and the context/result contract.
-
 ## First use
 
 Ask Hermes to perform a small browsing task.
@@ -399,9 +246,9 @@ python3 ~/.hermes/plugins/original-chrome-default/catalog_transfer.py export ~/c
 python3 ~/.hermes/plugins/original-chrome-default/catalog_transfer.py import ~/chrome-buttons.json
 ```
 
-Add `--origin https://flow.google.com` to export one site. Repeat `--origin`
+Add `--origin https://www.iana.org` to export one site. Repeat `--origin`
 to export several sites. Use `--profile NAME` to select a Hermes profile.
-The export creates a new file. Button labels are included. Review the file
+The export creates a new file containing the supplied and learned buttons. Removed sites are excluded. Button labels are included. Review the file
 before sharing it. Chrome profiles, cookies, account metadata, form values
 and private page URLs are outside the catalog format.
 
@@ -466,7 +313,7 @@ name. Profile paths are resolved from the macOS user's home directory at runtime
 
 Shared-profile cookies and website storage follow Chrome's normal behavior. Signing
 out, changing account settings, or modifying shared website data can affect every
-user of that same profile. Tab ownership governs the plugin's target routing. Trusted packages run with the permissions of the Hermes process.
+user of that same profile. Tab ownership governs the plugin's target routing.
 
 The relay refuses browser-wide shutdown, browser-wide cookie/cache clearing, and
 operations targeting another session's windows. It forwards native DOM, JavaScript,
@@ -574,79 +421,12 @@ The Hermes v0.23.2 catalog validator flags the declared `browser_exec` override
 as a built-in tool name collision. The public Git URL installation uses Hermes's
 standard plugin commands and the explicit `tools.override` grant.
 
-The 0.10.3 regression suite covers registration, task
-namespaces, startup and consent identity, input focus, target ownership, transport
-responses, concurrent unload, retryable cleanup, and dependency platform markers.
-Regression cases also cover foreground preservation, late window creation during
-cleanup, late client admission, and independent agent hooks during slow cleanup.
-Lifecycle regressions use native Stop payloads and cover peer preservation, late
-session rejection, replacement turns admitted during cleanup, and provider reload.
-The runtime import check restricts Hermes imports to the documented public APIs
-used here.
-
-Profile regressions also cover fresh discovery, additions/removals/renames,
-directory replacement, default changes with active agents, independent named
-sessions, repeated selection, round-trip switches, native JSON results and
-Stop arriving during a profile switch.
-Policy regressions cover service isolation, persistent session rules, default and
-random selection, scope precedence, parent/child inheritance, channel rules,
-separate Hermes configurations, malformed saved rules, and profile replacement.
-Package lifecycle cases cover active-code cancellation, retryable cleanup,
-checkpoint/receipt preservation, fresh sessions after re-enable, linked and broken
-package removal, and peer access during slow source deletion.
-
-Startup regressions cover warm-process forwarding, cold LaunchServices arguments,
-connected-peer identity, IPC nonce replacement, long socket paths, fragmented
-acknowledgements, early peer closure, and failed-start seed cleanup. Post-close
-Accessibility verification observes transient macOS reads within its existing
-deadline after the single close action.
-
-For real Chrome acceptance, run this command with the Python environment used by Hermes.
+The real-site checks exercise saved clicks on IANA in two Chrome profiles, upload to the W3C validator, scroll an RFC, type in Python’s documentation search, and verify a PyPI download by SHA-256.
 
 ```sh
 hermes --run-module unittest discover -s tests -p live_catalog_transfer.py
-python tests/live_native.py --check-native-focus --require-unmodified-harness
-python tests/live_profiles.py
-python tests/live_apps.py
-python tests/live_rolling.py
-python tests/live_parallel.py
+hermes --run-module unittest discover -s tests -p live_file_transfer.py
 ```
-
-The multi-profile native test requires two existing Chrome profiles. It uses local
-fixture pages and an isolated Hermes home for its temporary default settings.
-
-This test opens local fixture pages through four native agents, checks distinct
-Chrome window IDs, parallel responses, input/click, screenshots, iframe/shadow DOM,
-popups, native Stop during an in-flight request, late-session rejection, provider
-reload within the same turn, and peer-preserving cleanup.
-It creates and closes its own test targets. Saved-login verification uses
-the separate first-use check above. Native package hash checking verifies the
-installed harness against its package RECORD.
-
-The browser and rolling suites also compare the native macOS Chrome window
-inventory before and after teardown. Accessibility reads observe that inventory
-without activating Chrome. An extra native window fails cleanup acceptance.
-
-The parallel suite uses six distinct native Hermes task/conversation identities
-and one shared site package on local fixture pages. It exercises a shared profile
-and two mixed profiles, concurrent input, individual Stop/completion, peer/manual
-preservation and native window cleanup. It requires one initial window per session
-and six added native windows for six owners. Additional targets read back their
-actual profile directory after both profiles are active. The browser and parallel
-suites also check macOS logs for unexpected About This Mac events from Chrome.
-
-The site-package native test uses external temporary packages, two apps, parent
-and child identities, a simulated Telegram route, and ordinary browsing. It checks
-six separate windows on one profile, repeated calls without navigation, package
-and operation discovery, source updates in two agents, targeted native inspection,
-and cleanup that preserves peers and existing manual targets. These are native
-tool/route tests. Receiving real Telegram or WhatsApp messages is a separate
-channel acceptance step.
-
-The source files `plugin.py`, `relay.py`, `startup.py`, `consent.py`, `cdp_peers.py`,
-and `input_guard.py` implement provider registration, transport, startup, consent,
-Chrome peer identity, and the plugin-owned input focus check. BrowserProvider
-registration follows Hermes's provider interface. [Hermes public plugin API](https://hermes-agent.nousresearch.com/docs/developer-guide/plugins/public-api)
 
 ## License
 

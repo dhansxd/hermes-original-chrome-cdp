@@ -1,4 +1,4 @@
-"""Six native Hermes owners sharing one site package and original Chrome profiles."""
+"""Six native Hermes owners sharing original Chrome profiles."""
 import concurrent.futures
 import json
 import sys
@@ -6,11 +6,10 @@ import tempfile
 import threading
 import time
 import uuid
-from http.server import ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from live_apps import Fixture, package
 from native_windows import window_keys, verify_cleanup, verify_no_chrome_about_events
 from profiles import get_profile
 from relay import ChromeSession
@@ -26,6 +25,18 @@ from tools.browser_session_lifecycle import cleanup_profile_browsers
 from model_tools import handle_function_call
 
 
+class Fixture(BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response(200)
+        self.send_header('Content-Type', 'text/html')
+        self.end_headers()
+        self.wfile.write(b'<!doctype html><title>Extension fixture</title><input id=field>'
+                         b'<output id=receipt hidden>Fixture ready</output>')
+
+    def log_message(self, *args):
+        pass
+
+
 AGENTS = tuple('agent-' + str(index) for index in range(6))
 
 
@@ -39,8 +50,6 @@ def verify():
     report = {}
     with tempfile.TemporaryDirectory(prefix='hermes-parallel-acceptance-') as temporary:
         home = Path(temporary).resolve()
-        packages = home / 'apps'
-        package(packages, 'fixture')
         (home / 'config.yaml').write_text('''browser:
   cloud_provider: original-chrome-default
   auto_local_for_private_urls: false
@@ -51,8 +60,7 @@ plugins:
   entries:
     original-chrome-default:
       granted_capabilities: [tools.override]
-      settings:
-        apps_directory: ''' + str(packages) + '\n')
+''')
         with set_hermes_home_override(home):
             manager = get_plugin_manager()
             manager._load_plugin(parse_manifest_file(source / 'plugin.yaml', source, 'user', ''))
@@ -80,15 +88,16 @@ plugins:
                         clear_session_vars(tokens)
 
             def run(task, initialize=False):
-                params = {'url': url, 'marker': task} if initialize else {}
-                result = call(task, action='run', app='fixture', session='same',
-                              operation='inspect', params=params)
-                data = result['data']
-                assert (data['task'], data['chat'], data['turn']) == (task, task + '-chat', turns[task])
-                assert data['revision'] == 1
-                result['document'] = json.loads(data['native']['output'].strip())
-                assert result['document']['marker'] == task
-                return result
+                if initialize:
+                    call(task, action='navigate', params={'url': url}, session='same')
+                    marker = 'window.fixtureMarker=' + json.dumps(task)
+                    call(task, session='same', code=f'js({marker!r})')
+                data = call(task, session='same', code='print(js("JSON.stringify({marker:window.fixtureMarker,origin:performance.timeOrigin})"))')
+                document = json.loads(data['output'].strip())
+                assert document['marker'] == task
+                with provider.lock:
+                    name, = [name for name, owner in provider.owners.items() if owner[0] == task]
+                return {'session': name, 'document': document}
 
             def end(task, interrupted=False):
                 with set_hermes_home_override(home):
@@ -100,7 +109,7 @@ plugins:
                                     turn_id=turns[task], completed=True, failed=False, interrupted=False)
 
             try:
-                inventory = call(AGENTS[0], tool='chrome_profiles', action='list', app='fixture', session='same')['profiles']
+                inventory = call(AGENTS[0], tool='chrome_profiles', action='list', session='same')['profiles']
                 assert len(inventory) >= 2, 'This native test needs two existing Chrome profiles.'
                 first, second = inventory[0]['id'], inventory[1]['id']
                 selected = get_profile(first, PERSONAL)
@@ -125,12 +134,11 @@ plugins:
                         ('mixed', [first, second] * 3)):
                     for task, profile in zip(AGENTS, profiles):
                         turns[task] = uuid.uuid4().hex
-                        call(task, tool='chrome_profiles', action='select', app='fixture',
+                        call(task, tool='chrome_profiles', action='select',
                              session='same', profile=profile)
                     with concurrent.futures.ThreadPoolExecutor(max_workers=6) as pool:
                         results = list(pool.map(lambda task: run(task, initialize=True), AGENTS))
                     assert len({result['session'] for result in results}) == 6
-                    assert len({result['data']['directory'] for result in results}) == 6
                     assert len(provider.sessions) == 6
                     windows, targets = [], []
                     for task, profile, result in zip(AGENTS, profiles, results):
@@ -200,7 +208,6 @@ print('OWNED_PROFILE_READBACK_PASS')
                         actual = run(task)
                         assert actual['document'] == expected['document']
                         assert actual['session'] == expected['session']
-                        assert actual['data']['directory'] == expected['data']['directory']
                         native = call(task, tool='browser_exec', session=actual['session'],
                                       code='print(js("document.querySelector(\'#field\').value"))')
                         assert native['output'].strip() == phase + '-' + task + '-1'

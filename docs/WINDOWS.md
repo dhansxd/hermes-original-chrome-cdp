@@ -90,11 +90,6 @@ Use the same session alias in your next `browser_exec` call.
 {"action":"select","profile":"Profile 1","session":"research"}
 ```
 
-One selection for a named session also applies when the first `browser_exec`
-call uses ordinary browser code after selecting with `app`. If an alias
-matches several sessions with a pending selection, use the exact session ID
-returned by `chrome_profiles`.
-
 ## Cleanup after a connection failure
 
 The plugin closes only the Windows Chrome pages owned by the task. After a
@@ -106,27 +101,14 @@ If the PC is unreachable, the plugin saves unconfirmed window cleanup in the
 Hermes profile. The next successful Windows Chrome connection retries it, even
 after Hermes restarts. A manual window or another agent's target remains open.
 
-## Downloads
+## File transfers
 
-The Windows version of the bundled Gemini and Flow download controls can
-collect the original file from an owned Chrome page. The plugin matches the
-download event to the page, transfers the completed file over SSH, and verifies
-its SHA-256 on the Mac. The local path returned by the control is ready for
-Hermes to attach. Chrome must save files to a local Windows download folder.
-The installed plugin supplies the Gemini and Flow packages for these transfers.
-Host 0.14.1 and Flow 0.4.6 let Flow resume a pending Windows download from
-the original Chrome receipt.
-Host 0.14.2 can also recover a download receipt from the selected Windows
-Chrome profile's history when the owned page emits no download event. Recovery
-requires one source window for the exact page and keeps the original download.
-It uses the SQLite library built into Windows.
-See the [host update procedure](TUTORIAL.md#update).
-
-## Flow reference uploads
-
-Pass a file on the Mac to the Flow `upload` control or in `references`.
-The plugin copies it to a temporary directory on Windows through OpenSSH's
-SFTP subsystem and verifies the size and SHA-256 before Chrome's file picker
-receives it. The plugin removes the temporary Windows copy when Flow confirms
-the upload or when it closes the task's browser session. Use host 0.13.2 and
-Flow 0.4.5 or newer. The OpenSSH Server setup normally enables SFTP.
+An upload with a local file path stages the file over SSH for the owned
+Chrome session. Chrome on the selected Windows device handles downloads there.
+To bring a download back to the Mac, pass `{"action":"download","params":{"target":"Download"}}`
+in `browser_exec.site_control`, using the name of the site's download button.
+It uses the same named click as ordinary browsing. A pending transfer returns
+a receipt. Pass `{"action":"download","params":{"receipt":"…"}}` in that same
+window to collect it without clicking again. A completed transfer returns
+the local file path, byte count and SHA-256. Chrome page events or a unique
+download-history receipt identify the file on the selected Windows profile.

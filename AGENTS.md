@@ -23,9 +23,7 @@ and verification evidence before calling a checklist item complete.
   screenshot continuation all belong to the original named click in the
   agent's owned window. The agent supplies the target; the plugin resolves it.
 - Expose one catalog entry for each visited origin with its initial and learned
-  buttons together. Keep private page paths out of the directory. Clicking a
-  named control may require checking the current composer or a previous
-  submission. Preserve those checks when a site's markup changes.
+  buttons together. Keep private page paths out of the directory. Verify the effect in the current UI before saving a button.
 - Publish the button catalog as a separate, downloadable data file. Export
   and import the same format for backup, migration and sharing. Preserve
   local mappings on import. Share verified controls between active tasks
@@ -110,8 +108,8 @@ and verification evidence before calling a checklist item complete.
 
 ## Working in this repository
 
-- Read HANDOFF.md for the historical reset-recovery handoff. Read the relevant
-  README, tutorial, and site guides before changing their behavior.
+- Read HANDOFF.md for the active documentation, and read the README and tutorial
+  before changing the behavior they describe.
 - Read and apply the user's coding guidelines before modifying code.
 - When Dani corrects a rule, update the active plan and conflicting guidance
   in the same discussion, including during design and review.

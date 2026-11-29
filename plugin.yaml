@@ -1,5 +1,5 @@
 name: original-chrome-default
-version: 0.19.9
+version: 0.20.0
 manifest_version: 2
 api_version: 1
 homepage: https://github.com/dhansxd/hermes-original-chrome-cdp
@@ -31,26 +31,10 @@ config_schema:
     type: dict
     default: {}
     description: Windows targets keyed by device ID, with ssh_host, optional ssh_config, and optional profile_directory.
-  handoff_mode:
-    type: dict
-    default: {}
-    description: Choose manual or automatic continuation for packages that declare a handoff mode.
-  rolling_profiles:
-    type: dict
-    default: {}
-    description: Chrome directory order for automatic handoff. Packages with no handoff mode also try other current profiles.
-  apps_disabled:
-    type: dict
-    default: {}
-    description: Persistent disabled or removed website package IDs.
   profile_rules:
     type: dict
     default: {}
     description: Profile policies managed with chrome_profiles set_rule and clear_rule.
-  apps_directory:
-    type: str
-    default: ''
-    description: User-owned site packages directory. Empty uses browser-apps under the active Hermes profile.
   profile_directory:
     type: str
     default: Default

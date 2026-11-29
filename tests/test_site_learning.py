@@ -207,18 +207,18 @@ class SiteLearningTests(unittest.TestCase):
 
     def test_named_target_reuses_the_verified_visible_label_and_repairs_it(self):
         command = {'action': 'click', 'params': {'target': 'Model picker'}}
-        mapping = Mock(return_value={'selector': '#old-model', 'opens': '#menu'})
+        mapping = Mock(return_value=[{'target': 'Model picker', 'selector': '#old-model', 'opens': '#menu'}])
         def candidate(element):
             return {'label': 'Pro', 'element_id': element, 'state': 'selector-visible', 'value': '#menu'}
         run = Mock(side_effect=[self.url, candidate('a'), 'verified'])
-        self.assertTrue(cached_action(self.catalog, command, run, package_control=mapping)['success'])
+        self.assertTrue(cached_action(self.catalog, command, run, button_hints=mapping)['success'])
         mapping.reset_mock()
         run = Mock(side_effect=[self.url, 'verified'])
-        self.assertEqual(cached_action(self.catalog, command, run, package_control=mapping)['source'], 'catalog')
+        self.assertEqual(cached_action(self.catalog, command, run, button_hints=mapping)['source'], 'catalog')
         mapping.assert_not_called()
-        mapping.return_value = None
+        mapping.return_value = []
         run = Mock(side_effect=[self.url, 'unmatched', candidate('b'), 'verified'])
-        self.assertTrue(cached_action(self.catalog, command, run, package_control=mapping)['repaired'])
+        self.assertTrue(cached_action(self.catalog, command, run, button_hints=mapping)['repaired'])
         run = Mock(side_effect=[self.url, 'verified'])
         self.assertEqual(cached_action(self.catalog, command, run)['source'], 'catalog')
 
@@ -241,7 +241,7 @@ class SiteLearningTests(unittest.TestCase):
         mapping = {'selector': '#model', 'opens': '#menu'}
         candidate = {'label': 'Pro', 'element_id': 'model', 'state': 'selector-visible', 'value': '#menu'}
         run = Mock(side_effect=[url, {'reason': 'unmatched'}, True, candidate, 'verified'])
-        result = cached_action(None, target, run, package_control=lambda *_: mapping)
+        result = cached_action(None, target, run, button_hints=lambda *_: [mapping])
         self.assertTrue(result['success'])
         self.assertEqual(result['source'], 'catalog')
         self.assertTrue(run.call_args_list[2].kwargs['until'])

@@ -65,7 +65,7 @@ class ProviderTests(unittest.TestCase):
             self.assertFalse(rejected['success'])
             self.assertIn('inactive', rejected['error'])
 
-    def test_site_profile_selection_applies_to_first_native_call_with_same_alias(self):
+    def test_profile_selection_applies_to_first_native_call_with_same_alias(self):
         settings = {'windows_devices': {'pc': {'ssh_host': 'chrome-pc'}}, 'default_device': 'pc'}
         remote = plugin.ChromeProfile('Profile 1', 'Windows profile', (11, None, None))
         provider = plugin.ChromeProvider(settings.get)
@@ -73,7 +73,7 @@ class ProviderTests(unittest.TestCase):
         with patch('plugin.WindowsChrome') as factory, patch.dict(os.environ, {}, clear=True):
             factory.return_value.profile.return_value = remote
             owner = {'session_id': 'chat', 'turn_id': 'turn', 'config': self.config()}
-            selection = provider.prepare_call('chrome_profiles', {'session': 'work', 'app': 'gemini'},
+            selection = provider.prepare_call('chrome_profiles', {'session': 'work'},
                                               'A', **owner)['args']['session']
             result = provider.profiles({'action': 'select', 'session': selection,
                                         'device': 'pc', 'profile': 'Profile 1'}, task_id='A', session_id='chat')
@@ -85,7 +85,7 @@ class ProviderTests(unittest.TestCase):
             self.assertEqual(first['args']['session'], selection)
             self.assertEqual(provider.profile_choices[selection].device, 'pc')
             self.assertEqual(provider.profile_choices[selection].profile, remote)
-            mapped = provider.prepare_call('browser_exec', {'session': 'work', 'app': 'gemini'}, 'A', **owner)
+            mapped = provider.prepare_call('browser_exec', {'session': 'work'}, 'A', **owner)
             self.assertEqual(mapped['args']['session'], selection)
             for task, scope in [('B', owner), ('A', {**owner, 'turn_id': 'next-turn'})]:
                 peer = provider.prepare_call('browser_exec', {'session': 'work'}, task, **scope)
@@ -145,25 +145,20 @@ class ProviderTests(unittest.TestCase):
                 session.command(Mock(), 'Target.getTargets', {})
             launch.assert_not_called()
 
-    def test_native_alias_does_not_guess_between_two_selected_site_profiles(self):
+    def test_last_profile_selection_before_opening_applies_to_the_one_window(self):
         provider = plugin.ChromeProvider()
         self.addCleanup(provider.unload)
         owner = {'session_id': 'chat', 'turn_id': 'turn', 'config': self.config()}
-        choices = []
-        for app, profile in [('gemini', 'Profile 1'), ('flow', 'Profile 2')]:
-            prepared = provider.prepare_call('chrome_profiles', {'session': 'work', 'app': app}, 'A', **owner)
-            selected = provider.profiles({'action': 'select', 'session': prepared['args']['session'],
-                                          'profile': profile}, task_id='A', session_id='chat')
+        for profile in ('Profile 1', 'Profile 2'):
+            prepared = provider.prepare_call('chrome_profiles', {'session': 'work'}, 'A', **owner)
+            name = prepared['args']['session']
+            selected = provider.profiles({'action': 'select', 'session': name, 'profile': profile},
+                                         task_id='A', session_id='chat')
             self.assertTrue(selected['success'], selected)
-            choices.append(selected['session'])
-
-        with patch.dict(os.environ, {}, clear=True):
-            ambiguous = provider.prepare_call('browser_exec', {'session': 'work'}, 'A', **owner)
-            self.assertEqual(ambiguous['action'], 'block')
-            self.assertFalse(provider.owners)
-            for selected in choices:
-                exact = provider.prepare_call('browser_exec', {'session': selected}, 'A', **owner)
-                self.assertEqual(exact['args']['session'], selected)
+        result = provider.prepare_call('browser_exec', {'session': 'work'}, 'A', **owner)
+        self.assertEqual(result['args']['session'], selected['session'])
+        self.assertEqual(provider.profile_choices[name].profile.id, 'Profile 2')
+        self.assertEqual(len(provider.profile_choices), 1)
 
     def test_native_turn_identity_keeps_replacement_separate_from_stopped_turn(self):
         with patch.dict(os.environ, {}, clear=True):

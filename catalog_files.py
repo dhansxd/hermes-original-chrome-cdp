@@ -40,13 +40,14 @@ def validate_catalog(data):
         if not isinstance(buttons, list):
             raise ValueError('A catalog site must provide a list of buttons.')
         for spec in buttons:
-            if (not isinstance(spec, dict) or set(spec) - {'target', 'label', 'link', 'selector', 'opens'}
+            if (not isinstance(spec, dict) or set(spec) - {'target', 'label', 'link', 'selector', 'opens', 'card', 'title'}
                     or not button_text(spec.get('target'))
                     or ('label' not in spec and 'selector' not in spec)
                     or ('label' in spec and not button_text(spec['label']))
                     or ('link' in spec and type(spec['link']) is not bool)
+                    or (('title' in spec or 'card' in spec) and not {'title', 'card', 'selector'} <= spec.keys())
                     or ('opens' in spec and 'selector' not in spec)
                     or any(not isinstance(spec[key], str) or not 0 < len(spec[key]) <= 512
-                           or not spec[key].isprintable() for key in {'selector', 'opens'} & spec.keys())):
+                           or not spec[key].isprintable() for key in {'selector', 'opens', 'card', 'title'} & spec.keys())):
                 raise ValueError('A catalog button must contain a target and a valid label or selector.')
     return data['sites']

@@ -1,15 +1,13 @@
 """Windows Chrome download receipts when a site omits page download events."""
-import json
 import sys
 import tempfile
 import unittest
 from pathlib import Path
-from types import SimpleNamespace
 from unittest.mock import Mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from remote_downloads import collect
+from remote_downloads import DownloadSource, collect
 
 
 class WindowsDownloadHistoryTests(unittest.TestCase):
@@ -29,26 +27,22 @@ class WindowsDownloadHistoryTests(unittest.TestCase):
         self.desktop.fetch_download.return_value = {'bytes': 24, 'sha256': 'check'}
         self.browser = Mock()
         self.browser.unique_download_page.return_value = self.page
-        host = SimpleNamespace(provider=Mock())
-        host.provider.desktop.return_value = self.desktop
-        self.context = SimpleNamespace(host=host, device='windows', profile='Profile 1', directory=Path(scratch.name),
-                                       _remote_browser=lambda: self.browser, _choice=Mock())
+        self.context = DownloadSource(self.desktop, 'Profile 1', self.browser, Path(scratch.name), Mock())
         self.clicked = 0
         self.events = [[]]
 
+    def dispatch(self):
+        self.clicked += 1
+        return {'dispatched': True}
+
     def execute(self, script, timeout):
-        def click():
-            self.clicked += 1
 
         exec(script, {'cdp': lambda method: {'frameTree': {'frame': {'id': 'task'}}},
                       'drain_events': lambda: self.events.pop(0) if self.events else [],
-                      'click': click, 'wait': lambda seconds: None})
-
-    def save(self, record, state):
-        record.write_text(json.dumps(state))
+                      'wait': lambda seconds: None})
 
     def collect(self):
-        return collect(self.context, self.record, 'click()', self.execute, self.save, 0)
+        return collect(self.context, self.record, self.dispatch, self.execute, 0)
 
     def test_recovers_file_from_same_page_history_without_replaying_the_click(self):
         before, completed = list(self.desktop.download_receipts.side_effect)
@@ -82,7 +76,7 @@ class WindowsDownloadHistoryTests(unittest.TestCase):
              'params': {'guid': 'native', 'state': 'completed', 'receivedBytes': 24}},
         ])
         execute = Mock(side_effect=self.execute)
-        result = collect(self.context, self.record, 'click()', execute, self.save, 20)
+        result = collect(self.context, self.record, self.dispatch, execute, 20)
         self.assertEqual(result['guid'], 'native')
         self.assertEqual(execute.call_args.args[1], 35)
         self.desktop.download_receipts.assert_called_once_with('Profile 1', self.page)

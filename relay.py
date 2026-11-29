@@ -533,7 +533,7 @@ class ChromeSession:
                     'autoAttach': True, 'waitForDebuggerOnStart': False, 'flatten': True,
                     'filter': [{'type': 'iframe'}, {'exclude': True}]}, result['sessionId'])
                 if self.learning and target in self.owned:
-                    self.learning.attach(self.wire, result['sessionId'])
+                    self.learning.attach(self.wire, result['sessionId'], target)
             return result
         if method == 'Target.detachFromTarget':
             if params.get('sessionId') not in sessions:

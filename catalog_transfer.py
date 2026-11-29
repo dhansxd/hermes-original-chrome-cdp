@@ -6,9 +6,21 @@ import sqlite3
 import subprocess
 from pathlib import Path
 
-from catalog_files import read_catalog
+from catalog_files import PUBLIC_CATALOG, read_catalog
 from package_lifecycle import STATE_DIRECTORY
 from site_learning import ClickCatalog
+
+
+def export_catalog(catalog, origins, supplied):
+    data = catalog.export_buttons(origins)
+    states = catalog.sites()
+    for origin, buttons in supplied['sites'].items():
+        if (origins and origin not in origins) or states.get(origin) == 'removed':
+            continue
+        local = data['sites'].setdefault(origin, [])
+        targets = {button['target'].casefold() for button in local}
+        local.extend(button for button in buttons if button['target'].casefold() not in targets)
+    return data
 
 
 def main():
@@ -38,7 +50,7 @@ def main():
             added = catalog.import_buttons(read_catalog(path))
             print(f'Added {added} button mappings to {home}.')
         else:
-            catalog_data = catalog.export_buttons(args.origin)
+            catalog_data = export_catalog(catalog, args.origin, read_catalog(Path(__file__).parent / PUBLIC_CATALOG))
             descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
             with os.fdopen(descriptor, 'w', encoding='utf-8') as stream:
                 json.dump(catalog_data, stream, ensure_ascii=False, indent=2)
