@@ -1,6 +1,6 @@
 # PRD — Original Chrome for Hermes dan extension situs
 
-Revisi PRD 37, 29 November 2026.
+Revisi PRD 38, 29 November 2026.
 
 ## 1. Status dan langkah berikutnya
 
@@ -15,17 +15,27 @@ Hermes. [AGENTS.md](AGENTS.md) dan kontrak di bawah menjadi acuan.
 Ekstensi situs adalah data tombol siap pakai. Satu katalog mendaftarkan setiap
 origin HTTP(S) pada kunjungan pertama. Hermes menyebut target lewat
 `browser_exec`, lalu resolver yang sama memeriksa pemetaan terhadap UI aktif.
-Pemakaian ulang berlaku lintas halaman, proyek, dan profil Chrome pada origin
+Pemakaian ulang berlaku lintas halaman, proyek, akun, dan profil Chrome pada origin
 yang sama selama kontrolnya cocok. Saat pemetaan belum tersedia atau berubah,
 klik yang sama berlanjut melalui DOM, lalu screenshot bila perlu. Simpan
 pemetaan setelah efek klik terverifikasi.
 
-Google Flow dan Gemini mengikuti aturan katalog yang sama. Pemetaan lama yang
-bisa divalidasi masuk sebagai data tombol biasa. Perombakan mengeluarkan
-handler khusus situs dari jalur klik umum. Prioritas pengujian adalah
-pendaftaran otomatis, pemakaian ulang lintas halaman, dan perbaikan pemetaan
-saat UI berubah, melalui `browser_exec` di jendela tugas. Catatan paket dan
-pengujian lama di bawah mendokumentasikan implementasi sebelumnya.
+Semua situs memakai satu jalur klik. Tombol bawaan, hasil impor, dan hasil
+belajar masuk ke katalog yang sama. Pertahankan pemetaan lama yang masih
+cocok dengan UI. Plugin otomatis mencari, memakai, menambah, dan memperbaiki
+pemetaan dalam permintaan klik yang sama. Hermes cukup menyebut tombol tujuan.
+
+**Status kode pada `17b122d` (0.19.9).** Dua paket lama masih mempunyai
+fungsi `run(context, operation, params)` di `site_apps/gemini/app.py` dan
+`site_apps/flow/app.py`. Ini selisih implementasi terhadap kontrak. Aturan
+aktif hanya mengizinkan data pemetaan untuk setiap situs. Rencana dan hasil
+uji untuk alur khusus situs di bawah adalah riwayat versi terkait.
+
+Untuk membuktikan perilaku yang diminta, gunakan Hermes di situs nyata.
+Amati tombol yang dipelajari setelah klik berhasil, lalu pakai lagi di halaman
+lain pada situs itu. Periksa sumber klik dan efeknya di UI. Saat pemetaan
+usang, buktikan klik yang sama menemukan kembali tombol dan pemanggilan
+berikutnya memakai pemetaan yang diperbarui.
 
 OpenBrowser memberi contoh pencarian elemen dan verifikasi setelah klik.
 Chrome DevTools Recorder memberi contoh penyimpanan selector yang dapat
@@ -299,11 +309,10 @@ file juga lulus di `ca7e6fb` dan kandidat.
 
 ### Prioritas berikutnya — lifecycle instalasi plugin
 
-- Keputusan pengguna pada 28 November 2026. Original Chrome, Gemini, dan
-  Google Flow adalah satu instalasi. Source, manifest, dan panduan Gemini
-  serta Flow harus dibaca dari revisi yang dipasang Hermes. Update resmi
-  mengganti revisi ketiganya sekaligus. Paket eksternal milik pengguna tetap
-  memakai ID sendiri. Aturan ini menggantikan desain salinan template lama.
+- Aturan aktif. Instalasi dan update resmi memakai satu revisi untuk seluruh
+  kode plugin, panduan, dan data tombol bawaan. Update mempertahankan katalog
+  hasil belajar. Rincian versi lama di bawah mencatat asal masalah salinan
+  paket yang tertinggal.
 - Reproduksi pada `0ea5b39` dan Hermes `ae2a81ccc0`. `seed_packages` menyalin
   paket bawaan jika folder tujuan kosong. Saat folder sudah ada, host memakai
   source lama walaupun commit host baru sudah terpasang. Gemini aktif dan
@@ -937,17 +946,10 @@ dapat dijangkau Chrome. Gunakan `browser_exec` dan dukungan CDP bawaan Hermes.
 Plugin menyediakan pilihan profil Chrome dan mengelola jendela milik setiap
 tugas. Perilaku browsing dan chat Hermes mengikuti upstream.
 
-Paket situs hanya menambahkan kontrol UI siap pakai untuk tindakan yang
-sering diulang. Gemini dan Google Flow adalah dua paket awal. Kontrol klik,
-ketik, dan unduh memakai halaman aktif di `browser_exec` yang sama. Jika suatu
-tombol belum tersedia, tetap gunakan DOM atau screenshot bawaan di jendela itu.
-Situs tanpa paket juga langsung memakai browsing bawaan.
-
-Nilai browsing umum lewat situs tanpa paket. Nilai setiap kontrol situs dari
-aksi yang benar-benar terjadi di UI Chrome. Deep Research adalah salah satu
-contoh pengujian Gemini. Hasil layanan dan penyelesaian contoh tersebut dicatat
-pada pengujian paket Gemini. Regresi browser yang terlihat selama pengujian itu
-tetap diperiksa pada jalur browser yang terdampak.
+Situs yang baru pertama dikunjungi langsung dapat dipakai. Penggunaan browser
+mengisi katalog tombol situs itu sesuai [aturan pemetaan](#arah-perombakan-katalog-tombol).
+Klik, ketik, unggah, dan unduh memakai jendela tugas yang sama. Nilai setiap
+aksi dari hasil yang benar-benar terjadi di UI Chrome.
 
 ### Kontrak browser dan ekstensi
 
@@ -968,11 +970,11 @@ tetap diperiksa pada jalur browser yang terdampak.
   tutorial](docs/TUTORIAL.md#switch-back-disable-and-uninstall).
 - Chrome asli terdaftar sebagai provider Hermes. `browser_exec` menyediakan
   eksekusi native dan aksi `site_control` pada sesi Chrome yang sama. Untuk
-  klik bernama, Hermes menyebut target UI lewat aksi `click`. Plugin menentukan
-  kontrol paket, katalog hasil belajar, DOM, atau screenshot dari halaman aktif. Posisi pada
-  screenshot hanya diterima setelah aksi `click` memberi ID screenshot.
-  Katalog dan operasi klik paket dipilih secara internal. Aksi terstruktur,
-  kode native, dan kode paket memakai eksekutor CDP yang sama. Status
+  klik bernama, Hermes menyebut target UI lewat aksi `click`. Plugin mencoba
+  tombol katalog yang cocok, lalu memakai DOM dan screenshot bila perlu.
+  Posisi pada screenshot melanjutkan permintaan klik yang mengeluarkan ID
+  screenshot itu. Aksi terstruktur dan pemanggilan native memakai jalur
+  klik yang sama pada target Chrome milik tugas. Status
   penerapan akses native tercatat pada bagian akses browser harness bawaan.
 - Satu tugas memakai satu jendela Chrome asli dan sambungan CDP yang sama
   sejak aksi pertama sampai seluruh permintaan selesai. Submit, cek progres,
@@ -993,16 +995,14 @@ tetap diperiksa pada jalur browser yang terdampak.
   memori percakapan, prompt pribadi atau instruksi pengguna tentang nama tool.
 - Plugin memakai pemetaan yang cocok terlebih dahulu dan meneruskan klik
   melalui fallback sebelum ada dispatch. Klik yang mungkin sudah terkirim
-  diperiksa hasilnya sebelum dicoba lagi. Untuk kontrol yang terkonfirmasi
-  belum dipetakan di suatu paket, Hermes mencatat situs, bagian
-  halaman, kontrol dan fallback dengan `record_missing_control`. Gunakan
-  temuan untuk perbaikan paket. Pencatatan terpisah dari pelaksanaan klik.
+  diperiksa hasilnya sebelum dicoba lagi. Bila klik melalui DOM atau screenshot
+  berhasil, plugin otomatis menambah atau memperbarui tombol untuk situs itu.
+  Kontrol yang masih belum dapat dipetakan dicatat sebagai temuan.
 - Profil, login, dan cookie tetap dikelola Chrome. Pertahankan profil terpilih,
   startup dan izin debugging yang sudah diatur, serta isolasi jendela antaragen
   dan jendela manual. Aksi melalui UI asli dengan CDP tanpa menyalin atau
   mengekspor cookie. Perubahan cukup pada ruang lingkup yang diminta. Pertahankan
-  core Hermes dan 9Router dari upstream serta lifecycle resmi plugin dan paket
-  situs yang sudah tersedia.
+  core Hermes dan 9Router dari upstream serta lifecycle resmi plugin.
 - Aktifkan saklar Remote debugging sekali, sesuai
   [tutorial](docs/TUTORIAL.md#enable-chrome-remote-debugging-once).
   Sesudah itu, plugin menjalankan alur startup, pemilihan profil dan izin koneksi
@@ -1577,8 +1577,8 @@ Source pembanding Gemini berada pada `957aed5`, Flow mandiri pada `79d810a`.
 
 Plugin browser mendaftarkan Chrome asli melalui CDP untuk `browser_exec` Hermes.
 Ekstensi memasok kontrol UI siap pakai ke jalur browsing tersebut.
-Paket awal menyertakan **Gemini** dan **Google Flow**. Extension situs lain
-dapat memakai kontrak umum yang sama.
+Pendaftaran situs dan pemakaian ulang tombol mengikuti
+[kontrak katalog](#arah-perombakan-katalog-tombol) untuk semua situs.
 
 - Chrome memakai profil asli, login/cookie tetap dikelola Chrome.
 - Setiap agen/sesi memiliki jendela dan target sendiri, termasuk saat berbagi
@@ -1590,15 +1590,11 @@ dapat memakai kontrak umum yang sama.
   Pemilihan profil berlangsung langsung dan memakai satu aplikasi Chrome di Dock.
 - Pemilihan profil bersifat dinamis, dengan default, pilihan eksplisit, profil
   tetap, atau acak sesuai konfigurasi pengguna.
-- Flow dan Gemini mempunyai rolling layanan masing-masing ketika kredit/kuota
-  untuk operasi yang diminta sudah habis atau tidak mencukupi.
-- Extension dan panduannya disimpan pada direktori pengguna yang terpisah dari
-  instalasi plugin. Pengguna dapat menambah, memperbarui, mengaktifkan,
-  menonaktifkan, dan menghapus paket tersebut secara mandiri.
+- Simpan pemetaan terverifikasi sebagai data situs yang dapat dicadangkan,
+  dipulihkan, dan dibagikan terpisah dari instalasi plugin.
 - Integrasi Hermes memakai kontrak publik plugin. Hermes core dan dependensi
   terkelolanya mengikuti pemeliharaan serta pembaruan resmi Hermes.
 - Besarnya pemakaian kredit dan pilihan approval mengikuti otorisasi pengguna.
-  Pengaturan Flow mendukung persetujuan otomatis yang sudah diminta pengguna.
 
 ## 3. Fondasi yang sudah selesai
 
@@ -1886,6 +1882,9 @@ dan `run` menerima ID `job` untuk meneruskan rekonsiliasi. Callback produksi ser
 bukti kuota/media Google yang sebenarnya masih menjadi penerimaan GEM/FLO.
 
 ## 7. Paket awal dan penerimaan fungsional
+
+Daftar di bagian ini merekam rencana dan pengujian paket lama. Untuk pekerjaan
+sekarang, ikuti [kontrak katalog semua situs](#arah-perombakan-katalog-tombol).
 
 ### Gemini
 

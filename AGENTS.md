@@ -12,12 +12,13 @@ and verification evidence before calling a checklist item complete.
   adds Chrome profile selection and task window ownership to that path. Preserve
   the native browser harness capabilities for the task's Chrome targets.
   Site controls extend the native tool and provide shortcuts for repeated UI work.
-- A site extension is a reusable catalog of that site's UI buttons. Apply the
-  same contract to Gemini, Google Flow, and every newly visited HTTP(S) origin.
+- A site extension consists solely of reusable UI button mappings. Use one
+  catalog and one click resolver for every HTTP(S) origin. A site's name
+  identifies its data. Keep site-specific executable workflows out of this design.
   Register the site on the first observed visit. A verified click adds or
   repairs its button. Reuse it when Hermes next names the target, including
   when the visible label differs from the requested name. Reuse verified
-  identities across pages, projects and local Chrome profiles on the same origin.
+  identities across pages, projects, accounts and Chrome profiles on the same origin.
   Resolve link destinations and confirm effects in the current window. Lookup, repair and
   screenshot continuation all belong to the original named click in the
   agent's owned window. The agent supplies the target; the plugin resolves it.
@@ -49,10 +50,9 @@ and verification evidence before calling a checklist item complete.
   Chrome manually after enable, and restore the previous browser settings
   manually before disable or remove. The Git URL is the supported install
   source for this plugin.
-- The installed Original Chrome revision owns all bundled Gemini and Flow
-  code, manifests, and guides. Install and update must resolve those files
-  from the same revision. Keep independently installed extensions under
-  their own IDs. Never use an old copied bundle as the active source.
+- Install and update all plugin code, guides and bundled button data from
+  one revision. Preserve verified mappings from earlier versions as ordinary
+  catalog entries. Register newly visited sites through the same catalog.
 - Verify install, update, disable, re-enable, remove, and clean reinstall in
   an isolated Hermes profile. Disable keeps the installed code and settings
   for re-enable. Remove must leave no active tools, provider, skill, or bundled
@@ -62,17 +62,19 @@ and verification evidence before calling a checklist item complete.
   the catalog. Keep all other Hermes data and Chrome profiles out of that
   step. Follow the active lifecycle checklist in PLAN.md.
 - Keep one click implementation in `browser_exec`. Native `click(target)` and existing structured callers dispatch the same named click. General native helpers run in the owned task window without a required site command. The agent
-  names the UI target. The plugin chooses the installed controls, learned
-  catalog, DOM and screenshot fallback for that target. A screenshot position
+  names the UI target. The plugin automatically tries the matching catalog
+  button first, then uses the DOM and, if needed, a screenshot. This applies
+  equally to supplied, imported and learned mappings. A screenshot position
   is accepted only to continue a click that returned a screenshot ID. Verify
   that restoring native helpers preserves this invariant, including JavaScript,
   native mouse input and CDP calls. Keep click dispatch behind the same action.
-- Resolve catalog IDs and mapped click operations internally. Keep
-  `record_missing_control` for reports without executable code.
+- Resolve catalog IDs internally. The plugin registers each visited site and
+  saves verified button mappings automatically. Missing-control reports can
+  describe an unresolved gap independently of this automatic learning.
 - Reuse native helpers for browser actions such as choosing files, scrolling,
   keyboard input, waiting and inspecting frames. Scope the helpers to the task's
   tab or window. Keep Chrome-wide operations and other agents' targets isolated.
-  Check helper access using representative pages with no site package.
+  Check helper access on real sites, including sites with an empty catalog.
 - Use one owned window in the original Chrome for the entire task. Reuse its
   CDP session for clicks, typing, progress checks, result collection and any
   requested delivery. Keep the other agents' and manual windows independent.
@@ -111,7 +113,8 @@ and verification evidence before calling a checklist item complete.
 - Read HANDOFF.md for the historical reset-recovery handoff. Read the relevant
   README, tutorial, and site guides before changing their behavior.
 - Read and apply the user's coding guidelines before modifying code.
-- During design discussions, update the active plan as requirements are clarified.
+- When Dani corrects a rule, update the active plan and conflicting guidance
+  in the same discussion, including during design and review.
   Record explicit prohibitions and behavior the user rejects as constraints.
   Apply those constraints when reading the plan, guides and Git history before
   planning or editing. Correct or remove conflicting guidance at its source.
@@ -121,7 +124,7 @@ and verification evidence before calling a checklist item complete.
 - State material assumptions and concrete success criteria. Reuse existing code
   and keep planning and verification proportional to the change.
 - Preserve native Hermes provider registration and execution for `browser_exec`.
-  Limit mapped control changes to site integration.
+  Apply button-learning and reuse fixes to the common resolver across sites.
 - Keep changes within this plugin. Preserve Hermes core and managed dependencies.
 - Protect other agents' and manual Chrome targets during every test and cleanup.
 - Keep credentials, browser state, personal identities, private media, and runtime
