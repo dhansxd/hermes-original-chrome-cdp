@@ -30,7 +30,11 @@ If a click is dispatched before the page responds, read the result in the
 same tab. The catalog can learn the click from a later control state change
 or when the control disappears and the page shows fresh accessible feedback.
 A submitted editor that clears its draft and disables its submit button is
-also a verifiable change. For a visual click on a named item, opening its detail
+also a verifiable change. A slow response preserves an existing verified button.
+When an editor links to a detail page and that page links back to the same
+editor, reading the newly saved field there can confirm the original click.
+The field contents and verification links stay out of the catalog.
+For a visual click on a named item, opening its detail
 view in the same tab can confirm the click. A unique icon on that item can
 identify it again when another item has a different title.
 Closing the group that contained the clicked button and its companion controls

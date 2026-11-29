@@ -137,7 +137,7 @@ class SiteLearningTests(unittest.TestCase):
         self.assertTrue(result['dispatched'])
         self.assertEqual(result['status'], 'needs_inspection')
         self.assertEqual(click.call_count, 2)
-        self.assertEqual(self.catalog.list(self.origin, self.page), [])
+        self.assertEqual(self.catalog.list(self.origin, self.page), [control])
 
     def test_shared_alias_uses_current_link_and_keeps_source_page_proof(self):
         old_route = page_key([self.origin, '/previous-result'])[1]

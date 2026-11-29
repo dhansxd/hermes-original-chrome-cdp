@@ -384,6 +384,22 @@ async function report(input) {
   document.querySelector('#result').textContent = file.name + ':' + await file.text();
 }
 </script>'''
+        if self.path == '/multiline-editor':
+            body = b'<main><div contenteditable="true">Initial</div></main>'
+        if self.path.startswith('/record/edit'):
+            body = b"""<main><a href="/record/view">View record</a><a href="/record/other">Other</a>
+<form><textarea>Original value</textarea><div role=button>Help</div>
+<div role=button id=save aria-disabled=true>Save record</div></form></main>
+<script>
+const editor = document.querySelector('textarea'), save = document.getElementById('save');
+editor.oninput = () => save.setAttribute('aria-disabled','false');
+save.onclick = () => sessionStorage.record = editor.value;
+</script>"""
+        if self.path.startswith(('/record/view', '/record/other')):
+            body = b"""<main><a href="/record/edit">Edit record</a><p></p></main>
+<script>document.querySelector('p').textContent=sessionStorage.record;</script>"""
+            if self.path == '/record/other':
+                body = body.replace(b'href="/record/edit"', b'href="/else/edit"')
         if self.path == '/project/existing?late-popup':
             body += f'<script>setTimeout(() => {{ {FLOW_POPUP} }}, 160)</script>'.encode()
         self.send_response(200)
@@ -1075,6 +1091,42 @@ plugins:
                             if basic == 'composer-reset':
                                 exercise_composer_reset(learned, script, server, origin, provider.learning_catalog())
                                 continue
+                            if basic == 'multiline-editor':
+                                learned('navigate', url=origin + '/multiline-editor')
+                                field = '[contenteditable]'
+                                result = learned('type', selector=field, text='One\n\nThree')
+                                assert result['success'], result
+                                script("""js("const e=document.querySelector('[contenteditable]'); const s=getSelection();s.setBaseAndExtent(e.firstChild,1,e.firstChild,2)")""")
+                                result = learned('type', selector=field, text='A\nB', clear_first=False)
+                                assert result['success'], result
+                                actual = script("""print(repr(js("(() => {const selection=getSelection();selection.selectAllChildren(document.querySelector('[contenteditable]'));return selection.toString()})()")))""")
+                                assert actual['output'].strip() == repr('OA\nBe\n\nThree'), actual
+                                continue
+                            if basic == 'readback':
+                                for path, text, verified in [('other', 'Different record', False),
+                                                             ('view', 'Original value', False),
+                                                             ('view', 'Rejected edit', False),
+                                                             ('view', 'Changed record', True),
+                                                             ('view', 'Another change', True)]:
+                                    learned('navigate', url=origin + '/record/edit')
+                                    learned('type', selector='textarea', text=text)
+                                    if text == 'Rejected edit':
+                                        script('''js("document.getElementById('save').onclick=null")''')
+                                    result = learned('click', target='Save record')
+                                    assert result['dispatched'], result
+                                    assert result['source'] == ('catalog' if text == 'Another change' else 'dom'), result
+                                    learned('navigate', url=origin + '/record/' + path)
+                                    read = learned('read')
+                                    if text == 'Rejected edit':
+                                        assert text not in read['output'], read
+                                    else:
+                                        assert text in read['output'], read
+                                    labels = provider.learning_catalog().labels(origin)
+                                    assert ('Save record' in labels) == verified, (text, labels)
+                                with provider.learning_catalog().open() as db:
+                                    dump = '\n'.join(db.iterdump())
+                                    assert 'Changed record' not in dump and '/record/edit' not in dump
+                                continue
                             if basic == 'late-result':
                                 exercise_late_click(learned, script, server, origin, provider.learning_catalog())
                                 continue
@@ -1294,6 +1346,12 @@ class NativeLearnedControls(unittest.TestCase):
 
     def test_editor_clears_and_submit_disables_after_browser_click(self):
         exercise(basic='composer-reset')
+
+    def test_multiline_rich_editor_preserves_surrounding_text(self):
+        exercise(basic='multiline-editor')
+
+    def test_edit_and_independent_readback(self):
+        exercise(basic="readback")
 
     def test_delayed_click_evidence_across_sites(self):
         exercise(basic='late-result')

@@ -212,8 +212,20 @@ function findHint(request) {
     return [...found];
 }
 const unobscured = element => {
-    const rect = element.getBoundingClientRect();
-    const x = rect.left + rect.width / 2, y = rect.top + rect.height / 2;
+    let rect = element.getBoundingClientRect();
+    let x = rect.left + rect.width / 2, y = rect.top + rect.height / 2;
+    let clipped = x < 0 || x >= innerWidth || y < 0 || y >= innerHeight;
+    for (let parent = element.parentElement; !clipped && parent; parent = parent.parentElement) {
+        const bounds = parent.getBoundingClientRect(), style = getComputedStyle(parent);
+        clipped = (style.overflowX !== 'visible' && (x < bounds.left || x >= bounds.right)) ||
+                  (style.overflowY !== 'visible' && (y < bounds.top || y >= bounds.bottom));
+    }
+    if (clipped) {
+        element.scrollIntoView({block:'center', inline:'nearest', behavior:'instant'});
+        rect = element.getBoundingClientRect();
+        x = rect.left + rect.width / 2;
+        y = rect.top + rect.height / 2;
+    }
     let top = document.elementFromPoint(x, y);
     while (top && !element.contains(top) && top.shadowRoot) {
         const next = top.shadowRoot.elementFromPoint(x, y);
@@ -373,6 +385,89 @@ _OBSERVER = r"""
     for (const name of ['pointerdown','keydown','input','pagehide']) {
         window.addEventListener(name, forget, {capture:true, passive:true});
     }
+    // Keep one edited field in this document only. A subsequent visit can
+    // prove its save when the linked detail view displays the changed value.
+    let edit = null;
+    window.addEventListener('pagehide', () => { edit = null; });
+    const submitControls = 'button,[role=button],input[type=submit]';
+    const valueOf = e => e.localName === 'textarea' ? e.value : e.innerText;
+    const normalized = text => text.trim().replace(/\s+/g, ' ');
+    window.addEventListener('beforeinput', event => {
+        const field = event.target;
+        if (!event.isTrusted || !(field instanceof HTMLElement)) return;
+        const form = field.closest('form,[role=form]');
+        if (!(field.matches('textarea') || field.isContentEditable) || !form ||
+            field.closest('[autocomplete*=password i],[autocomplete=one-time-code i]') ||
+            form.querySelector('input[type=password]')) {
+            edit = null;
+            return;
+        }
+        if (edit?.field !== field) {
+            const disabled = [...form.querySelectorAll(submitControls)]
+                .filter(action => action.matches(':disabled,[aria-disabled=true]')).map(label);
+            edit = {field, before:valueOf(field), disabled};
+        }
+    }, {capture:true, passive:true});
+    const linksTo = (root, url) => [...root.querySelectorAll('a[href]')]
+        .some(link => link.href === url && visible(link));
+    function changedField(button, edited) {
+        if (!edited) return null;
+        const form = edited.field.closest('form,[role=form]');
+        if (!form || !(button.form === form || form.contains(button)) ||
+            !button.matches(submitControls) || button.type === 'reset') return null;
+        if (!formSubmission(button)) {
+            const actions = [...form.querySelectorAll(submitControls)].filter(usable);
+            const enabledByEdit = actions.filter(action => edited.disabled.includes(label(action)));
+            const candidates = enabledByEdit.length ? enabledByEdit : actions;
+            if (candidates.length !== 1 || candidates[0] !== button) return null;
+        }
+        const text = normalized(valueOf(edited.field));
+        if (!text || text === normalized(edited.before)) return null;
+        const source = location.href;
+        return destination => {
+            if (source === destination || new URL(destination).origin !== location.origin ||
+                !linksTo(document, destination)) return null;
+            return {source, destination, text, documentId};
+        };
+    }
+    globalThis[BINDING + 'Departure'] = (id, url) =>
+        late?.id === id && late.changed ? late.changed(url) : null;
+    let interacted = false;
+    for (const name of ['pointerdown', 'keydown', 'beforeinput', 'click']) {
+        window.addEventListener(name, () => { interacted = true; }, {capture:true, passive:true});
+    }
+    let dirty = true, verified = false, observer;
+    globalThis[BINDING + 'Readback'] = proof => {
+        if (interacted || location.href !== proof.destination || documentId === proof.documentId) return false;
+        if (verified) return true;
+        const root = document.querySelector('main,[role=main]') || document.body;
+        if (!root) return null;
+        if (!observer) {
+            observer = new MutationObserver(() => { dirty = true; });
+            observer.observe(document, {subtree:true, childList:true, attributes:true, characterData:true});
+        }
+        if (!dirty) return null;
+        dirty = false;
+        if (!linksTo(root, proof.source)) return null;
+        const seen = new Set();
+        const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+        while (walker.nextNode()) {
+            if (!walker.currentNode.textContent.trim()) continue;
+            for (let el = walker.currentNode.parentElement; el && el !== root && !seen.has(el); el = el.parentElement) {
+                seen.add(el);
+                if (el.closest('form,input,textarea,[contenteditable],nav,script,style,template')) break;
+                if (!visible(el)) continue;
+                const text = normalized(el.innerText || '');
+                if (text.length > proof.text.length) break;
+                if (text === proof.text) {
+                    observer.disconnect();
+                    verified = location.href === proof.destination && !interacted;
+                    return verified;
+                }
+            }
+        }
+        return null;
+    };
     globalThis[BINDING + 'Late'] = id => {
         if (late?.id !== id) return false;
         const proof = late.inspect();
@@ -391,6 +486,8 @@ _OBSERVER = r"""
     reportLocation();
     window.navigation?.addEventListener('currententrychange', reportLocation);
     window.addEventListener('click', event => {
+        const edited = edit;
+        edit = null;
         forget();
         // A pointer click is learned only when the relay matches it to native CDP input.
         if (event.isTrusted && (event.button !== 0 || event.detail !== 1)) return;
@@ -446,7 +543,7 @@ _OBSERVER = r"""
         const feedback = bodyClick ? () => itemOpened(item, url[0], url[1]) : observeFeedback(button);
         const visibility = bodyClick ? null : observeVisibility(button);
         const effect = bodyClick ? feedback : () => inspect() || feedback() || visibility();
-        late = {id, inspect:effect};
+        late = {id, inspect:effect, changed:changedField(button, edited)};
         if (!observation) send({url, label:text, element, watch:id});
         if (observation) {
             // Match the target during the click. The relay checks its effect after the release.
@@ -962,7 +1059,7 @@ def valid_proof(state, value):
     if state == 'popup-dismissed':
         return value == 'hidden'
     if state == 'control-feedback':
-        return value in ('replaced', 'group-closed', 'dialog-step', 'composer-reset')
+        return value in ('replaced', 'group-closed', 'dialog-step', 'composer-reset', 'saved-field')
     if state == 'panel-visible':
         return isinstance(value, str) and 0 < len(value) <= 128 and value.isprintable() and not any(
             letter.isspace() for letter in value)
@@ -988,6 +1085,7 @@ class PageLearning:
         self.awaiting_confirmation = {}
         self.pending_routes = {}
         self.late_clicks = {}
+        self.readbacks = {}  # Transient per attachment. Never pass field values or URLs to the catalog.
         self.observations = deque(maxlen=128)
 
     @contextmanager
@@ -1038,6 +1136,7 @@ class PageLearning:
                 return
             script = self.attached.pop(sid)
             self.tab_ids.pop(sid, None)
+            self.readbacks.pop(sid, None)
             self.late_clicks.pop(sid, None)
             self.evaluating.discard(sid)
             self.pressed.pop(sid, None)
@@ -1062,11 +1161,44 @@ class PageLearning:
             with self.lock:
                 self.evaluating.discard(sid)
             self._check_late_click(wire, sid)
+            self._check_readback(wire, sid)
 
-    def discard_navigation(self, sid):
+    def before_navigation(self, wire, sid, destination):
         with self.lock:
             self.pending_routes.pop(sid, None)
-            self.late_clicks.pop(sid, None)
+            self.readbacks.pop(sid, None)
+            saved = self.late_clicks.pop(sid, None)
+        if saved and destination:
+            watch, context, origin, page, label, element, receipt = saved
+            proof = self._read_sensor(wire, sid, context, 'Departure', watch, destination)
+            if isinstance(proof, dict) and proof.get('destination') == destination:
+                with self.lock:
+                    if sid in self.attached:
+                        self.readbacks[sid] = (origin, page, label, element, receipt, proof, None)
+
+    def _read_sensor(self, wire, sid, context, sensor, *args):
+        function = json.dumps(self.binding + sensor)
+        expression = f'globalThis[{function}](...{json.dumps(args)})'
+        try:
+            result = wire.call('Runtime.evaluate', {'contextId': context, 'expression': expression,
+                               'returnByValue': True, 'awaitPromise': True}, sid, timeout=.5)
+            return result['result'].get('value') if 'exceptionDetails' not in result else None
+        except (KeyError, TypeError, OSError, TimeoutError, RuntimeError):
+            return None
+
+    def _check_readback(self, wire, sid):
+        with self.lock:
+            pending = self.readbacks.get(sid)
+        if pending is None or pending[-1] is None:
+            return
+        origin, page, label, element, receipt, proof, context = pending
+        matched = self._read_sensor(wire, sid, context, 'Readback', proof)
+        with self.lock:
+            if matched is None or self.readbacks.get(sid) != pending:
+                return
+            self.readbacks.pop(sid)
+            if matched is True:
+                self._save_proof(origin, page, (label, element, 'control-feedback', 'saved-field'), receipt)
 
     def _check_late_click(self, wire, sid):
         # Check on ordinary browser activity in the originating attachment. This
@@ -1196,6 +1328,12 @@ class PageLearning:
             if set(data) == {'url', 'label', 'element', 'watch'} and sid in self.evaluating:
                 self._watch_click(sid, params, origin, page, data, data['watch'])
             elif set(data) == {'url'}:
+                pending = self.readbacks.get(sid)
+                if pending is not None:
+                    if origin == pending[0]:
+                        self.readbacks[sid] = (*pending[:-1], params.get('executionContextId'))
+                    else:
+                        self.readbacks.pop(sid)
                 self._record_location(sid, origin, page)
             elif self._matches_click(sid, data):
                 receipt = None
@@ -1406,12 +1544,9 @@ def replay_control(entry, url, run_expression):
 CLICK_NOT_SENT = ('unmatched', 'wrong_page', 'obscured', 'state_changed')
 
 
-def catalog_outcome(catalog, entry, status):
+def catalog_outcome(entry, status):
     if status == 'verified':
         return {'success': True, 'status': 'ok', 'control': entry['id'], 'dispatched': True}
-    if status == 'unmatched' or status not in CLICK_NOT_SENT:
-        with suppress(OSError, sqlite3.Error):
-            catalog.stale(entry)
     return fallback(status, dispatched=status not in CLICK_NOT_SENT)
 
 
@@ -1463,7 +1598,7 @@ def click_by_target(catalog, url, page, target, run_expression, button_hints, ac
         previous = (entry['state'], entry['value'])
         status = activate(entry, url, run_expression)
         if status not in ('unmatched', 'obscured'):
-            result = {**catalog_outcome(catalog, entry, status), 'source': 'catalog'}
+            result = {**catalog_outcome(entry, status), 'source': 'catalog'}
             if entry.get('download_started'):
                 result['download_started'] = True
             if status == 'verified' and previous != (entry['state'], entry['value']):

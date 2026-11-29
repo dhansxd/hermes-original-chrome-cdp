@@ -51,6 +51,24 @@ def install_inspection(namespace):
     namespace['_original_chrome_inspect_js'] = js
 
 
+# Chrome serializes empty paragraphs differently in innerText and in an
+# editable selection. Use the editor's plain text and restore the caret.
+_RENDERED_RANGE = """
+const renderedRange = range => {
+    const s = getSelection();
+    const [anchor, a, focus, f] = [s.anchorNode, s.anchorOffset, s.focusNode, s.focusOffset];
+    try {
+        s.removeAllRanges();
+        s.addRange(range);
+        return s.toString();
+    } finally {
+        if (anchor && focus) s.setBaseAndExtent(anchor, a, focus, f);
+        else s.removeAllRanges();
+    }
+};
+"""
+
+
 def install(namespace):
     native = namespace['fill_input']
     if getattr(native, '_original_chrome_focus_guard', False) is True:
@@ -68,7 +86,55 @@ def install(namespace):
         )
         if focused is not True:
             raise RuntimeError(f'fill_input: element missing, not editable, or not focused: {selector!r}')
-        return native(selector, text, clear_first=clear_first, timeout=0.0)
+        if '\n' not in text and '\r' not in text:
+            return native(selector, text, clear_first=clear_first, timeout=0.0)
+        # Insert line breaks as text. An Enter key can submit a web editor.
+        # Select in the field itself so a replacement emits one real input event.
+        field = f'document.querySelector({json.dumps(selector)})'
+        replace = json.dumps(clear_first)
+        text = text.replace('\r\n', '\n').replace('\r', '\n')
+        expected = js(f"""(() => {{
+            const e = {field};
+            if (!e || document.activeElement !== e) return null;
+            if (e.localName === 'textarea') {{
+                if ({replace}) e.select();
+                return e.value.slice(0, e.selectionStart) + {json.dumps(text)} + e.value.slice(e.selectionEnd);
+            }}
+            if (!e.isContentEditable) return null;
+            const sel = getSelection();
+            if ({replace}) {{
+                sel.selectAllChildren(e);
+                return {json.dumps(text)};
+            }}
+            if (!sel.rangeCount || !e.contains(sel.anchorNode) || !e.contains(sel.focusNode)) return null;
+            const range = sel.getRangeAt(0).cloneRange();
+            {_RENDERED_RANGE}
+            const side = before => {{
+                const part = document.createRange();
+                part.selectNodeContents(e);
+                if (before) part.setEnd(range.startContainer, range.startOffset);
+                else part.setStart(range.endContainer, range.endOffset);
+                return renderedRange(part);
+            }};
+            return side(true) + {json.dumps(text)} + side(false);
+        }})()""")
+        if expected is None:
+            raise RuntimeError('The focused field cannot accept multiline text.')
+        namespace['type_text'](text)
+        current = js(f"""(() => {{
+            const e = {field};
+            if (!e) return null;
+            e.dispatchEvent(new Event('change', {{bubbles:true}}));
+            const current = {field};
+            if (current?.localName === 'textarea') return current.value;
+            if (!current?.isContentEditable) return null;
+            {_RENDERED_RANGE}
+            const contents = document.createRange();
+            contents.selectNodeContents(current);
+            return renderedRange(contents);
+        }})()""")
+        if current != expected:
+            raise RuntimeError('The field did not retain the requested multiline text.')
 
     fill_input._original_chrome_focus_guard = True
     namespace['fill_input'] = fill_input
