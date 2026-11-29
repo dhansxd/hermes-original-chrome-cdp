@@ -12,6 +12,7 @@ import threading
 import uuid
 from dataclasses import dataclass
 from pathlib import Path
+from weakref import WeakSet
 
 from agent.browser_provider import BrowserProvider
 from hermes_constants import get_hermes_home
@@ -74,6 +75,7 @@ class ChromeProvider(BrowserProvider):
         self.owners = {}
         self.waiting = {}
         self.finishing = set()
+        self.retired_supervisors = WeakSet()
         self.profile_choices = {}
         self.profile_routes = {}
         self.rules = ProfileRules(get_setting, set_setting)
@@ -231,6 +233,7 @@ class ChromeProvider(BrowserProvider):
             if session is None:
                 return True
             name = session.cache_key.removeprefix('bu-named-').split('@', 1)[0]
+            owner = self.owners.get(name)
             choice = self._kept_choice(name)
             if (choice and not choice.finished and not self.unloading and not force
                     and name not in self.finishing and session.kept_window_exists()):
@@ -242,6 +245,22 @@ class ChromeProvider(BrowserProvider):
         try:
             from tools.browser_supervisor import SUPERVISOR_REGISTRY
             SUPERVISOR_REGISTRY.stop(session.cache_key)
+            # Native browser_exec also supervises this relay under its Hermes task ID.
+            # Another window of the task may already have replaced that connection.
+            if owner and owner[0] and owner[0] != session.cache_key:
+                task_id = owner[0]
+                current = SUPERVISOR_REGISTRY.get(task_id)
+                if current is not None and current.cdp_url == session.url:
+                    current.stop()  # Stop this connection even if a peer replaces the registry entry.
+                    with self.lock:
+                        self.retired_supervisors.add(current)
+                with self.lock:
+                    current = SUPERVISOR_REGISTRY.get(task_id)
+                    if current in self.retired_supervisors and not any(
+                        key != name and other[0] == task_id
+                        for key, other in self.owners.items() if key not in self.finishing
+                    ):
+                        SUPERVISOR_REGISTRY.stop(task_id)
         except Exception:
             supervisor_stopped = False
         try:

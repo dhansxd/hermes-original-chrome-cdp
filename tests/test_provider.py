@@ -186,6 +186,39 @@ class ProviderTests(unittest.TestCase):
         self.assertNotEqual(old['args']['session'], new['args']['session'])
         self.assertEqual(new, repeated)
 
+    def test_cleanup_releases_the_task_supervisor_only_for_its_own_endpoint(self):
+        from tools.browser_supervisor import SUPERVISOR_REGISTRY
+        for same_endpoint in (True, False):
+            with self.subTest(same_endpoint=same_endpoint):
+                provider = plugin.ChromeProvider()
+                self.addCleanup(provider.unload)
+                name = provider.prepare_call('browser_exec', {}, 'task', session_id='chat',
+                                             turn_id='turn', config=self.config())['args']['session']
+                key = 'bu-named-' + name + '@test'
+                info = provider.create_session(key)
+                supervisor = Mock(cdp_url=info['cdp_url'] if same_endpoint else 'ws://another-window')
+                with patch.object(SUPERVISOR_REGISTRY, 'get', return_value=supervisor), \
+                        patch.object(SUPERVISOR_REGISTRY, 'stop') as stop:
+                    self.assertTrue(provider.close_session(info['bb_session_id']))
+                self.assertEqual([call.args[0] for call in stop.call_args_list],
+                                 [key, 'task'] if same_endpoint else [key])
+
+    def test_retiring_task_supervisor_does_not_stop_concurrent_replacement(self):
+        from tools.browser_supervisor import SUPERVISOR_REGISTRY
+        provider = plugin.ChromeProvider()
+        self.addCleanup(provider.unload)
+        name = provider.prepare_call('browser_exec', {}, 'task', session_id='chat',
+                                     turn_id='turn', config=self.config())['args']['session']
+        key = 'bu-named-' + name + '@test'
+        info = provider.create_session(key)
+        old, new = Mock(cdp_url=info['cdp_url']), Mock(cdp_url='ws://peer')
+        with patch.object(SUPERVISOR_REGISTRY, 'get', side_effect=[old, new]), \
+                patch.object(SUPERVISOR_REGISTRY, 'stop') as stop:
+            self.assertTrue(provider.close_session(info['bb_session_id']))
+        old.stop.assert_called_once_with()
+        new.stop.assert_not_called()
+        stop.assert_called_once_with(key)
+
     def test_registered_stop_uses_native_route_payload_and_preserves_peer(self):
         from gateway.session_context import scoped_session_key
         ctx = Mock()

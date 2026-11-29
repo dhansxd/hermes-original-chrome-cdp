@@ -117,6 +117,37 @@ document.querySelector('#open').onclick = () => {
   footer.firstChild.onclick = () => { footer.remove(); layers.innerHTML = '<button hidden>Hidden template</button>'; };
 };
 </script>"""
+        elif self.path.startswith('/media-items'):
+            body = b"""<!doctype html><main></main><script>
+const items = location.search === '?two' ? ['Another title', 'Other title'] :
+  [location.search === '?first' ? 'First title' : 'Another title'];
+for (const title of items) {
+  const group = document.createElement('article');
+  group.setAttribute('aria-label',title);
+  group.innerHTML = '<div style="height:140px;background:#eee"><span role="img" aria-hidden="true">Play item</span></div>';
+  group.firstChild.onclick = () => {
+    history.pushState({}, '', '/open-item');
+    document.querySelector('main').textContent = 'Opened ' + title;
+  };
+  document.querySelector('main').append(group);
+}
+</script>"""
+        elif self.path.startswith('/composer-result'):
+            body = b"""<!doctype html>
+<section><div contenteditable=true role=textbox>Draft</div><button>Send draft</button></section>
+<button>Other action</button><script>
+const send = document.querySelector('button'), editor = document.querySelector('[contenteditable]');
+send.onclick = async () => {
+  await fetch('/release-click', {cache:'no-store'});
+  editor.textContent = '';
+  if (location.search !== '?partial') send.disabled = true;
+  if (location.search === '?remount') {
+    editor.replaceWith(editor.cloneNode(true));
+    send.replaceWith(send.cloneNode(true));
+  }
+  await fetch('/rendered-click', {cache:'no-store'});
+};
+</script>"""
         elif self.path.startswith('/late-result'):
             body = """<!doctype html><meta charset=utf-8>
 <section><button type=button aria-label='Transfer item' id=send>Transfer item</button></section>
@@ -862,6 +893,50 @@ def exercise_inline_editor(learned, script, server, origin, visual):
             assert not activate(url + '/' + case, '?' + case, 'catalog'), case
 
 
+def exercise_item_click(learned, script, origin):
+    url = origin + '/media-items'
+    target = 'Play item'
+    learned('navigate', url=url + '?first')
+    offered = learned('click', target=target)
+    if offered.get('_multimodal'):
+        offered = json.loads(offered['text_summary'])
+    assert offered.get('source') == 'screenshot' and not offered['dispatched'], offered
+    point = script("""print(js('(() => {const r=document.querySelector("article").getBoundingClientRect();return [(r.x+r.width/2)/innerWidth,(r.y+r.height/2)/innerHeight]})()'))""")
+    clicked = learned('click', target=target, screenshot_id=offered['screenshot_id'],
+                      point=json.loads(point['output']))
+    assert clicked['dispatched'], clicked
+    script("""assert js("document.querySelector('main').innerText") == 'Opened First title'""")
+    learned('navigate', url=url + '-other')
+    replayed = learned('click', target=target)
+    assert replayed['success'] and replayed['source'] == 'catalog', replayed
+    script("""assert js("document.querySelector('main').innerText") == 'Opened Another title'""")
+    learned('navigate', url=url + '-other?two')
+    ambiguous = learned('click', target=target)
+    if ambiguous.get('_multimodal'):
+        ambiguous = json.loads(ambiguous['text_summary'])
+    assert not ambiguous['dispatched'], ambiguous
+    script("""assert js("location.pathname") == '/media-items-other'""")
+
+
+def exercise_composer_reset(learned, script, server, origin, catalog):
+    server.allow_result = threading.Event()
+    server.rendered = threading.Event()
+    for route, source, expected in (('/composer-result?partial', 'dom', False),
+                                    ('/composer-result', 'dom', True), ('/composer-result-next', 'catalog', True),
+                                    ('/composer-result-remount?remount', 'catalog', True)):
+        server.allow_result.clear()
+        server.rendered.clear()
+        assert learned('navigate', url=origin + route)['success']
+        result = learned('click', target='Send draft')
+        assert result['dispatched'] and result['source'] == source, result
+        server.allow_result.set()
+        assert server.rendered.wait(5)
+        learned('read')
+        rows = learned('list_learned_controls', label='Send draft')['controls']
+        assert bool(rows) == expected, (route, rows)
+    assert b'Draft' not in catalog.path.read_bytes()
+
+
 def exercise_late_click(learned, script, server, origin, catalog):
     server.allow_result = threading.Event()
     server.rendered = threading.Event()
@@ -993,6 +1068,12 @@ plugins:
                                 continue
                             if basic in ('inline-editor', 'inline-editor-visual'):
                                 exercise_inline_editor(learned, script, server, origin, basic.endswith('-visual'))
+                                continue
+                            if basic == 'media-items':
+                                exercise_item_click(learned, script, origin)
+                                continue
+                            if basic == 'composer-reset':
+                                exercise_composer_reset(learned, script, server, origin, provider.learning_catalog())
                                 continue
                             if basic == 'late-result':
                                 exercise_late_click(learned, script, server, origin, provider.learning_catalog())
@@ -1207,6 +1288,12 @@ class NativeLearnedControls(unittest.TestCase):
 
     def test_editor_close_is_learned_from_visual_click(self):
         exercise(basic='inline-editor-visual')
+
+    def test_visual_item_reused_with_another_title_and_ambiguous_items_preserved(self):
+        exercise(basic='media-items')
+
+    def test_editor_clears_and_submit_disables_after_browser_click(self):
+        exercise(basic='composer-reset')
 
     def test_delayed_click_evidence_across_sites(self):
         exercise(basic='late-result')

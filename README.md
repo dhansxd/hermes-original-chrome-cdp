@@ -29,6 +29,10 @@ visual input, continue it using the screenshot ID it returns.
 If a click is dispatched before the page responds, read the result in the
 same tab. The catalog can learn the click from a later control state change
 or when the control disappears and the page shows fresh accessible feedback.
+A submitted editor that clears its draft and disables its submit button is
+also a verifiable change. For a visual click on a named item, opening its detail
+view in the same tab can confirm the click. A unique icon on that item can
+identify it again when another item has a different title.
 Closing the group that contained the clicked button and its companion controls
 also provides evidence, including in editors with no accessible status message.
 The catalog stores the UI change, not the message text. Check the actual

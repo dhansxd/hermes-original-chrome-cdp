@@ -9,7 +9,7 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from site_learning import ClickCatalog, PageLearning, cached_action, page_key
+from site_learning import ITEM_SELECTOR, ClickCatalog, PageLearning, cached_action, page_key
 from site_learning import visual_check_code
 
 
@@ -258,6 +258,15 @@ class SiteLearningTests(unittest.TestCase):
         self.assertFalse(learner.event('tab', {'name': 'other_binding', 'payload': payload}))
         self.assertFalse(learner.observations)
 
+
+    def test_open_item_identity_round_trips_without_the_destination_path(self):
+        self.catalog.record([(self.origin, self.page, ('Play', '', 'item-opened', 'route'))])
+        exported = self.catalog.export_buttons()
+        hint = {'target': 'Play', 'label': 'Play', 'selector': ITEM_SELECTOR}
+        self.assertEqual(exported['sites'][self.origin], [hint])
+        restored = ClickCatalog(self.catalog.path.with_name('restored.sqlite3'))
+        restored.import_buttons(exported)
+        self.assertEqual(restored.button_hints(self.origin, 'Play'), [hint])
 
     def test_delayed_proof_is_read_only_in_the_original_attachment(self):
         learner = PageLearning(self.catalog)

@@ -25,6 +25,8 @@ LEARNED_ACTIONS = ('list_learned_controls', 'click')
 STATES = ('aria-expanded', 'aria-pressed', 'aria-checked', 'aria-selected')
 
 # Reuse an unambiguous control with a repeatable, verifiable outcome.
+ITEM_SELECTOR = '[role=group][aria-label],article[aria-label],[role=listitem][aria-label]'
+
 BUTTONS = r"""
 // Match interactive HTML and ARIA controls by the name exposed to the user.
 const selector = 'button,summary,label[for],input:is([type=submit],[type=button],[type=reset],'
@@ -138,8 +140,26 @@ function matchingControl(kind, text, available = usable) {
     }
     return matches;
 }
+// An item can open a detail view from its body while its child buttons perform other actions.
+const itemSelector = ITEM_SELECTOR;
+const itemMarkers = item => [...item.querySelectorAll('[role=img],img,svg title')]
+    .filter(icon => {
+        const action = icon.closest(selector + ',' + linkSelector);
+        return icon.closest(itemSelector) === item && icon.getClientRects().length &&
+            (!action || action === item || !item.contains(action));
+    })
+    .map(icon => cleanName(icon.getAttribute('alt') || icon.textContent))
+    .filter(text => text && text.length <= 100);
+const matchingItems = name => [...document.querySelectorAll(itemSelector)].filter(item =>
+    usable(item) && (cleanName(item.getAttribute('aria-label')) === name || itemMarkers(item).includes(name)));
+const itemOpened = (item, origin, path) => location.origin === origin &&
+    location.pathname !== path && !visible(item) && {state:'item-opened', value:'route'};
 // Reuse only a unique, usable element that still has its recorded identity.
 function catalogButton(entry) {
+    if (entry.state === 'item-opened') {
+        const items = matchingItems(entry.label);
+        return items.length === 1 ? items[0] : null;
+    }
     if (entry.cardHint) {
         const found = findHint({target: entry.cardTitle, hints: [entry.cardHint]});
         return found.length === 1 ? found[0][0] : null;
@@ -171,6 +191,10 @@ function findHint(request) {
                     const links = [...cards[0].querySelectorAll(hint.selector)].filter(node => usable(node) && linkPath(node));
                     if (links.length === 1) found.set(links[0], hint);
                 }
+                continue;
+            }
+            if (hint.selector === itemSelector && hint.label) {
+                for (const item of matchingItems(hint.label)) found.set(item, hint);
                 continue;
             }
             candidates = hint.selector
@@ -283,7 +307,30 @@ function observeFeedback(button) {
             break;
         }
     }
+    // A composer can stay mounted after submit. Both the reset field and disabled
+    // submit control must be observed in the original group, without intervening input.
+    let editor, composer;
+    const fields = '[contenteditable=true],textarea';
+    for (let node = button.parentElement; node && !node.matches('main,body,html,[role=main]'); node = node.parentElement) {
+        const candidates = [...node.querySelectorAll(fields)].filter(visible);
+        if (candidates.length) {
+            if (candidates.length === 1) { composer = node; editor = candidates[0]; }
+            break;
+        }
+    }
+    const hasDraft = field => Boolean(field && (field.value ?? field.textContent ?? '').trim());
+    const submitted = hasDraft(editor);
+    const only = nodes => nodes.length === 1 ? nodes[0] : null;
     return () => {
+        if (submitted && composer.isConnected && location.origin === origin && location.pathname === path) {
+            const field = composer.contains(editor) ? editor : only([...composer.querySelectorAll(fields)].filter(visible));
+            const trigger = composer.contains(button) ? button : only([...composer.querySelectorAll(selector)]
+                .filter(node => surfaceVisible(node) && label(node) === name));
+            if (field && surfaceVisible(field) && !hasDraft(field) && !field.matches('[aria-invalid=true]') &&
+                trigger && surfaceVisible(trigger) && trigger.matches(':disabled,[aria-disabled=true]')) {
+                return {state:'control-feedback', value:'composer-reset'};
+            }
+        }
         if (heading && dialog.isConnected && location.origin === origin && location.pathname === path) {
             const current = dialogHeading();
             if (current && current !== heading && peers().some(peer => !previousPeers.has(peer))
@@ -310,7 +357,7 @@ async function awaitEffect(check) {
     }
     return proof;
 }
-"""
+""".replace("ITEM_SELECTOR", json.dumps(ITEM_SELECTOR))
 
 _OBSERVER = r"""
 (() => {
@@ -357,14 +404,17 @@ _OBSERVER = r"""
             }
         }
         const path = event.composedPath().filter(node => node instanceof Element);
-        const button = path.find(node => node.matches(selector + ',' + linkSelector)) || path.find(customLeaf);
+        const item = path.find(node => node.matches(itemSelector));
+        const control = path.find(node => node.matches(selector + ',' + linkSelector));
+        const bodyClick = item && (!control || !item.contains(control));
+        const button = bodyClick ? item : control || path.find(customLeaf);
         if (!button || !usable(button)) return;
-        const text = label(button);
+        const text = bodyClick ? cleanName(item.getAttribute('aria-label')) : label(button);
         if (!text || text.length > 100 || button.id.length > 128) return;
         const destination = linkPath(button);
         const kind = destination ? linkSelector : selector;
-        if (!button.matches(kind) && (button.matches(linkSelector) || !customLeaf(button))) return;
-        const matches = matchingControl(kind, text);
+        if (!bodyClick && !button.matches(kind) && (button.matches(linkSelector) || !customLeaf(button))) return;
+        const matches = bodyClick ? matchingItems(text) : matchingControl(kind, text);
         if (matches.length !== 1 || matches[0] !== button) return;
         const url = locationKey();
         const element = button.id;
@@ -393,13 +443,16 @@ _OBSERVER = r"""
             }
             return null;
         };
-        const feedback = observeFeedback(button);
-        late = {id, inspect: () => inspect() || feedback()};
+        const feedback = bodyClick ? () => itemOpened(item, url[0], url[1]) : observeFeedback(button);
+        const visibility = bodyClick ? null : observeVisibility(button);
+        const effect = bodyClick ? feedback : () => inspect() || feedback() || visibility();
+        late = {id, inspect:effect};
         if (!observation) send({url, label:text, element, watch:id});
         if (observation) {
             // Match the target during the click. The relay checks its effect after the release.
-            const visibility = observeVisibility(button);
-            pending = {id:observation, inspect:() => awaitEffect(() => inspect() || visibility())};
+            if (bodyClick) pointer.itemMarkers = [...new Set(itemMarkers(item))]
+                .filter(marker => matchingItems(marker).length === 1).slice(0, 12);
+            pending = {id:observation, inspect:() => awaitEffect(() => late?.id === id && effect())};
             send({url, label:text, element, state:'', value:'', observation, ...pointer});
         } else {
             queueMicrotask(() => {
@@ -449,6 +502,14 @@ _CLICK = r"""
     const button = catalogButton(entry);
     if (!button) return 'unmatched';
     if (!unobscured(button)) return 'obscured';
+    if (entry.state === 'item-opened') {
+        const r = button.getBoundingClientRect();
+        const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+        if (hit?.closest(itemSelector) !== button || button.contains(hit.closest(selector + ',' + linkSelector)))
+            return 'obscured';
+        hit.click();
+        return (await awaitEffect(() => itemOpened(button, origin, path))) || 'unconfirmed';
+    }
     if (entry.state === 'navigation') {
         if (linkPath(button) !== entry.value) return 'unmatched';
         button.click();
@@ -545,6 +606,11 @@ _FIND_DOM_CONTROL = r"""
     if (!unobscured(button)) return {reason:'obscured'};
     const hint = hinted[0]?.[1];
     const info = {label:label(button), element_id:button.id};
+    if (button.matches(itemSelector) && (hint?.selector === itemSelector || request.identities)) {
+        const label = hint?.label || request.identities.find(entry =>
+            entry.state === 'item-opened' && catalogButton(entry) === button)?.label;
+        if (label) return {label, element_id:'', state:'item-opened', value:'route'};
+    }
     if (hint?.card) {
         info.cardHint = hint;
         info.cardTitle = request.target;
@@ -788,6 +854,8 @@ class ClickCatalog:
                         spec = {'target': row['target'], 'label': row['label']}
                         if row['state'] in ('navigation', 'link-entry'):
                             spec['link'] = True
+                        if row['state'] == 'item-opened':
+                            spec['selector'] = ITEM_SELECTOR
                         buttons[json.dumps(spec, sort_keys=True)] = spec
                 local_targets = {spec['target'].casefold() for spec in buttons.values()}
                 for target, spec in db.execute('SELECT target, spec FROM button_hints WHERE origin=?', (origin,)):
@@ -889,10 +957,12 @@ def valid_point(point):
 
 
 def valid_proof(state, value):
+    if state == 'item-opened':
+        return value == 'route'
     if state == 'popup-dismissed':
         return value == 'hidden'
     if state == 'control-feedback':
-        return value in ('replaced', 'group-closed', 'dialog-step')
+        return value in ('replaced', 'group-closed', 'dialog-step', 'composer-reset')
     if state == 'panel-visible':
         return isinstance(value, str) and 0 < len(value) <= 128 and value.isprintable() and not any(
             letter.isspace() for letter in value)
@@ -1122,6 +1192,7 @@ class PageLearning:
             except (ValueError, UnicodeError):
                 return True
             point = self.releasing.get(sid)
+            item_markers = data.pop('itemMarkers', None)
             if set(data) == {'url', 'label', 'element', 'watch'} and sid in self.evaluating:
                 self._watch_click(sid, params, origin, page, data, data['watch'])
             elif set(data) == {'url'}:
@@ -1138,6 +1209,10 @@ class PageLearning:
                 if not (isinstance(label, str) and 0 < len(label) <= 100 and label.isprintable()
                         and isinstance(element, str) and len(element) <= 128 and (not element or element.isprintable())):
                     return True
+                if (receipt is not None and isinstance(item_markers, list)
+                        and receipt['target'] in item_markers):
+                    label, element = receipt['target'], ''
+                    data.update(label=label, element=element)
                 if receipt is not None:
                     receipt['button'] = (origin, page, label, element)
                 if state == 'navigation':
