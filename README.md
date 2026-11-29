@@ -12,8 +12,10 @@ and reads it. `click("Upload")` resolves a UI target. `upload_file("#video", "/a
 selects a file by its input even when the page contains several pickers. Normal form submission
 and the final upload receipt are separate site events. Check the site for the requested outcome.
 
-The code input accepts native observation, navigation and UI helper calls, data assignments and
-print. DOM expressions use Chrome's side-effect-checked evaluator. File selection, keyboard
+The code input supports Python loops and data processing alongside Browser Harness helpers.
+Use `cdp("Page.getFrameTree")` to inspect the task's page and `js(expression, target_id=frame)`
+to read an attached iframe. Chrome checks DOM expressions for side effects in the selected target.
+File selection, keyboard
 activation, tab ownership and named clicks share the implementations used by structured actions.
 Use `browser_exec.site_control` for site commands, visual continuation and existing structured callers.
 Name the UI target for a click, for example `{"action":"click","params":{"target":"Model picker"}}`.
@@ -289,8 +291,9 @@ requested delivery is complete. For a running request, use the package's
 `{"action":"observe","app":"…"}`, that control reads the visible status and text
 in the owned page. Supply `params.result_selector` once you identify a CSS
 selector specific to the finished result of this submission. The plugin retains
-it across checks and reports success when a single visible match has result
-content. A job with its own ID uses the package's job result check. The package
+it across checks and returns the visible match as an observation. Verify that
+it belongs to this submission before delivering it. A job with its own ID uses
+the package's job result check. The package
 decides when navigation is necessary. The host loads
 the current source on each call and preserves the loaded module during an active
 operation. Relative imports such as `from .helpers import inspect_page` use the

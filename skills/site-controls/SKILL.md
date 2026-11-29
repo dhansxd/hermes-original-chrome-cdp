@@ -8,6 +8,8 @@ description: Browse websites in Original Chrome with browser_exec, use mapped si
 Use `browser_exec.code` for ordinary browsing. Example: `goto_url("https://example.com"); wait_for_load(); print(page_info())`.
 Read the current DOM with `print(js("document.title"))`, fill a field with `fill_input(selector, text)`,
 and request a button with `click("visible name")`. A named click always uses the site's catalog first.
+Use Python loops to process results. Use `cdp("Page.getFrameTree")` and
+`js(expression, target_id=frame)` for inspection in the task's browser session.
 Use `upload_file(selector, path)` for a specific file input, including a hidden input. After a form
 submit or file selection, verify the requested result on the site. Use Hermes's normal vault for credentials.
 
@@ -107,6 +109,8 @@ control to read the live page. Identify the finished result of this submission u
 the relevant DOM or screenshot. Supply its unique CSS selector in
 `params.result_selector` on the same `observe` control. The plugin reuses it
 on subsequent checks. For an existing job ID, follow its package's job check.
+The visible match is an observation. Use the page or job evidence to verify
+that it belongs to this submission.
 
 Confirm the new result and finish any requested download and delivery before reporting
 completion. If the requested site fails, report what blocked it there and

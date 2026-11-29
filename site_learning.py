@@ -1,6 +1,6 @@
 """Local controls learned from confirmed clicks in owned Chrome pages."""
 from collections import deque
-from contextlib import closing, contextmanager
+from contextlib import closing, contextmanager, suppress
 import hashlib
 import json
 import os
@@ -457,10 +457,12 @@ _CLICK = r"""
         })) || 'unconfirmed';
     }
     const before = button.getAttribute(entry.state);
-    if (!['true', 'false'].includes(before) || before === entry.value) return 'state_changed';
+    const toggle = ['aria-expanded', 'aria-pressed', 'aria-checked'].includes(entry.state);
+    if (!['true', 'false'].includes(before) || (!toggle && before === entry.value)) return 'state_changed';
+    const expected = toggle ? String(before === 'false') : entry.value;
     const visibility = observeVisibility(button);
     button.click();
-    return (await awaitEffect(() => button.isConnected && button.getAttribute(entry.state) === entry.value
+    return (await awaitEffect(() => button.isConnected && button.getAttribute(entry.state) === expected
         ? 'verified' : visibility())) || 'unconfirmed';
 })(ENTRY, ORIGIN, ROUTE)
 """
@@ -521,6 +523,7 @@ _FIND_DOM_CONTROL = r"""
         : matchingControl(selector + ',' + linkSelector, request.target);
     if (candidates.length !== 1) return {reason:'unmatched'};
     const button = candidates[0];
+    if (request.selector && !button.matches(request.selector)) return {reason:'unmatched'};
     if (!unobscured(button)) return {reason:'obscured'};
     const info = {label:label(button), element_id:button.id};
     const destination = linkPath(button);
@@ -1248,7 +1251,8 @@ def catalog_outcome(catalog, entry, status):
     if status == 'verified':
         return {'success': True, 'status': 'ok', 'control': entry['id'], 'dispatched': True}
     if status == 'unmatched' or status not in CLICK_NOT_SENT:
-        catalog.stale(entry)
+        with suppress(OSError, sqlite3.Error):
+            catalog.stale(entry)
     return fallback(status, dispatched=status not in CLICK_NOT_SENT)
 
 
@@ -1304,8 +1308,11 @@ def click_titled_link(url, target, mapping, run_expression):
 def click_by_target(catalog, url, page, target, run_expression, package_control, package_action, activate):
     """Prefer a verified mapping, then inspect for the same target in the owned tab."""
     origin = url[0]
-    controls = catalog.list(origin, page, target) if catalog is not None else []
-    shared = catalog.site_buttons(origin, page, target) if catalog is not None else []
+    try:
+        controls = catalog.list(origin, page, target) if catalog is not None else []
+        shared = catalog.site_buttons(origin, page, target) if catalog is not None else []
+    except (OSError, sqlite3.Error):
+        catalog, controls, shared = None, [], []
     if package_action:
         hint = None
         choices = controls or shared
@@ -1319,9 +1326,12 @@ def click_by_target(catalog, url, page, target, run_expression, package_control,
                        {'unmatched', 'obscured'} and not result.get('_guarded_visual'))
             if not missing:
                 return result
-    if catalog is not None and not controls:
-        controls = controls_on_page(catalog, url, page, target, run_expression)['controls']
-    entry = catalog.get(controls[0]['id'], origin, page) if len(controls) == 1 else None
+    try:
+        if catalog is not None and not controls:
+            controls = controls_on_page(catalog, url, page, target, run_expression)['controls']
+        entry = catalog.get(controls[0]['id'], origin, page) if len(controls) == 1 else None
+    except (OSError, sqlite3.Error):
+        catalog, entry = None, None
     if entry is not None:
         previous = (entry['state'], entry['value'])
         status = activate(entry, url, run_expression)
@@ -1331,11 +1341,13 @@ def click_by_target(catalog, url, page, target, run_expression, package_control,
                 result['download_started'] = True
             if status == 'verified' and previous != (entry['state'], entry['value']):
                 proof = (entry['label'], entry['element_id'], entry['state'], entry['value'])
-                catalog.record([(origin, page, proof)])
-                result['repaired'] = True
+                with suppress(OSError, sqlite3.Error):
+                    catalog.record([(origin, page, proof)])
+                    result['repaired'] = True
             return result
         if status == 'unmatched':
-            catalog.stale(entry)
+            with suppress(OSError, sqlite3.Error):
+                catalog.stale(entry)
 
     # Use the original label for lookups after the display name of a cached link was resolved.
     requested_target = target
@@ -1352,7 +1364,8 @@ def click_by_target(catalog, url, page, target, run_expression, package_control,
     source = 'catalog'
     candidate, status = None, 'unmatched'
     if shared:
-        candidate, status = attempt_dom_control(url, target, run_expression, identities=shared, activate=activate)
+        candidate, status = attempt_dom_control(url, target, run_expression, mapping=mapped,
+                                                identities=shared, activate=activate)
         labels = {row['label'] for row in shared}
         if not entry and len(labels) == 1:
             target = next(iter(labels))
@@ -1369,8 +1382,9 @@ def click_by_target(catalog, url, page, target, run_expression, package_control,
         if (catalog is not None and candidate and status == 'unconfirmed'
                 and candidate['label'] != requested_target and 0 < len(candidate['label']) <= 100
                 and candidate['label'].isprintable()):
-            catalog.record([(origin, page, (candidate['label'], candidate['element_id'], '', ''))],
-                           target=requested_target)
+            with suppress(OSError, sqlite3.Error):
+                catalog.record([(origin, page, (candidate['label'], candidate['element_id'], '', ''))],
+                               target=requested_target)
         return {**fallback(status, dispatched=status not in CLICK_NOT_SENT), 'source': source}
     result = {'success': True, 'status': 'ok', 'source': source, 'dispatched': True}
     if candidate.get('download_started'):
@@ -1379,9 +1393,10 @@ def click_by_target(catalog, url, page, target, run_expression, package_control,
     if catalog is None or not label or len(label) > 100 or not label.isprintable():
         return result
     proof = (candidate['label'], candidate['element_id'], candidate['state'], candidate['value'])
-    control_id = catalog.record([(origin, page, proof)], target=requested_target)
-    if control_id is not None:
-        result.update(control=control_id, repaired=entry is not None)
+    with suppress(OSError, sqlite3.Error):
+        control_id = catalog.record([(origin, page, proof)], target=requested_target)
+        if control_id is not None:
+            result.update(control=control_id, repaired=entry is not None)
     return result
 
 

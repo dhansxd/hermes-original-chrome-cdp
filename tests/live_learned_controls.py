@@ -46,6 +46,17 @@ document.querySelector('button').onclick = event => {{
   document.body.dataset.clicked = event.currentTarget.id;
 }};
 </script>""".encode()
+        if self.path == '/toggle':
+            body = b"""<!doctype html><title>Toggle fixture</title>
+<button type="button" id="pin" aria-pressed="false">Pin</button>
+<output>0</output>
+<script>
+document.querySelector('button').onclick = ({currentTarget}) => {
+    currentTarget.setAttribute('aria-pressed', currentTarget.getAttribute('aria-pressed') === 'false');
+    const count = document.querySelector('output');
+    count.textContent = Number(count.textContent) + 1;
+};
+</script>"""
         if self.path in ('/release-click', '/rendered-click'):
             if self.path == '/release-click':
                 self.server.allow_result.wait(8)
@@ -822,7 +833,7 @@ def exercise_inline_editor(learned, script, server, origin, visual):
     assert activate(url, '', 'catalog') == rows
     if not visual:
         for case in ('keep', 'remove-only', 'replace'):
-            assert not activate(url + '/' + case, '?' + case, 'dom'), case
+            assert not activate(url + '/' + case, '?' + case, 'catalog'), case
 
 
 def exercise_late_click(learned, script, server, origin, catalog):
@@ -853,7 +864,7 @@ def exercise_late_click(learned, script, server, origin, catalog):
         assert first == click_and_read(site, '/late-result', outcome, 'catalog')
 
     for outcome in ('error', 'invalid', 'preexisting', 'other-input', 'rerender'):
-        assert not click_and_read(origin, '/late-result-' + outcome, outcome), outcome
+        assert not click_and_read(origin, '/late-result-' + outcome, outcome, 'catalog'), outcome
 
     repaired = click_and_read(origin, '/late-result', 'revised')
     assert len(repaired) == 1, repaired
@@ -1006,8 +1017,23 @@ plugins:
                             if basic == 'native-entry':
                                 result = call(code=f"goto_url({(origin + '/semantic-form')!r}); wait_for_load(); print(page_info()['title'])")
                                 assert result.get('success') and 'General browser fixture' in result['output'], result
+                                result = call(code="""import json
+frame = cdp('Page.getFrameTree')['frameTree']['frame']
+targets = []
+for name in ('button', 'input'):
+    targets.append(js(f'document.querySelectorAll({json.dumps(name)}).length'))
+print(json.dumps([frame['url'], targets]))
+""")
+                                assert result.get('success'), result
+                                url, counts = json.loads(result['output'].strip())
+                                assert url == origin + '/semantic-form' and all(count > 0 for count in counts), result
                                 denied = call(code="print(js(\"document.querySelector('[role=tab]').click()\"))")
                                 assert not denied.get('success'), denied
+                                refused = call(code="""inspect = cdp
+result = inspect('Runtime.evaluate', expression="document.querySelector('[role=tab]').click()")
+print('exceptionDetails' in result)
+""")
+                                assert refused.get('output', '').strip() == 'True', refused
                                 untouched = call(code="print(js(\"document.querySelector('[role=tab]').getAttribute('aria-selected')\"))")
                                 assert untouched.get('output', '').strip() == 'false', untouched
                                 selected = home / 'sample.txt'
@@ -1016,6 +1042,16 @@ plugins:
                                 assert result.get('success') and 'Ready' in result.get('output', ''), result
                                 result = call(code="print(js(\"document.querySelector('output').textContent\"))")
                                 assert result.get('success') and 'sample.txt' in result['output'], result
+                                continue
+                            if basic == 'toggle':
+                                assert learned('navigate', url=origin + '/toggle')['success']
+                                for count, expected in enumerate(('true', 'false', 'true'), 1):
+                                    result = learned('click', target='Pin')
+                                    assert result.get('success') and result['source'] == ('dom' if count == 1 else 'catalog'), result
+                                    state = call(code="""import json
+print(json.dumps(js("[document.querySelector('button').getAttribute('aria-pressed'), Number(document.querySelector('output').textContent)]")))
+""")
+                                    assert json.loads(state['output'].strip()) == [expected, count], state
                                 continue
                             if basic == 'flow-project-title':
                                 exercise_flow_project_title(script, learned, origin, provider)
@@ -1028,6 +1064,11 @@ plugins:
                                 continue
                             if basic == 'harness-actions':
                                 exercise_harness_actions(script, learned, origin, home)
+                                frame = call(code="""frame = iframe_target('/fixture-frame')
+assert frame
+print(js("document.querySelector('#inside').textContent", target_id=frame))
+""")
+                                assert frame.get('success') and frame['output'].strip() == 'Text in the owned iframe', frame
                                 continue
                             if basic == 'site-popups':
                                 module = sys.modules.get(type(provider).__module__.rsplit('.', 1)[0] + '.site_popups')
@@ -1155,6 +1196,9 @@ class NativeLearnedControls(unittest.TestCase):
 
     def test_native_entry_and_file_selection_on_unmapped_site(self):
         exercise(basic='native-entry')
+
+    def test_learned_toggle_remains_usable_in_the_same_document(self):
+        exercise(basic='toggle')
 
     def test_supported_native_helpers_share_the_task_window(self):
         exercise(basic='harness-actions')

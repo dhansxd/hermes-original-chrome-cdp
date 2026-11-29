@@ -1,4 +1,5 @@
 import json
+import sqlite3
 import sys
 import tempfile
 import time
@@ -27,6 +28,18 @@ class SiteLearningTests(unittest.TestCase):
         self.assertEqual(self.catalog.list(self.origin, self.page), [])
         with self.catalog.open() as db:
             self.assertEqual(db.execute('SELECT count(*) FROM controls').fetchone()[0], 1)
+
+    def test_catalog_read_or_write_error_does_not_block_a_named_dom_click(self):
+        candidate = dict(label='Show details', element_id='button-a', state='aria-expanded', value='true')
+        command = {'action': 'click', 'params': {'target': 'Show details'}}
+        for operation in ('list', 'record'):
+            with self.subTest(operation=operation):
+                run = Mock(side_effect=[self.url, candidate, 'verified'])
+                with patch.object(self.catalog, operation, side_effect=sqlite3.OperationalError('database is locked')):
+                    result = cached_action(self.catalog, command, run)
+                self.assertTrue(result['success'], result)
+                self.assertEqual(result['source'], 'dom')
+                self.assertEqual(sum(call.kwargs.get('click', False) for call in run.call_args_list), 1)
 
     def test_shared_buttons_respect_site_and_disabled_state(self):
         self.record('button-a')

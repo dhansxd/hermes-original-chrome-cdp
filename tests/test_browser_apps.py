@@ -285,6 +285,14 @@ class BrowserAppTests(unittest.TestCase):
                     self.assertFalse(result['success'], result)
         native.assert_not_called()
 
+    def test_native_code_cannot_start_another_browser_provider(self):
+        self.package()
+        session = self.invoke()['session']
+        args = {'session': session, 'code': 'start_remote_daemon("another")'}
+        with patch('hermes_cli.config.load_config_readonly', return_value=self.config):
+            route = self.host.prepare_call('browser_exec', args, 'A', session_id='chat-A', turn_id='turn')
+        self.assertEqual(route['action'], 'block', route)
+
     def test_file_input_mistake_points_to_the_public_upload_action(self):
         request = json.dumps({'action': 'set_file_input',
                               'params': {'path': '/tmp/video.mp4', 'selector': 'input[type=file]'}})
@@ -395,6 +403,19 @@ class BrowserAppTests(unittest.TestCase):
         self.dispatch.assert_not_called()
         self.assertNotIn(session, self.provider.owners)
         self.assertIn(peer, self.provider.owners)
+
+    def test_observation_does_not_mark_an_uncorrelated_visible_result_complete(self):
+        self.package()
+        session = self.invoke(params={'status': 'running'})['session']
+        args = {'action': 'observe', 'app': 'fixture', 'session': session,
+                'params': {'result_selector': '#result'}}
+        self.dispatch.return_value = json.dumps({'success': True, 'output': json.dumps({
+            'visible': 'Previous report. Still generating.', 'result': 'Previous report.'})})
+        with patch('browser_apps.OBSERVATION_INTERVAL', 0):
+            observed = json.loads(self.host.handle(args, task_id='A', session_id='chat-A', turn_id='turn'))
+        self.assertEqual(observed['status'], 'running')
+        self.assertEqual(observed['page']['result'], 'Previous report.')
+        self.assertIn(session, self.host.running_work('A', 'chat-A', 'turn'))
 
     def test_bundled_site_packages_default_to_the_current_hermes_profile(self):
         self.settings.pop('apps_directory')

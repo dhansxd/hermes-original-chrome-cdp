@@ -1,19 +1,16 @@
 """Recognize native browser helpers while keeping input and windows owned by the plugin."""
 import ast
 import inspect
+from pathlib import Path
 
 if __package__:
+    from .input_guard import insert_setup
     from .native_actions import browser_url
 else:
+    from input_guard import insert_setup
     from native_actions import browser_url
 
 
-# These helpers observe the current task tab, wait, or scroll. They execute in the
-# native Harness interpreter. Python values can be reused within the same call.
-READ_HELPERS = frozenset({
-    'page_info', 'list_tabs', 'current_tab', 'iframe_target', 'wait', 'wait_for_load',
-    'wait_for_element', 'wait_for_network_idle', 'scroll',
-})
 GUIDANCE = ('Use native browser helpers in browser_exec. For a UI click name the target with '
             'click("visible name"). Use the same click for catalog lookup, DOM and visual continuation.')
 
@@ -128,75 +125,33 @@ def native_request(code):
 
 def _native_helpers(statements):
     tree = ast.Module(body=statements, type_ignores=[])
-    names = set()
-    helpers = set()
-
-    def check(expr):
-        if isinstance(expr, ast.Constant):
-            return
-        if isinstance(expr, ast.Name) and expr.id in names:
-            return
-        if isinstance(expr, ast.Subscript):
-            check(expr.value)
-            check(expr.slice)
-            return
-        if isinstance(expr, ast.UnaryOp) and isinstance(expr.op, (ast.UAdd, ast.USub)):
-            check(expr.operand)
-            return
-        if isinstance(expr, (ast.List, ast.Tuple)):
-            for item in expr.elts:
-                check(item)
-            return
-        if not isinstance(expr, ast.Call) or not isinstance(expr.func, ast.Name):
-            raise ValueError(GUIDANCE)
-        name = expr.func.id
-        if name in INTERACTIONS:
-            raise ValueError(f'Run {name} in its own browser_exec call so its outcome is visible before continuing.')
-        if name not in READ_HELPERS | {'print', 'goto_url', 'js'} or any(
-                not kw.arg or kw.arg.startswith('_') for kw in expr.keywords):
-            raise ValueError(GUIDANCE)
-        if name == 'goto_url':
-            url = expr.args[0] if len(expr.args) == 1 and not expr.keywords else None
+    navigations = set()
+    guarded_reads = False
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.Import, ast.ImportFrom)):
+            modules = [node.module] if isinstance(node, ast.ImportFrom) else [item.name for item in node.names]
+            if any(module and module.split('.', 1)[0] == 'browser_harness' for module in modules):
+                raise ValueError(GUIDANCE)
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == 'goto_url':
+            url = node.args[0] if len(node.args) == 1 and not node.keywords else None
             if not isinstance(url, ast.Constant):
                 raise ValueError('Pass the literal HTTP or HTTPS URL to goto_url.')
             browser_url(url.value)
-        if name == 'js' and (len(expr.args) != 1 or expr.keywords):
-            raise ValueError('Pass one DOM expression for the current tab to js.')
-        if name == 'print' and expr.keywords:
-            raise ValueError('Use print(value) to return a browser result.')
-        helpers.add(name)
-        for argument in (*expr.args, *(kw.value for kw in expr.keywords)):
-            check(argument)
-
-    for stmt in tree.body:
-        if isinstance(stmt, ast.Expr):
-            check(stmt.value)
-        elif (isinstance(stmt, ast.Assign) and len(stmt.targets) == 1 and isinstance(stmt.targets[0], ast.Name)
-              and not stmt.targets[0].id.startswith('_') and stmt.targets[0].id not in
-              READ_HELPERS | INTERACTIONS.keys() | {'print', 'js', 'goto_url'}):
-            check(stmt.value)
-            names.add(stmt.targets[0].id)
-        else:
+            navigations.add(node.func)
+        if not isinstance(node, ast.Name) or not isinstance(node.ctx, ast.Load):
+            continue
+        if node.id in INTERACTIONS:
+            raise ValueError(f'Run {node.id} in its own browser_exec call so its outcome is visible before continuing.')
+        if node.id in {'start_remote_daemon', 'stop_remote_daemon'}:
+            raise ValueError('Use the selected Original Chrome device for this browser session.')
+        if node.id in {'click_at_xy', 'dispatch_key'} or (node.id == 'goto_url' and node not in navigations):
             raise ValueError(GUIDANCE)
-    if not helpers - {'print'}:
-        raise ValueError(GUIDANCE)
-    # Substitute only the parsed call name, never a string literal. Reads run
-    # in Chrome's side-effect-checked evaluator in this target. Native helpers
-    # keep their own ordinary js implementation.
-    if 'js' in helpers:
-        for node in ast.walk(tree):
-            if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == 'js':
-                node.func.id = '_read_dom'
-    prefix = _READ_DOM if 'js' in helpers else ''
-    return {'action': '_native_helpers', 'code': prefix + ast.unparse(tree), 'navigates': 'goto_url' in helpers}
-
-
-_READ_DOM = """def _read_dom(expression):
-    frame = cdp('Page.getFrameTree')['frameTree']['frame']['id']
-    world = cdp('Page.createIsolatedWorld', frameId=frame, worldName='Original Chrome DOM inspection')
-    data = cdp('Runtime.evaluate', contextId=world['executionContextId'], expression=expression,
-               returnByValue=True, throwOnSideEffect=True)
-    if 'exceptionDetails' in data:
-        raise RuntimeError('Chrome could not evaluate this read-only DOM expression. Use a named click for UI input.')
-    return data['result'].get('value')
-"""
+        if node.id in {'js', 'cdp'}:
+            node.id = '_original_chrome_inspect_' + node.id
+            guarded_reads = True
+    code = ast.unparse(tree)
+    if guarded_reads:
+        path = Path(__file__).with_name('input_guard.py').resolve()
+        load = f"__import__('runpy').run_path({str(path)!r})['install_inspection'](globals())"
+        code = insert_setup(code, load)
+    return {'action': '_native_helpers', 'code': code, 'navigates': bool(navigations)}

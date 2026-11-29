@@ -5,6 +5,52 @@ import json
 from pathlib import Path
 
 
+INSPECTION_DOMAINS = {'Accessibility', 'CSS', 'DOM', 'DOMSnapshot', 'Log',
+                      'Network', 'Page', 'Performance', 'Runtime', 'Target'}
+INSPECTION_COMMANDS = {'DOM.describeNode', 'DOM.querySelector', 'DOM.querySelectorAll',
+                       'DOMSnapshot.captureSnapshot', 'Runtime.globalLexicalScopeNames'}
+
+
+def install_inspection(namespace):
+    native_cdp = namespace['cdp']
+
+    def cdp(method, *args, **params):
+        domain, _, operation = method.partition('.')
+        if method == 'Runtime.evaluate':
+            params['throwOnSideEffect'] = True
+        elif (method not in INSPECTION_COMMANDS and not (domain in INSPECTION_DOMAINS
+              and operation.startswith('get') and 'Cookie' not in operation)):
+            raise RuntimeError('Use the named browser action for UI input. CDP here is for inspection.')
+        return native_cdp(method, *args, **params)
+
+    def js(expression, target_id=None):
+        sid = native_cdp('Target.attachToTarget', targetId=target_id, flatten=True)['sessionId'] if target_id else None
+
+        def evaluate(source):
+            return cdp('Runtime.evaluate', session_id=sid, expression=source,
+                       returnByValue=True, awaitPromise=True)
+
+        try:
+            result = evaluate(expression)
+            details = result.get('exceptionDetails', {})
+            error = details.get('exception', {}).get('description', details.get('text', ''))
+            if 'Illegal return statement' in error:
+                result = evaluate(f'(function(){{{expression}}})()')
+            if 'exceptionDetails' in result:
+                raise RuntimeError('Chrome could not evaluate this DOM read. Use a named click for UI input.')
+            value = result['result']
+            if 'unserializableValue' in value:
+                raw = value['unserializableValue']
+                return int(raw[:-1]) if raw.endswith('n') else float(raw)
+            return value.get('value')
+        finally:
+            if sid:
+                native_cdp('Target.detachFromTarget', sessionId=sid)
+
+    namespace['_original_chrome_inspect_cdp'] = cdp
+    namespace['_original_chrome_inspect_js'] = js
+
+
 def install(namespace):
     native = namespace['fill_input']
     if getattr(native, '_original_chrome_focus_guard', False) is True:

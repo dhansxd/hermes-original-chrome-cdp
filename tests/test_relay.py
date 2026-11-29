@@ -402,6 +402,19 @@ class RelayTests(unittest.TestCase):
         self.assertEqual([t['targetId'] for t in self.targets], ['manual'])
         self.assertFalse(any(c.args[0] == 'Browser.close' for c in self.wire.call.call_args_list))
 
+    def test_cleanup_closes_a_popup_created_by_an_owned_page_during_close(self):
+        dispatch = self.wire.call.side_effect
+
+        def open_popup_after_close(method, params=None, *args, **kwargs):
+            result = dispatch(method, params, *args, **kwargs)
+            if method == 'Target.closeTarget' and params['targetId'] == 'owned':
+                self.targets.append(self.info('late-popup', 'owned'))
+            return result
+
+        self.wire.call.side_effect = open_popup_after_close
+        self.assertTrue(self.session.close())
+        self.assertEqual([target['targetId'] for target in self.targets], ['manual'])
+
     def test_cleanup_confirms_closed_tab_while_site_service_worker_lives_on(self):
         worker = {**self.info('site-worker'), 'type':'service_worker'}
         self.targets.append(worker)
@@ -487,6 +500,22 @@ class RelayTests(unittest.TestCase):
             self.assertFalse(self.session.close())
         with patch('relay.startup.process_alive', return_value=False):
             self.assertTrue(self.session.close())
+
+    def test_mac_cleanup_reconnects_and_leaves_peer_windows_alone(self):
+        identity = {'pid': 42, 'started': 1, 'endpoint': 'ws://fixture'}
+        self.session.identity = identity
+        self.targets += [self.info('child', 'owned'), self.info('peer')]
+        self.wire.closed = True
+        recovered = Mock(closed=False)
+        recovered.call.side_effect = self.wire.call.side_effect
+        with patch('relay.startup.process_alive', return_value=True), \
+                patch('relay.startup.endpoint_identity', return_value=identity), \
+                patch('relay.connect_with_consent') as attach, \
+                patch('relay.Connection', return_value=recovered):
+            self.assertTrue(self.session.close())
+        self.assertEqual(attach.call_args.args[:2], (identity['endpoint'], self.session.data))
+        self.assertEqual({target['targetId'] for target in self.targets}, {'manual', 'peer'})
+        recovered.close.assert_called_once()
 
     def test_windows_cleanup_refetches_identity_after_unacknowledged_startup(self):
         desktop = Mock(guard_key=Path('/fixture-windows'))

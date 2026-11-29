@@ -781,8 +781,8 @@ def with_site_controls(schema):
               if key != 'local'}
     if 'code' in fields:
         fields['code'] = {**fields['code'], 'description': (
-            'Native browser helper calls, local data assignments and print. Read the current DOM with '
-            'js(expression). Use click("name") for a UI control. Use upload_file(selector, path) for '
+            'Python with native browser helpers. Read the active DOM with js(expression) and inspect Chrome '
+            'with cdp("Page.getFrameTree"). Use click("name") for a UI control. Use upload_file(selector, path) for '
             'a file input. Calls in sequence stop on an uncertain action.')}
     return {**schema, 'description': SITE_HELP, 'parameters': {
         **parameters, 'properties': {**fields, 'site_control': CONTROL_SCHEMA},

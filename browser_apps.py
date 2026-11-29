@@ -1285,19 +1285,11 @@ class AppHost:
             if job:
                 result.update(job=job, next_control={'app': context.app, 'operation': operation, 'job': job},
                               message='Check the existing job using its job ID to verify its result.')
-            elif selector and page['result'] is not None:
-                result['status'] = 'ok'
-                write_json(context.directory / 'result.json', {
-                    'success': True, 'status': 'ok', 'app': context.app, 'session': context.session,
-                    'operation': operation, 'data': {'result': page['result']},
-                })
-                choice.pending = False
-                choice.running = None
             else:
                 result['next_control'] = progress_control(context.app, choice.can_read_result and not selector)
-                result['message'] = ('Continue this task in the same session. Supply params.result_selector on '
-                                     'observe when you identify the unique finished result for this submission. '
-                                     'Use DOM or screenshot as needed. Finish the requested delivery.')
+                result['message'] = ('Continue in the same session. A visible result from params.result_selector '
+                                     'is an observation. Verify it belongs to this submission before collecting '
+                                     'or delivering it. Use DOM or screenshot as needed.')
             return result
 
 

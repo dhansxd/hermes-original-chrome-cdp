@@ -50,13 +50,19 @@ def close_task_targets(wire, inventory):
     def pages():
         return [t['targetId'] for t in inventory() if t.get('type') == 'page']
 
-    for target in pages():
-        wire.call('Target.closeTarget', {'targetId': target})
     deadline = time.monotonic() + 3
+    sent = set()
     remaining = pages()
-    while remaining and time.monotonic() < deadline:
-        time.sleep(.05)
+    while remaining:
+        if targets := [target for target in remaining if target not in sent]:
+            for target in targets:
+                wire.call('Target.closeTarget', {'targetId': target})
+            sent.update(targets)
+        else:
+            time.sleep(.05)
         remaining = pages()
+        if time.monotonic() >= deadline:
+            break
     return set(remaining)
 
 
@@ -275,6 +281,9 @@ class ChromeSession:
         self.identity = self._identity()
         if self.identity['endpoint'] != endpoint:
             raise RuntimeError('Chrome changed during startup.')
+        return self._connect_mac(endpoint)
+
+    def _connect_mac(self, endpoint):
         return connect_with_consent(endpoint, self.data,
             lambda *a, **kw: connect(*a, **kw, logger=self.logger, max_size=64 * 1024 * 1024))
 
@@ -674,6 +683,22 @@ class ChromeSession:
             finally:
                 wire.close()
 
+    def _recover_mac_cleanup(self):
+        if self.identity and not startup.process_alive(self.identity):
+            return True
+        with consent_guard(self.data):
+            if not self.owned:
+                return startup.close_seed_tab(self.data, self.identity, self.seed_url, self.seed_title)
+            if not self.identity or not self.identity.get('endpoint') or self._identity() != self.identity:
+                return False
+            wire = Connection(self._connect_mac(self.identity['endpoint']), lambda event: None)
+            try:
+                if self._identity() != self.identity:
+                    return False
+                return not close_task_targets(wire, lambda: self._inventory(wire))
+            finally:
+                wire.close()
+
     def close(self, cleanup_wire=None):
         with self.start_lock:
             if self.cleanup_complete:
@@ -693,17 +718,9 @@ class ChromeSession:
                         success = not self.owned
                 except Exception:
                     success = False
-            if self.desktop and (self.owned or self.seed_url) and (wire is None or not success and wire.closed):
+            if (self.owned or self.seed_url) and (wire is None or not success and wire.closed):
                 try:
-                    success = self._recover_windows_cleanup()
-                except Exception:
-                    success = False
-            elif wire is None and (self.owned or self.seed_url):
-                try:
-                    success = bool(self.identity and not startup.process_alive(self.identity))
-                    if not success and not self.owned:
-                        with consent_guard(self.data):
-                            success = startup.close_seed_tab(self.data,self.identity,self.seed_url,self.seed_title)
+                    success = self._recover_windows_cleanup() if self.desktop else self._recover_mac_cleanup()
                 except Exception:
                     success = False
             if success:

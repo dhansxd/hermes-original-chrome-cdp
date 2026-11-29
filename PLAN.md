@@ -10,6 +10,58 @@ lintas giliran melalui satu `browser_exec`. Jalur distribusi publik memakai
 Hermes. [AGENTS.md](AGENTS.md) dan kontrak di bawah menjadi acuan.
 [HANDOFF.md](HANDOFF.md) mencatat perilaku versi sebelumnya.
 
+### Pemulihan pembacaan native dan klik dalam satu sesi
+
+Kandidat berbasis `819dac6` memakai interpreter Browser Harness untuk
+perulangan, pengolahan data, dan panggilan baca CDP di jendela tugas.
+JavaScript membaca konteks target yang diminta dengan pemeriksaan efek
+samping Chrome. Klik bernama tetap memakai pemilihan katalog, DOM, dan
+kelanjutan visual dalam sesi yang sama.
+
+Pada `819dac6`, registri publik `browser_exec` menolak perulangan Python
+dengan `Page.getFrameTree` sebelum eksekusi. Kandidat membaca URL dan jumlah
+elemen dari Chrome serta membaca iframe lintas origin melalui targetnya.
+Pemanggilan klik lewat evaluasi JavaScript tetap ditolak. Uji tombol sakelar
+pada dokumen yang sama gagal di klik kedua pada pembanding. Pada kandidat,
+tiga klik menghasilkan tiga perubahan. Dua klik berikutnya memakai katalog.
+Uji memakai Hermes `a428f5344f`, Browser Harness 0.1.13, Chrome 158.0.8127.38,
+dan macOS 27.2.1.
+
+Pada situs IANA, kedua revisi membuka Database of Top Level Domains melalui
+`browser_exec` publik, pertama dari DOM dan kemudian dari katalog di sesi
+baru. Kedua klik mencapai `/domains/root/db`. Pembacaan loop CDP ditolak
+pada pembanding dan berhasil pada kandidat. Inventaris akhir tidak menemukan
+jendela uji tersisa pada kedua revisi.
+Satu giliran Hermes CLI pada profil uji memakai `browser_exec` dan
+melaporkan judul halaman tujuan. Pada uji tambahan, koneksi CDP sesi kedua
+sengaja diputus sebelum akhir giliran. Cleanup kandidat menutup jendela tugas
+dan inventaris akhir kembali kosong.
+
+Pencocokan lintas halaman memeriksa selector dan bukti panel yang sudah ada.
+Skenario popup gagal pada pembanding ketika klik setelah popup ditutup
+kehilangan bukti panel dari paket. Kandidat mempertahankan bukti itu. Dua
+skenario editor dan hasil tertunda diperbarui untuk mengharapkan reuse lintas
+halaman. Keduanya tetap memeriksa satu dispatch dan hasil tanpa verifikasi
+tetap tidak dipelajari pada halaman baru.
+
+Uji lokal juga mereproduksi penguncian katalog, hasil lama yang sebelumnya
+dianggap selesai, popup yang muncul saat cleanup, dan koneksi CDP putus saat
+Chrome masih hidup. Kandidat melanjutkan klik melalui DOM ketika katalog
+gagal dibaca, menyajikan hasil DOM sebagai pengamatan, dan menutup target milik
+tugas melalui koneksi dengan identitas Chrome yang sama. Seluruh 500 tes lokal
+dan 24 skenario `live_learned_controls` lulus. Pada `live_parallel.py`, enam
+agen memiliki enam jendela dalam mode satu profil dan dalam mode dua profil.
+Stop dan cleanup mempertahankan jendela agen lain dan jendela manual pada
+`819dac6` dan kandidat. Hermes dan Browser Harness memakai kode instalasi
+upstream.
+
+Pengelola plugin resmi Hermes di profil uji memasang `819dac6` dari Git lokal,
+memperbarui instalasi ke snapshot kandidat `1b7e553`, lalu menjalankan disable,
+enable ulang, uninstall bersih, dan install ulang. Host, Flow, serta Gemini
+berasal dari checkout kandidat yang sama. Update dan disable mempertahankan
+marker data plugin. Uninstall bersih menghapus marker tersebut dan menjaga
+marker plugin lain.
+
 ### Verifikasi di situs asli, 0.19.6
 
 Pada macOS 27.2.1, Chrome 158.0.8127.38 dan Hermes `a428f5344f`, dua
