@@ -113,3 +113,22 @@ Pembanding dan kandidat juga lulus uji unggah ke W3C, unduh dari PyPI,
 pemakaian lintas profil di IANA, pemulihan katalog JSON, dan enam tugas
 paralel dengan jendela masing-masing. Setelah pengujian, daftar jendela
 Chrome kembali ke keadaan awal.
+
+### Pemeriksaan selama satu giliran pada 30 November 2026
+
+Di Mac mini dengan Hermes 0.23.5 dan plugin 0.20.2 pada revisi `07eb2b5`,
+satu tugas membuka halaman Domains di situs IANA melalui `browser_exec`.
+Dengan batas inaktivitas 120 detik, log Hermes mencatat pembersihan sesudah
+146 detik tanpa panggilan browser. Sesi provider lama hilang dan jendela
+Chrome milik tugas tertutup. Pembacaan berikutnya dalam giliran yang sama
+menghasilkan `about:blank`. Uji memakai profil Hermes sementara. Setelah
+tugas selesai, daftar jendela Chrome kembali ke keadaan awal.
+
+Temuan ini masih terbuka. Hermes memanggil `provider.close_session` saat
+membersihkan sesi idle. Plugin juga memakai penutupan sesi untuk melepaskan
+jendela ketika tugas selesai. Perbaikan perlu mempertahankan halaman selama
+giliran aktif sekaligus menjaga cleanup akhir, Stop, dan retensi eksplisit.
+
+Panduan verifikasi Simpan kini meminta Hermes membaca nilai pada item yang
+sama setelah refresh yang aman, atau membuka kembali editor dan membaca
+isinya sebelum mengetik. Perubahan ini hanya menyentuh panduan.

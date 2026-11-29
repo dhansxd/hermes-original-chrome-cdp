@@ -59,6 +59,17 @@ change. Use the page's actual response to distinguish processing, success
 and failure. Use `screenshot` when the requested result is an image of the page.
 A screenshot from that action carries no click continuation ID.
 
+### Verify a saved edit
+
+When Save closes an editor, check the edited field on the same item. A closed
+editor confirms the click. If the field still shows its old value, wait for any
+visible save in progress. When it is safe to leave the current view, reload the same item in the same tab
+and read the field again. Preserve any unsaved draft and avoid resubmitting a form.
+If the detail view still leaves the result unclear, reopen the editor and
+read its saved value before typing. Report success when the requested value
+is present. If it remains unclear, report that the save is unconfirmed and
+what you observed. Verify the existing edit before sending it again.
+
 ## Select a file
 
 Use `upload` in the current tab with the intended file's absolute path.
