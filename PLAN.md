@@ -132,3 +132,9 @@ giliran aktif sekaligus menjaga cleanup akhir, Stop, dan retensi eksplisit.
 Panduan verifikasi Simpan kini meminta Hermes membaca nilai pada item yang
 sama setelah refresh yang aman, atau membuka kembali editor dan membaca
 isinya sebelum mengetik. Perubahan ini hanya menyentuh panduan.
+
+Pada revisi panduan `4ad45c5`, Hermes CLI membaca skill lewat `skill_view`
+dan menjelaskan urutan pemeriksaan tersebut. Pada Reel yang sebelumnya
+menampilkan editor tertutup dan caption belum terlihat, membuka ulang item
+yang sama di Chrome asli memperlihatkan judul, keterangan, dan hashtag yang
+sesuai dengan isian terakhir. Pemeriksaan ini hanya membaca halaman.
