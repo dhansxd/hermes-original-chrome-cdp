@@ -15,18 +15,18 @@ and verification evidence before calling a checklist item complete.
 - A site extension consists solely of reusable UI button mappings. Use one
   catalog and one click resolver for every HTTP(S) origin. A site's name
   identifies its data. Keep site-specific executable workflows out of this design.
-  Register the site on the first observed visit. A verified click adds or
+  Register the site on the first observed visit. A dispatched click adds or
   repairs its button. Reuse it when Hermes next names the target, including
-  when the visible label differs from the requested name. Reuse verified
+  when the visible label differs from the requested name. Reuse button
   identities across pages, projects, accounts and Chrome profiles on the same origin.
-  Resolve link destinations and confirm effects in the current window. Lookup, repair and
+  Resolve link destinations in the current window. Lookup, repair and
   screenshot continuation all belong to the original named click in the
   agent's owned window. The agent supplies the target; the plugin resolves it.
 - Expose one catalog entry for each visited origin with its initial and learned
-  buttons together. Keep private page paths out of the directory. Verify the effect in the current UI before saving a button.
+  buttons together. Keep private page paths out of the directory. Save the identity of the control Chrome clicked. A page response can arrive separately.
 - Publish the button catalog as a separate, downloadable data file. Export
   and import the same format for backup, migration and sharing. Preserve
-  local mappings on import. Share verified controls between active tasks
+  local mappings on import. Share saved controls between active tasks
   as soon as they are saved, with each task operating in its own window.
 - Check general browsing on a site without an extension. Judge each mapped
   control by what it does in the site UI. A site's service behavior or the
@@ -67,7 +67,7 @@ and verification evidence before calling a checklist item complete.
   that restoring native helpers preserves this invariant, including JavaScript,
   native mouse input and CDP calls. Keep click dispatch behind the same action.
 - Resolve catalog IDs internally. The plugin registers each visited site and
-  saves verified button mappings automatically. Missing-control reports can
+  saves clicked button mappings automatically. Missing-control reports can
   describe an unresolved gap independently of this automatic learning.
 - Reuse native helpers for browser actions such as choosing files, scrolling,
   keyboard input, waiting and inspecting frames. Scope the helpers to the task's
@@ -90,7 +90,7 @@ and verification evidence before calling a checklist item complete.
 - Use a mapped or learned control when it can be matched. If this fails
   before dispatch, the plugin checks the DOM and uses a screenshot if needed
   in the same window. Verify the outcome before repeating any dispatched click.
-  Record confirmed UI gaps and reuse controls whose effects were verified.
+  Record confirmed UI gaps and reuse the controls Chrome clicked.
 - Keep Chrome in charge of profiles, login, and cookies. Drive the real UI
   through CDP and never copy or export cookies. Preserve the existing Chrome
   startup, profile selection, debugging consent, ownership and cleanup behavior.

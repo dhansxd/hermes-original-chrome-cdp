@@ -11,8 +11,7 @@ origin HTTP(S) pada kunjungan pertama. Hermes menyebut target lewat
 `browser_exec`, lalu resolver yang sama memeriksa pemetaan terhadap UI aktif.
 Pemakaian ulang berlaku lintas halaman, proyek, akun, dan profil Chrome pada origin
 yang sama selama kontrolnya cocok. Saat pemetaan belum tersedia atau berubah,
-klik yang sama berlanjut melalui DOM, lalu screenshot bila perlu. Simpan
-pemetaan setelah efek klik terverifikasi.
+klik yang sama berlanjut melalui DOM, lalu screenshot bila perlu. Simpan tombol yang diklik agar langsung bisa dipakai ulang, termasuk ketika situs tidak menampilkan notifikasi.
 
 Semua situs memakai satu jalur klik. Tombol bawaan, hasil impor, dan hasil
 belajar masuk ke katalog yang sama. Pertahankan pemetaan lama yang masih
@@ -147,3 +146,16 @@ dan menjelaskan urutan pemeriksaan tersebut. Pada Reel yang sebelumnya
 menampilkan editor tertutup dan caption belum terlihat, membuka ulang item
 yang sama di Chrome asli memperlihatkan judul, keterangan, dan hashtag yang
 sesuai dengan isian terakhir. Pemeriksaan ini hanya membaca halaman.
+
+### Pemakaian ulang tombol yang sudah diklik, 30 November 2026
+
+Pembanding `348951d`, kandidat plugin 0.20.4. Pengujian memakai Hermes 0.23.5,
+Chrome 158.0.8127.38 dan macOS 27.2.1. Di TikTok Studio, tugas pertama
+mengklik ikon menu pada satu baris. Pada pembanding, tugas kedua meminta
+screenshot lagi. Pada kandidat, tugas kedua membuka menu pada baris lain
+langsung dari katalog. Hanya menu baris yang diminta yang terbuka.
+Katalog menyimpan pemetaan menu dan menggunakan nama item dari permintaan berikutnya.
+Uji Chrome juga mencakup tombol tanpa notifikasi, dua baris bernama sama,
+dan tombol yang hilang segera setelah diklik. Di situs IANA, Hermes memakai
+pemetaan yang sama di dua profil Chrome dan sesudah impor ulang JSON.
+Kandidat lulus 296 uji unit dan 30 skenario interaksi di Chrome.

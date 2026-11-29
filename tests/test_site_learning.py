@@ -167,7 +167,8 @@ class SiteLearningTests(unittest.TestCase):
                          ('catalog', 'unconfirmed', True))
         self.assertEqual(run.call_count, 3)
         self.assertEqual(len(self.catalog.list(self.origin, self.page)), 1)
-        self.assertFalse(self.catalog.list(self.origin, page_key(other)[1]))
+        replayable, = self.catalog.list(self.origin, page_key(other)[1])
+        self.assertEqual(replayable['state'], 'clicked')
 
     def test_find_links_by_display_label_or_suggest_the_verified_destination(self):
         target = '/explore/'
@@ -258,6 +259,27 @@ class SiteLearningTests(unittest.TestCase):
         self.assertFalse(learner.event('tab', {'name': 'other_binding', 'payload': payload}))
         self.assertFalse(learner.observations)
 
+
+    def test_silent_click_is_saved_and_replayed_once(self):
+        command = {'action': 'click', 'params': {'target': 'Options'}}
+        candidate = dict(label='Options', element_id='more', state='unverified', value='')
+        first = Mock(side_effect=[self.url, candidate, 'clicked'])
+        second = Mock(side_effect=[self.url, 'clicked'])
+        for run, source in ((first, 'dom'), (second, 'catalog')):
+            result = cached_action(self.catalog, command, run)
+            self.assertEqual((result['success'], result['source'], result['status']), (True, source, 'clicked'))
+            self.assertEqual(sum(call.kwargs.get('click', False) for call in run.call_args_list), 1)
+
+    def test_row_button_round_trips_and_is_removed_with_its_site(self):
+        hint = {'target': 'Options {item}', 'selector': 'button[data-action=options]', 'scope_depth': 2}
+        self.catalog.record([(self.origin, self.page, hint)])
+        exported = self.catalog.export_buttons()
+        self.assertEqual(exported['sites'][self.origin], [hint])
+        restored = ClickCatalog(self.catalog.path.with_name('restored.sqlite3'))
+        restored.import_buttons(exported)
+        self.assertEqual(restored.button_hints(self.origin, 'Options another item'), [hint])
+        restored.set_site_state(self.origin, 'remove')
+        self.assertEqual(restored.button_hints(self.origin, 'Options another item'), [])
 
     def test_open_item_identity_round_trips_without_the_destination_path(self):
         self.catalog.record([(self.origin, self.page, ('Play', '', 'item-opened', 'route'))])

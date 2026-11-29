@@ -15,16 +15,16 @@ from urllib.parse import urlsplit
 
 if __package__:
     from .site_popups import NOTICE
-    from .catalog_files import button_text, origin_name, validate_catalog
+    from .catalog_files import button_text, matches_target, origin_name, validate_catalog
 else:
     from site_popups import NOTICE
-    from catalog_files import button_text, origin_name, validate_catalog
+    from catalog_files import button_text, matches_target, origin_name, validate_catalog
 
 
 LEARNED_ACTIONS = ('list_learned_controls', 'click')
 STATES = ('aria-expanded', 'aria-pressed', 'aria-checked', 'aria-selected')
 
-# Reuse an unambiguous control with a repeatable, verifiable outcome.
+# A named item may be opened through its body or icon.
 ITEM_SELECTOR = '[role=group][aria-label],article[aria-label],[role=listitem][aria-label]'
 
 BUTTONS = r"""
@@ -164,7 +164,8 @@ function catalogButton(entry) {
         const found = findHint({target: entry.cardTitle, hints: [entry.cardHint]});
         return found.length === 1 ? found[0][0] : null;
     }
-    const kind = ['navigation','link-entry'].includes(entry.state) ? linkSelector : selector;
+    const kind = entry.state === 'clicked' ? selector + ',' + linkSelector
+        : ['navigation','link-entry'].includes(entry.state) ? linkSelector : selector;
     const candidates = entry.selector ? [...document.querySelectorAll(entry.selector)].filter(node =>
         usable(node) && (entry.label ? names(node).includes(entry.label) : !label(node)))
         : matchingControl(kind, entry.label);
@@ -176,12 +177,93 @@ const knownLink = entry => {
     const candidates = matchingControl(linkSelector, entry.label);
     return candidates.length === 1 && candidates[0].id === entry.element_id ? candidates[0] : null;
 };
+// A repeated control is identified by the requested item's text in its surrounding row.
+const folded = value => cleanName(value).toLowerCase();
+const hasItem = (text, item) => {
+    const escaped = item.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    return new RegExp('(?:^|[^\\p{L}\\p{N}\\p{M}])' + escaped + '(?:$|[^\\p{L}\\p{N}\\p{M}])', 'u').test(text);
+};
+function rowText(button, selector, depth) {
+    let scope = button;
+    for (let n = 0; scope && n < depth; n++) scope = scope.parentElement;
+    if (!scope || scope === document.body || scope === document.documentElement ||
+        scope.querySelectorAll(selector).length !== 1) return '';
+    return folded(scope.innerText);
+}
+function scopedButtons(hint, target) {
+    const [prefix, suffix] = hint.target.split('{item}').map(text => text.toLowerCase());
+    const name = folded(target);
+    if (!name.startsWith(prefix) || !name.endsWith(suffix)) return [];
+    const item = name.slice(prefix.length, suffix ? -suffix.length : undefined).trim();
+    if (!item) return [];
+    return [...document.querySelectorAll(hint.selector)].filter(button =>
+        usable(button) && hasItem(rowText(button, hint.selector, hint.scope_depth), item));
+}
+
+function visualLocator(button) {
+    const tag = button.localName;
+    const selectors = [];
+    const attr = name => '[' + name + '=' + CSS.escape(button.getAttribute(name)) + ']';
+    for (const name of ['data-testid','data-test','data-qa']) {
+        if (button.getAttribute(name)) selectors.push(tag + attr(name));
+    }
+    if (button.id) selectors.push('#' + CSS.escape(button.id));
+    const popup = button.closest('[aria-haspopup]');
+    if (popup) {
+        const path = [];
+        for (let node = button; node !== popup; node = node.parentElement) path.unshift(node.localName);
+        path.unshift(popup.localName + '[aria-haspopup=' + CSS.escape(popup.getAttribute('aria-haspopup')) + ']');
+        selectors.push(path.join(' > '));
+    }
+    selectors.push(button.hasAttribute('role') ? tag + attr('role') : tag);
+    // Snapshot the clicked row during the event. The menu can change the DOM before Chrome returns.
+    const options = [];
+    let unique;
+    for (const selector of new Set(selectors)) {
+        const matches = [...document.querySelectorAll(selector)].filter(usable);
+        if (!matches.includes(button)) continue;
+        if (matches.length === 1) {
+            if (!unique && (selector.startsWith('#') || selector.startsWith(tag + '[data-'))) unique = selector;
+            continue;
+        }
+        let previousText;
+        let scope = button.parentElement;
+        for (let depth = 1; scope && scope !== document.body; depth++, scope = scope.parentElement) {
+            if (scope.querySelectorAll(selector).length !== 1) break;
+            const text = folded(scope.innerText);
+            if (text && text !== previousText) {
+                const others = matches.filter(other => other !== button).map(other => rowText(other, selector, depth));
+                options.push({selector, depth, text, others});
+            }
+            previousText = text;
+        }
+    }
+    return target => {
+        const words = cleanName(target).split(' ');
+        for (let size = words.length - 1; size > 0; size--) {
+            for (let i = 0; i + size <= words.length; i++) {
+                const item = folded(words.slice(i, i + size).join(' '));
+                const template = [...words.slice(0,i), '{item}', ...words.slice(i+size)].join(' ');
+                for (const {selector, depth, text, others} of options) {
+                    if (hasItem(text, item) && !others.some(other => hasItem(other, item))) {
+                        return {target:template, selector, scope_depth:depth};
+                    }
+                }
+            }
+        }
+        return unique ? {target, selector:unique} : null;
+    };
+}
 function findHint(request) {
     const found = new Map();
     for (const hint of request.hints) {
         const kind = hint.link ? linkSelector : selector + ',' + linkSelector;
         let candidates;
         try {
+            if (hint.scope_depth) {
+                for (const button of scopedButtons(hint, request.target)) found.set(button, hint);
+                continue;
+            }
             if (hint.card) {
                 const cards = [...document.querySelectorAll(hint.card)].filter(card => {
                     const title = card.querySelector(hint.title);
@@ -474,11 +556,11 @@ _OBSERVER = r"""
         if (proof) forget();
         return proof;
     };
-    globalThis[BINDING + 'Effect'] = id => {
+    globalThis[BINDING + 'Effect'] = (id, target) => {
         if (pending?.id !== id) return null;
         const {inspect} = pending;
         pending = null;
-        return inspect();
+        return inspect(target);
     };
     const locationKey = () => [location.origin, location.pathname];
     const send = result => globalThis[BINDING](JSON.stringify(result));
@@ -507,16 +589,22 @@ _OBSERVER = r"""
         const button = bodyClick ? item : control || path.find(customLeaf);
         if (!button || !usable(button)) return;
         const text = bodyClick ? cleanName(item.getAttribute('aria-label')) : label(button);
-        if (!text || text.length > 100 || button.id.length > 128) return;
+        if (text.length > 100 || button.id.length > 128) return;
         const destination = linkPath(button);
         const kind = destination ? linkSelector : selector;
         if (!bodyClick && !button.matches(kind) && (button.matches(linkSelector) || !customLeaf(button))) return;
         const matches = bodyClick ? matchingItems(text) : matchingControl(kind, text);
-        if (matches.length !== 1 || matches[0] !== button) return;
         const url = locationKey();
         const element = button.id;
         const id = documentId + '-' + (++sequence);
         const observation = event.isTrusted ? id : null;
+        if (!text || matches.length !== 1 || matches[0] !== button) {
+            if (!observation) return;
+            const locator = visualLocator(button);
+            pending = {id, inspect:target => target ? {hint:locator(target)} : null};
+            send({url, label:'', element:'', state:'', value:'', observation, ...pointer});
+            return;
+        }
         if (destination) {
             if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
             const receipt = observation ? {observation, ...pointer} : {};
@@ -599,6 +687,10 @@ _CLICK = r"""
     const button = catalogButton(entry);
     if (!button) return 'unmatched';
     if (!unobscured(button)) return 'obscured';
+    if (entry.state === 'clicked') {
+        button.click();
+        return 'clicked';
+    }
     if (entry.state === 'item-opened') {
         const r = button.getBoundingClientRect();
         const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
@@ -662,7 +754,7 @@ _CLICK = r"""
                 return 'verified';
             }
             return visibility();
-        })) || 'unconfirmed';
+        })) || (entry.state === 'unverified' ? 'clicked' : 'unconfirmed');
     }
     const before = button.getAttribute(entry.state);
     const toggle = ['aria-expanded', 'aria-pressed', 'aria-checked'].includes(entry.state);
@@ -708,6 +800,7 @@ _FIND_DOM_CONTROL = r"""
             entry.state === 'item-opened' && catalogButton(entry) === button)?.label;
         if (label) return {label, element_id:'', state:'item-opened', value:'route'};
     }
+    if (hint?.scope_depth) return {...info, cardHint:hint, cardTitle:request.target, state:'clicked', value:''};
     if (hint?.card) {
         info.cardHint = hint;
         info.cardTitle = request.target;
@@ -899,10 +992,13 @@ class ClickCatalog:
         if not self.path.is_file():
             return []
         with self.open() as db:
-            return [json.loads(row[0]) for row in db.execute(
-                '''SELECT spec FROM button_hints WHERE origin=? AND (target=? OR json_type(spec, '$.card')='text')
+            target = target.casefold()
+            rows = db.execute(
+                '''SELECT spec FROM button_hints WHERE origin=?
+                AND (target=? OR json_type(spec, '$.card')='text' OR json_type(spec, '$.scope_depth')='integer')
                 AND NOT EXISTS (SELECT 1 FROM site_preferences WHERE origin=?) ORDER BY spec''',
-                (origin, target.casefold(), origin))]
+                (origin, target, origin))
+            return [spec for (raw,) in rows if matches_target(spec := json.loads(raw), target)]
 
     def import_buttons(self, data):
         sites = validate_catalog(data)
@@ -991,12 +1087,21 @@ class ClickCatalog:
                 db.execute('INSERT OR IGNORE INTO sites VALUES (?, ?)', (origin, urlsplit(origin).hostname))
                 if control is None:
                     continue
+                if isinstance(control, dict):
+                    try:
+                        validate_catalog({'version': 1, 'sites': {origin: [control]}})
+                    except ValueError:
+                        continue
+                    db.execute('INSERT OR IGNORE INTO button_hints VALUES (?, ?, ?)',
+                               (origin, control['target'].casefold(), json.dumps(control, sort_keys=True, ensure_ascii=False)))
+                    continue
                 label, element, state, value = control
                 key = hashlib.sha256(json.dumps([origin, page, label]).encode()).hexdigest()[:24]
                 db.execute('''INSERT INTO controls VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                     ON CONFLICT(id) DO UPDATE SET element_id=excluded.element_id,
                     state=excluded.state, value=excluded.value, revision=excluded.revision, active=1
-                    WHERE excluded.active=1''',
+                    WHERE excluded.active=1 AND (excluded.state <> 'clicked' OR controls.active=0
+                    OR controls.element_id<>excluded.element_id OR controls.state='clicked')''',
                            (key, origin, page, label, element, state, value, secrets.token_hex(8), bool(state)))
 
                 if requested and requested != label:
@@ -1023,7 +1128,7 @@ class ClickCatalog:
                 (origin, page, state, state, label, label, label, limit))]
 
     def site_buttons(self, origin, page, target=None):
-        """Return verified identities from other pages; the current UI supplies the effect."""
+        """Find saved buttons on other pages of this site."""
         with self.open() as db:
             return [dict(row) for row in db.execute(
                 """SELECT DISTINCT label, element_id, state,
@@ -1275,7 +1380,8 @@ class PageLearning:
         if observed is None:
             return
         origin, page, label, element, observation, context, receipt = observed
-        expression = 'globalThis[' + json.dumps(self.binding + 'Effect') + '](' + json.dumps(observation) + ')'
+        args = [observation, receipt['target']] if receipt is not None and not label else [observation]
+        expression = 'globalThis[' + json.dumps(self.binding + 'Effect') + '](' + ','.join(map(json.dumps, args)) + ')'
         try:
             result = wire.call('Runtime.evaluate', {'expression': expression, 'contextId': context,
                                                      'returnByValue': True, 'awaitPromise': True}, sid, timeout=2.6)
@@ -1283,6 +1389,12 @@ class PageLearning:
             proof = value.get('value') if isinstance(value, dict) else None
         except (ConnectionError, OSError, RuntimeError, TimeoutError):
             return  # The original click has already been sent. Let native browsing continue.
+        if not label and receipt is not None:
+            hint = proof.get('hint') if isinstance(proof, dict) else None
+            if isinstance(hint, dict):
+                with self.lock:
+                    self.observations.append((origin, page, hint))
+            return
         if isinstance(proof, dict) and valid_proof(proof.get('state'), proof.get('value')):
             with self.lock:
                 self._save_proof(origin, page, (label, element, proof['state'], proof['value']), receipt)
@@ -1344,6 +1456,10 @@ class PageLearning:
                 self.confirmation_ready.notify_all()
                 label, element = data['label'], data['element']
                 state, value = data['state'], data['value']
+                if label == '' and receipt is not None and type(params.get('executionContextId')) is int:
+                    self.awaiting_confirmation[sid] = (origin, page, '', '', data['observation'],
+                                                       params['executionContextId'], receipt)
+                    return True
                 if not (isinstance(label, str) and 0 < len(label) <= 100 and label.isprintable()
                         and isinstance(element, str) and len(element) <= 128 and (not element or element.isprintable())):
                     return True
@@ -1353,6 +1469,7 @@ class PageLearning:
                     data.update(label=label, element=element)
                 if receipt is not None:
                     receipt['button'] = (origin, page, label, element)
+                    self.observations.append((origin, page, (label, element, 'clicked', ''), receipt['target']))
                 if state == 'navigation':
                     if isinstance(value, str) and 0 < len(value) <= 2048 and value.startswith('/'):
                         _, destination = page_key([origin, value])
@@ -1545,8 +1662,8 @@ CLICK_NOT_SENT = ('unmatched', 'wrong_page', 'obscured', 'state_changed')
 
 
 def catalog_outcome(entry, status):
-    if status == 'verified':
-        return {'success': True, 'status': 'ok', 'control': entry['id'], 'dispatched': True}
+    if status in ('verified', 'clicked'):
+        return {'success': True, 'status': 'ok' if status == 'verified' else 'clicked', 'control': entry['id'], 'dispatched': True}
     return fallback(status, dispatched=status not in CLICK_NOT_SENT)
 
 
@@ -1582,7 +1699,7 @@ def attempt_dom_control(url, target, run_expression, *, opens=None, previous=Non
 
 
 def click_by_target(catalog, url, page, target, run_expression, button_hints, activate):
-    """Prefer a verified mapping, then inspect for the same target in the owned tab."""
+    """Try the saved button first in the current task window."""
     origin = url[0]
     try:
         controls = catalog.list(origin, page, target) if catalog is not None else []
@@ -1638,15 +1755,17 @@ def click_by_target(catalog, url, page, target, run_expression, button_hints, ac
         observed_effects = ('ui-shown', 'ui-hidden', 'control-feedback', 'file-picker', 'popup-dismissed')
         previous = entry if entry and entry['state'] not in observed_effects else None
         candidate, status = attempt_dom_control(url, target, run_expression, opens=opens, previous=previous, activate=activate)
-    if status != 'verified':
+    if status == 'clicked':
+        candidate.update(state='clicked', value='')
+    elif status != 'verified':
         if (catalog is not None and candidate and status == 'unconfirmed'
-                and candidate['label'] != requested_target and 0 < len(candidate['label']) <= 100
+                and not candidate.get('cardHint') and 0 < len(candidate['label']) <= 100
                 and candidate['label'].isprintable()):
             with suppress(OSError, sqlite3.Error):
-                catalog.record([(origin, page, (candidate['label'], candidate['element_id'], '', ''))],
+                catalog.record([(origin, page, (candidate['label'], candidate['element_id'], 'clicked', ''))],
                                target=requested_target)
         return {**fallback(status, dispatched=status not in CLICK_NOT_SENT), 'source': source}
-    result = {'success': True, 'status': 'ok', 'source': source, 'dispatched': True}
+    result = {'success': True, 'status': 'clicked' if status == 'clicked' else 'ok', 'source': source, 'dispatched': True}
     if candidate.get('download_started'):
         result['download_started'] = True
     # A card title names a document. Keep its reusable template in the catalog

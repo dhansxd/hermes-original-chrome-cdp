@@ -13,7 +13,7 @@ PUBLIC_BROWSER_ERROR = 'Use browser_exec with a site_control action. Use click w
 
 
 if __package__:
-    from .catalog_files import PUBLIC_CATALOG, origin_name, read_catalog
+    from .catalog_files import PUBLIC_CATALOG, matches_target, origin_name, read_catalog
     from .harness_access import native_request
     from .input_guard import insert_setup
     from .file_controls import UPLOAD_HELP, chooser_upload_code, direct_upload_code, named_upload_code, upload_parameters, upload_result
@@ -23,7 +23,7 @@ if __package__:
     from .remote_downloads import DownloadSource, collect as collect_download
     from .site_popups import MARKER, guarded_code, popup_result, scoped_expression
 else:
-    from catalog_files import PUBLIC_CATALOG, origin_name, read_catalog
+    from catalog_files import PUBLIC_CATALOG, matches_target, origin_name, read_catalog
     from harness_access import native_request
     from input_guard import insert_setup
     from file_controls import UPLOAD_HELP, chooser_upload_code, direct_upload_code, named_upload_code, upload_parameters, upload_result
@@ -680,13 +680,15 @@ class AppHost:
                     return expired
                 if receipt and receipt['verified']:
                     return {'success': True, 'status': 'ok', 'source': 'screenshot', 'dispatched': True}
+                if isinstance(output, str) and 'VISUAL_CLICK=dispatched' in output.splitlines():
+                    return {'success': True, 'status': 'clicked', 'source': 'screenshot', 'dispatched': True}
         except (KeyError, TypeError, OSError, ValueError, RuntimeError):
             pass  # The native handler may have sent the input before failing.
         return {**fallback('check_visible_result', dispatched=True), 'source': 'screenshot'}
 
     def bundled_button_hints(self, origin, target):
         hints = [button for button in self.supplied_sites.get(origin, ())
-                 if 'card' in button or button['target'].casefold() == target.casefold()]
+                 if matches_target(button, target.casefold())]
         if hints:
             catalog = self.provider.learning_catalog()
             if catalog is not None and catalog.sites().get(origin, 'enabled') != 'enabled':

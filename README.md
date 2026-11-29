@@ -19,28 +19,13 @@ File selection, keyboard
 activation, tab ownership and named clicks share the implementations used by structured actions.
 Use `browser_exec.site_control` for browser actions, visual continuation and existing structured callers.
 Name the UI target for a click, for example `{"action":"click","params":{"target":"Model picker"}}`.
-A visit registers the site in the catalog. A named click tries its verified
-mapping on the current page. Chrome confirms the effect before the plugin
-stores a new or repaired mapping. Other sessions, accounts and Chrome profiles
-can reuse it on different pages of the same site. Use `list` for sites and
-`describe` with the returned origin for button names. If a named click needs
-visual input, continue it using the screenshot ID it returns.
-
-If a click is dispatched before the page responds, read the result in the
-same tab. The catalog can learn the click from a later control state change
-or when the control disappears and the page shows fresh accessible feedback.
-A submitted editor that clears its draft and disables its submit button is
-also a verifiable change. A slow response preserves an existing verified button.
-When an editor links to a detail page and that page links back to the same
-editor, reading the newly saved field there can confirm the original click.
-The field contents and verification links stay out of the catalog.
-For a visual click on a named item, opening its detail
-view in the same tab can confirm the click. A unique icon on that item can
-identify it again when another item has a different title.
-Closing the group that contained the clicked button and its companion controls
-also provides evidence, including in editors with no accessible status message.
-The catalog stores the UI change, not the message text. Check the actual
-message to tell whether the site completed the requested task.
+A first visit registers the site. On a named click the plugin tries its saved button,
+then looks at the current DOM and uses a screenshot if needed. Once Chrome clicks
+an identifiable control, its mapping can be reused on other pages of the same site,
+including in another session or Chrome profile. For repeated controls in a list,
+the requested item identifies the row. A click can be saved even when the site
+shows no notification. Check the page separately when the task requires a result
+such as a saved edit, completed upload, or published post.
 
 Use `upload` with an explicit file `path` or `paths` in the same session.
 The plugin uses the page's unique file input or follows a named picker
@@ -247,7 +232,8 @@ changes, parallel sessions, updates, and switching back to the built-in browser.
 
 [Download the public catalog JSON](catalogs/original-chrome-buttons.json)
 from the repository using **Download raw file**. Use the same command to
-import that file or restore a catalog from another Hermes installation.
+import that file or restore a catalog from another Hermes installation. Catalogs containing
+row-specific button templates can be imported by plugin 0.20.4 or later.
 
 ```sh
 python3 ~/.hermes/plugins/original-chrome-default/catalog_transfer.py export ~/chrome-buttons.json

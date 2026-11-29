@@ -183,8 +183,7 @@ The plugin checks the site’s catalog first, then falls back to DOM
 and screenshot as needed. When a screenshot ID is returned, continue the same
 click with its target, ID, and a point expressed as fractions of the image
 width and height. Inspect an uncertain result before repeating a dispatched
-click. The catalog reuses controls once Chrome confirms a navigation or UI
-state change in the owned tab. Other tasks can reuse a saved control while
+click. The catalog saves the control when Chrome clicks it. Other tasks can reuse a saved control while
 the first task is still running. To share or restore the saved buttons,
 use the [catalog transfer commands](../README.md#back-up-and-share-the-button-catalog).
 

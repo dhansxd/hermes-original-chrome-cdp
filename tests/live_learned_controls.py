@@ -57,6 +57,16 @@ document.querySelector('button').onclick = event => {{
   document.body.dataset.clicked = event.currentTarget.id;
 }};
 </script>""".encode()
+        if self.path.startswith('/row-buttons'):
+            body = b'''<!doctype html><ul><li>First item <button aria-haspopup=true> </button></li>
+<li>Next item <button aria-haspopup=true> </button></li></ul>
+<script>
+if (location.search) document.querySelector('ul').append(document.querySelector('li:last-child').cloneNode(true));
+document.querySelector('ul').onclick = e => {
+    e.target.dataset.clicked = 'yes';
+    if (location.pathname.endsWith('/one')) e.target.remove();
+};
+</script>'''
         if self.path == '/toggle':
             body = b"""<!doctype html><title>Toggle fixture</title>
 <button type="button" id="pin" aria-pressed="false">Pin</button>
@@ -538,7 +548,7 @@ def exercise_automatic_click(stage, script, learned, url, catalog):
             reused = learned('click', target=target)
             assert reused.get('source') == 'catalog' and reused.get('success'), reused
         acted = learned('click', target='Submit')
-        assert acted['dispatched'] and acted['status'] == 'needs_inspection', acted
+        assert acted['dispatched'] and acted['status'] == 'clicked', acted
         script('assert js("document.body.dataset.submits") == "1"')
         print('NATIVE_NO_BLIND_REPEAT_PASS', flush=True)
     print('NATIVE_AUTOMATIC_CLICK_PASS', stage, expected, flush=True)
@@ -638,8 +648,8 @@ def exercise_dynamic_clicks(script, learned, origin, call):
         assert result.get('success') and result.get('source') == 'catalog', result
         assert result['control'] == previous['control'], result
     untouched = learned('click', target='Cek saja')
-    assert untouched.get('reason') == 'unconfirmed' and untouched.get('dispatched'), untouched
-    assert not learned('list_learned_controls', label='Cek saja')['controls']
+    assert untouched.get('status') == 'clicked' and untouched.get('dispatched'), untouched
+    assert learned('list_learned_controls', label='Cek saja')['controls']
     script('assert js("document.body.dataset.checked") == "1"')
 
     assert learned('navigate', url=url + '?changed')['success']
@@ -656,7 +666,10 @@ click_at_xy(x, y)""")
     assert learned('list_learned_controls', label='Buat')['controls']
     script('assert js("document.body.dataset.opened") == "1"')
     names = metadata('describe', app=origin)['app']['named_clicks']
-    assert {'Buat', 'Lanjutkan'} <= set(names) and 'Cek saja' not in names, names
+    assert {'Buat', 'Lanjutkan', 'Cek saja'} <= set(names), names
+    reused = learned('click', target='Cek saja')
+    assert reused['source'] == 'catalog' and reused['dispatched'], reused
+    script('assert js("document.body.dataset.checked") == "1"')
     print('NATIVE_DYNAMIC_MENU_AND_DISMISS_PASS', flush=True)
 
 
@@ -906,7 +919,7 @@ def exercise_inline_editor(learned, script, server, origin, visual):
     assert activate(url, '', 'catalog') == rows
     if not visual:
         for case in ('keep', 'remove-only', 'replace'):
-            assert not activate(url + '/' + case, '?' + case, 'catalog'), case
+            assert activate(url + '/' + case, '?' + case, 'catalog'), case
 
 
 def exercise_item_click(learned, script, origin):
@@ -938,7 +951,7 @@ def exercise_composer_reset(learned, script, server, origin, catalog):
     server.allow_result = threading.Event()
     server.rendered = threading.Event()
     for route, source, expected in (('/composer-result?partial', 'dom', False),
-                                    ('/composer-result', 'dom', True), ('/composer-result-next', 'catalog', True),
+                                    ('/composer-result', 'catalog', True), ('/composer-result-next', 'catalog', True),
                                     ('/composer-result-remount?remount', 'catalog', True)):
         server.allow_result.clear()
         server.rendered.clear()
@@ -948,8 +961,10 @@ def exercise_composer_reset(learned, script, server, origin, catalog):
         server.allow_result.set()
         assert server.rendered.wait(5)
         learned('read')
-        rows = learned('list_learned_controls', label='Send draft')['controls']
-        assert bool(rows) == expected, (route, rows)
+        from site_learning import page_key
+        rows = catalog.list(origin, page_key([origin, route.partition('?')[0]])[1], 'Send draft')
+        assert len(rows) == 1, (route, rows)
+        assert (rows[0]['state'] == 'control-feedback') == expected, (route, rows)
     assert b'Draft' not in catalog.path.read_bytes()
 
 
@@ -970,9 +985,10 @@ def exercise_late_click(learned, script, server, origin, catalog):
         assert server.rendered.wait(5), 'The site did not render its response'
         read = learned('read')
         assert 'fixture-' in read['output'], read
-        found = learned('list_learned_controls', label=target)
+        from site_learning import page_key
+        found = catalog.list(site, page_key([site, route])[1], target)
         script("""assert js("document.body.dataset.clicks") == '1'""")
-        return found['controls']
+        return found
 
     for site, outcome in ((origin, 'accepted'), (origin.replace('127.0.0.1', 'localhost'), 'toggle')):
         first = click_and_read(site, '/late-result', outcome)
@@ -981,7 +997,8 @@ def exercise_late_click(learned, script, server, origin, catalog):
         assert first == click_and_read(site, '/late-result', outcome, 'catalog')
 
     for outcome in ('error', 'invalid', 'preexisting', 'other-input', 'rerender'):
-        assert not click_and_read(origin, '/late-result-' + outcome, outcome, 'catalog'), outcome
+        rows = click_and_read(origin, '/late-result-' + outcome, outcome, 'catalog')
+        assert len(rows) == 1 and rows[0]['state'] == 'clicked', (outcome, rows)
 
     repaired = click_and_read(origin, '/late-result', 'revised')
     assert len(repaired) == 1, repaired
@@ -1102,7 +1119,29 @@ plugins:
                                 actual = script("""print(repr(js("(() => {const selection=getSelection();selection.selectAllChildren(document.querySelector('[contenteditable]'));return selection.toString()})()")))""")
                                 assert actual['output'].strip() == repr('OA\nBe\n\nThree'), actual
                                 continue
+                            if basic == 'row-buttons':
+                                learned('navigate', url=origin + '/row-buttons/one')
+                                target = 'Options First item'
+                                offer = learned('click', target=target)
+                                if offer.get('_multimodal'):
+                                    offer = json.loads(offer['text_summary'])
+                                point = script('''print(js("(() => {const r=document.querySelector('button').getBoundingClientRect();return [(r.x+r.width/2)/innerWidth,(r.y+r.height/2)/innerHeight]})()"))''')
+                                clicked = learned('click', target=target, screenshot_id=offer['screenshot_id'],
+                                                  point=json.loads(point['output']))
+                                assert clicked['dispatched'], clicked
+                                learned('navigate', url=origin + '/row-buttons/two')
+                                result = learned('click', target='Options Next item')
+                                assert result['source'] == 'catalog' and result['dispatched'], result
+                                script('''assert js("document.querySelector('[data-clicked]').parentNode.textContent.trim()") == 'Next item' ''')
+                                learned('navigate', url=origin + '/row-buttons/two?duplicate')
+                                ambiguous = learned('click', target='Options Next item')
+                                if ambiguous.get('_multimodal'):
+                                    ambiguous = json.loads(ambiguous['text_summary'])
+                                assert not ambiguous['dispatched'], ambiguous
+                                script('''assert not js("document.querySelector('[data-clicked]') !== null")''')
+                                continue
                             if basic == 'readback':
+                                from site_learning import page_key
                                 for path, text, verified in [('other', 'Different record', False),
                                                              ('view', 'Original value', False),
                                                              ('view', 'Rejected edit', False),
@@ -1114,7 +1153,7 @@ plugins:
                                         script('''js("document.getElementById('save').onclick=null")''')
                                     result = learned('click', target='Save record')
                                     assert result['dispatched'], result
-                                    assert result['source'] == ('catalog' if text == 'Another change' else 'dom'), result
+                                    assert result['source'] == ('dom' if text == 'Different record' else 'catalog'), result
                                     learned('navigate', url=origin + '/record/' + path)
                                     read = learned('read')
                                     if text == 'Rejected edit':
@@ -1122,7 +1161,9 @@ plugins:
                                     else:
                                         assert text in read['output'], read
                                     labels = provider.learning_catalog().labels(origin)
-                                    assert ('Save record' in labels) == verified, (text, labels)
+                                    assert 'Save record' in labels, (text, labels)
+                                    rows = provider.learning_catalog().list(origin, page_key([origin, '/record/edit'])[1], 'Save record')
+                                    assert (rows[0]['value'] == 'saved-field') == verified, (text, rows)
                                 with provider.learning_catalog().open() as db:
                                     dump = '\n'.join(db.iterdump())
                                     assert 'Changed record' not in dump and '/record/edit' not in dump
@@ -1334,6 +1375,9 @@ class NativeLearnedControls(unittest.TestCase):
 
     def test_cached_editor_reopens_in_a_persistent_container(self):
         exercise(basic='resident-layer')
+
+    def test_row_action_follows_the_named_item_and_leaves_duplicates_untouched(self):
+        exercise(basic='row-buttons')
 
     def test_editor_close_is_learned_from_dom(self):
         exercise(basic='inline-editor')

@@ -15,8 +15,7 @@ submit or file selection, verify the requested result on the site. Use Hermes's 
 
 All sites share one catalog of button mappings. Name the UI target once.
 The plugin tries the mapping in the current window, then uses DOM and screenshot
-continuation if necessary. Chrome confirms the effect before the mapping can be
-reused on another page, account or Chrome profile at the same site.
+continuation if necessary. The clicked button is saved for reuse on another page, account or Chrome profile at the same site.
 Use `list` for origins and `describe` with the returned origin for button names.
 Use `browser_exec.site_control` for structured actions in the task’s session.
 
@@ -54,8 +53,7 @@ deciding to click again.
 
 The plugin selects matching catalog entries before trying
 DOM and screenshot fallback. Use `read` to check the result of a dispatched
-click in the same tab. That read also lets the catalog verify a delayed UI
-change. Use the page's actual response to distinguish processing, success
+click in the same tab. Use the page's actual response to distinguish processing, success
 and failure. Use `screenshot` when the requested result is an image of the page.
 A screenshot from that action carries no click continuation ID.
 
