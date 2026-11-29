@@ -84,6 +84,37 @@ plugin resmi di Hermes terpisah juga lulus untuk pemasangan versi pembanding,
 update yang membawa kedua berkas katalog, disable, serta uninstall bersih
 sambil mempertahankan JSON yang telah diekspor.
 
+### Penerimaan pemakaian nyata katalog, 0.19.8
+
+Kode kandidat `62f2804` dibandingkan dengan `1bb4335` pada Chrome
+158.0.8127.38, macOS 27.2.1, dan Hermes `a428f5344f77`. Percakapan
+Hermes CLI memakai 9Router dari profil Hermes uji. Kedua percakapan
+memilih `browser_exec`, membuka About dan Number Resources di IANA,
+menjalankan klik Domains dari masing-masing halaman, dan mengonfirmasi URL
+tujuan dari hasil alat. Klik About Us sempat mengembalikan `obscured`
+pada kedua revisi. Agen melanjutkan lewat navigasi Chrome.
+
+Pada profil Chrome yang sudah masuk, menu model Gemini benar-benar tampil
+dari katalog pada dua tugas baru. Panel Setelan terbuka lewat katalog di
+proyek Google Flow yang sudah ada. Kedua skenario lulus pada pembanding dan
+kandidat. Di IANA, kandidat mengimpor contoh nama tombol yang sudah tidak
+berlaku, menemukan Domains lewat DOM, memperbarui katalog, lalu memakai
+pemetaan hasil perbaikan di halaman lain.
+
+Pada kedua revisi, Chrome mengunduh ZIP publik dari GitHub. Arsip berhasil
+diperiksa dan katalog di dalamnya sama dengan berkas kandidat. Di Squoosh,
+kandidat memasang gambar uji 64 × 48 dari file lokal dan mengunduh hasil
+yang berhasil didekode setelah kelanjutan klik lewat screenshot. Percobaan
+pembanding di Squoosh mengembalikan `stale_screenshot`. Inventori Chrome
+setelah pengujian kembali ke awal.
+
+W3C menerima berkas HTML dan CSS sintetik dari formulir Chrome pada
+kedua revisi. HTML diteruskan ke Nu Html Checker di `/nu/`. Kedua situs
+hasil menyebut nama berkas yang diunggah dan melaporkan validasi tanpa
+error. Respons klik Check pada kedua revisi adalah `unconfirmed`, sehingga
+status unggahan dipastikan melalui pembacaan halaman hasil setelah klik.
+Generasi konten dan Chrome Windows berada di luar sesi penerimaan ini.
+
 ### Pemulihan pembacaan native dan klik dalam satu sesi
 
 Kandidat berbasis `819dac6` memakai interpreter Browser Harness untuk
