@@ -402,6 +402,14 @@ class RelayTests(unittest.TestCase):
         self.assertEqual([t['targetId'] for t in self.targets], ['manual'])
         self.assertFalse(any(c.args[0] == 'Browser.close' for c in self.wire.call.call_args_list))
 
+    def test_cleanup_confirms_closed_tab_while_site_service_worker_lives_on(self):
+        worker = {**self.info('site-worker'), 'type':'service_worker'}
+        self.targets.append(worker)
+        self.session._event({'method':'Target.attachedToTarget', 'sessionId':'page-sid',
+                             'params':{'sessionId':'worker-sid', 'targetInfo':worker}})
+        self.assertTrue(self.session.close())
+        self.assertEqual({row['targetId'] for row in self.targets}, {'manual', 'site-worker'})
+
     def test_start_failure_stays_a_cdp_error_on_the_same_endpoint(self):
         session = relay.ChromeSession(Path('/fixture'), 'Default')
         self.addCleanup(session.close)

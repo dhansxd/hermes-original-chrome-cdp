@@ -4,7 +4,7 @@ Revisi PRD 36, 29 November 2026.
 
 ## 1. Status dan langkah berikutnya
 
-Host 0.19.6 menyediakan browsing umum, kontrol situs, dan tindakan jendela
+Host 0.19.7 menyediakan browsing umum, kontrol situs, dan tindakan jendela
 lintas giliran melalui satu `browser_exec`. Jalur distribusi publik memakai
 [URL Git](README.md#install). Pilih dan pulihkan browser secara manual melalui
 Hermes. [AGENTS.md](AGENTS.md) dan kontrak di bawah menjadi acuan.
@@ -46,6 +46,21 @@ Kelanjutan klik membandingkan dokumen, viewport, posisi dan sumber video
 serta piksel di luar video yang sedang diputar. Klik di dalam video tetap
 memerlukan kecocokan gambar penuh. Sesudah klik di luar video, kartu
 yang dituju tetap tertutup saat halaman dibuka kembali.
+
+### Pembersihan tab di situs yang memakai service worker, 0.19.7
+
+Pada `31e8810`, uji di halaman Konten TikTok Studio menemukan dua target
+CDP milik sesi uji, satu halaman dan satu service worker. Setelah halaman
+ditutup, plugin tetap menunggu worker dan melaporkan cleanup belum pasti.
+Pada kandidat (blob `relay.py` `42ac0a6`), inventaris Chrome sebelum
+dan sesudah cleanup mencatat satu halaman tugas menjadi nol. Worker situs
+tetap hidup. Skenario regresi yang sama gagal di revisi pembanding dan
+lulus di kandidat. Lingkungan pengujian sama dengan uji situs asli di atas.
+Dalam dua sesi percakapan baru CLI Hermes di profil default, permintaan
+berbahasa Indonesia untuk membuka kolom Cari Instagram berhasil. Klik
+pertama menghasilkan `source: dom`, klik di sesi berikutnya
+`source: catalog`, dan kedua sesi membaca placeholder “Cari”.
+Sebanyak 495 uji otomatis lulus untuk rilis 0.19.7.
 
 ### Verifikasi pemakaian ulang tombol di dalam operasi situs
 

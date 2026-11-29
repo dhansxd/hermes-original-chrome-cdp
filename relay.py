@@ -46,15 +46,18 @@ def task_targets(infos, owned, seed_url, context):
 
 
 def close_task_targets(wire, inventory):
-    for info in inventory():
-        if info.get('type') == 'page':
-            wire.call('Target.closeTarget', {'targetId': info['targetId']})
+    # Attached workers can outlive every tab. Only task pages own windows.
+    def pages():
+        return [t['targetId'] for t in inventory() if t.get('type') == 'page']
+
+    for target in pages():
+        wire.call('Target.closeTarget', {'targetId': target})
     deadline = time.monotonic() + 3
-    remaining = {t['targetId'] for t in inventory()}
+    remaining = pages()
     while remaining and time.monotonic() < deadline:
         time.sleep(.05)
-        remaining = {t['targetId'] for t in inventory()}
-    return remaining
+        remaining = pages()
+    return set(remaining)
 
 
 class CDPError(RuntimeError):
