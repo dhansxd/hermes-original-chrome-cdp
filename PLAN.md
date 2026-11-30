@@ -19,6 +19,16 @@ The `experiment/mac-native-click-catalog` branch starts at stable `f64b26c7`. Ob
 
 Use the public Hermes dispatcher with a temporary Hermes home for the comparison. On IANA, click Domains from About, start another task in a different Chrome profile, click Domains from Numbers, and check both the destination and the reported source. On ElevenLabs, use the existing signed-in test profile to open Voice Design with a native coordinate click. Stop at the editor. Check task-window cleanup after each scenario. A separate model-driven CLI run checks whether an ordinary request finds the feature.
 
+### Verification on December 1, 2026
+
+Candidate `b6756c1613153deeb773c7f14b9e4fb4b3db5c17` was tested on macOS 27.2.1, Chrome 158.0.8127.38 and Hermes 0.23.5. The installed stable comparison was `56b840b7`; its provider code matches the branch base `f64b26c7`. Only their bundled skill differs.
+
+- Stable and candidate opened IANA Domains and the real ElevenLabs Voice Design editor using native coordinates. Stable returned CDP error -32601 for the experimental named click.
+- On the candidate, native coordinate and JavaScript clicks taught the catalog. A stale locator in the temporary catalog resolved through the live IANA DOM. The next click reused the repaired entry. Before the event-order fix, a release acknowledged just before the DOM event left the stale entry in place.
+- Two independent Hermes CLI conversations received ordinary browsing requests. The first clicked Domains from IANA About and reported `source=dom`. The second used another Chrome profile and clicked Domains from IANA Numbers with `source=catalog`. Both reached `https://www.iana.org/domains`. The model received no click syntax in either user prompt. A coordinate-only request still uses the supplied coordinates.
+- All four real-site dispatcher scenarios and both final CLI conversations returned to their starting window inventories. An earlier exploratory CLI inventory check observed one extra window. The final runs kept the independently open window throughout.
+- All 236 unit tests passed, as did the Hermes plugin validator. The dispatcher tests checked native tool handler identity and schema equality. Windows and transfer of catalog data are outside this experiment.
+
 ## Stable 0.21.0 verification
 
 Compared the installed experiment at `28f037420f770089260d5bfcf2326a3a3eeda127` with the 0.21.0 revision containing this record on macOS 27.2.1, Chrome 158.0.8127.38 and Hermes 0.23.5.
