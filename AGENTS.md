@@ -11,6 +11,10 @@ Read [PLAN.md](PLAN.md), [HANDOFF.md](HANDOFF.md), the README and the tutorial b
 - Use Hermes’s official plugin manager. Document the manual browser-provider selection and switch-back steps. Keep Hermes chat, replies, tools, core, Browser Harness and 9Router upstream.
 - Reusable clicks, site extensions, catalog import and export, and learning belong on an experimental branch. Preserve its history and previous user data during stable upgrades.
 
+## Local Mac catalog experiment
+
+Keep catalog selection inside the provider. An ordinary native click on a known control must benefit from its saved locator without requiring the agent to opt in. Treat visible and accessible names as ways to identify the same control. Preserve the exact target, side effects and return value of native browser code, including when a saved locator is stale or the agent supplies a coordinate. Verify ordinary native code as well as named requests on real pages.
+
 ## Working in this repository
 
 - Read HANDOFF.md for the active documentation, and read the README and tutorial

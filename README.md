@@ -6,7 +6,7 @@ isolated task windows. Hermes registers and runs its own `browser_exec` tool.
 Use the helpers described by the installed Hermes version for all page interactions.
 
 See the [setup tutorial](docs/TUTORIAL.md) and the [stable provider contract](PLAN.md).
-This branch experiments with reusable button and link names on local macOS Chrome.
+This branch experiments with automatically reusing clicked controls on local macOS Chrome.
 The earlier catalog implementation is preserved on [restore-native-browser](https://github.com/dhansxd/hermes-original-chrome-cdp/tree/restore-native-browser).
 An upgrade to stable leaves existing experimental data on disk. Stable does not load it.
 
@@ -18,7 +18,14 @@ browsing in the same Chrome application.
 ### Reusing a local Chrome button on this branch
 
 An observed click on a named control in a task window can teach the provider its
-location. A later task can request that name from the same site, including in
+location. On a later native JavaScript click, the provider can reuse that location
+for a literal document selector or an exact label search on a DOM collection.
+It checks which element the original lookup would select first. If the location
+is stale, Chrome runs the original lookup and the click refreshes the catalog.
+Computed JavaScript and coordinate input keep their original target. The observer
+can recognize the saved control from the actual event in these cases.
+
+A task can also request a visible or accessible name from the same site, including in
 another profile or at a different page URL. In native `browser_exec` code, use
 `cdp("OriginalChrome.click", target="Domains")`, replacing `Domains` with
 the visible control's name. The result reports whether input was dispatched
@@ -54,7 +61,8 @@ device used by the plugin. Windows connects through OpenSSH over LAN or Tailscal
 | Hermes | BrowserProvider support, the Browser Automation picker, and `pre_tool_call` argument modification |
 | Toolsets | Native Browser Automation and Terminal enabled for the intended Hermes surface |
 
-The plugin declares `psutil>=5.9,<8` and `websockets>=15,<17` for macOS. Hermes
+The plugin declares `psutil` and `websockets` for macOS. This experimental branch
+also uses Tree-sitter and its JavaScript grammar to identify native DOM lookups. Hermes
 manages these Python dependencies during installation and enablement. The platform
 markers keep its universal dependency resolver from applying this plugin's package
 ranges to Hermes's Android or other operating-system environments.

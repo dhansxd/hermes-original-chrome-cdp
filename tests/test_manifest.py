@@ -31,7 +31,8 @@ class ManifestTests(unittest.TestCase):
     def test_macos_dependencies_do_not_constrain_hermes_android_resolution(self):
         manifest = fast_safe_load((Path(__file__).resolve().parents[1] / 'plugin.yaml').read_text())
         dependencies = [Requirement(value) for value in manifest['python_dependencies']]
-        self.assertEqual({dependency.name for dependency in dependencies}, {'psutil', 'websockets'})
+        self.assertEqual({dependency.name for dependency in dependencies},
+                         {'psutil', 'websockets', 'tree-sitter', 'tree-sitter-javascript'})
         for dependency in dependencies:
             self.assertIsNotNone(dependency.marker)
             self.assertTrue(dependency.marker.evaluate({'sys_platform': 'darwin'}))

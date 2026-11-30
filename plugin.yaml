@@ -1,5 +1,5 @@
 name: original-chrome-default
-version: 0.22.0-alpha.2
+version: 0.22.0-alpha.3
 manifest_version: 2
 api_version: 1
 homepage: https://github.com/dhansxd/hermes-original-chrome-cdp
@@ -37,5 +37,7 @@ config_schema:
     default: Default
     description: Default original Chrome profile directory for new sessions. Use chrome_profiles to list profiles or choose a different profile per session.
 python_dependencies:
+  - tree-sitter>=0.25,<0.27; sys_platform == 'darwin'
+  - tree-sitter-javascript>=0.25,<0.26; sys_platform == 'darwin'
   - psutil>=5.9,<8; sys_platform == 'darwin'
   - websockets>=15,<17; sys_platform == 'darwin'

@@ -3,7 +3,7 @@ name: chrome-profiles
 description: Browse with original Chrome, click a named page control, select a profile, or keep and resume a task window.
 ---
 
-Use Hermes's native `browser_exec` to browse in the selected Chrome. On local Original Chrome, when the button or link name is known, call `print(cdp("OriginalChrome.click", target="Domains"))` with its actual UI label. The provider checks the shared site catalog first and resolves a missing or stale entry against the current page. It can learn from an observed native click as well. Reuse works across tasks and Chrome profiles on the same web origin.
+Use Hermes's native `browser_exec` to browse in the selected Chrome. When you know the button's visible text or accessibility label, use `print(cdp("OriginalChrome.click", target="Domains"))` with that label. The provider checks the site's saved controls across tasks and Chrome profiles. Ordinary native clicks also teach the catalog. The provider can use a saved locator inside a native script automatically. Use the usual browser helpers when the task specifies an exact element, gesture, or point.
 
 For a control on a named card or section, pass the button label as `target` and the visible card title separately as `within`, for example `cdp("OriginalChrome.click", target="Edit", within="Notifications")`.
 

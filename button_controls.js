@@ -9,10 +9,16 @@
       .map(id => root.getElementById(id)?.textContent).filter(Boolean).join(' ');
     return normalize(references || el.getAttribute('aria-label'));
   }
-  function name(el) {
-    return ariaName(el) || normalize(el.innerText ||
+  function visibleName(el) {
+    return normalize(el.innerText ||
       el.getAttribute('alt') || el.getAttribute('title') ||
       (el.matches('input[type=submit],input[type=reset],input[type=button]') ? el.value : ''));
+  }
+  function name(el) {
+    return ariaName(el) || visibleName(el);
+  }
+  function hasName(el, wanted) {
+    return ariaName(el).toLowerCase() === wanted || visibleName(el).toLowerCase() === wanted;
   }
   function path(el) {
     const pieces = [];
@@ -53,7 +59,7 @@
   function sameNameControls(el, label) {
     const wanted = label.toLowerCase();
     return [...el.getRootNode().querySelectorAll(interactive)].filter(other =>
-      other.checkVisibility() && name(other).toLowerCase() === wanted);
+      other.checkVisibility() && hasName(other, wanted));
   }
   function groupTitle(el, neighbors) {
     for (let box = el.parentElement; box && !box.matches('html,body'); box = box.parentElement) {
@@ -89,19 +95,27 @@
       const el = event.composedPath().find(node => node instanceof Element && node.matches(interactive));
       if (!el || !/^https?:$/.test(location.protocol)) return;
       const label = name(el);
-      if (label) globalThis[argument]?.(JSON.stringify({origin:location.origin, label, ...recipe(el, label),
-        trusted:event.isTrusted, x:event.clientX, y:event.clientY}));
+      if (!label) return;
+      const saved = globalThis[Symbol.for(argument + ':catalog')];
+      const known = saved?.origin === location.origin && saved.entries.some(entry =>
+        entry.name === label.toLowerCase() && entry.role === (el.getAttribute('role') || el.localName) &&
+        lookup(entry.selectors) === el && (entry.scope === (scope(el)?.localName || '') ||
+        entry.scope === catalogScope(el, sameNameControls(el, label))));
+      const control = known ? {known:true} : {origin:location.origin, label, ...recipe(el, label)};
+      globalThis[argument]?.(JSON.stringify({...control, trusted:event.isTrusted, x:event.clientX, y:event.clientY}));
     }, true);
     return;
   }
   if (argument.origin !== location.origin) return {status:'page_changed'};
+  globalThis[Symbol.for(argument.binding + ':catalog')] = {origin:argument.origin, entries:argument.entries};
   const within = argument.within.toLowerCase();
-  const equals = el => actionable(el) && name(el).toLowerCase() === argument.target.toLowerCase();
+  const equals = el => actionable(el) && hasName(el, argument.target.toLowerCase());
   const inGroup = (el, neighbors) => !within || groupTitle(el, neighbors) === within;
   const hits = new Set();
   for (const entry of argument.entries) {
     const el = lookup(entry.selectors);
-    if (!equals(el) || (el.getAttribute('role') || el.localName) !== entry.role) continue;
+    if (!equals(el) || (entry.name !== argument.nameKey && !hasName(el, entry.name)) ||
+        (el.getAttribute('role') || el.localName) !== entry.role) continue;
     const peers = sameNameControls(el, argument.target);
     // Pre-context catalogs stored only the landmark. Check the live group before reusing them.
     if (entry.scope !== (scope(el)?.localName || '') && entry.scope !== catalogScope(el, peers)) continue;

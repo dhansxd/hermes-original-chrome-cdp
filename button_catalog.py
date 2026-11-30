@@ -12,6 +12,8 @@ from urllib.parse import urlsplit
 
 CONTROLS = Path(__file__).with_name('button_controls.js').read_text()
 LOG = logging.getLogger(__name__)
+SCRIPT_CLICK = re.compile(r'''(?:\.\s*click|\[\s*["']click["']\s*\])\s*(?:\?\.)?\s*\(
+    |\.\s*dispatchEvent\s*\(\s*new\s+(?:MouseEvent|PointerEvent|Event)\s*\(\s*["']click["']''', re.X)
 
 
 class ButtonCatalog:
@@ -28,16 +30,20 @@ class ButtonCatalog:
                 origin TEXT, name TEXT, role TEXT, scope TEXT, selectors TEXT NOT NULL,
                 PRIMARY KEY (origin, name, role, scope))''')
             db.execute('INSERT OR REPLACE INTO native_buttons VALUES (?, ?, ?, ?, ?)',
-                       (origin, label.casefold(), click['role'], click['scope'], json.dumps(click['selectors'])))
+                       (origin, label.lower(), click['role'], click['scope'], json.dumps(click['selectors'])))
 
-    def entries(self, origin, target):
+    def entries(self, origin, target=None):
         if not self.path.is_file():
             return []
+        query = 'SELECT name, role, scope, selectors FROM native_buttons WHERE origin=?'
+        args = (origin,)
+        if target is not None:
+            # Older catalogs used Python casefold; Chrome compares lowercase DOM labels.
+            query += ' AND name IN (?,?)'
+            args += (target.lower(), target.casefold())
         with closing(sqlite3.connect(self.path, timeout=.5)) as db:
-            return [dict(role=role, scope=scope, selectors=json.loads(selectors))
-                    for role, scope, selectors in db.execute(
-                        'SELECT role, scope, selectors FROM native_buttons WHERE origin=? AND name=?',
-                        (origin, target.casefold()))]
+            return [dict(name=name, role=role, scope=scope, selectors=json.loads(selectors))
+                    for name, role, scope, selectors in db.execute(query, args)]
 
 
 class ButtonLearning:
@@ -79,12 +85,47 @@ class ButtonLearning:
                     pass
         return True
 
+    def document_evaluator(self, wire, sid, **options):
+        frame = wire.call('Page.getFrameTree', {}, sid, **options)['frameTree']['frame']['id']
+        world = wire.call('Page.createIsolatedWorld', {'frameId': frame, 'worldName': self.world}, sid, **options)
+
+        def evaluate(code):
+            result = wire.call('Runtime.evaluate', {'expression': code, 'contextId': world['executionContextId'],
+                               'returnByValue': True}, sid, **options)
+            if 'exceptionDetails' in result:
+                raise RuntimeError('Could not resolve the button in the current document.')
+            return result['result'].get('value')
+        return evaluate
+
+    def prepare_native(self, wire, sid, params, scripted):
+        """Make this origin's saved controls available before native input is sent."""
+        evaluate = self.document_evaluator(wire, sid, timeout=1)
+        origin = evaluate('location.origin')
+        if not isinstance(origin, str):
+            return params
+        entries = self.catalog.entries(origin)
+        key = json.dumps(self.world + ':catalog')
+        snapshot = json.dumps({'origin': origin, 'entries': entries})
+        evaluate(f'globalThis[Symbol.for({key})]={snapshot};void 0')
+        if scripted and entries and not any(k in params for k in ('contextId', 'uniqueContextId', 'throwOnSideEffect')):
+            if __package__:
+                from .native_lookup import rewrite
+            else:
+                from native_lookup import rewrite
+            return {**params, 'expression': rewrite(params['expression'], origin, entries)}
+        return params
+
     def dispatch(self, wire, method, params, sid):
-        pointer = (method == 'Input.dispatchMouseEvent' and params.get('type') == 'mouseReleased'
-                   and params.get('button') == 'left')
-        expression = params.get('expression')
-        scripted = method == 'Runtime.evaluate' and isinstance(expression, str) and re.search(r'\.\s*click\s*\(', expression)
-        if not (pointer or scripted):
+        pointer = method == 'Input.dispatchMouseEvent' and params.get('button') == 'left'
+        script = params.get('functionDeclaration') if method == 'Runtime.callFunctionOn' else params.get('expression')
+        scripted = isinstance(script, str) and SCRIPT_CLICK.search(script)
+        # Prepare before the press; the catalog must not turn an ordinary click into a long press.
+        if scripted or (pointer and params.get('type') == 'mousePressed'):
+            try:
+                params = self.prepare_native(wire, sid, params, method == 'Runtime.evaluate' and scripted)
+            except (KeyError, ImportError, OSError, RuntimeError, ValueError, sqlite3.Error):
+                LOG.debug('Native lookup unavailable; forwarding original input.', exc_info=True)
+        if not (scripted or (pointer and params.get('type') == 'mouseReleased')):
             return wire.call(method, params, sid, timeout=None)
         active = {'point': (params.get('x'), params.get('y')) if pointer else None,
                   'clicks': [], 'observed': threading.Event()}
@@ -99,6 +140,9 @@ class ButtonLearning:
             with self.lock:
                 self.pending.pop(sid, None)
         for click in active['clicks']:
+            if click.get('known'):
+                LOG.info('Native Chrome input matched a saved control.')
+                continue
             try:
                 self.catalog.remember(click)
             except (KeyError, OSError, ValueError, sqlite3.Error):
@@ -111,22 +155,14 @@ class ButtonLearning:
         target = ' '.join(target.split())
         if within is not None and (not isinstance(within, str) or not within.strip()):
             raise ValueError('Use the visible group title for within.')
-        frame = wire.call('Page.getFrameTree', {}, sid)['frameTree']['frame']['id']
-        ctx = wire.call('Page.createIsolatedWorld', {'frameId': frame, 'worldName': self.world}, sid)
-
-        def evaluate(expression):
-            result = wire.call('Runtime.evaluate', {'expression': expression, 'returnByValue': True,
-                               'contextId': ctx['executionContextId']}, sid)
-            if 'exceptionDetails' in result:
-                raise RuntimeError('Could not locate the named button in the current document.')
-            return result['result'].get('value')
-
+        evaluate = self.document_evaluator(wire, sid)
         origin = evaluate('location.origin')
         try:
-            entries = self.catalog.entries(origin, target)
+            entries = self.catalog.entries(origin)
         except (OSError, ValueError, sqlite3.Error):
             entries = []
-        args = {'origin': origin, 'target': target, 'within': ' '.join((within or '').split()), 'entries': entries}
+        args = {'origin': origin, 'target': target, 'nameKey': target.casefold(), 'binding': self.world,
+                'within': ' '.join((within or '').split()), 'entries': entries}
         point = evaluate(f'{CONTROLS}("locate", {json.dumps(args)})')
         if point['status'] != 'located':
             return {'dispatched': False, 'reason': point['status']}

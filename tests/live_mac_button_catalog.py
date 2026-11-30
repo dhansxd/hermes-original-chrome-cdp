@@ -4,7 +4,9 @@ import os
 import sqlite3
 import tempfile
 import unittest
+from contextlib import closing
 from pathlib import Path
+from unittest.mock import patch
 
 from native_host import Task, test_host
 from native_windows import verify_cleanup, window_keys
@@ -129,7 +131,7 @@ wait_for_load()""")
         origin = 'https://www.iana.org'
         self.assertTrue(catalog.entries(origin, 'Domains'))
         # Represent a previous layout without modifying the live website.
-        with sqlite3.connect(catalog.path) as db:
+        with closing(sqlite3.connect(catalog.path)) as db, db:
             db.execute('UPDATE native_buttons SET selectors=?', (json.dumps(['#retired-layout']),))
         self.open_iana(task, 'about')
         click = 'import json; print(json.dumps(cdp("OriginalChrome.click", target="Domains")))'
@@ -140,3 +142,90 @@ wait_for_load()""")
         self.assertEqual(json.loads(task.run(click)), {'dispatched': True, 'source': 'catalog'})
         task.run('wait_for_load()')
         self.assertEqual(task.run('print(js("location.pathname"))').strip(), '/domains')
+
+    def test_native_script_reuses_domains_without_a_full_link_query(self):
+        # Original unmodified Telegram click, including its return value.
+        click = """(() => {const a=[...document.querySelectorAll('a')].find(a=>a.textContent.trim()==='Domains');
+        if(!a)return null; a.click();return true})()"""
+        for i, page in enumerate(('about', 'numbers')):
+            task = self.task('Default' if not i else os.environ.get('ORIGINAL_CHROME_SECOND_PROFILE', 'Profile 2'))
+            self.open_iana(task, page)
+            # Mark the provider's actual hit branch in the test tab, without
+            # replacing document.querySelectorAll or changing the agent's query.
+            wire = next(iter(self.provider.sessions.values())).wire
+            forward = wire.call
+            def instrument(method, params=None, *args, **kwargs):
+                if method == 'Runtime.evaluate' and 'function savedLookup(' in params.get('expression', ''):
+                    code = params['expression'].replace('return saved;', 'sessionStorage.nativeLookupHit="yes"; return saved;')
+                    params = {**params, 'expression': code}
+                return forward(method, params, *args, **kwargs)
+            with patch.object(wire, 'call', instrument):
+                self.assertEqual(task.run('print(js(' + repr(click) + ')); wait_for_load()').strip(), 'True')
+            self.assertEqual(task.run('print(js("location.pathname"))').strip(), '/domains')
+            marker = task.run('print(js("sessionStorage.nativeLookupHit || null")); js("sessionStorage.removeItem(\'nativeLookupHit\')")')
+            self.assertEqual(marker.strip(), 'yes' if i else 'None')
+            task.end()
+
+    def test_native_pointer_reuses_or_repairs_the_exact_control(self):
+        task = self.task('Default')
+        self.open_iana(task, 'about')
+        self.native_domains_click(task)
+        catalog = next(iter(self.provider.sessions.values())).buttons.catalog
+        self.open_iana(task, 'numbers')
+        with patch.object(catalog, 'remember', wraps=catalog.remember) as remember:
+            self.native_domains_click(task)
+            remember.assert_not_called()
+            with closing(sqlite3.connect(catalog.path)) as db, db:
+                db.execute('UPDATE native_buttons SET selectors=?', (json.dumps(['#retired-layout']),))
+            self.open_iana(task, 'about')
+            self.native_domains_click(task)
+            remember.assert_called_once()
+        self.assertNotEqual(catalog.entries('https://www.iana.org', 'Domains')[0]['selectors'], ['#retired-layout'])
+
+    def test_native_cdp_click_on_a_resolved_element(self):
+        task = self.task('Default')
+        self.open_iana(task, 'about')
+        catalog = next(iter(self.provider.sessions.values())).buttons.catalog
+        click = """element=cdp('Runtime.evaluate', expression="[...document.links].find(a=>a.textContent.trim()==='Domains')")['result']['objectId']
+print(cdp('Runtime.callFunctionOn',objectId=element,functionDeclaration="function(){this['click']();return true}",returnByValue=True)['result']['value'])
+wait_for_load()"""
+        for page, writes in (('about', 1), ('numbers', 0)):
+            self.open_iana(task, page)
+            with patch.object(catalog, 'remember', wraps=catalog.remember) as remember:
+                self.assertEqual(task.run(click).strip(), 'True')
+                self.assertEqual(remember.call_count, writes)
+            self.assertEqual(task.run('print(js("location.pathname"))').strip(), '/domains')
+
+    def test_native_lookup_preserves_first_match_and_script_side_effects(self):
+        task = self.task('Default')
+        self.open_iana(task, 'about')
+        self.native_domains_click(task)
+        self.open_iana(task, 'about')
+        # The saved Domains link is later than the first link on the real page.
+        # Intercept navigation only in this test tab to inspect the clicked element.
+        code = """(() => {
+          const first = document.links[0];
+          let delivered = 0;
+          const record = e => { e.preventDefault(); if (e.target === first) delivered++; };
+          document.addEventListener('click', record, true);
+          const chosen = document.querySelector('a[href]');
+          chosen.click(); document.removeEventListener('click', record, true); return delivered;
+        })()"""
+        self.assertEqual(task.run('print(js(' + repr(code) + '))').strip(), '1')
+
+    @unittest.skipUnless(os.environ.get('ORIGINAL_CHROME_THREADS_PROFILE'), 'requires a signed-in Threads test profile')
+    def test_visible_composer_label_and_accessible_alias(self):
+        task = self.task(os.environ['ORIGINAL_CHROME_THREADS_PROFILE'])
+        task.run("goto_url('https://www.threads.com/'); wait_for_load()")
+        # Select the real localized composer, then discard the draft by closing the task.
+        label, accessible = json.loads(task.run("""import time,json
+for attempt in range(35):
+    names=js('''[...document.querySelectorAll('[role=button][aria-label],button[aria-label]')].map(e=>[e.innerText?.trim(),e.getAttribute('aria-label')]).find(([t,a])=>t && /^(apa yang baru\\?|what.s new\\?)/i.test(t) && a!==t)''')
+    if names: break
+    time.sleep(.4)
+assert names, 'expected the signed-in composer'
+print(json.dumps(names))"""))
+        for target, source in ((label, 'dom'), (accessible, 'catalog'), (label, 'catalog')):
+            result = task.run('import json; print(json.dumps(cdp("OriginalChrome.click",target=' + repr(target) + ')))')
+            self.assertEqual(json.loads(result), {'dispatched': True, 'source': source})
+            task.run("wait_for_element('[role=dialog] [contenteditable=true]',timeout=10); goto_url('https://www.threads.com/'); wait_for_load()")

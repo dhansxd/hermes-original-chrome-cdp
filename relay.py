@@ -540,7 +540,7 @@ class ChromeSession:
         if self.buttons:
             if method == 'OriginalChrome.click':
                 return self.buttons.click(self.wire, params.get('target'), sid, params.get('within'))
-            if method in {'Input.dispatchMouseEvent', 'Runtime.evaluate'}:
+            if method in {'Input.dispatchMouseEvent', 'Runtime.evaluate', 'Runtime.callFunctionOn'}:
                 return self.buttons.dispatch(self.wire, method, params, sid)
         # The native client owns the operation deadline. A resource download or
         # awaited script may legitimately exceed the transport's setup budget.
