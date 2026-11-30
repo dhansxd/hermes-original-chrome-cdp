@@ -79,6 +79,33 @@ for attempt in range(20):
 print(found)""")
         self.assertEqual(visible.strip(), 'True', task.run('print(js("location.pathname"))'))
 
+    @unittest.skipUnless(os.environ.get('ORIGINAL_CHROME_VOICE_PROFILE'), 'requires a signed-in test profile')
+    def test_reuse_named_button_in_its_card(self):
+        for source in ('dom', 'catalog'):
+            task = self.task(os.environ['ORIGINAL_CHROME_VOICE_PROFILE'])
+            task.run("""import time
+goto_url('https://elevenlabs.io/app/create-voice')
+for attempt in range(40):
+    count=js("Array.from(document.querySelectorAll('button')).filter(e=>e.checkVisibility() && e.innerText.trim()==='Create new').length")
+    if count >= 2: break
+    time.sleep(.5)
+assert count >= 2, 'expected repeated Create new buttons'""")
+            def click(**context):
+                return json.loads(task.run('import json; print(json.dumps(cdp("OriginalChrome.click", '
+                                           f'target="Create new", **{context!r})))'))
+            self.assertEqual(click(), {'dispatched': False, 'reason': 'ambiguous'})
+            self.assertEqual(click(within='Nonexistent test card'), {'dispatched': False, 'reason': 'not_found'})
+            self.assertEqual(click(within='Voice Design'), {'dispatched': True, 'source': source})
+            result = task.run("""import time
+for attempt in range(30):
+    ready=js('''new URL(location.href).searchParams.get('creationType') === 'voiceDesign' &&
+      [...document.querySelectorAll('textarea,[contenteditable=true]')].some(e=>e.checkVisibility())''')
+    if ready: break
+    time.sleep(.3)
+print(ready)""")
+            self.assertEqual(result.strip(), 'True')
+            task.end()
+
     def test_reuse_in_another_profile(self):
         first = self.task('Default')
         self.open_iana(first, 'about')

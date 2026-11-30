@@ -105,10 +105,12 @@ class ButtonLearning:
                 LOG.debug('Could not save the observed button.')
         return result
 
-    def click(self, wire, target, sid):
+    def click(self, wire, target, sid, within=None):
         if not isinstance(target, str) or not target.strip():
             raise ValueError('A visible button or link name is required.')
         target = ' '.join(target.split())
+        if within is not None and (not isinstance(within, str) or not within.strip()):
+            raise ValueError('Use the visible group title for within.')
         frame = wire.call('Page.getFrameTree', {}, sid)['frameTree']['frame']['id']
         ctx = wire.call('Page.createIsolatedWorld', {'frameId': frame, 'worldName': self.world}, sid)
 
@@ -124,7 +126,7 @@ class ButtonLearning:
             entries = self.catalog.entries(origin, target)
         except (OSError, ValueError, sqlite3.Error):
             entries = []
-        args = {'origin': origin, 'target': target, 'entries': entries}
+        args = {'origin': origin, 'target': target, 'within': ' '.join((within or '').split()), 'entries': entries}
         point = evaluate(f'{CONTROLS}("locate", {json.dumps(args)})')
         if point['status'] != 'located':
             return {'dispatched': False, 'reason': point['status']}

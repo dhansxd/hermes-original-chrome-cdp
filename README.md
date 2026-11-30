@@ -22,11 +22,14 @@ location. A later task can request that name from the same site, including in
 another profile or at a different page URL. In native `browser_exec` code, use
 `cdp("OriginalChrome.click", target="Domains")`, replacing `Domains` with
 the visible control's name. The result reports whether input was dispatched
-and whether the locator came from the catalog or the current DOM. When the
+and whether the locator came from the catalog or the current DOM. If several
+controls share the label, supply the visible card or section title with
+`cdp("OriginalChrome.click", target="Edit", within="Notifications")`.
+The provider checks that title against the current page before clicking. When the
 target is ambiguous or covered, use the browser's normal page or screenshot
 helpers to resolve it. A coordinate click still goes to the supplied point.
 
-The provider stores control names, roles, landmarks and structural selectors
+The provider stores control names, roles, landmarks, group titles for repeated labels and structural selectors
 in its local Hermes plugin data directory, keyed by web origin. It uses the
 current task window for both lookup and input. This experiment currently
 resolves names in the main document and open shadow roots. It does not

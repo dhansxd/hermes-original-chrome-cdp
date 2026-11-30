@@ -3,11 +3,14 @@
   const interactive = 'button,a[href],summary,input:is([type=submit],[type=button],[type=reset]),' +
     '[role=button],[role=link],[role=tab],[role=menuitem],[role=checkbox],[role=switch],[role=option]';
   const normalize = text => (text || '').trim().replace(/\s+/g, ' ');
-  function name(el) {
+  function ariaName(el) {
     const root = el.getRootNode();
     const references = (el.getAttribute('aria-labelledby') || '').split(/\s+/)
       .map(id => root.getElementById(id)?.textContent).filter(Boolean).join(' ');
-    return normalize(references || el.getAttribute('aria-label') || el.innerText ||
+    return normalize(references || el.getAttribute('aria-label'));
+  }
+  function name(el) {
+    return ariaName(el) || normalize(el.innerText ||
       el.getAttribute('alt') || el.getAttribute('title') ||
       (el.matches('input[type=submit],input[type=reset],input[type=button]') ? el.value : ''));
   }
@@ -23,12 +26,13 @@
     }
     return pieces.join('>');
   }
-  function recipe(el) {
+  function recipe(el, label) {
     const selectors = [path(el)];
     for (let root = el.getRootNode(); root.host; root = root.host.getRootNode()) {
       selectors.unshift(path(root.host));
     }
-    return {selectors, role: el.getAttribute('role') || el.localName, scope: scope(el)?.localName || ''};
+    const peers = sameNameControls(el, label);
+    return {selectors, role: el.getAttribute('role') || el.localName, scope: catalogScope(el, peers)};
   }
   function lookup(selectors) {
     if (!Array.isArray(selectors) || !selectors.length) return;
@@ -46,6 +50,30 @@
   function scope(el) {
     return el.closest('header,nav,footer,main,dialog,form');
   }
+  function sameNameControls(el, label) {
+    const wanted = label.toLowerCase();
+    return [...el.getRootNode().querySelectorAll(interactive)].filter(other =>
+      other.checkVisibility() && name(other).toLowerCase() === wanted);
+  }
+  function groupTitle(el, neighbors) {
+    for (let box = el.parentElement; box && !box.matches('html,body'); box = box.parentElement) {
+      if (neighbors.some(other => other !== el && box.contains(other))) break;
+      const label = ariaName(box);
+      if (label) return label.toLowerCase();
+      // Cards often use a leading paragraph as the heading of a group.
+      const visibleTitle = selector => [...box.querySelectorAll(selector)].find(node =>
+        node.checkVisibility() && !node.closest(interactive) && normalize(node.innerText));
+      const title = visibleTitle('h1,h2,h3,h4,h5,h6,legend,[role=heading]') || visibleTitle('p');
+      if (title) return normalize(title.innerText).toLowerCase();
+      if (box === scope(el)) break;
+    }
+    return '';
+  }
+  function catalogScope(el, neighbors) {
+    const landmark = scope(el)?.localName || '';
+    const title = neighbors.length > 1 && groupTitle(el, neighbors);
+    return title ? JSON.stringify([landmark, title]) : landmark;
+  }
   function all(root) {
     const matches = [...root.querySelectorAll(interactive)];
     for (const el of root.querySelectorAll('*')) {
@@ -61,27 +89,34 @@
       const el = event.composedPath().find(node => node instanceof Element && node.matches(interactive));
       if (!el || !/^https?:$/.test(location.protocol)) return;
       const label = name(el);
-      if (label) globalThis[argument]?.(JSON.stringify({origin:location.origin, label, ...recipe(el),
+      if (label) globalThis[argument]?.(JSON.stringify({origin:location.origin, label, ...recipe(el, label),
         trusted:event.isTrusted, x:event.clientX, y:event.clientY}));
     }, true);
     return;
   }
   if (argument.origin !== location.origin) return {status:'page_changed'};
+  const within = argument.within.toLowerCase();
   const equals = el => actionable(el) && name(el).toLowerCase() === argument.target.toLowerCase();
+  const inGroup = (el, neighbors) => !within || groupTitle(el, neighbors) === within;
   const hits = new Set();
   for (const entry of argument.entries) {
     const el = lookup(entry.selectors);
-    if (equals(el) && (el.getAttribute('role') || el.localName) === entry.role &&
-        (scope(el)?.localName || '') === entry.scope) {
-      const peers = (scope(el) || el.getRootNode()).querySelectorAll(interactive);
-      if ([...peers].some(other => other !== el && equals(other))) return {status:'ambiguous'};
-      hits.add(el);
+    if (!equals(el) || (el.getAttribute('role') || el.localName) !== entry.role) continue;
+    const peers = sameNameControls(el, argument.target);
+    // Pre-context catalogs stored only the landmark. Check the live group before reusing them.
+    if (entry.scope !== (scope(el)?.localName || '') && entry.scope !== catalogScope(el, peers)) continue;
+    if (!inGroup(el, peers)) continue;
+    if (peers.some(other => other !== el && actionable(other) && inGroup(other, peers))) {
+      return {status:'ambiguous'};
     }
+    hits.add(el);
   }
   let source = 'catalog';
   if (!hits.size) {
     source = 'dom';
-    for (const el of all(document)) if (equals(el)) hits.add(el);
+    for (const el of all(document)) {
+      if (equals(el) && (!within || inGroup(el, sameNameControls(el, argument.target)))) hits.add(el);
+    }
   }
   if (hits.size !== 1) return {status:hits.size ? 'ambiguous' : 'not_found'};
   const [el] = hits;
