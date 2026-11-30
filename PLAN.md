@@ -38,6 +38,16 @@ Compared `8c4e8dfa` with `6bbb01fe9f98404d31dce44c997c4d1bac197742` (0.22.0-alph
 - All five real-site dispatcher scenarios, 236 unit tests and the Hermes plugin validator passed. Ordinary coordinate clicks still opened the editor and IANA still reused a saved link across profiles. Each real-site dispatcher scenario restored its starting window inventory.
 - In two fresh Hermes CLI conversations the prompt asked to use the card's button and report the visible description field. It supplied no tool or catalog syntax. The first dispatched click reported `source=dom`, the second `source=catalog`. Both sessions reached the URL with `creationType=voiceDesign`, found the Prompt field and closed their task windows. The model still inspected page text while waiting for the UI and checking the result. An early lookup before the card appeared dispatched no input. No voice was generated.
 
+### Concurrent catalog use on December 1, 2026
+
+Tested `d60bcd10a26ec566cd7e7c0e63e4c7481ccb8cae` (0.22.0-alpha.2) with two model-driven Hermes CLI conversations in the same isolated Hermes home. Both used local Chrome's Default profile on macOS 27.2.1, Chrome 158.0.8127.38 and Hermes 0.23.5. The test started with an empty catalog and zero Chrome windows.
+
+- A clicked Domains from IANA About. Its tool returned `source=dom` and the Domains URL. Once the database contained the new entry, the test started B. A stayed in its active turn, waiting for a local test signal.
+- B clicked Domains from IANA Numbers. Its tool returned `source=catalog` and the Domains URL while macOS showed both distinct task windows open. Neither user prompt supplied click syntax.
+- B finished first. The native window inventory matched the original A window's identity. The test then released A, which clicked Numbers and read the Numbers URL. When A finished, the native inventory returned to zero.
+
+The first attempt stopped when the external macOS window observer returned `-25204`. The repeat started with a fresh catalog and retried transient window reads. All browser and cleanup checks passed on that repeat with the same plugin revision.
+
 ## Stable 0.21.0 verification
 
 Compared the installed experiment at `28f037420f770089260d5bfcf2326a3a3eeda127` with the 0.21.0 revision containing this record on macOS 27.2.1, Chrome 158.0.8127.38 and Hermes 0.23.5.
