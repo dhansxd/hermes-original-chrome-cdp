@@ -42,13 +42,6 @@ class ProfileRuleTests(ChromeFixture):
         choice = self.provider.profile_choices[self.provider.profile_routes[args['session']]]
         return choice.profile.id, args['session']
 
-    def test_sites_cannot_select_another_profile_namespace(self):
-        active = self.selected()
-        for tool in ('browser_exec', plugin.PROFILE_TOOL):
-            result, _ = self.prepare(tool, app='some-site')
-            self.assertEqual(result['action'], 'block')
-        self.assertEqual(self.selected(), active)
-
     def test_legacy_set_default_replaces_the_ordinary_browser_default_rule(self):
         self.control('set_rule', scope='default', mode='fixed', profile='Profile 10')
         self.control('set_default', profile='Profile 2')

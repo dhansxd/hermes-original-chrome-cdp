@@ -15,33 +15,23 @@ from pathlib import Path
 from weakref import WeakSet
 
 from agent.browser_provider import BrowserProvider
-from hermes_constants import get_hermes_home
 
 if __package__:
-    from .input_guard import prepare_code
     from .relay import ChromeSession, DISCONNECTED
     from .startup import CHROME, PERSONAL
     from .profiles import ChromeProfile, get_profile, list_profiles, profile_directory, verify_profile
-    from .browser_apps import AppHost, CONTROL_SCHEMA
-    from .file_controls import UPLOAD_HELP
-    from .package_lifecycle import retire_legacy_packages
     from .profile_rules import ProfileRules
-    from .site_learning import ClickCatalog
     from .windows_chrome import WindowsChrome
 else:
-    from input_guard import prepare_code
     from relay import ChromeSession, DISCONNECTED
     from startup import CHROME, PERSONAL
     from profiles import ChromeProfile, get_profile, list_profiles, profile_directory, verify_profile
-    from browser_apps import AppHost, CONTROL_SCHEMA
-    from file_controls import UPLOAD_HELP
-    from package_lifecycle import retire_legacy_packages
     from profile_rules import ProfileRules
-    from site_learning import ClickCatalog
     from windows_chrome import WindowsChrome
 
 NAME = 'original-chrome-default'
 PROFILE_TOOL = 'chrome_profiles'
+WINDOW_ACTIONS = ('keep_window', 'list_windows', 'close_window')
 
 
 @dataclass
@@ -54,11 +44,9 @@ class SessionProfile:
     turn_id: str = ''
     alias: str = 'default'
     platform: str = ''
-    active: int = 0
     kept_title: str | None = None
     parked: bool = False
     device: str = 'local'
-    visual_click: dict | None = None
 
 
 class ChromeProvider(BrowserProvider):
@@ -69,7 +57,6 @@ class ChromeProvider(BrowserProvider):
         self.get_setting, self.data = get_setting, data
         self.set_setting = set_setting
         self.cleanup_directory = cleanup_directory
-        self.learning_directory = None
         self.instance_id = uuid.uuid4().hex
         self.sessions = {}
         self.owners = {}
@@ -167,14 +154,6 @@ class ChromeProvider(BrowserProvider):
             return (session.accepted_client and session.ready and not session.closed
                     and not session.disconnected and bool(session.owned))
 
-    def learning_catalog(self):
-        if self.learning_directory is None:
-            return None
-        directory = self.learning_directory()
-        if not isinstance(directory, (str, os.PathLike)):
-            return None
-        return ClickCatalog(Path(directory) / 'learned-controls.sqlite3')
-
     @staticmethod
     def _session_info(identifier, session):
         return {'session_name': 'original-chrome-' + identifier, 'bb_session_id': identifier,
@@ -223,8 +202,6 @@ class ChromeProvider(BrowserProvider):
                 return self._unavailable_session()
             session.cache_key = task_id
             session.cleanup_file = cleanup_file
-            if self.learning_directory is not None:
-                session.set_learning(self.learning_catalog())
             self.sessions[identifier] = session
         if desktop:
             # SSH and Windows desktop startup can exceed the native driver's
@@ -313,13 +290,22 @@ class ChromeProvider(BrowserProvider):
     def prepare_call(self, tool_name, args, task_id, session_id='', session_key='', **kwargs):
         if tool_name not in {'browser_exec', PROFILE_TOOL}:
             return None
+        if tool_name == 'browser_exec':
+            config = kwargs.get('config')
+            if config is None:
+                from hermes_cli.config import load_config_readonly
+                config = load_config_readonly()
+            if config.get('browser', {}).get('cloud_provider') != NAME:
+                return None
+            kwargs['config'] = config
+        if tool_name == PROFILE_TOOL and args.get('action') in WINDOW_ACTIONS:
+            # These actions address an existing window using its public alias or retained ID.
+            return None
         with self.lock:
             if self.unloading:
                 return {'action': 'block', 'message': 'Original Chrome provider is unloading.'}
             from gateway.session_context import get_session_env
             route = session_key or get_session_env('HERMES_SESSION_KEY', '') or session_id
-            if args.get('app'):
-                return {'action': 'block', 'message': 'Chrome profiles belong to the selected browser device.'}
             try:
                 alias = args.get('session') or 'default'
                 owner = (task_id, session_id, route)
@@ -350,8 +336,6 @@ class ChromeProvider(BrowserProvider):
                     reuse = True
                 elif existing is not None and existing.kept_title is not None and not reuse:
                     return {'action': 'block', 'message': 'The kept Chrome window belongs to an active turn.'}
-                if kwargs.get('require_existing') and not reuse:
-                    return {'action': 'block', 'message': 'Use the current owned window for this action.'}
                 namespace = self.instance_id
                 if tool_name == PROFILE_TOOL:
                     name = private_session_name(alias, task_id, session_id, kwargs.get('turn_id', ''), namespace)
@@ -448,7 +432,7 @@ class ChromeProvider(BrowserProvider):
                 raise ValueError('No matching Chrome window. Use the session ID returned by browser_exec.')
             if action == 'keep_window':
                 self.require_device(choice.device)
-                if choice.owner != owner or choice.parked or choice.finished or choice.switching or choice.active:
+                if choice.owner != owner or choice.parked or choice.finished or choice.switching:
                     raise RuntimeError('Keep a window from the current turn after its browser action has finished.')
                 sessions = self._browser_sessions(name)
                 if len(sessions) != 1:
@@ -486,6 +470,9 @@ class ChromeProvider(BrowserProvider):
         base = args.get('session')
         rule_change = None
         try:
+            if args.get('action') in WINDOW_ACTIONS:
+                return self.window_control(args['action'], base, task_id, session_id,
+                                           session_key=kwargs.get('session_key', ''))
             with self.lock:
                 choice = self.profile_choices.get(base)
                 if self.unloading or choice is None or choice.owner[:2] != (task_id, session_id):
@@ -727,7 +714,7 @@ def private_session_name(alias, task_id, session_id='', turn_id='', provider_id=
 
 
 def prepare_call(tool_name, args, task_id, *, session_id='', turn_id='', provider_id='', config=None, **kwargs):
-    """Keep native browser_exec, with per-agent names and a plugin-owned focus check."""
+    """Route native browser calls by changing only the session name."""
     if config is None:
         from hermes_cli.config import load_config_readonly
         config = load_config_readonly()
@@ -746,76 +733,7 @@ def prepare_call(tool_name, args, task_id, *, session_id='', turn_id='', provide
         name = private_session_name(args.get('session'), task_id, session_id, turn_id, provider_id)
     except ValueError as error:
         return {'action': 'block', 'message': str(error)}
-    changes = {'session': name}
-    if 'code' in args:
-        changes['code'] = prepare_code(args['code'])
-    return {'action': 'modify', 'args': changes}
-
-
-SITE_HELP = ('Drive the task’s selected Chrome via browser_exec. Use code with native helpers, e.g. '
-             'goto_url("https://example.com"); wait_for_load(); print(page_info()). '
-             'Inspect the current DOM with print(js("document.title")). For UI input use click("visible name"), '
-             'fill_input(selector, text), upload_file(selector, path), new_tab(url), press_key(key) or '
-             'capture_screenshot(). Named clicks use the same catalog and fallback for all sites. '
-             'Use site_control for structured actions, window management and catalog inspection. '
-             f'{UPLOAD_HELP} Use page_info, inspect, '
-             'scroll, press_key, wait, tabs and events for general browsing. '
-             'Use navigate to open URLs, read to inspect visible page text, type for fields, and '
-             'click with the desired UI target. The plugin tries the site catalog, then '
-             'DOM, and screenshot fallback in the current window. When click asks for a screenshot '
-             'position, continue the same click with its screenshot ID. Check an uncertain result before '
-             'repeating. Use screenshot alone when the user needs an image of the page. '
-             'Use describe with a site ID for its named buttons. Use keep_window, list_windows, '
-             'and close_window for windows the user explicitly wants to keep or resume.')
-
-
-def with_site_controls(schema):
-    parameters = schema['parameters']
-    fields = {key: value for key, value in parameters['properties'].items()
-              if key != 'local'}
-    if 'code' in fields:
-        fields['code'] = {**fields['code'], 'description': (
-            'Python with native browser helpers. Read the active DOM with js(expression) and inspect Chrome '
-            'with cdp("Page.getFrameTree"). Use click("name") for a UI control. Use upload_file(selector, path) for '
-            'a file input. Calls in sequence stop on an uncertain action.')}
-    return {**schema, 'description': SITE_HELP, 'parameters': {
-        **parameters, 'properties': {**fields, 'site_control': CONTROL_SCHEMA},
-        'required': [],
-    }}
-
-
-def register_site_controls(ctx, apps):
-    from tools.registry import discover_builtin_tools, registry
-    native = registry.snapshot_registration('browser_exec')
-    if native is None:
-        discover_builtin_tools()
-        native = registry.snapshot_registration('browser_exec')
-    active = registry.get_entry('browser_exec')
-    if native is None or (active is not native and getattr(active.handler, '__module__', '') != __name__):
-        raise RuntimeError('Original Chrome site controls require the native Hermes browser_exec handler.')
-
-    def browser_control(args, **context):
-        return apps.execute(args, native.handler, **context)
-
-    def browser_schema():
-        overrides = native.dynamic_schema_overrides() if native.dynamic_schema_overrides else {}
-        from hermes_cli.config import load_config_readonly
-        if load_config_readonly().get('browser', {}).get('cloud_provider') != NAME:
-            return {**native.schema, **overrides}
-        return with_site_controls({**native.schema, **overrides})
-
-    ctx.register_tool(name='browser_exec', toolset=native.toolset, schema=with_site_controls(native.schema),
-                      handler=browser_control, check_fn=native.check_fn, emoji=native.emoji, override=True)
-    # These registry fields belong to this plugin's scoped entry. Restore the native
-    # runtime help, compatibility arguments and deadlines on the delegated tool.
-    entry = registry.get_entry('browser_exec')
-    if entry is not None and entry.handler is browser_control:
-        entry.dynamic_schema_overrides = browser_schema
-        entry.compat_args = native.compat_args
-        entry.deadline_floor = native.deadline_floor
-        entry.execution_timeout = native.execution_timeout
-        entry.max_result_size_chars = native.max_result_size_chars
-        entry.self_checked_args = native.self_checked_args
+    return {'action': 'modify', 'args': {'session': name}}
 
 
 def register(ctx):
@@ -823,25 +741,11 @@ def register(ctx):
                               cleanup_directory=lambda: ctx.state.data_dir / 'windows-cleanup')
     ctx.register_browser_provider(provider)
     root = Path(__file__).parent
-    apps = AppHost(provider, prepare_code, lambda: ctx.state.data_dir)
-    if root.resolve() == (get_hermes_home() / 'plugins' / NAME).resolve():
-        try:
-            setting = ctx.get_config('apps_directory')
-            external = Path(setting).expanduser() if setting else get_hermes_home() / 'browser-apps'
-            if not external.resolve().is_relative_to(root.resolve()):
-                retire_legacy_packages(external, ctx.get_config, ctx.set_config)
-        except (OSError, ValueError, RuntimeError) as error:
-            logging.getLogger(__name__).warning('Could not migrate legacy site packages: %s', error)
-    apps.controls_enabled = bool(ctx.has_capability('tools.override'))
-    if apps.controls_enabled:
-        provider.learning_directory = lambda: ctx.state.data_dir
-        register_site_controls(ctx, apps)
     if hasattr(ctx, 'register_skill'):
-        ctx.register_skill('site-controls', root / 'skills' / 'site-controls' / 'SKILL.md',
-                           description='Use browser_exec for website browsing in Original Chrome, Gemini Web '
-                                       'and Google Flow controls, file uploads, downloads and continuing a kept Chrome window.',
+        ctx.register_skill('chrome-profiles', root / 'skills' / 'chrome-profiles' / 'SKILL.md',
+                           description='Select an original Chrome device or profile, or retain and resume a task window.',
                            frontmatter={'platforms': ['macos'],
-                                        'metadata': {'hermes': {'requires_tools': ['browser_exec']}}})
+                                        'metadata': {'hermes': {'requires_tools': [PROFILE_TOOL]}}})
 
     def profile_control(args, **context):
         return json.dumps(provider.profiles(args, **context), ensure_ascii=False)
@@ -861,9 +765,11 @@ def register(ctx):
                        'set_rule persists fixed/default/random policy for a session, agent, subagent '
                        'role, platform or default. Rules resolve in that order, followed by parent '
                        'inheritance and the device default. Random is chosen once for an active session. '
-                       'clear_rule restores inherited policy. Defaults affect new sessions.',
+                       'clear_rule restores inherited policy. Defaults affect new sessions. '
+                       'keep_window retains the current task window when requested. list_windows returns retained '
+                       'session IDs for this conversation. Pass the ID to browser_exec to resume or close_window to close.',
         'parameters': {'type': 'object', 'properties': {
-            'action': {'type': 'string', 'enum': ['list', 'list_devices', 'set_device', 'select', 'set_default', 'set_rule', 'clear_rule'], 'default': 'list',
+            'action': {'type': 'string', 'enum': ['list', 'list_devices', 'set_device', 'select', 'set_default', 'set_rule', 'clear_rule', *WINDOW_ACTIONS], 'default': 'list',
                        'description': 'list returns current profiles. select chooses or switches your named '
                                       'session. set_default persists the default for new, unselected sessions. '
                                       'Use select to switch an existing session.'},
@@ -882,7 +788,7 @@ def register(ctx):
                                        'and may reuse an alias used by other agents.'},
         }},
     })
-    ctx.register_hook('pre_tool_call', apps.prepare_call)
+    ctx.register_hook('pre_tool_call', provider.prepare_call)
     ctx.register_hook('agent_loop_stopped', provider.stopped)
     ctx.register_hook('on_session_finalize', provider.finalize)
     ctx.register_hook('on_session_end', provider.ended)

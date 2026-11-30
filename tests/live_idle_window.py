@@ -8,7 +8,7 @@ from pathlib import Path
 
 from hermes_cli.plugins import invoke_hook
 from tools import browser_session
-from live_catalog_transfer import ORIGIN, Task, test_host
+from native_host import ORIGIN, Task, test_host
 from native_windows import verify_cleanup, window_keys
 
 
@@ -22,8 +22,8 @@ class LiveIdleWindow(unittest.TestCase):
             with test_host(home, source) as provider:
                 task, peer = Task(home), Task(home)
                 try:
-                    task.browser('navigate', url=ORIGIN + '/about')
-                    task.browser('tabs', mode='open', url=ORIGIN + '/domains')
+                    task.call('browser_exec', code=f'goto_url({ORIGIN + "/about"!r})')
+                    task.call('browser_exec', code=f'new_tab({ORIGIN + "/domains"!r})')
                     original = task.call('browser_exec', code=document)['output'].strip()
                     self.assertEqual(json.loads(original)[0], ORIGIN + '/domains')
                     identifier, = provider.sessions
@@ -44,7 +44,7 @@ class LiveIdleWindow(unittest.TestCase):
                     self.assertEqual(resumed, original)
                     self.assertIn(identifier, provider.sessions)
                     self.assertEqual(window_keys() - before, native)
-                    peer.browser('navigate', url=ORIGIN + '/about')
+                    peer.call('browser_exec', code=f'goto_url({ORIGIN + "/about"!r})')
                     peer_windows = window_keys() - before - native
                     self.assertEqual(len(peer_windows), 1)
                     invoke_hook('agent_loop_stopped', session_key=task.id, platform='cli',

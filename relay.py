@@ -152,8 +152,6 @@ class ChromeSession:
         self.context = None
         self.initial_target = None
         self.kept_target = None
-        self.download_page = None
-        self.download_page_shared = False
         self.seed_dir = None
         self.seed_url = None
         self.seed_title = None
@@ -162,8 +160,6 @@ class ChromeSession:
         self.cleanup_file = None
         self.clients = {}
         self.accepted_client = False
-        self.learning = None
-        self.uploads = {}
         self.path = '/devtools/browser/' + secrets.token_urlsafe(32)
         # No page data in websocket debug logs.
         self.logger = logging.Logger('original-chrome-cdp', logging.CRITICAL + 1)
@@ -174,46 +170,9 @@ class ChromeSession:
         self.thread.start()
         self.url = f'ws://127.0.0.1:{self.server.socket.getsockname()[1]}{self.path}'
 
-    def set_learning(self, catalog):
-        if __package__:
-            from .site_learning import PageLearning
-        else:
-            from site_learning import PageLearning
-        if catalog is not None:
-            self.learning = PageLearning(catalog)
-
     @property
     def disconnected(self):
         return self.ready and self.wire.closed
-
-    def stage_upload(self, source, digest, check_owner):
-        key = (source, digest)
-        with self.lock:
-            if self.closed:
-                raise RuntimeError('The owning Chrome session has closed.')
-            if key in self.uploads:
-                return self.uploads[key].path
-        staged = self.desktop.stage_upload(source, digest, check_owner)
-        with self.lock:
-            kept = None if self.closed else self.uploads.setdefault(key, staged)
-        if kept is not staged:
-            staged.close()
-        if kept is None:
-            raise RuntimeError('The owning Chrome session closed during upload.')
-        return kept.path
-
-    def release_upload(self, source, digest):
-        key = (source, digest)
-        with self.lock:
-            staged = self.uploads.get(key)
-        if staged is None:
-            return True
-        if not staged.close():
-            logging.getLogger(__name__).warning('Windows Chrome upload cleanup is not confirmed.')
-            return False
-        with self.lock:
-            self.uploads.pop(key, None)
-        return True
 
     def owned_window(self):
         """Identify a single owned Chrome window before promising to keep it open."""
@@ -233,29 +192,6 @@ class ChromeSession:
     def kept_window_exists(self):
         with self.lock:
             return not self.closed and self.ready and not self.disconnected and self.kept_target in self.owned
-
-    def unique_download_page(self, expected=None):
-        """Chrome History identifies the tab URL, so require a single source window."""
-        pages = self.wire.call('Target.getTargets')['targetInfos']
-        with self.lock:
-            owned = [p for p in pages if p.get('type') == 'page' and p['targetId'] in self.owned]
-            if len(owned) != 1 or not owned[0].get('url', '').startswith('https://'):
-                return None
-            page = owned[0]
-            url = page['url']
-            identity = (page['targetId'], url)
-            if expected is None:
-                self.download_page = identity
-                self.download_page_shared = False
-            elif expected != url or identity != self.download_page:
-                return None
-            self.download_page_shared |= any(self._other_download_page(p) for p in pages)
-            return None if self.download_page_shared else url
-
-    def _other_download_page(self, info):
-        target, url = self.download_page
-        return (info.get('type') == 'page' and info.get('browserContextId') == self.context
-                and info.get('url') == url and info.get('targetId') != target)
 
     def _profile(self):
         return self.desktop.profile(self.profile, refresh=True) if self.desktop else get_profile(self.profile, self.data)
@@ -359,6 +295,43 @@ class ChromeSession:
         with self.lock:
             return task_targets(infos, self.owned, self.seed_url, self.context)
 
+    def _open_owned_tab(self, parent, url):
+        # Target.createTarget cannot address a specific Chrome window by ID.
+        # Open from the owned page and verify Chrome placed the tab beside it.
+        window = self.wire.call('Browser.getWindowForTarget', {'targetId': parent})['windowId']
+        marker = 'about:blank#original-chrome-' + secrets.token_hex(16)
+        session = self.wire.call('Target.attachToTarget', {'targetId': parent, 'flatten': True})['sessionId']
+        try:
+            frame = self.wire.call('Page.getFrameTree', {}, session)['frameTree']['frame']['id']
+            world = self.wire.call('Page.createIsolatedWorld', {'frameId': frame}, session)
+            opened = self.wire.call('Runtime.evaluate', {
+                'contextId': world['executionContextId'], 'userGesture': True, 'returnByValue': True,
+                'expression': 'Boolean(window.open(' + json.dumps(marker) + ', "_blank"))',
+            }, session)
+            if not opened.get('result', {}).get('value'):
+                raise RuntimeError('Chrome could not open a tab in the task window.')
+        finally:
+            self.wire.call('Target.detachFromTarget', {'sessionId': session})
+        deadline = time.monotonic() + 5
+        while True:
+            target = next((t['targetId'] for t in self._inventory()
+                           if t.get('url') == marker and t.get('openerId') == parent), None)
+            if target:
+                break
+            if time.monotonic() >= deadline:
+                raise RuntimeError('Chrome did not identify the new task tab.')
+            time.sleep(.05)
+        if self.wire.call('Browser.getWindowForTarget', {'targetId': target})['windowId'] != window:
+            self.wire.call('Target.closeTarget', {'targetId': target})
+            raise RuntimeError('Chrome opened the tab outside its task window.')
+        session = self.wire.call('Target.attachToTarget', {'targetId': target, 'flatten': True})['sessionId']
+        try:
+            self.wire.call('Runtime.evaluate', {'expression': 'window.opener = null'}, session)
+            self.wire.call('Page.navigate', {'url': url or 'about:blank'}, session)
+        finally:
+            self.wire.call('Target.detachFromTarget', {'sessionId': session})
+        return {'targetId': target}
+
     def _create_profile_target(self, params):
         """Open a page in the selected persistent profile through Chrome's own singleton."""
         if not self.seed_url or self._identity() != self.identity:
@@ -409,13 +382,7 @@ class ChromeSession:
         sid = message.get('sessionId')
         info = params.get('targetInfo', {})
         target = info.get('targetId') or params.get('targetId')
-        if self.learning and method == 'Runtime.bindingCalled' and self.learning.event(sid, params):
-            return
         with self.lock:
-            if self.download_page and info:
-                owner, url = self.download_page
-                self.download_page_shared |= (self._other_download_page(info)
-                                              or target == owner and info.get('url') != url)
             if (method == 'Target.targetCreated' and info.get('type') == 'page'
                     and info.get('browserContextId') == self.context and info.get('openerId') in self.owned):
                 self.owned.add(target)
@@ -488,6 +455,11 @@ class ChromeSession:
                                 and t.get('url') == 'about:blank' and t.get('browserContextId') == self.context
                                 for t in targets)):
                     return {'targetId': initial}
+                pages = [t['targetId'] for t in targets if t.get('type') == 'page']
+                if (pages and 'url' in params and not params.get('newWindow')
+                        and set(params) <= {'url', 'background', 'browserContextId', 'newWindow'}):
+                    parent = sessions.get(sid)
+                    return self._open_owned_tab(parent if parent in pages else pages[0], params['url'])
                 creation = dict(params, newWindow=True, background=True)
                 if self.context:
                     creation['browserContextId'] = self.context
@@ -533,14 +505,10 @@ class ChromeSession:
                 self.wire.call('Target.setAutoAttach', {
                     'autoAttach': True, 'waitForDebuggerOnStart': False, 'flatten': True,
                     'filter': [{'type': 'iframe'}, {'exclude': True}]}, result['sessionId'])
-                if self.learning and target in self.owned:
-                    self.learning.attach(self.wire, result['sessionId'], target)
             return result
         if method == 'Target.detachFromTarget':
             if params.get('sessionId') not in sessions:
                 raise RuntimeError('CDP session does not belong to this connection.')
-            if self.learning:
-                self.learning.detach(self.wire, params['sessionId'])
             return self.wire.call(method, params)
         if method.startswith('Target.'):
             if method == 'Target.setAutoAttach' and sid:
@@ -566,12 +534,6 @@ class ChromeSession:
             return {}
         # The native client owns the operation deadline. A resource download or
         # awaited script may legitimately exceed the transport's setup budget.
-        if self.learning and method in {'Page.navigate', 'Page.navigateToHistoryEntry', 'Page.reload'}:
-            self.learning.before_navigation(self.wire, sid, params.get('url'))
-        if self.learning and method == 'Runtime.evaluate':
-            return self.learning.evaluate(self.wire, method, params, sid)
-        if self.learning and method == 'Input.dispatchMouseEvent':
-            return self.learning.pointer(self.wire, method, params, sid)
         return self.wire.call(method, params, sid, timeout=None)
 
     def _client(self, ws):
@@ -599,8 +561,6 @@ class ChromeSession:
                     reply['error'] = {'code': -32000, 'message': str(exc)}
                 if request.get('sessionId'):
                     reply['sessionId'] = request['sessionId']
-                if self.learning:
-                    self.learning.flush()
                 ws.send(json.dumps(reply))
         finally:
             with self.lock:
@@ -608,8 +568,6 @@ class ChromeSession:
             if self.wire and not self.wire.closed:
                 for sid in sessions:
                     try:
-                        if self.learning:
-                            self.learning.detach(self.wire, sid)
                         self.wire.call('Target.detachFromTarget', {'sessionId': sid}, timeout=2)
                     except Exception:
                         pass
@@ -707,7 +665,6 @@ class ChromeSession:
                 return True
             with self.lock:
                 self.closed = True
-                uploads = list(self.uploads)
                 self._save_windows_cleanup()
             success = True
             wire = self.wire if self.wire and not self.wire.closed else cleanup_wire
@@ -734,8 +691,6 @@ class ChromeSession:
                         self.cleanup_file.unlink(missing_ok=True)
                     except OSError:
                         success = False
-            for source, digest in uploads:
-                success = self.release_upload(source, digest) and success
             with self.lock:
                 clients = list(self.clients)
             for client in clients:
@@ -759,7 +714,5 @@ class ChromeSession:
                     self.seed_dir.cleanup()
                 except Exception:
                     success = False
-            if self.learning:
-                self.learning.flush()
             self.cleanup_complete = success
             return success

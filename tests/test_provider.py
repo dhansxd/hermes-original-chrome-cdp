@@ -416,15 +416,10 @@ class ProviderTests(unittest.TestCase):
         self.assertIsNone(plugin.prepare_call('browser_exec', {}, 'a', config={'browser': {'cloud_provider': 'local'}}))
         self.assertIsNone(plugin.prepare_call('terminal', {}, 'a', config=self.config()))
 
-    def test_focus_check_is_loaded_from_plugin_through_native_hook(self):
-        code = "fill_input('#hidden', 'fixture')"
-        result = self.call('agent-a', code=code)
-        native = Mock()
-        namespace = {'fill_input': native, 'js': Mock(return_value=False), 'wait_for_element': Mock()}
-        with self.assertRaisesRegex(RuntimeError, 'not focused'):
-            exec(result['args']['code'], namespace)
-        native.assert_not_called()
-        self.assertTrue(result['args']['code'].endswith(code))
+    def test_native_browser_arguments_are_untouched_except_for_session(self):
+        code = "point = js('document.title'); print(point)"
+        result = self.call('agent-a', code=code, timeout_s=91)
+        self.assertEqual(set(result['args']), {'session'})
 
     def test_no_profile_copy_or_endpoint_override(self):
         self.assertEqual(self.call('a', local=True)['action'], 'block')
@@ -437,12 +432,11 @@ class ProviderTests(unittest.TestCase):
         plugin.register(ctx)
         ctx.register_browser_provider.assert_called_once()
         registered = {call.kwargs['name']: call.kwargs for call in ctx.register_tool.call_args_list}
-        self.assertEqual(set(registered), {'chrome_profiles', 'browser_exec'})
-        self.assertTrue(registered['browser_exec']['override'])
+        self.assertEqual(set(registered), {'chrome_profiles'})
         self.assertNotIn('override', registered['chrome_profiles'])
         provider = ctx.register_browser_provider.call_args.args[0]
         hooks = {call.args[0]: call.args[1] for call in ctx.register_hook.call_args_list}
-        self.assertIs(hooks['pre_tool_call'].__self__.provider, provider)
+        self.assertIs(hooks['pre_tool_call'].__self__, provider)
         self.assertEqual(provider.get_setup_schema()['name'], 'Original Chrome · CDP')
 
     def test_finish_cleans_only_the_calling_agents_native_names(self):

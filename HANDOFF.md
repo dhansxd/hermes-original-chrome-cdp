@@ -1,6 +1,3 @@
 # Melanjutkan pekerjaan
 
-Baca [aturan repo](AGENTS.md), [rencana aktif](PLAN.md), dan [tutorial](docs/TUTORIAL.md).
-Periksa revisi yang dipasang Hermes, cabang sumbernya, dan hasil uji perilaku
-yang akan diubah. Panduan untuk memulihkan katalog ada di
-[README](README.md#back-up-and-share-the-button-catalog).
+Kontrak versi stabil ada di [PLAN.md](PLAN.md). Baca [aturan repo](AGENTS.md) dan [tutorial](docs/TUTORIAL.md). Bandingkan perubahan terhadap revisi yang sedang terpasang melalui alat bawaan Hermes. Pengembangan katalog tombol dilakukan di cabang eksperimen.

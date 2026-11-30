@@ -1,40 +1,13 @@
 # Original Chrome for Hermes
 
 Use your installed, signed-in Google Chrome as the browser backend for Hermes Agent.
-Choose **Original Chrome · CDP** in Hermes's Browser Automation picker, then use the
-native `browser_exec` tool. Original Chrome supplies profile and window ownership
-and mapped site controls. The [native harness contract](PLAN.md#akses-browser-harness-bawaan)
-describes how native helpers and reusable site buttons work in the same task window.
+The stable plugin supplies device and profile selection, connection to Chrome, and
+isolated task windows. Hermes registers and runs its own `browser_exec` tool.
+Use the helpers described by the installed Hermes version for all page interactions.
 
-Pass native browser helpers in `browser_exec.code` for ordinary browsing in the selected Chrome window.
-For example, `goto_url("https://example.com"); wait_for_load(); print(page_info())` opens a page
-and reads it. `click("Upload")` resolves a UI target. `upload_file("#video", "/absolute/demo.mp4")`
-selects a file by its input even when the page contains several pickers. Normal form submission
-and the final upload receipt are separate site events. Check the site for the requested outcome.
-
-The code input supports Python loops and data processing alongside Browser Harness helpers.
-Use `cdp("Page.getFrameTree")` to inspect the task's page and `js(expression, target_id=frame)`
-to read an attached iframe. Chrome checks DOM expressions for side effects in the selected target.
-File selection, keyboard
-activation, tab ownership and named clicks share the implementations used by structured actions.
-Use `browser_exec.site_control` for browser actions, visual continuation and existing structured callers.
-Name the UI target for a click, for example `{"action":"click","params":{"target":"Model picker"}}`.
-A first visit registers the site. On a named click the plugin tries its saved button,
-then looks at the current DOM and uses a screenshot if needed. Once Chrome clicks
-an identifiable control, its mapping can be reused on other pages of the same site,
-including in another session or Chrome profile. For repeated controls in a list,
-the requested item identifies the row. A click can be saved even when the site
-shows no notification. Check the page separately when the task requires a result
-such as a saved edit, completed upload, or published post.
-
-Use `upload` with an explicit file `path` or `paths` in the same session.
-The plugin uses the page's unique file input or follows a named picker
-`target` through the click path above. `file_selected` confirms selection.
-Read the site's progress to verify the upload. The [site controls guide](skills/site-controls/SKILL.md#native-browser-actions)
-lists scroll, keyboard, tab, iframe inspection, wait, event and screenshot
-options.
-
-Start with the [tutorial](docs/TUTORIAL.md) for a fresh installation or the [project plan](PLAN.md) for the catalog contract.
+See the [setup tutorial](docs/TUTORIAL.md) and the [stable provider contract](PLAN.md).
+Button learning is an experiment on the [restore-native-browser branch](https://github.com/dhansxd/hermes-original-chrome-cdp/tree/restore-native-browser).
+An upgrade to stable leaves existing experimental data on disk. Stable does not load it.
 
 The plugin connects through Chrome DevTools Protocol (CDP). Each agent session gets
 its own Chrome window and owned tabs in the selected existing profile. Saved website
@@ -97,10 +70,6 @@ hermes tools
 For a reproducible install, pass the full commit SHA from a
 [GitHub release](https://github.com/dhansxd/hermes-original-chrome-cdp/releases)
 to `hermes plugins install --ref`.
-
-Approve the declared `tools.override` capability during enablement to use
-Original Chrome through `browser_exec.site_control`. To grant it later, use
-`hermes plugins enable original-chrome-default --allow-tool-override`.
 
 Review the source and dependency prompts that Hermes displays. In Browser Automation,
 select **Original Chrome · CDP**. Enable the native Browser Automation and Terminal
@@ -206,8 +175,7 @@ Saving a `fixed` rule binds it to the current profile directory. If Chrome
 replaces that directory, select the intended profile and save the rule again.
 Older rules still use their saved directory ID. Re-save them to bind the
 directory identity. Changes that switch an active browser session are saved
-after cleanup succeeds. Changes deferred by an in-progress site operation
-report that they apply to future browsing.
+after cleanup succeeds.
 
 ## First use
 
@@ -228,32 +196,10 @@ Keep any page content or screenshots produced during that check local.
 The [step-by-step tutorial](docs/TUTORIAL.md) covers installation checks, profile
 changes, parallel sessions, updates, and switching back to the built-in browser.
 
-## Back up and share the button catalog
-
-[Download the public catalog JSON](catalogs/original-chrome-buttons.json)
-from the repository using **Download raw file**. Use the same command to
-import that file or restore a catalog from another Hermes installation. Catalogs containing
-row-specific button templates can be imported by plugin 0.20.4 or later.
-
-```sh
-python3 ~/.hermes/plugins/original-chrome-default/catalog_transfer.py export ~/chrome-buttons.json
-python3 ~/.hermes/plugins/original-chrome-default/catalog_transfer.py import ~/chrome-buttons.json
-```
-
-Add `--origin https://www.iana.org` to export one site. Repeat `--origin`
-to export several sites. Use `--profile NAME` to select a Hermes profile.
-The export creates a new file containing the supplied and learned buttons. Removed sites are excluded. Button labels are included. Review the file
-before sharing it. Chrome profiles, cookies, account metadata, form values
-and private page URLs are outside the catalog format.
-
-Import preserves mappings the destination already has. New mappings are
-used automatically by named clicks after matching the current page. The
-same catalog serves concurrent tasks, each in its own Chrome window.
-
 ## Keep a window available across turns
 
-After the requested page or action is ready, use `{"action":"keep_window"}` in
-`browser_exec.site_control` with the current browser `session`.
+After the requested page or action is ready, use `{"action":"keep_window"}` with
+`chrome_profiles` with the current browser `session`.
 Use it for a request to keep a window open or a task that clearly needs to remain
 available. In the same Hermes conversation, `{"action":"list_windows"}` shows
 the kept windows. Pass the listed session ID to `browser_exec` to continue in that
@@ -272,8 +218,7 @@ releases its kept windows.
 4. The relay presents that session's owned tabs and opener-linked popups to the driver.
 5. Provider-instance, task, conversation, and turn identities namespace native named
    sessions, so agents can independently use the same session alias. Replacement
-   turns and reloaded providers receive new names. Pending extension operations
-   reuse their owned session when continued in the same conversation.
+   turns and reloaded providers receive new names.
 6. Session-finalization hooks close owned targets, their CDP supervisor, and the
    relay. Hermes manages its native driver processes and session cache through
    its own lifecycle. Other agents and pre-existing manual pages retain ownership.
@@ -284,8 +229,8 @@ The explicit profile-directory launch selects the requested profile directly.
 
 Each session opens one initial window. After consent and profile verification,
 the relay hands that same blank page to the native driver's first bootstrap
-request. The handoff is consumed once. Later target requests create additional
-owned windows according to the existing session ownership rules.
+request. Later native tab requests open beside the task’s page in that window.
+An explicit request for another Chrome window is tracked under the same task.
 
 For running Chrome, the plugin forwards explicit profile/window arguments through
 Chrome's local ProcessSingleton socket after checking the connected process ID,
@@ -314,8 +259,7 @@ operations targeting another session's windows. It forwards native DOM, JavaScri
 input, screenshots, iframe, and shadow-DOM operations for owned targets.
 CDP window-activation requests are acknowledged while Chrome keeps its current
 foreground window. Native helpers select and operate on their owned CDP targets
-in the background. New targets use separate agent-owned windows in the selected
-profile.
+in the background. Each agent owns its own window in the selected profile.
 
 For keyboard events, the relay omits a mirrored native keycode when the helper
 copies the Windows keycode into the macOS-native field. DOM key/code, modifiers,
@@ -362,7 +306,7 @@ python3 "$(dirname "$config")/plugins/original-chrome-default/package_lifecycle.
 ```
 
 The command uses the official `hermes plugins remove` and deletes this
-plugin's profile data, including learned controls, checkpoints and artifacts.
+plugin's profile data, including checkpoints, artifacts and data from earlier versions.
 For the last installation on the Mac, append `--last-installation` to also
 delete its shared coordination cache. Close Hermes processes that still have
 the plugin loaded before purging. The [uninstall guide](docs/TUTORIAL.md#switch-back-disable-and-uninstall)
@@ -411,14 +355,10 @@ From a checkout of this repository, use the Hermes Python environment.
 hermes --run-module unittest discover -s tests -p 'test_*.py'
 ```
 
-The Hermes v0.23.2 catalog validator flags the declared `browser_exec` override
-as a built-in tool name collision. The public Git URL installation uses Hermes's
-standard plugin commands and the explicit `tools.override` grant.
-
-The real-site checks exercise saved clicks on IANA in two Chrome profiles, upload to the W3C validator, scroll an RFC, type in Python’s documentation search, and verify a PyPI download by SHA-256.
+Real-site regression checks use the native Hermes dispatcher in a temporary Hermes profile:
 
 ```sh
-hermes --run-module unittest discover -s tests -p live_catalog_transfer.py
+hermes --run-module unittest discover -s tests -p live_click_and_input.py
 hermes --run-module unittest discover -s tests -p live_file_transfer.py
 ```
 

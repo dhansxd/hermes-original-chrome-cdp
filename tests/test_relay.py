@@ -55,15 +55,6 @@ class RelayTests(unittest.TestCase):
                          self.info('other-profile', 'owned', 'other-profile')]
         self.assertEqual({t['targetId'] for t in self.command('Target.getTargets')['targetInfos']}, {'owned', 'popup'})
 
-    def test_download_history_rejects_a_matching_window_that_opened_and_closed(self):
-        self.targets[0]['url'] = 'https://fixture.invalid/unrelated'
-        page = self.session.unique_download_page()
-        self.assertEqual(page, 'https://fixture.invalid')
-        self.session._event({'method': 'Target.targetInfoChanged', 'params': {'targetInfo': self.info('other-tab')}})
-        self.session._event({'method': 'Target.targetDestroyed', 'params': {'targetId': 'other-tab'}})
-        self.assertIsNone(self.session.unique_download_page(page))
-        self.assertNotIn('other-tab', self.session.owned)
-
     def test_foreign_attach_close_activate_are_refused_before_forwarding(self):
         for method in ('Target.attachToTarget', 'Target.closeTarget', 'Target.activateTarget'):
             with self.assertRaisesRegex(RuntimeError, 'does not belong'):
@@ -77,11 +68,12 @@ class RelayTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, 'does not belong'):
             self.session.command(self.other, 'Runtime.evaluate', params, 'page-sid')
 
-    def test_new_tabs_use_original_context_and_owned_windows(self):
-        self.command('Target.createTarget', {'url': 'about:blank', 'newWindow': False, 'background': False})
-        self.wire.call.assert_called_with('Target.createTarget', {
-            'url': 'about:blank', 'newWindow': True, 'background': True, 'browserContextId': 'original-profile'})
-        self.assertIn('new', self.session.owned)
+    def test_new_tab_is_opened_from_its_owning_page(self):
+        with patch.object(self.session, '_open_owned_tab', return_value={'targetId': 'child'}) as new_tab:
+            result = self.command('Target.createTarget', {'url': 'about:blank', 'background': True})
+        new_tab.assert_called_once_with('owned', 'about:blank')
+        self.assertEqual(result, {'targetId': 'child'})
+        self.assertFalse(any(c.args[0] == 'Target.createTarget' for c in self.wire.call.call_args_list))
 
     def test_mirrored_native_keyboard_codes_are_normalized_without_mutating_the_request(self):
         for kind in ('rawKeyDown', 'keyDown', 'char', 'keyUp'):
@@ -120,12 +112,14 @@ class RelayTests(unittest.TestCase):
         self.assertFalse(any(c.args[0] == 'Target.createTarget' for c in self.wire.call.call_args_list))
 
     def test_startup_page_handoff_is_consumed_once(self):
+        new_tab = self.enterContext(patch.object(self.session, '_open_owned_tab', return_value={'targetId': 'new'}))
         self.startup_page()
         self.assertEqual(self.command('Target.createTarget', {'url': 'about:blank'}), {'targetId': 'owned'})
         self.assertEqual(self.command('Target.createTarget', {'url': 'about:blank'}), {'targetId': 'new'})
-        self.assertEqual(sum(c.args[0] == 'Target.createTarget' for c in self.wire.call.call_args_list), 1)
+        new_tab.assert_called_once_with('owned', 'about:blank')
 
     def test_navigated_or_missing_startup_page_is_not_reused(self):
+        self.enterContext(patch.object(self.session, '_open_owned_tab', return_value={'targetId': 'new'}))
         for target in ('owned', 'missing'):
             with self.subTest(target=target):
                 self.session.initial_target = target
@@ -134,7 +128,7 @@ class RelayTests(unittest.TestCase):
 
     def test_explicit_target_options_do_not_claim_the_startup_page(self):
         for params in ({'newWindow': True}, {'hidden': True}, {'forTab': True},
-                       {'width': 800}, {'url': 'https://fixture.invalid/requested'}):
+                       {'width': 800}):
             with self.subTest(params=params):
                 self.startup_page()
                 self.assertEqual(self.command('Target.createTarget', {'url': 'about:blank', **params}),
@@ -142,13 +136,14 @@ class RelayTests(unittest.TestCase):
                 self.assertIsNone(self.session.initial_target)
 
     def test_concurrent_initial_creates_handoff_the_startup_page_once(self):
+        new_tab = self.enterContext(patch.object(self.session, '_open_owned_tab', return_value={'targetId': 'new'}))
         self.startup_page()
         with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
             futures = [pool.submit(self.command, 'Target.createTarget', {'url': 'about:blank'})
                        for _ in range(2)]
             targets = {future.result()['targetId'] for future in futures}
         self.assertEqual(targets, {'owned', 'new'})
-        self.assertEqual(sum(c.args[0] == 'Target.createTarget' for c in self.wire.call.call_args_list), 1)
+        new_tab.assert_called_once_with('owned', 'about:blank')
 
     def test_startup_handoff_cleanup_preserves_the_manual_page(self):
         self.startup_page()
@@ -179,7 +174,7 @@ class RelayTests(unittest.TestCase):
         launch = self.profile_refusal()
         with patch('relay.startup.endpoint_identity', return_value=self.session.identity), \
                 patch('relay.startup.notify_running_chrome', side_effect=launch) as notify:
-            result = self.command('Target.createTarget', {'url': 'https://fixture.invalid/requested'})
+            result = self.command('Target.createTarget', {'url': 'https://fixture.invalid/requested', 'newWindow': True})
         self.assertEqual(result, {'targetId': 'native-new'})
         self.assertIn('native-new', self.session.owned)
         arguments = notify.call_args.args[2]
@@ -383,18 +378,6 @@ class RelayTests(unittest.TestCase):
         self.client.send.assert_called_once()
         self.other.send.assert_not_called()
         self.command('Runtime.evaluate', {'expression': 'document.title'}, 'frame-sid')
-
-    def test_cleanup_retries_a_staged_reference_without_closing_manual_targets(self):
-        staged = Mock()
-        staged.close.side_effect = [False, True]
-        self.session.uploads[(Path('/fixture/reference.png'), 'digest')] = staged
-
-        self.assertFalse(self.session.close())
-        self.assertTrue(self.session.uploads)
-        self.assertTrue(self.session.close())
-        self.assertFalse(self.session.uploads)
-        self.assertEqual(staged.close.call_count, 2)
-        self.assertEqual([target['targetId'] for target in self.targets], ['manual'])
 
     def test_cleanup_preserves_manual_target_and_never_quits_chrome(self):
         self.targets.append(self.info('popup', 'owned'))

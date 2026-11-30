@@ -101,14 +101,6 @@ If the PC is unreachable, the plugin saves unconfirmed window cleanup in the
 Hermes profile. The next successful Windows Chrome connection retries it, even
 after Hermes restarts. A manual window or another agent's target remains open.
 
-## File transfers
+## Files on the selected device
 
-An upload with a local file path stages the file over SSH for the owned
-Chrome session. Chrome on the selected Windows device handles downloads there.
-To bring a download back to the Mac, pass `{"action":"download","params":{"target":"Download"}}`
-in `browser_exec.site_control`, using the name of the site's download button.
-It uses the same named click as ordinary browsing. A pending transfer returns
-a receipt. Pass `{"action":"download","params":{"receipt":"…"}}` in that same
-window to collect it without clicking again. A completed transfer returns
-the local file path, byte count and SHA-256. Chrome page events or a unique
-download-history receipt identify the file on the selected Windows profile.
+Chrome resolves file input paths and saves browser downloads on the selected Windows device. When selecting a file with native CDP, supply its Windows path.

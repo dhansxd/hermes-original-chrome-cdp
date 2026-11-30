@@ -1,5 +1,5 @@
 name: original-chrome-default
-version: 0.20.4
+version: 0.21.0
 manifest_version: 2
 api_version: 1
 homepage: https://github.com/dhansxd/hermes-original-chrome-cdp
@@ -7,12 +7,9 @@ description: Use original, signed-in Chrome through native Hermes browser tools,
 author: dhansxd
 license: MIT
 kind: backend
-capabilities:
-  - tools.override
 provides_browser_providers:
   - original-chrome-default
 provides_tools:
-  - browser_exec
   - chrome_profiles
 provides_hooks:
   - pre_tool_call

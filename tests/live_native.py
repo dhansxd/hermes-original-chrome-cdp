@@ -53,7 +53,7 @@ from hermes_cli.plugins import get_plugin_manager
 from hermes_cli.plugins_manifest import parse_manifest_file
 from tools.registry import registry
 import tools.browser_use_cli as native
-from native_windows import native_fixture_call
+from model_tools import handle_function_call
 from tools.browser_session_lifecycle import cleanup_profile_browsers
 source=Path(__file__).resolve().parents[1];results=[]
 turns={task:uuid.uuid4().hex for task in ('A','B','C','D')}
@@ -66,7 +66,7 @@ with set_hermes_home_override(home):
  def call(task,code,timeout=60,success=True):
   with set_hermes_home_override(home), scoped_session_key('fixture-route-'+task):
    args={'code':code,'session':'same','timeout_s':timeout}
-   result=native_fixture_call(provider, task, task+'-chat', turns[task], args)
+   result=handle_function_call('browser_exec', args, task_id=task, session_id=task+'-chat', turn_id=turns[task], tool_call_id=uuid.uuid4().hex)
    result=json.loads(result) if isinstance(result,str) else result
    results.append({'task':task,'result':result});print(json.dumps(results[-1]),flush=True)
    assert bool(result.get('success'))==success,result
@@ -144,19 +144,6 @@ js("document.querySelector('#popup').click()")
   call('A','print(js("document.readyState"))')
   assert provider.create_session(a_key)['bb_session_id']=='unloaded','Replacement reopened a stopped generation'
   print('NATIVE_STOP_AND_LATE_SESSION_PASS',flush=True)
-  if '--check-native-focus' in sys.argv:
-   call('A',"""assert getattr(fill_input, '_original_chrome_focus_guard', False) is True
-js("document.body.innerHTML='<input id=previous value=KEEP><input id=disabled disabled><input id=hidden hidden><input id=readonly readonly><input id=visible>'")
-for target in ('disabled','hidden','readonly','visible'):
-    js("document.querySelector('#previous').value='KEEP';document.querySelector('#previous').focus()")
-    rejected=False
-    try:fill_input('#'+target,'DUMMY')
-    except RuntimeError:rejected=True
-    assert js("document.querySelector('#previous').value") == 'KEEP'
-    assert rejected == (target!='visible')
-    assert js("document.querySelector('#"+target+"').value") == ('DUMMY' if target=='visible' else '')
-    print(target, 'PASS')
-""")
   call('B',f"goto_url({base!r}); assert js('document.title') == 'Hermes isolated fixture'; print('LOCAL_FIXTURE_PASS')")
   manager.unload('original-chrome-default')
   manager._load_plugin(parse_manifest_file(source/'plugin.yaml',source,'user',''))

@@ -4,11 +4,6 @@ This walkthrough connects Hermes's native browser tools to your original Google
 Chrome profile on macOS. It uses your own local Chrome installation and sign-ins.
 For Chrome on a second device, see [Windows setup](WINDOWS.md).
 
-Use `browser_exec` for both ordinary browsing and site controls. Pass each
-request below as JSON text in its `site_control` parameter. Pass the same
-session to subsequent browser calls. See the [native harness contract](../PLAN.md#akses-browser-harness-bawaan)
-for current helper availability and the planned native request path.
-
 ## Prepare Chrome and macOS
 
 1. Install Hermes Agent and Google Chrome. Confirm Chrome is available at
@@ -45,10 +40,6 @@ hermes plugins install https://github.com/dhansxd/hermes-original-chrome-cdp
 hermes plugins enable original-chrome-default
 hermes plugins list
 ```
-
-During enablement, grant the declared Hermes capability `tools.override` to use
-Original Chrome through `browser_exec.site_control`. To review the grant later, use
-`hermes plugins enable original-chrome-default --allow-tool-override`.
 
 Hermes displays source-scan and dependency information during installation or
 enablement. Review the findings for the revision being installed. The declared
@@ -171,22 +162,6 @@ relay routes each session to its owned tabs and opener-linked popups. Within the
 same Chrome profile, cookies and website storage remain shared. Signing out of a
 site can therefore affect the other agent and manual browsing on that profile.
 
-## Automatically learned controls on Mac
-
-Use a named click on the current page:
-
-```json
-{"action":"click","params":{"target":"Show details"}}
-```
-
-The plugin checks the site’s catalog first, then falls back to DOM
-and screenshot as needed. When a screenshot ID is returned, continue the same
-click with its target, ID, and a point expressed as fractions of the image
-width and height. Inspect an uncertain result before repeating a dispatched
-click. The catalog saves the control when Chrome clicks it. Other tasks can reuse a saved control while
-the first task is still running. To share or restore the saved buttons,
-use the [catalog transfer commands](../README.md#back-up-and-share-the-button-catalog).
-
 ## Keep a window across turns
 
 Ask Hermes to leave the Chrome window open when you want to return to the page.
@@ -195,7 +170,7 @@ Ask Hermes to leave the Chrome window open when you want to return to the page.
 
 In the same Hermes conversation, ask Hermes to continue in that window or close
 it. Hermes uses `keep_window`, `list_windows`, and `close_window` through
-`browser_exec.site_control`. Use the returned session ID to resume or close
+`chrome_profiles`. Use the returned session ID to resume or close
 the exact window. The window remains available while the Hermes process and
 Chrome connection are running.
 
@@ -210,7 +185,7 @@ hermes plugins list
 
 An installation pinned with `--ref` stays on that commit. To advance it,
 reinstall from the same Git URL with `--force --ref` and the new full commit
-hash. Check capability grants, provider selection, and the reload guidance
+hash. Check provider selection, and the reload guidance
 after the replacement.
 
 Review the update result and apply the reload or dependency-environment action
@@ -267,7 +242,7 @@ This cache contains cross-profile Chrome attachment locks and peer records.
 
 Full uninstall calls the upstream manager to remove the installed tree and
 settings, then purges only this plugin's profile data. A later install starts with
-a fresh learned catalog. The manager's standalone `hermes plugins remove
+fresh plugin data. The manager's standalone `hermes plugins remove
 original-chrome-default` preserves durable plugin data. Use the same cleanup
 command from a checkout of this release to finish a previously interrupted
 purge. User-created site packages, personal Chrome profiles and downloads saved

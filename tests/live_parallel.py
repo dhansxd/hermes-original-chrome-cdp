@@ -20,7 +20,6 @@ from gateway.session_context import clear_session_vars, set_session_vars
 from hermes_constants import set_hermes_home_override
 from hermes_cli.plugins import get_plugin_manager, invoke_hook
 from hermes_cli.plugins_manifest import parse_manifest_file
-from native_windows import native_fixture_call
 from tools.browser_session_lifecycle import cleanup_profile_browsers
 from model_tools import handle_function_call
 
@@ -30,7 +29,7 @@ class Fixture(BaseHTTPRequestHandler):
         self.send_response(200)
         self.send_header('Content-Type', 'text/html')
         self.end_headers()
-        self.wfile.write(b'<!doctype html><title>Extension fixture</title><input id=field>'
+        self.wfile.write(b'<!doctype html><title>Parallel session fixture</title><input id=field>'
                          b'<output id=receipt hidden>Fixture ready</output>')
 
     def log_message(self, *args):
@@ -57,9 +56,6 @@ def verify():
   inactivity_timeout: 600
 plugins:
   enabled: [original-chrome-default]
-  entries:
-    original-chrome-default:
-      granted_capabilities: [tools.override]
 ''')
         with set_hermes_home_override(home):
             manager = get_plugin_manager()
@@ -69,18 +65,12 @@ plugins:
             manual = None
 
             def call(task, tool='browser_exec', **args):
-                if tool == 'browser_exec' and 'code' not in args:
-                    session = args.pop('session', 'default')
-                    args = {'site_control': json.dumps(args), 'session': session}
                 with set_hermes_home_override(home):
                     tokens = set_session_vars(platform='cli', session_key='parallel-' + task,
                                               session_id=task + '-chat')
                     try:
-                        if tool == 'browser_exec' and 'code' in args:
-                            result = native_fixture_call(provider, task, task + '-chat', turns[task], args)
-                        else:
-                            result = handle_function_call(tool, args, task_id=task, session_id=task + '-chat',
-                                                        turn_id=turns[task], tool_call_id=uuid.uuid4().hex)
+                        result = handle_function_call(tool, args, task_id=task, session_id=task + '-chat',
+                                                      turn_id=turns[task], tool_call_id=uuid.uuid4().hex)
                         result = json.loads(result) if isinstance(result, str) else result
                         assert result.get('success'), result
                         return result
@@ -89,7 +79,7 @@ plugins:
 
             def run(task, initialize=False):
                 if initialize:
-                    call(task, action='navigate', params={'url': url}, session='same')
+                    call(task, code=f'goto_url({url!r})', session='same')
                     marker = 'window.fixtureMarker=' + json.dumps(task)
                     call(task, session='same', code=f'js({marker!r})')
                 data = call(task, session='same', code='print(js("JSON.stringify({marker:window.fixtureMarker,origin:performance.timeOrigin})"))')
