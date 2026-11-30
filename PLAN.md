@@ -48,6 +48,14 @@ Tested `d60bcd10a26ec566cd7e7c0e63e4c7481ccb8cae` (0.22.0-alpha.2) with two mode
 
 The first attempt stopped when the external macOS window observer returned `-25204`. The repeat started with a fresh catalog and retried transient window reads. All browser and cleanup checks passed on that repeat with the same plugin revision.
 
+### Automatic reuse in ordinary browser actions on December 1, 2026
+
+Compared `2405fd1fec7da113cc7f280d6f34c744818bc03e` with `e4331a1c56c90f6b968e2ef8278f9e5fdf483172` (0.22.0-alpha.3) on macOS 27.2.1, Chrome 158.0.8127.38 and Hermes 0.23.5. The experimental runs used temporary Hermes homes. The default Telegram gateway ran stable 0.21.0 from `f64b26c7` with its bundled profile skill.
+
+- Three failures reproduced on the earlier revision. The IANA JavaScript click missed the saved locator, a Threads composer click by visible label returned `not_found`, and a native click on a resolved CDP element went unrecorded. The same scenarios passed on the candidate. The Threads test opened the editor without posting.
+- Two independent Hermes conversations clicked Domains from different IANA pages and Chrome profiles. Both reached the requested destination. The first created a catalog entry. The second matched the saved control. Each returned to its initial window count.
+- All 238 unit tests, the Hermes plugin validator and 14 real Chrome tests passed. The real tests included upload, download, typing, scrolling and retaining, resuming and closing a task window. The experiment leaves explicit page reads and coordinate targets under Browser Harness control.
+
 ## Stable 0.21.0 verification
 
 Compared the installed experiment at `28f037420f770089260d5bfcf2326a3a3eeda127` with the 0.21.0 revision containing this record on macOS 27.2.1, Chrome 158.0.8127.38 and Hermes 0.23.5.
