@@ -56,6 +56,14 @@ Compared `2405fd1fec7da113cc7f280d6f34c744818bc03e` with `e4331a1c56c90f6b968e2e
 - Two independent Hermes conversations clicked Domains from different IANA pages and Chrome profiles. Both reached the requested destination. The first created a catalog entry. The second matched the saved control. Each returned to its initial window count.
 - All 238 unit tests, the Hermes plugin validator and 14 real Chrome tests passed. The real tests included upload, download, typing, scrolling and retaining, resuming and closing a task window. The experiment leaves explicit page reads and coordinate targets under Browser Harness control.
 
+### Threads composer in two independent Hermes CLI sessions, December 1, 2026
+
+Tested `458f07173ab36dbcbd6ff7b3a80f78da93c8ff47` on macOS 27.2.1 with Chrome 158.0.8127.38 and Hermes 0.23.5. Two fresh CLI conversations used one isolated gateway, one signed-in Chrome profile and an initially empty catalog. Both received the same ordinary request to open the composer from its visible home-page label and leave it empty.
+
+- Both sessions used native `browser_exec`. A read-only check found a visible, empty editable field in the dialog each time. Chrome returned to its starting window count after each turn.
+- The first click saved one Threads button. The second produced the provider log `Native Chrome input matched a saved control.` Both conversations also read the computer-use skill and searched the page for the visible label.
+- The second conversation searched `body *`, used a predicate to find a visible text node, walked to its closest button, then clicked. Checking that exact expression against the stored locator returned unchanged JavaScript. The catalog recognized the resulting click. It did not save the second search in this scenario.
+
 ## Stable 0.21.0 verification
 
 Compared the installed experiment at `28f037420f770089260d5bfcf2326a3a3eeda127` with the 0.21.0 revision containing this record on macOS 27.2.1, Chrome 158.0.8127.38 and Hermes 0.23.5.
