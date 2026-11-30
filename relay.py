@@ -158,6 +158,7 @@ class ChromeSession:
         self.identity = None
         self.cleanup_complete = False
         self.cleanup_file = None
+        self.buttons = None
         self.clients = {}
         self.accepted_client = False
         self.path = '/devtools/browser/' + secrets.token_urlsafe(32)
@@ -380,6 +381,8 @@ class ChromeSession:
     def _event(self, message):
         method, params = message.get('method'), message.get('params', {})
         sid = message.get('sessionId')
+        if self.buttons and method == 'Runtime.bindingCalled' and self.buttons.event(sid, params):
+            return
         info = params.get('targetInfo', {})
         target = info.get('targetId') or params.get('targetId')
         with self.lock:
@@ -505,6 +508,8 @@ class ChromeSession:
                 self.wire.call('Target.setAutoAttach', {
                     'autoAttach': True, 'waitForDebuggerOnStart': False, 'flatten': True,
                     'filter': [{'type': 'iframe'}, {'exclude': True}]}, result['sessionId'])
+                if self.buttons and target in self.owned:
+                    self.buttons.attach(self.wire, result['sessionId'])
             return result
         if method == 'Target.detachFromTarget':
             if params.get('sessionId') not in sessions:
@@ -532,6 +537,11 @@ class ChromeSession:
             params = {key: value for key, value in params.items() if key != 'nativeVirtualKeyCode'}
         if method == 'Page.bringToFront':
             return {}
+        if self.buttons:
+            if method == 'OriginalChrome.click':
+                return self.buttons.click(self.wire, params.get('target'), sid)
+            if method in {'Input.dispatchMouseEvent', 'Runtime.evaluate'}:
+                return self.buttons.dispatch(self.wire, method, params, sid)
         # The native client owns the operation deadline. A resource download or
         # awaited script may legitimately exceed the transport's setup budget.
         return self.wire.call(method, params, sid, timeout=None)

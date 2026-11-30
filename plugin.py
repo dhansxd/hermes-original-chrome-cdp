@@ -17,12 +17,14 @@ from weakref import WeakSet
 from agent.browser_provider import BrowserProvider
 
 if __package__:
+    from .button_catalog import ButtonLearning
     from .relay import ChromeSession, DISCONNECTED
     from .startup import CHROME, PERSONAL
     from .profiles import ChromeProfile, get_profile, list_profiles, profile_directory, verify_profile
     from .profile_rules import ProfileRules
     from .windows_chrome import WindowsChrome
 else:
+    from button_catalog import ButtonLearning
     from relay import ChromeSession, DISCONNECTED
     from startup import CHROME, PERSONAL
     from profiles import ChromeProfile, get_profile, list_profiles, profile_directory, verify_profile
@@ -53,10 +55,12 @@ class ChromeProvider(BrowserProvider):
     name = NAME
     display_name = 'Original Chrome · CDP'
 
-    def __init__(self, get_setting=lambda key: None, *, data=PERSONAL, set_setting=None, cleanup_directory=None):
+    def __init__(self, get_setting=lambda key: None, *, data=PERSONAL, set_setting=None,
+                 cleanup_directory=None, button_catalog_path=None):
         self.get_setting, self.data = get_setting, data
         self.set_setting = set_setting
         self.cleanup_directory = cleanup_directory
+        self.button_catalog_path = button_catalog_path
         self.instance_id = uuid.uuid4().hex
         self.sessions = {}
         self.owners = {}
@@ -202,6 +206,11 @@ class ChromeProvider(BrowserProvider):
                 return self._unavailable_session()
             session.cache_key = task_id
             session.cleanup_file = cleanup_file
+            if device == 'local' and self.button_catalog_path is not None:
+                try:
+                    session.buttons = ButtonLearning(self.button_catalog_path())
+                except (TypeError, ValueError, OSError):
+                    logging.getLogger(__name__).debug('The button catalog is unavailable for this task.')
             self.sessions[identifier] = session
         if desktop:
             # SSH and Windows desktop startup can exceed the native driver's
@@ -738,12 +747,13 @@ def prepare_call(tool_name, args, task_id, *, session_id='', turn_id='', provide
 
 def register(ctx):
     provider = ChromeProvider(ctx.get_config, set_setting=ctx.set_config,
-                              cleanup_directory=lambda: ctx.state.data_dir / 'windows-cleanup')
+                              cleanup_directory=lambda: ctx.state.data_dir / 'windows-cleanup',
+                              button_catalog_path=lambda: ctx.state.data_dir / 'native-clicks.sqlite3')
     ctx.register_browser_provider(provider)
     root = Path(__file__).parent
     if hasattr(ctx, 'register_skill'):
         ctx.register_skill('chrome-profiles', root / 'skills' / 'chrome-profiles' / 'SKILL.md',
-                           description='Select an original Chrome device or profile, or retain and resume a task window.',
+                           description='Browse with Original Chrome, click a named page control, choose a profile, or retain a task window.',
                            frontmatter={'platforms': ['macos'],
                                         'metadata': {'hermes': {'requires_tools': [PROFILE_TOOL]}}})
 
@@ -761,7 +771,9 @@ def register(ctx):
                        'windows. select stores a choice for your session. Switching to a different profile closes '
                        'that session\'s current windows and tabs. The next browser_exec using the same session alias '
                        'opens the chosen profile directly. A session uses the saved default on its first '
-                       'browser_exec, with explicit selections taking precedence. '
+                       'browser_exec, with explicit selections taking precedence. For a named button or link on '
+                       'local Original Chrome, use cdp("OriginalChrome.click", target="the UI name") inside '
+                       'browser_exec to reuse the site catalog. '
                        'set_rule persists fixed/default/random policy for a session, agent, subagent '
                        'role, platform or default. Rules resolve in that order, followed by parent '
                        'inheritance and the device default. Random is chosen once for an active session. '

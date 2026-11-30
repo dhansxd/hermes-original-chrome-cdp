@@ -13,6 +13,12 @@ The main branch provides the selected original Chrome device and profile, launch
 
 Install, enable, update, disable and remove through the [documented Hermes lifecycle](README.md#update-and-lifecycle). The [experimental branch](https://github.com/dhansxd/hermes-original-chrome-cdp/tree/restore-native-browser) retains the reusable-button catalog and its history.
 
+## Local Mac catalog experiment
+
+The `experiment/mac-native-click-catalog` branch starts at stable `f64b26c7`. Observe native clicks on named controls in the selected Chrome task window. Store reusable locators per web origin across profiles and tasks. A name request looks up the stored control, resolves it against the live document, and dispatches one click. After a layout change, an observed click on the rediscovered control updates the stored locator. Native coordinate and JavaScript input continue through the installed Browser Harness.
+
+Use the public Hermes dispatcher with a temporary Hermes home for the comparison. On IANA, click Domains from About, start another task in a different Chrome profile, click Domains from Numbers, and check both the destination and the reported source. On ElevenLabs, use the existing signed-in test profile to open Voice Design with a native coordinate click. Stop at the editor. Check task-window cleanup after each scenario. A separate model-driven CLI run checks whether an ordinary request finds the feature.
+
 ## Stable 0.21.0 verification
 
 Compared the installed experiment at `28f037420f770089260d5bfcf2326a3a3eeda127` with the 0.21.0 revision containing this record on macOS 27.2.1, Chrome 158.0.8127.38 and Hermes 0.23.5.

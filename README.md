@@ -6,13 +6,31 @@ isolated task windows. Hermes registers and runs its own `browser_exec` tool.
 Use the helpers described by the installed Hermes version for all page interactions.
 
 See the [setup tutorial](docs/TUTORIAL.md) and the [stable provider contract](PLAN.md).
-Button learning is an experiment on the [restore-native-browser branch](https://github.com/dhansxd/hermes-original-chrome-cdp/tree/restore-native-browser).
+This branch experiments with reusable button and link names on local macOS Chrome.
+The earlier catalog implementation is preserved on [restore-native-browser](https://github.com/dhansxd/hermes-original-chrome-cdp/tree/restore-native-browser).
 An upgrade to stable leaves existing experimental data on disk. Stable does not load it.
 
 The plugin connects through Chrome DevTools Protocol (CDP). Each agent session gets
 its own Chrome window and owned tabs in the selected existing profile. Saved website
 sign-ins come from that Chrome profile. Separate agents can work alongside manual
 browsing in the same Chrome application.
+
+### Reusing a local Chrome button on this branch
+
+An observed click on a named control in a task window can teach the provider its
+location. A later task can request that name from the same site, including in
+another profile or at a different page URL. In native `browser_exec` code, use
+`cdp("OriginalChrome.click", target="Domains")`, replacing `Domains` with
+the visible control's name. The result reports whether input was dispatched
+and whether the locator came from the catalog or the current DOM. When the
+target is ambiguous or covered, use the browser's normal page or screenshot
+helpers to resolve it. A coordinate click still goes to the supplied point.
+
+The provider stores control names, roles, landmarks and structural selectors
+in its local Hermes plugin data directory, keyed by web origin. It uses the
+current task window for both lookup and input. This experiment currently
+resolves names in the main document and open shadow roots. It does not
+implement transfer of catalog data between devices.
 
 Use `chrome_profiles` to list current profiles, choose a profile for an agent's
 named browser session, or change the default for new sessions. Several agents can
