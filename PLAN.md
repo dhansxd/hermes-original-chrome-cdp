@@ -29,6 +29,15 @@ Candidate `b6756c1613153deeb773c7f14b9e4fb4b3db5c17` was tested on macOS 27.2.1,
 - All four real-site dispatcher scenarios and both final CLI conversations returned to their starting window inventories. An earlier exploratory CLI inventory check observed one extra window. The final runs kept the independently open window throughout.
 - All 236 unit tests passed, as did the Hermes plugin validator. The dispatcher tests checked native tool handler identity and schema equality. Windows and transfer of catalog data are outside this experiment.
 
+### Repeated button labels on December 1, 2026
+
+Compared `8c4e8dfa` with `6bbb01fe9f98404d31dce44c997c4d1bac197742` (0.22.0-alpha.2) on macOS 27.2.1, Chrome 158.0.8127.38 and Hermes 0.23.5. Both used an isolated Hermes home and the same existing Chrome test profile.
+
+- The real ElevenLabs Voice Creation page had four visible `Create new` buttons. On the baseline, two fresh CLI sessions reached the Voice Design editor through DOM fallback. Neither reused the catalog. The dispatcher also returned `ambiguous` when given the button and card names together.
+- The candidate takes the visible card or section name in `within` for a repeated button label. The real-site regression checked three requests on both visits. A bare label returned `ambiguous`, a nonexistent card returned `not_found`, and the Voice Design card dispatched once. Its first visit used the DOM and its second visit used the catalog. Both visits reached the Voice Design editor URL and displayed an editable field.
+- All five real-site dispatcher scenarios, 236 unit tests and the Hermes plugin validator passed. Ordinary coordinate clicks still opened the editor and IANA still reused a saved link across profiles. Each real-site dispatcher scenario restored its starting window inventory.
+- In two fresh Hermes CLI conversations the prompt asked to use the card's button and report the visible description field. It supplied no tool or catalog syntax. The first dispatched click reported `source=dom`, the second `source=catalog`. Both sessions reached the URL with `creationType=voiceDesign`, found the Prompt field and closed their task windows. The model still inspected page text while waiting for the UI and checking the result. An early lookup before the card appeared dispatched no input. No voice was generated.
+
 ## Stable 0.21.0 verification
 
 Compared the installed experiment at `28f037420f770089260d5bfcf2326a3a3eeda127` with the 0.21.0 revision containing this record on macOS 27.2.1, Chrome 158.0.8127.38 and Hermes 0.23.5.
