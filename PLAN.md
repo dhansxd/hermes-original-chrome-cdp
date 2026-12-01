@@ -11,7 +11,7 @@ The main branch provides the selected original Chrome device and profile, launch
 - The selected device handles the session. Remote Windows uses the existing SSH companion. Each installation uses its own local settings.
 - Test page interactions through the upstream dispatcher on real sites. Compare profile and session behavior against the previous installed revision.
 
-Install, enable, update, disable and remove through the [documented Hermes lifecycle](README.md#update-and-lifecycle). The [experimental branch](https://github.com/dhansxd/hermes-original-chrome-cdp/tree/restore-native-browser) retains the reusable-button catalog and its history.
+Install, enable, update, disable and remove through the [documented Hermes lifecycle](README.md#update-and-lifecycle). Reusable-button work for local Chrome continues on [experiment/mac-native-click-catalog](https://github.com/dhansxd/hermes-original-chrome-cdp/tree/experiment/mac-native-click-catalog). The [earlier catalog implementation](https://github.com/dhansxd/hermes-original-chrome-cdp/tree/restore-native-browser) remains available separately.
 
 ## Local Mac catalog experiment
 
@@ -63,6 +63,15 @@ Tested `458f07173ab36dbcbd6ff7b3a80f78da93c8ff47` on macOS 27.2.1 with Chrome 15
 - Both sessions used native `browser_exec`. A read-only check found a visible, empty editable field in the dialog each time. Chrome returned to its starting window count after each turn.
 - The first click saved one Threads button. The second produced the provider log `Native Chrome input matched a saved control.` Both conversations also read the computer-use skill and searched the page for the visible label.
 - The second conversation searched `body *`, used a predicate to find a visible text node, walked to its closest button, then clicked. Checking that exact expression against the stored locator returned unchanged JavaScript. The catalog recognized the resulting click. It did not save the second search in this scenario.
+
+### Reusing a saved control before a page-wide label search, December 1, 2026
+
+Compared `ed037c7375108c0130103f7dd868792c863969c4` (0.22.0-alpha.3) with `8adcb304b385c0084f6029b3fed46689e54dcdbc` (0.22.0-alpha.4) on macOS 27.2.1, Chrome 158.0.8127.38 and Hermes 0.23.5. The test gateway and its catalog used a temporary Hermes home. The default gateway ran stable 0.21.0 throughout.
+
+- Replaying the native Threads click on alpha.3 found the visible text by searching the whole document again. An intermediate fix handled the direct click, but a second CLI run revealed that finding the same label to calculate a pointer position still repeated the search.
+- On alpha.4 the cold click saved its interactive parent. Two new task windows reused that entry to find the label beneath it, once for a click on its closest button and once for a native coordinate click. In both cases the test observed the stored element during the lookup, before the click, and checked that the original page-wide search never executed. All three tasks opened an empty editor and closed their own window.
+- Two fresh Hermes CLI conversations received the same ordinary request with an empty catalog at the start of the first. The first used native coordinates. The second used a JavaScript click, and an independent observer recorded a catalog hit before that click. Both editors opened empty and the window count returned to its starting value after each conversation. Both sessions read the computer-use skill, and the second also inspected open applications through the terminal before navigating with `browser_exec`.
+- All 240 unit tests passed, as did the Hermes plugin validator. Fourteen of the 15 real Chrome scenarios passed on the first final run. The multiline typing test timed out navigating to httpbin before reaching the input and passed on an immediate repeat. The scenarios included clicking the first of several matching elements, retaining JavaScript return values and regular expression captures, reusing a button on another page and profile, repairing a stale location, uploads, downloads and window cleanup. In the baseline comparison the ElevenLabs editor also failed to appear once and passed on repeat.
 
 ## Stable 0.21.0 verification
 
