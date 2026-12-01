@@ -212,6 +212,66 @@ wait_for_load()"""
           chosen.click(); document.removeEventListener('click', record, true); return delivered;
         })()"""
         self.assertEqual(task.run('print(js(' + repr(code) + '))').strip(), '1')
+        # Compare the page's own find with the cached click, including the capture
+        # visible to later JavaScript. The privacy link is after the saved header.
+        for pattern in ('/^(.+)$/s', '/(privacy)/i'):
+            query = f"[...document.querySelectorAll('a[href]')].find(e => {pattern}.test(e.textContent.trim()))"
+            read = "(() => {const a=" + query + "; return [a.href, RegExp.$1]})()"
+            expected = json.loads(task.run('import json; print(json.dumps(js(' + repr(read) + ')))'))
+            click = """(() => {const a=QUERY; const result=[a.href, RegExp.$1]; let count=0;
+              document.addEventListener('click', e=>{e.preventDefault(); if(e.target===a) count++}, {capture:true,once:true});
+              a.click(); return [...result,count]})()""".replace('QUERY', query)
+            actual = json.loads(task.run('import json; print(json.dumps(js(' + repr(click) + ')))'))
+            self.assertEqual(actual, [*expected, 1])
+
+    @unittest.skipUnless(os.environ.get('ORIGINAL_CHROME_THREADS_PROFILE'), 'requires a signed-in Threads test profile')
+    def test_native_leaf_text_click_reuses_the_control_before_searching_the_document(self):
+        # The two different scripts from the real CLI conversations that opened the same editor.
+        first = """(() => { const e = [...document.querySelectorAll('body *')].find(e => e.childElementCount === 0 &&
+            e.textContent.trim() === 'Apa yang baru?' && e.getClientRects().length);
+            if (!e) return false; e.click(); return true; })()"""
+        second = r"""(() => {const e = [...document.querySelectorAll('body *')].find(e => !e.children.length &&
+            e.textContent.trim().replace(/\?$/, '') === 'Apa yang baru' && e.getClientRects().length);
+            if (!e) return 'Teks tidak ditemukan'; const t=e.closest('button,[role=button]') || e;
+            t.click(); return e.textContent;})()"""
+        geometry = r"""(() => { const e=[...document.querySelectorAll('body *')].find(e=>e.children.length===0 &&
+            /^Apa yang baru\?$/.test(e.textContent.trim()) && e.getBoundingClientRect().width>0);
+            if(!e)return null; const r=e.getBoundingClientRect(); return [r.x+r.width/2,r.y+r.height/2]; })()"""
+        search = "document.querySelectorAll('body *')"
+        for index, expression in enumerate((first, second, geometry)):
+            task = self.task(os.environ['ORIGINAL_CHROME_THREADS_PROFILE'])
+            task.run("""goto_url('https://www.threads.com/'); wait_for_load()
+wait_for_element('[role=button][aria-label*="posting" i]',timeout=20)""")
+            wire = next(iter(self.provider.sessions.values())).wire
+            forward = wire.call
+
+            def observe(method, params=None, *args, **kwargs):
+                if method == 'Runtime.evaluate' and search in params.get('expression', ''):
+                    # Mark the original search at the wire, after the provider has selected the lookup.
+                    marker = '(globalThis.__fullSearch = true, ' + search + ')'
+                    code = params['expression'].replace(search, marker)
+                    code = code.replace('if (predicate(node)) return node;',
+                                        'if (predicate(node)) {globalThis.__usedAnchor = anchors.has(node); return node;}')
+                    code = code.replace('methods.querySelectorAll.call(doc, selector)',
+                                        '(globalThis.__fullSearch = true, methods.querySelectorAll.call(doc, selector))')
+                    params = {**params, 'expression': code}
+                return forward(method, params, *args, **kwargs)
+
+            with patch.object(wire, 'call', observe):
+                if expression == geometry:
+                    task.run('point=js(' + repr(expression) + '); click_at_xy(*point)')
+                else:
+                    result = task.run('print(js(' + repr(expression) + '))').strip()
+                    self.assertEqual(result, 'Apa yang baru?' if index else 'True')
+            task.run("""wait_for_element('[role=dialog] [contenteditable=true]',timeout=10)
+assert js("document.querySelector('[role=dialog] [contenteditable=true]').textContent.trim()")==''""")
+            catalog = next(iter(self.provider.sessions.values())).buttons.catalog
+            self.assertTrue(catalog.entries('https://www.threads.com'))
+            self.assertEqual(task.run('print(js("!!globalThis.__fullSearch"))').strip(),
+                             'False' if index else 'True')
+            if index:
+                self.assertEqual(task.run('print(js("!!globalThis.__usedAnchor"))').strip(), 'True')
+            task.end()
 
     @unittest.skipUnless(os.environ.get('ORIGINAL_CHROME_THREADS_PROFILE'), 'requires a signed-in Threads test profile')
     def test_visible_composer_label_and_accessible_alias(self):

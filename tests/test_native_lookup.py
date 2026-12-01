@@ -19,6 +19,10 @@ class NativeLookupTests(unittest.TestCase):
             '''document.querySelector(':scope > div').click()''',
             '''[...document.querySelectorAll('a')].find(e => report(e)).click()''',
             '''[...document.querySelectorAll('a')].find(e => e.textContent === dynamic).click()''',
+            '''[...document.querySelectorAll('*')].find(e => log(e) && e.textContent === 'Next').click()''',
+            '''[...document.querySelectorAll('*')].find(e => e.textContent.replace(/x/, notify) === 'Next').click()''',
+            '''const e=document.querySelector('a'); const t=other.closest('button') || e; t.click()''',
+            '''const e=document.querySelector('a'); function elsewhere(e){ e.click() }''',
         ):
             with self.subTest(code=code):
                 self.assertEqual(self.rewrite(code), code)
@@ -32,3 +36,20 @@ class NativeLookupTests(unittest.TestCase):
             self.assertIn('function savedLookup', new)
             self.assertIn(query, new)  # the exact fallback
             self.assertTrue(new.endswith('; if (a) { a.click(); afterClick(); }'))
+
+    def test_uses_stored_control_for_its_label_and_leaves_the_click_and_return_in_place(self):
+        script = r"""const label = [...document.querySelectorAll('main *')].find(n =>
+            !n.children.length && n.textContent.trim().replace(/\?$/, '') === 'Continue' && n.getClientRects().length);
+            if (!label) return null; const button = label.closest('[role=button]') || label;
+            button.click(); return label.textContent;"""
+        rewritten = self.rewrite(script)
+        self.assertIn('function savedLookup', rewritten)
+        self.assertTrue(rewritten.endswith(script[script.index(';'):]))
+
+    def test_resolves_the_element_used_to_calculate_a_pointer_position(self):
+        script = r"""const e=[...document.querySelectorAll('main *')].find(e=>e.children.length===0 &&
+            /^Continue\?$/.test(e.textContent.trim()) && e.getBoundingClientRect().width>0);
+            if(!e)return null; const r=e.getBoundingClientRect(); return [r.x+r.width/2,r.y+r.height/2]"""
+        self.assertIn('function savedLookup', self.rewrite(script))
+        # A geometry check inside a page read does not make that read a point lookup.
+        self.assertEqual(self.rewrite(script.split(';')[0]), script.split(';')[0])

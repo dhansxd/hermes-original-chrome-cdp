@@ -119,10 +119,13 @@ class ButtonLearning:
         pointer = method == 'Input.dispatchMouseEvent' and params.get('button') == 'left'
         script = params.get('functionDeclaration') if method == 'Runtime.callFunctionOn' else params.get('expression')
         scripted = isinstance(script, str) and SCRIPT_CLICK.search(script)
+        geometry = (method == 'Runtime.evaluate' and isinstance(script, str)
+                    and 'getBoundingClientRect' in script and 'querySelector' in script
+                    and self.catalog.path.is_file())
         # Prepare before the press; the catalog must not turn an ordinary click into a long press.
-        if scripted or (pointer and params.get('type') == 'mousePressed'):
+        if scripted or geometry or (pointer and params.get('type') == 'mousePressed'):
             try:
-                params = self.prepare_native(wire, sid, params, method == 'Runtime.evaluate' and scripted)
+                params = self.prepare_native(wire, sid, params, method == 'Runtime.evaluate')
             except (KeyError, ImportError, OSError, RuntimeError, ValueError, sqlite3.Error):
                 LOG.debug('Native lookup unavailable; forwarding original input.', exc_info=True)
         if not (scripted or (pointer and params.get('type') == 'mouseReleased')):

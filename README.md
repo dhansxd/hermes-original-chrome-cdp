@@ -19,7 +19,11 @@ browsing in the same Chrome application.
 
 An observed click on a named control in a task window can teach the provider its
 location. On a later native JavaScript click, the provider can reuse that location
-for a literal document selector or an exact label search on a DOM collection.
+for a literal document selector or a label search on a DOM collection. A saved
+button also locates its nested text when the script tests for a visible leaf,
+compares its text and clicks either the leaf or its closest button. The same
+lookup works when a native script measures that element to calculate a click
+position. Chrome computes the rectangle and receives the original coordinates.
 It checks which element the original lookup would select first. If the location
 is stale, Chrome runs the original lookup and the click refreshes the catalog.
 Computed JavaScript and coordinate input keep their original target. The observer

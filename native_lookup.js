@@ -1,5 +1,5 @@
 // Run only inside the agent's evaluation; keep the page's DOM methods untouched.
-function savedLookup(doc, origin, selector, paths, predicate, original) {
+function savedLookup(doc, origin, selector, paths, regexHint, predicate, original) {
   function cached() {
     if (doc !== globalThis.document || doc.location.origin !== origin) return null;
     // A site's own implementation may return different nodes or have side effects.
@@ -10,26 +10,80 @@ function savedLookup(doc, origin, selector, paths, predicate, original) {
     if (!native(matches) || !native(querySelectorAll)) return null;
     if (predicate && (doc.querySelectorAll !== methods.querySelectorAll || !native(methods.querySelectorAll) ||
         Array !== globalThis.Array || !native(Array.from) || !native(Array.prototype.find) ||
-        !native(NodeList.prototype[Symbol.iterator]))) return null;
+        !native(NodeList.prototype[Symbol.iterator]) || !native(Element.prototype.getClientRects) ||
+        !native(Element.prototype.getBoundingClientRect) ||
+        !native(String.prototype.trim) || !native(String.prototype.replace) ||
+        !native(RegExp.prototype[Symbol.replace]) || !native(RegExp.prototype.exec) ||
+        !native(RegExp.prototype.test))) return null;
+    // Limit the native selector to the branches before the catalog target.
+    // The branch containing the target is followed directly, never queried in full.
+    function* through(target) {
+      const chain = [];
+      for (let node = target; node; node = node.parentElement) chain.push(node);
+      for (const node of chain.reverse()) {
+        for (let sibling = node.parentElement?.firstElementChild; sibling && sibling !== node;
+             sibling = sibling.nextElementSibling) {
+          if (matches.call(sibling, selector)) yield sibling;
+          yield* querySelectorAll.call(sibling, selector);
+        }
+        if (matches.call(node, selector)) yield node;
+      }
+    }
+    if (regexHint !== null) {
+      // RegExp exposes the last successful match to page code. Run the author's
+      // predicate once per inspected node, in document order, even on a cache miss.
+      const anchors = new Set();
+      for (const path of paths) {
+        const control = doc.querySelector(path);
+        if (!control) continue;
+        const hint = regexHint || (control.innerText || control.textContent || '').trim().toLowerCase();
+        if (!hint) continue;
+        const consider = node => {
+          if ((node.textContent || '').toLowerCase().includes(hint)) anchors.add(node);
+        };
+        if (matches.call(control, selector)) consider(control);
+        for (const node of querySelectorAll.call(control, selector)) consider(node);
+      }
+      if (!anchors.size) return null;
+      const last = [...anchors].reduce((a, b) =>
+        a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING ? b : a);
+      return () => {
+        let inspected = 0;
+        for (const node of through(last)) {
+          inspected++;
+          if (predicate(node)) return node;
+        }
+        // Finish the original search after the checked prefix on a stale hint.
+        const rest = methods.querySelectorAll.call(doc, selector);
+        for (let i = inspected; i < rest.length; i++) {
+          if (predicate(rest[i])) return rest[i];
+        }
+        return undefined;
+      };
+    }
     const accepts = node => matches.call(node, selector) && (!predicate || predicate(node));
     for (const path of paths) {
-      const saved = doc.querySelector(path);
-      if (!saved || !accepts(saved)) continue;
+      const control = doc.querySelector(path);
+      if (!control) continue;
+      // A click on a nested label records its interactive ancestor. Return the
+      // original matching label so closest(), click() and any later reads see it.
+      let saved = control;
+      if (!accepts(saved)) {
+        if (!predicate) continue;
+        saved = Array.prototype.find.call(querySelectorAll.call(control, selector), predicate);
+        if (!saved) continue;
+      }
       // querySelector and Array.find both choose the first match. Walk the
       // preceding branches only; a new earlier match invalidates the shortcut.
-      for (let node = saved; node; node = node.parentElement) {
-        if (node !== saved && accepts(node)) return null;
-        for (let prev = node.previousElementSibling; prev; prev = prev.previousElementSibling) {
-          if (accepts(prev)) return null;
-          for (const child of querySelectorAll.call(prev, selector)) {
-            if (!predicate || predicate(child)) return null;
-          }
-        }
+      for (const node of through(saved)) {
+        if (node === saved) break;
+        if (!predicate || predicate(node)) return null;
       }
       return saved;
     }
     return null;
   }
-  try { const el = cached(); if (el) return el; } catch { /* stale selector */ }
-  return original();
+  let hit;
+  try { hit = cached(); } catch { /* stale selector */ }
+  return typeof hit === 'function' ? hit() : hit || original();
 }
