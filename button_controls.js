@@ -26,9 +26,6 @@
     }
     return label;
   }
-  function name(el) {
-    return ariaName(el) || visibleName(el) || iconName(el);
-  }
   function hasName(el, wanted) {
     const aria = ariaName(el);
     if (aria.toLowerCase() === wanted) return true;
@@ -77,6 +74,26 @@
   function actionable(el) {
     return el?.matches(interactive) && el.checkVisibility() && !el.matches(':disabled,[aria-disabled=true]');
   }
+  function clickPoint(el) {
+    const rect = el.getBoundingClientRect();
+    const left = Math.max(0, rect.left), right = Math.min(innerWidth, rect.right);
+    const top = Math.max(0, rect.top), bottom = Math.min(innerHeight, rect.bottom);
+    if (left >= right || top >= bottom) return;
+    const x = (left + right) / 2, y = (top + bottom) / 2;
+    const root = el.getRootNode();
+    const hit = root.elementFromPoint(x, y);
+    if (!el.contains(hit)) return;
+    const owner = hit.closest(interactive);
+    if (owner === el) return {x, y};
+    // Another control occupies the middle. Try the exposed sides of the requested control.
+    const child = owner.getClientRects().length ? owner.getBoundingClientRect() : hit.getBoundingClientRect();
+    const sides = [[x, (child.bottom + bottom) / 2], [x, (top + child.top) / 2],
+      [(left + child.left) / 2, y], [(child.right + right) / 2, y]];
+    for (const [px, py] of sides) {
+      if (px > left && px < right && py > top && py < bottom &&
+          root.elementFromPoint(px, py)?.closest(interactive) === el) return {x:px, y:py};
+    }
+  }
   function scope(el) {
     return el.closest('header,nav,footer,main,dialog,form');
   }
@@ -118,20 +135,24 @@
     addEventListener('click', event => {
       const el = event.composedPath().find(node => node instanceof Element && node.matches(interactive));
       if (!el || !/^https?:$/.test(location.protocol)) return;
-      const label = name(el);
-      if (!label) return;
       const saved = globalThis[Symbol.for(argument + ':catalog')];
+      const aria = ariaName(el), visible = visibleName(el);
+      const label = saved?.requestedElement === el ? saved.requestedName : aria || visible || iconName(el);
+      if (saved) delete saved.requestedElement;
+      if (!label) return;
+      const names = [label, aria, visible].map(value => value.toLowerCase());
       const known = saved?.origin === location.origin && saved.entries.some(entry =>
-        entry.name === label.toLowerCase() && entry.role === (el.getAttribute('role') || el.localName) &&
+        names.includes(entry.name) && entry.role === (el.getAttribute('role') || el.localName) &&
         lookup(entry.selectors) === el && (entry.scope === (scope(el)?.localName || '') ||
-        entry.scope === catalogScope(el, sameNameControls(el, label))));
+        entry.scope === catalogScope(el, sameNameControls(el, entry.name))));
       const control = known ? {known:true} : {origin:location.origin, label, ...recipe(el, label)};
       globalThis[argument]?.(JSON.stringify({...control, trusted:event.isTrusted, x:event.clientX, y:event.clientY}));
     }, true);
     return;
   }
   if (argument.origin !== location.origin) return {status:'page_changed'};
-  globalThis[Symbol.for(argument.binding + ':catalog')] = {origin:argument.origin, entries:argument.entries};
+  const saved = {origin:argument.origin, entries:argument.entries};
+  globalThis[Symbol.for(argument.binding + ':catalog')] = saved;
   const within = argument.within.toLowerCase();
   const equals = el => actionable(el) && hasName(el, argument.target.toLowerCase());
   const inGroup = (el, neighbors) => !within || groupTitle(el, neighbors) === within;
@@ -159,13 +180,13 @@
   if (hits.size !== 1) return {status:hits.size ? 'ambiguous' : 'not_found'};
   const [el] = hits;
   el.scrollIntoView({block:'nearest', inline:'nearest', behavior:'instant'});
-  const rect = el.getBoundingClientRect();
-  const x = (Math.max(rect.left, 0) + Math.min(rect.right, innerWidth)) / 2;
-  const y = (Math.max(rect.top, 0) + Math.min(rect.bottom, innerHeight)) / 2;
-  const hit = el.getRootNode().elementFromPoint(x,y);
-  if (!el.contains(hit)) return {status:'obscured'};
+  const point = clickPoint(el);
+  if (!point) return {status:'obscured'};
+  const {x, y} = point;
   for (let root = el.getRootNode(); root.host; root = root.host.getRootNode()) {
     if (!root.host.contains(root.host.getRootNode().elementFromPoint(x,y))) return {status:'obscured'};
   }
+  saved.requestedElement = el;
+  saved.requestedName = argument.target;
   return {status:'located', source, x, y};
 })

@@ -91,7 +91,8 @@ for attempt in range(40):
     count=js("Array.from(document.querySelectorAll('button:enabled')).filter(e=>e.checkVisibility() && e.innerText.trim()==='Create new').length")
     if count >= 2: break
     time.sleep(.5)
-assert count >= 2, 'expected repeated Create new buttons'""")
+assert count >= 2, 'expected repeated Create new buttons'
+wait_for_network_idle(timeout=10, idle_ms=1000)""")
             def click(**context):
                 return json.loads(task.run('import json; print(json.dumps(cdp("OriginalChrome.click", '
                                            f'target="Create new", **{context!r})))'))
@@ -152,6 +153,32 @@ cdp('DOM.setFileInputFiles',nodeId=node,files=[{str(upload)!r}])""")
                     self.assertEqual(task.run("""print(js("document.body.innerText.includes('9:16')"))""").strip(), 'True')
             for label in ('Postingan baru', 'Pilih pangkas'):
                 self.assertTrue(session.buttons.catalog.entries('https://www.instagram.com', label), label)
+            task.end()
+
+    @unittest.skipUnless(os.environ.get('ORIGINAL_CHROME_INSTAGRAM_PROFILE'), 'requires a signed-in Instagram profile')
+    def test_mobile_story_click_reaches_and_remembers_the_requested_button(self):
+        label = 'Cerita Anda'
+        for source in ('dom', 'catalog'):
+            task = self.task(os.environ['ORIGINAL_CHROME_INSTAGRAM_PROFILE'])
+            task.run("""cdp('Emulation.setDeviceMetricsOverride',width=390,height=844,deviceScaleFactor=2,mobile=True)
+cdp('Emulation.setUserAgentOverride',userAgent='Mozilla/5.0 (iPhone; CPU iPhone OS 18_6 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.6 Mobile/15E148 Safari/604.1',platform='iPhone')
+cdp('Emulation.setTouchEmulationEnabled',enabled=True,maxTouchPoints=1)
+cdp('Page.setInterceptFileChooserDialog',enabled=True)
+goto_url('https://www.instagram.com/')
+import time
+for _ in range(60):
+    if js("Array.from(document.querySelectorAll('[role=button]')).some(e=>e.checkVisibility() && e.innerText.trim()==='Cerita Anda')"): break
+    time.sleep(.3)
+else: raise AssertionError('Story button unavailable')
+js('''window.addEventListener('click', event => {
+    const owner=event.target.closest('button,a[href],[role=button],[role=link]');
+    sessionStorage.storyRecipient=owner?.innerText.trim() || '(unnamed)';
+}, {capture:true, once:true})''')""")
+            result = task.run(f'import json; print(json.dumps(cdp("OriginalChrome.click",target={label!r})))')
+            self.assertEqual(json.loads(result), {'dispatched': True, 'source': source})
+            self.assertEqual(task.run('print(js("sessionStorage.storyRecipient"))').strip(), label)
+            catalog = next(iter(self.provider.sessions.values())).buttons.catalog
+            self.assertTrue(catalog.entries('https://www.instagram.com', label))
             task.end()
 
     def test_reuse_in_another_profile(self):
