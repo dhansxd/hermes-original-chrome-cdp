@@ -97,6 +97,14 @@ Compared `d767ecd6812640a90dd516b8bc97786c051f31e9` (alpha.6) and `137a1c835bafd
 - On both versions, activating the IANA tab while attached to Python.org left a subsequent read on Python.org. Switching the attachment returned the IANA and Python hostnames in order in the same browser call. The browser skill now documents this distinction.
 - All 245 unit tests and the plugin validator passed. The first candidate suite run passed 16 of 17 real Chrome scenarios. The ElevenLabs card test initially missed the editor, and one repeat queried the buttons while they were still disabled. Waiting for enabled buttons passed on both versions. Two Threads cases were intermittent on alpha.6 and passed on repeat. The suite also covered native typing, scrolling, upload, download and window retention.
 
+### Learning a control that contains another link, December 3, 2026
+
+Compared `33792b077c1a1f1a59ea21a4780b2ec99335945a` (alpha.7) and `6319530c254bf68b78f6058840fb07c70a0b80ed` (alpha.8) on macOS 27.2.1, Chrome 158.0.8127.107 and Hermes 0.23.5. The native dispatcher used isolated Hermes homes and real Chrome task windows.
+
+- On Instagram's mobile layout, the center of the user's Story button hit a separate, unnamed link around the picture. Alpha.7 dispatched input to that link and saved no entry. Alpha.8 clicked the exposed surface of the Story button. The actual event recipient matched the requested visible label. A second task found that saved label and clicked the same control with `source=catalog`. Both windows closed. The test did not submit media.
+- A reload and resource-read check found the visible profile image and read JPEG bytes from the loaded Chrome resource through CDP. An initial exploratory reload ran too early, before the first page was attached. Waiting for the initial page, reloading and waiting for the target element succeeded.
+- All 245 unit tests and plugin validation passed. The baseline suite passed 17 real Chrome scenarios. On the first candidate run, 15 of 18 passed. A Threads query repeated its full search once and passed on repeat. Two window comparisons saw the same additional window appear and later disappear. Both passed on repeat. The ElevenLabs comparison also intermittently reached the expected Voice Design URL before the editor appeared on both revisions. Waiting for initial network activity to settle before clicking passed on both. The final targeted run passed ElevenLabs and both Story visits.
+
 ## Stable 0.21.0 verification
 
 Compared the installed experiment at `28f037420f770089260d5bfcf2326a3a3eeda127` with the 0.21.0 revision containing this record on macOS 27.2.1, Chrome 158.0.8127.38 and Hermes 0.23.5.
