@@ -143,6 +143,8 @@ class ChromeSession:
         self.profile = profile
         self.profile_identity = profile_identity
         self.lock = threading.RLock()
+        self.dialog_changed = threading.Condition(self.lock)
+        self.dialog_sessions = set()
         self.start_lock = threading.Lock()
         self.wire = None
         self.ready = False
@@ -396,12 +398,19 @@ class ChromeSession:
                     self.owned.add(target)
                 visible = sid in sessions if sid else target in self.owned
                 if visible:
+                    if method == 'Page.javascriptDialogOpening':
+                        self.dialog_sessions.add(sid)
+                        self.dialog_changed.notify_all()
+                    elif method == 'Page.javascriptDialogClosed':
+                        self.dialog_sessions.discard(sid)
                     try:
                         ws.send(json.dumps(message))
                     except Exception:
                         pass
             if method == 'Target.targetDestroyed':
                 self.owned.discard(target)
+            elif method == 'Target.detachedFromTarget':
+                self.dialog_sessions.discard(params.get('sessionId'))
 
     def command(self, client, method, params, sid=None):
         self._start()
@@ -502,7 +511,12 @@ class ChromeSession:
                 result = self.wire.call(method, params)
             if method == 'Target.attachToTarget':
                 with self.lock:
-                    sessions[result['sessionId']] = target
+                    connected = client in self.clients
+                    if connected:
+                        sessions[result['sessionId']] = target
+                if not connected:
+                    self.wire.call('Target.detachFromTarget', {'sessionId': result['sessionId']}, timeout=2)
+                    raise ConnectionError('Browser client disconnected during attachment.')
                 # Keep cross-origin iframe targets discoverable to native helpers.
                 # This attaches children of this page, never other browser windows.
                 self.wire.call('Target.setAutoAttach', {
@@ -558,23 +572,46 @@ class ChromeSession:
         if closed:
             ws.close(1001, 'Browser session is closed.')
             return
+
+        def respond(request):
+            reply = {'id': request.get('id')}
+            try:
+                reply['result'] = self.command(ws, request['method'], request.get('params') or {},
+                                               request.get('sessionId'))
+            except CDPError as exc:
+                reply['error'] = exc.error
+            except Exception as exc:
+                reply['error'] = {'code': -32000, 'message': str(exc)}
+            if request.get('sessionId'):
+                reply['sessionId'] = request['sessionId']
+            ws.send(json.dumps(reply))
+
+        def completed(_):
+            with self.dialog_changed:
+                self.dialog_changed.notify_all()
+
+        # A dialog can suspend a page command until the client sends its answer.
+        # Keep normal requests ordered. Harness uses target discovery to resume
+        # the same daemon before it can inspect or answer the pending dialog.
+        worker = concurrent.futures.ThreadPoolExecutor(max_workers=1, thread_name_prefix='chrome-client')
+        last = None
         try:
             for raw in ws:
                 request = json.loads(raw)
-                reply = {'id': request.get('id')}
-                try:
-                    reply['result'] = self.command(ws, request['method'], request.get('params') or {},
-                                                   request.get('sessionId'))
-                except CDPError as exc:
-                    reply['error'] = exc.error
-                except Exception as exc:
-                    reply['error'] = {'code': -32000, 'message': str(exc)}
-                if request.get('sessionId'):
-                    reply['sessionId'] = request['sessionId']
-                ws.send(json.dumps(reply))
+                if request['method'] in {'Target.getTargets', 'Target.getTargetInfo', 'Page.handleJavaScriptDialog'}:
+                    with self.dialog_changed:
+                        if last is not None and not last.done():
+                            last.add_done_callback(completed)
+                            self.dialog_changed.wait_for(lambda: last.done() or self.closed or
+                                                         not self.dialog_sessions.isdisjoint(self.clients[ws]))
+                    respond(request)
+                else:
+                    last = worker.submit(respond, request)
         finally:
+            worker.shutdown(wait=False, cancel_futures=True)
             with self.lock:
                 sessions = self.clients.pop(ws, {})
+                self.dialog_sessions.difference_update(sessions)
             if self.wire and not self.wire.closed:
                 for sid in sessions:
                     try:
@@ -675,6 +712,7 @@ class ChromeSession:
                 return True
             with self.lock:
                 self.closed = True
+                self.dialog_changed.notify_all()
                 self._save_windows_cleanup()
             success = True
             wire = self.wire if self.wire and not self.wire.closed else cleanup_wire

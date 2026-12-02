@@ -620,6 +620,87 @@ class RelayTests(unittest.TestCase):
         self.client.close.side_effect = None
         self.assertTrue(self.session.close())
 
+    def test_target_discovery_waits_for_previous_commands_without_a_dialog(self):
+        started, finish = threading.Event(), threading.Event()
+        original = self.wire.call.side_effect
+
+        def call(method, params=None, sid=None, **kw):
+            if method == 'Runtime.evaluate':
+                started.set()
+                finish.wait(4)
+                return {}
+            return original(method, params, sid, **kw)
+
+        self.wire.call.side_effect = call
+        with connect(self.session.url, proxy=None) as ws:
+            try:
+                ws.send(json.dumps({'id': 1, 'method': 'Target.attachToTarget', 'params': {'targetId': 'owned'}}))
+                sid = json.loads(ws.recv(timeout=2))['result']['sessionId']
+                ws.send(json.dumps({'id': 2, 'method': 'Runtime.evaluate', 'sessionId': sid}))
+                self.assertTrue(started.wait(2))
+                ws.send(json.dumps({'id': 3, 'method': 'Target.getTargets'}))
+                with self.assertRaises(TimeoutError):
+                    ws.recv(timeout=.1)
+                finish.set()
+                self.assertEqual([json.loads(ws.recv(timeout=2))['id'] for _ in range(2)], [2, 3])
+            finally:
+                finish.set()
+
+    def test_disconnected_client_releases_an_attachment_that_completed_late(self):
+        def call(method, params=None, sid=None, **kw):
+            if method == 'Target.getTargetInfo':
+                return {'targetInfo': self.info('owned')}
+            if method == 'Target.getTargets':
+                return {'targetInfos': self.targets}
+            if method == 'Target.attachToTarget':
+                self.session.clients.pop(self.client)
+                return {'sessionId': 'late'}
+            return {}
+
+        self.wire.call.side_effect = call
+        with self.assertRaises(ConnectionError):
+            self.command('Target.attachToTarget', {'targetId': 'owned', 'flatten': True})
+        self.wire.call.assert_called_with('Target.detachFromTarget', {'sessionId': 'late'}, timeout=2)
+
+    def test_client_can_discover_and_dismiss_a_dialog_while_page_js_is_waiting(self):
+        started, dismissed = threading.Event(), threading.Event()
+        original = self.wire.call.side_effect
+
+        def call(method, params=None, sid=None, **kw):
+            if method == 'Runtime.evaluate':
+                self.session._event({'method': 'Page.javascriptDialogOpening', 'sessionId': sid,
+                                     'params': {'type': 'beforeunload'}})
+                started.set()
+                dismissed.wait(4)
+                return {}
+            if method == 'Page.handleJavaScriptDialog':
+                self.assertIs(params['accept'], False)
+                dismissed.set()
+                return {}
+            return original(method, params, sid, **kw)
+
+        self.wire.call.side_effect = call
+        with connect(self.session.url, proxy=None) as ws:
+            def send(i, method, **params):
+                request = {'id': i, 'method': method, 'params': params}
+                if method.startswith(('Runtime.', 'Page.')):
+                    request['sessionId'] = 'new-sid'
+                ws.send(json.dumps(request))
+
+            try:
+                send(1, 'Target.attachToTarget', targetId='owned', flatten=True)
+                self.assertEqual(json.loads(ws.recv(timeout=2))['result']['sessionId'], 'new-sid')
+                send(2, 'Runtime.evaluate', expression='document.title')
+                self.assertTrue(started.wait(2))
+                self.assertEqual(json.loads(ws.recv(timeout=2))['method'], 'Page.javascriptDialogOpening')
+                send(3, 'Target.getTargets')
+                self.assertEqual(json.loads(ws.recv(timeout=1))['id'], 3)
+                send(4, 'Page.handleJavaScriptDialog', accept=False)
+                replies = [json.loads(ws.recv(timeout=2)) for _ in range(2)]
+                self.assertEqual({r['id'] for r in replies if 'result' in r}, {2, 4})
+            finally:
+                dismissed.set()
+
 
 class TransportTests(unittest.TestCase):
     def test_slow_request_does_not_block_another_response_or_event(self):
