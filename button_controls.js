@@ -14,11 +14,26 @@
       el.getAttribute('alt') || el.getAttribute('title') ||
       (el.matches('input[type=submit],input[type=reset],input[type=button]') ? el.value : ''));
   }
+  function iconName(el) {
+    let label = '';
+    for (const icon of el.querySelectorAll('svg')) {
+      if (icon.closest(interactive) !== el || icon.closest('[hidden],[inert],[aria-hidden="true" i]') ||
+          icon.matches('[role=none],[role=presentation]') || !icon.checkVisibility({visibilityProperty:true})) continue;
+      const text = ariaName(icon) || normalize(icon.querySelector(':scope > title')?.textContent);
+      if (!text) continue;
+      if (label && label.toLowerCase() !== text.toLowerCase()) return '';
+      label = text;
+    }
+    return label;
+  }
   function name(el) {
-    return ariaName(el) || visibleName(el);
+    return ariaName(el) || visibleName(el) || iconName(el);
   }
   function hasName(el, wanted) {
-    return ariaName(el).toLowerCase() === wanted || visibleName(el).toLowerCase() === wanted;
+    const aria = ariaName(el);
+    if (aria.toLowerCase() === wanted) return true;
+    const visible = visibleName(el);
+    return visible.toLowerCase() === wanted || (!aria && !visible && iconName(el).toLowerCase() === wanted);
   }
   function path(el) {
     const pieces = [];
@@ -33,7 +48,16 @@
     return pieces.join('>');
   }
   function recipe(el, label) {
-    const selectors = [path(el)];
+    let selector;
+    if (!ariaName(el) && !visibleName(el)) {
+      // A labelled icon can stay the same while a site's navigation or editor moves.
+      const role = el.getAttribute('role');
+      const owner = CSS.escape(el.localName) + (role ? '[role=' + CSS.escape(role) + ']' : '');
+      const candidate = owner + ':has(svg[aria-label=' + CSS.escape(label) + '])';
+      const matches = el.getRootNode().querySelectorAll(candidate);
+      if (matches.length === 1 && matches[0] === el) selector = candidate;
+    }
+    const selectors = [selector || path(el)];
     for (let root = el.getRootNode(); root.host; root = root.host.getRootNode()) {
       selectors.unshift(path(root.host));
     }

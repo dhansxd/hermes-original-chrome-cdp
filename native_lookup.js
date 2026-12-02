@@ -98,8 +98,8 @@ function savedLookup(doc, origin, selector, paths, regexHint, predicate, origina
       // original matching label so closest(), click() and any later reads see it.
       let saved = control;
       if (!accepts(saved)) {
-        if (!predicate) continue;
-        saved = Array.prototype.find.call(querySelectorAll.call(control, selector), predicate);
+        const children = querySelectorAll.call(control, selector);
+        saved = predicate ? Array.prototype.find.call(children, predicate) : children[0];
         if (!saved) continue;
       }
       // querySelector and Array.find both choose the first match. Walk the

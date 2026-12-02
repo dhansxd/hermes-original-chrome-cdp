@@ -88,7 +88,7 @@ print(found)""")
             task.run("""import time
 goto_url('https://elevenlabs.io/app/create-voice')
 for attempt in range(40):
-    count=js("Array.from(document.querySelectorAll('button')).filter(e=>e.checkVisibility() && e.innerText.trim()==='Create new').length")
+    count=js("Array.from(document.querySelectorAll('button:enabled')).filter(e=>e.checkVisibility() && e.innerText.trim()==='Create new').length")
     if count >= 2: break
     time.sleep(.5)
 assert count >= 2, 'expected repeated Create new buttons'""")
@@ -106,6 +106,52 @@ for attempt in range(30):
     time.sleep(.3)
 print(ready)""")
             self.assertEqual(result.strip(), 'True')
+            task.end()
+
+    @unittest.skipUnless(os.environ.get('ORIGINAL_CHROME_INSTAGRAM_PROFILE') and
+                         os.environ.get('ORIGINAL_CHROME_DRAFT_VIDEO'), 'requires a signed-in profile and a draft video')
+    def test_icon_clicks_are_recorded_and_reused_in_another_task(self):
+        profile = os.environ['ORIGINAL_CHROME_INSTAGRAM_PROFILE']
+        url = os.environ.get('ORIGINAL_CHROME_INSTAGRAM_URL', 'https://www.instagram.com/')
+        upload = Path(os.environ['ORIGINAL_CHROME_DRAFT_VIDEO']).resolve(strict=True)
+        for mode in ('learn', 'named', 'native'):
+            task = self.task(profile)
+            page = url if mode == 'learn' else 'https://www.instagram.com/'
+            task.run(f'goto_url({page!r})')
+            session = next(iter(self.provider.sessions.values()))
+            for label in ('Postingan baru', 'Pilih pangkas'):
+                selector = f'svg[aria-label="{label}"]'
+                search = f'document.querySelector({selector!r})'
+                owner = f':is(a,button,[role=button]):has({selector})'
+                task.run(f'assert wait_for_element({owner!r}, timeout=20, visible=True), {label!r}')
+                if mode == 'named':
+                    result = task.run(f'import json; print(json.dumps(cdp("OriginalChrome.click", target={label!r})))')
+                    self.assertEqual(json.loads(result), {'dispatched': True, 'source': 'catalog'}, label)
+                else:
+                    click = f"{search}.closest('a,button,[role=button]').click()"
+                    forward = session.wire.call
+
+                    def observe(method, params=None, *args, **kwargs):
+                        if method == 'Runtime.evaluate' and search in params.get('expression', ''):
+                            code = params['expression'].replace(search, f'(globalThis.__fullIconQuery=true,{search})')
+                            params = {**params, 'expression': code}
+                        return forward(method, params, *args, **kwargs)
+
+                    task.run('js("globalThis.__fullIconQuery=false")')
+                    with patch.object(session.wire, 'call', observe):
+                        task.run(f'js({click!r})')
+                    self.assertEqual(task.run('print(js("globalThis.__fullIconQuery"))').strip(),
+                                     str(mode == 'learn'), label)
+                if label == 'Postingan baru':
+                    file_input = 'input[type=file][accept*="video"]'
+                    task.run(f'assert wait_for_element({file_input!r}, timeout=15)')
+                    task.run(f"""doc=cdp('DOM.getDocument')['root']['nodeId']
+node=cdp('DOM.querySelector', nodeId=doc, selector={file_input!r})['nodeId']
+cdp('DOM.setFileInputFiles',nodeId=node,files=[{str(upload)!r}])""")
+                else:
+                    self.assertEqual(task.run("""print(js("document.body.innerText.includes('9:16')"))""").strip(), 'True')
+            for label in ('Postingan baru', 'Pilih pangkas'):
+                self.assertTrue(session.buttons.catalog.entries('https://www.instagram.com', label), label)
             task.end()
 
     def test_reuse_in_another_profile(self):

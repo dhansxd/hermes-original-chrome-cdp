@@ -24,6 +24,8 @@ button also locates its nested text when the script tests for a visible leaf,
 compares its text and clicks either the leaf or its closest button. The same
 lookup works when a native script measures that element to calculate a click
 position. Chrome computes the rectangle and receives the original coordinates.
+For an icon-only control, a visible SVG's accessible label or title can supply
+the button name. A later native click can find that icon inside the saved control.
 For a first-match lookup, Chrome checks for earlier matches. For a native
 `filter(...).pop()` click that compares a label's `textContent` to a literal,
 Chrome checks that the saved element is still the last match. If the location
