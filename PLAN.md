@@ -89,6 +89,14 @@ Compared `feee9b05d94b09fce54cf9202f3ae6bc3d22d60e` (alpha.5) with `54b869fc313b
 - On the real IANA About page, the last of multiple links labeled Protocols received one click per visit. On alpha.5 the second visit still ran the full query. On alpha.6 a second profile reused the saved location. Pointing that entry at an earlier identical label in the test catalog triggered the original lookup, then the next visit reused the corrected entry. The tests checked task-window cleanup.
 - All 245 candidate unit tests and the Hermes plugin validator passed. The real Chrome suite passed 15 of 16 cases on its first candidate run. Threads reported an obscured composer control once and passed on repeat. On the comparison version, 13 of 15 passed on the first run and both ElevenLabs scenarios passed on repeat. The suite also exercised native typing, scrolling, upload, download and task-window retention.
 
+### Icon-only controls and switching tabs, December 2, 2026
+
+Compared `d767ecd6812640a90dd516b8bc97786c051f31e9` (alpha.6) and `137a1c835bafd13547caeee27f3b8e50c3aa2d76` (alpha.7) on macOS 27.2.1, original Chrome 158.0.8127.107 and Hermes 0.23.5. The native dispatcher used temporary Hermes homes and a signed-in test profile.
+
+- On the Instagram profile page, native clicks opened the new-post editor and its crop menu on alpha.6. The catalog had no entry for either control. On alpha.7 both clicks taught the catalog. On the site's home page, a second task reused both entries by name. A third task repeated the original native clicks and opened the same editor and crop menu without evaluating the original document-wide icon queries. Each task closed its own window. A disposable video remained a draft throughout.
+- On both versions, activating the IANA tab while attached to Python.org left a subsequent read on Python.org. Switching the attachment returned the IANA and Python hostnames in order in the same browser call. The browser skill now documents this distinction.
+- All 245 unit tests and the plugin validator passed. The first candidate suite run passed 16 of 17 real Chrome scenarios. The ElevenLabs card test initially missed the editor, and one repeat queried the buttons while they were still disabled. Waiting for enabled buttons passed on both versions. Two Threads cases were intermittent on alpha.6 and passed on repeat. The suite also covered native typing, scrolling, upload, download and window retention.
+
 ## Stable 0.21.0 verification
 
 Compared the installed experiment at `28f037420f770089260d5bfcf2326a3a3eeda127` with the 0.21.0 revision containing this record on macOS 27.2.1, Chrome 158.0.8127.38 and Hermes 0.23.5.
