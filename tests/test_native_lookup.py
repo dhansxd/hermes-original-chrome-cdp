@@ -37,6 +37,26 @@ class NativeLookupTests(unittest.TestCase):
             self.assertIn(query, new)  # the exact fallback
             self.assertTrue(new.endswith('; if (a) { a.click(); afterClick(); }'))
 
+    def test_filter_then_pop_reuses_the_last_label_for_the_original_click(self):
+        query = '''[...document.querySelectorAll("span,a,button,[role=button]")].filter(e=>e.textContent.trim()==="Edit profil").pop()'''
+        rest = ''';let b=e?.closest("a,button,[role=button]")||e;if(!b)return false;b.click();return true})()'''
+        rewritten = self.rewrite('(() => {let e=' + query + rest)
+        self.assertIn('function savedLookup', rewritten)
+        self.assertIn(query, rewritten)
+        self.assertTrue(rewritten.endswith(rest))
+
+    def test_preserves_filter_calls_with_observable_effects(self):
+        for query in (
+            """const list=[...document.querySelectorAll('a')]; list.pop().click()""",
+            """const list=[...document.querySelectorAll('a')].filter(e=>e.textContent==='Domains'); list.pop().click()""",
+            """[...document.querySelectorAll('a')].filter((e,i)=>i===0).pop().click()""",
+            """[...document.querySelectorAll('a')].filter(e=>/Domains/.test(e.textContent)).pop().click()""",
+            """[...document.querySelectorAll('a')].filter(e=>log(e) && e.textContent==='Domains').pop().click()""",
+            """[...document.querySelectorAll('a')].filter(e=>e.textContent==='Domains').pop(log()).click()""",
+        ):
+            with self.subTest(query=query):
+                self.assertEqual(self.rewrite(query), query)
+
     def test_uses_stored_control_for_its_label_and_leaves_the_click_and_return_in_place(self):
         script = r"""const label = [...document.querySelectorAll('main *')].find(n =>
             !n.children.length && n.textContent.trim().replace(/\?$/, '') === 'Continue' && n.getClientRects().length);

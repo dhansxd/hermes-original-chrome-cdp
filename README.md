@@ -24,7 +24,9 @@ button also locates its nested text when the script tests for a visible leaf,
 compares its text and clicks either the leaf or its closest button. The same
 lookup works when a native script measures that element to calculate a click
 position. Chrome computes the rectangle and receives the original coordinates.
-It checks which element the original lookup would select first. If the location
+For a first-match lookup, Chrome checks for earlier matches. For a native
+`filter(...).pop()` click that compares a label's `textContent` to a literal,
+Chrome checks that the saved element is still the last match. If the location
 is stale, Chrome runs the original lookup and the click refreshes the catalog.
 Computed JavaScript and coordinate input keep their original target. The observer
 can recognize the saved control from the actual event in these cases.

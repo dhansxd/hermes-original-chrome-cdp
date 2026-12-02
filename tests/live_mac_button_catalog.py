@@ -166,6 +166,50 @@ wait_for_load()""")
             self.assertEqual(marker.strip(), 'yes' if i else 'None')
             task.end()
 
+    def test_last_of_repeated_links_is_reused_without_changing_the_target(self):
+        search = "document.querySelectorAll('a')"
+        query = f"[...{search}].filter(e=>e.textContent.trim()==='Protocols').pop()"
+        click = "(() => {const target=" + query + ";target.click();return target===globalThis.expected})()"
+        for stage in ('cold', 'warm', 'stale', 'repaired'):
+            task = self.task('Default' if stage == 'cold' else os.environ.get('ORIGINAL_CHROME_SECOND_PROFILE', 'Profile 2'))
+            self.open_iana(task, 'about')
+            task.run("""assert js('''(() => {
+              const links=Array.from(document.links).filter(e=>e.textContent.trim()==='Protocols');
+              if (links.length < 2) return false;
+              links[0].setAttribute('data-old-control','');
+              globalThis.expected=links.at(-1);
+              globalThis.delivered=0;
+              document.addEventListener('click',e=>{
+                e.preventDefault(); globalThis.delivered += e.target===globalThis.expected ? 1 : 10;
+              },true);
+              return true;
+            })()''')""")
+            session = next(iter(self.provider.sessions.values()))
+            if stage == 'warm':
+                # Sites can wrap layout methods even though this click only reads text.
+                task.run("""js('''(() => {
+                  const original = Element.prototype.getClientRects;
+                  Element.prototype.getClientRects = function () { return original.call(this) };
+                })()''')""")
+            if stage == 'stale':
+                with closing(sqlite3.connect(session.buttons.catalog.path)) as db, db:
+                    db.execute('UPDATE native_buttons SET selectors=? WHERE name=?',
+                               (json.dumps(['[data-old-control]']), 'protocols'))
+            forward = session.wire.call
+
+            def observe(method, params=None, *args, **kwargs):
+                if method == 'Runtime.evaluate' and search in params.get('expression', ''):
+                    marker = '(globalThis.fullLinkSearch=true,' + search + ')'
+                    params = {**params, 'expression': params['expression'].replace(search, marker)}
+                return forward(method, params, *args, **kwargs)
+
+            with patch.object(session.wire, 'call', observe):
+                self.assertEqual(task.run('print(js(' + repr(click) + '))').strip(), 'True')
+            self.assertEqual(task.run('print(js("globalThis.delivered"))').strip(), '1')
+            self.assertEqual(task.run('print(js("!!globalThis.fullLinkSearch"))').strip(),
+                             str(stage in ('cold', 'stale')), stage)
+            task.end()
+
     def test_native_pointer_reuses_or_repairs_the_exact_control(self):
         task = self.task('Default')
         self.open_iana(task, 'about')

@@ -10,10 +10,11 @@ import tree_sitter_javascript
 LANGUAGE = Language(tree_sitter_javascript.language())
 METHODS = Query(LANGUAGE, '''(call_expression
     function: (member_expression property: (property_identifier) @method)
-    (#any-of? @method "querySelector" "find" "click" "getBoundingClientRect")) @call''')
+    (#any-of? @method "querySelector" "find" "pop" "click" "getBoundingClientRect")) @call''')
 RESOLVE = Path(__file__).with_name('native_lookup.js').read_text()
 # Unknown predicates may use the array/index, mutate the document, or call user code.
 LITERAL = r"""(?:"[^"\\\r\n]*"|'[^'\\\r\n]*')"""
+TEXT_EQUALITY = re.compile(r'[\w$]+\s*\.\s*textContent\s*(?:\.\s*trim\s*\(\s*\)\s*)?===\s*' + LITERAL)
 QUERY = r'document\s*\.\s*querySelectorAll\s*\(\s*(?P<selector>' + LITERAL + r')\s*\)'
 ARRAYS = (re.compile(r'\[\s*\.\.\.\s*' + QUERY + r'\s*\]'),
           re.compile(r'Array\s*\.\s*from\s*\(\s*' + QUERY + r'\s*\)'))
@@ -132,19 +133,31 @@ def rewrite(expression, origin, entries):
     edits = []
     for call, member in methods:
         method = member.child_by_field_name('property').text
-        if call not in lookups or method not in (b'find', b'querySelector'):
+        if call not in lookups or method not in (b'find', b'pop', b'querySelector'):
             continue
+        last = method == b'pop'
+        lookup = call
+        if last:
+            # Only a fresh filter result: popping a retained array would mutate page state.
+            lookup = member.child_by_field_name('object')
+            if call.child_by_field_name('arguments').named_children or receiver(lookup, b'filter') is None:
+                continue
+            member = lookup.child_by_field_name('function')
         obj = member.child_by_field_name('object').text.decode()
-        args = call.child_by_field_name('arguments').named_children
+        args = lookup.child_by_field_name('arguments').named_children
         if len(args) != 1:
             continue
         argument = args[0].text.decode()
         test = 'null'
         uses_regex = False
-        if method == b'find':
+        if method == b'find' or last:
             predicate = label_predicate(args[0])
             array = next((m for pattern in ARRAYS if (m := pattern.fullmatch(obj))), None)
             if predicate is None or not array:
+                continue
+            # filter normally visits every node. Only skip reads for a plain
+            # label comparison, never callbacks or RegExp operations with observable effects.
+            if last and not TEXT_EQUALITY.fullmatch(args[0].child_by_field_name('body').text.decode()):
                 continue
             label, uses_regex = predicate
             selector = array['selector'][1:-1]
@@ -164,7 +177,7 @@ def rewrite(expression, origin, entries):
         original = call.text.decode()
         hint = label if uses_regex else None
         values = ','.join(json.dumps(v) for v in (origin, selector, paths, hint))
-        replacement = f'({RESOLVE})(document,{values},{test},()=>({original}))'
+        replacement = f'({RESOLVE})(document,{values},{test},()=>({original}),{json.dumps(last)})'
         edits.append((call.start_byte, call.end_byte, replacement.encode()))
     for start, end, replacement in sorted(edits, reverse=True):
         source = source[:start] + replacement + source[end:]

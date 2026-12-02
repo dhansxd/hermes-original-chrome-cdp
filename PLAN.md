@@ -15,7 +15,7 @@ Install, enable, update, disable and remove through the [documented Hermes lifec
 
 ## Local Mac catalog experiment
 
-The `experiment/mac-native-click-catalog` branch starts at stable `f64b26c7`. Observe native clicks on named controls in the selected Chrome task window. Store reusable locators per web origin across profiles and tasks. Consult saved controls during ordinary native input as well as explicit name requests. A native script retains its side effects and first-match semantics. A coordinate still targets the specified point. After a layout change, an observed click on the rediscovered control updates the stored locator.
+The `experiment/mac-native-click-catalog` branch starts at stable `f64b26c7`. Observe native clicks on named controls in the selected Chrome task window. Store reusable locators per web origin across profiles and tasks. Consult saved controls during ordinary native input as well as explicit name requests. Preserve the original click target, return value and side effects, including whether a script asks for the first or last matching element. A coordinate still targets the specified point. After a layout change, an observed click on the rediscovered control updates the stored locator.
 
 Use the public Hermes dispatcher with a temporary Hermes home for the comparison. On IANA, click Domains from About, start another task in a different Chrome profile, click Domains from Numbers, and check both the destination and the reported source. On ElevenLabs, use the existing signed-in test profile to open Voice Design with a native coordinate click. Stop at the editor. Check task-window cleanup after each scenario. A separate model-driven CLI run checks whether an ordinary request finds the feature.
 

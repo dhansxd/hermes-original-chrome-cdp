@@ -1,5 +1,5 @@
 // Run only inside the agent's evaluation; keep the page's DOM methods untouched.
-function savedLookup(doc, origin, selector, paths, regexHint, predicate, original) {
+function savedLookup(doc, origin, selector, paths, regexHint, predicate, original, lastMatch) {
   function cached() {
     if (doc !== globalThis.document || doc.location.origin !== origin) return null;
     // A site's own implementation may return different nodes or have side effects.
@@ -9,10 +9,11 @@ function savedLookup(doc, origin, selector, paths, regexHint, predicate, origina
     if (doc.querySelector !== methods.querySelector || !native(methods.querySelector)) return null;
     if (!native(matches) || !native(querySelectorAll)) return null;
     if (predicate && (doc.querySelectorAll !== methods.querySelectorAll || !native(methods.querySelectorAll) ||
-        Array !== globalThis.Array || !native(Array.from) || !native(Array.prototype.find) ||
-        !native(NodeList.prototype[Symbol.iterator]) || !native(Element.prototype.getClientRects) ||
-        !native(Element.prototype.getBoundingClientRect) ||
-        !native(String.prototype.trim) || !native(String.prototype.replace) ||
+        Array !== globalThis.Array || !native(Array.from) ||
+        !native(NodeList.prototype[Symbol.iterator]) || !native(String.prototype.trim))) return null;
+    if (predicate && !lastMatch && (!native(Array.prototype.find) ||
+        !native(Element.prototype.getClientRects) || !native(Element.prototype.getBoundingClientRect) ||
+        !native(String.prototype.replace) ||
         !native(RegExp.prototype[Symbol.replace]) || !native(RegExp.prototype.exec) ||
         !native(RegExp.prototype.test))) return null;
     // Limit the native selector to the branches before the catalog target.
@@ -62,6 +63,34 @@ function savedLookup(doc, origin, selector, paths, regexHint, predicate, origina
       };
     }
     const accepts = node => matches.call(node, selector) && (!predicate || predicate(node));
+    if (lastMatch) {
+      if (!native(Array.prototype.filter) || !native(Array.prototype.pop) ||
+          !native(Object.getOwnPropertyDescriptor(Node.prototype, 'textContent').get)) return null;
+      let saved = null;
+      for (const path of paths) {
+        const control = doc.querySelector(path);
+        if (!control) continue;
+        // A label inside the recorded control can be the last match, even when
+        // the control's own text also matches.
+        const children = querySelectorAll.call(control, selector);
+        let candidate = null;
+        for (let i = children.length - 1; i >= 0; i--) {
+          if (predicate(children[i])) { candidate = children[i]; break; }
+        }
+        if (!candidate && accepts(control)) candidate = control;
+        if (candidate && (!saved || (saved.compareDocumentPosition(candidate) & Node.DOCUMENT_POSITION_FOLLOWING))) {
+          saved = candidate;
+        }
+      }
+      if (!saved) return null;
+      // A later matching element takes precedence over every catalog entry.
+      const remaining = doc.createTreeWalker(doc, NodeFilter.SHOW_ELEMENT);
+      remaining.currentNode = saved;
+      for (let node = remaining.nextNode(); node; node = remaining.nextNode()) {
+        if (accepts(node)) return null;
+      }
+      return saved;
+    }
     for (const path of paths) {
       const control = doc.querySelector(path);
       if (!control) continue;
