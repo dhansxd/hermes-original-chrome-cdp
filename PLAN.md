@@ -14,6 +14,19 @@ The main branch provides the selected original Chrome device and profile, launch
 
 Install, enable, update, disable and remove through the [documented Hermes lifecycle](README.md#update-and-lifecycle). The [experimental branch](https://github.com/dhansxd/hermes-original-chrome-cdp/tree/restore-native-browser) retains the reusable-button catalog and its history.
 
+## Stable 0.21.3 background tab guidance
+
+On the same macOS, Chrome, Hermes and Browser Harness versions as the dialog
+comparison below, explicit tab selection on `4c5b8b7` left a background page
+hidden. On that same target, native CDP focus emulation made the page visible
+and disabling it restored the hidden state. This opened the actual upload
+menu in YouTube Studio and advanced playback on an existing Instagram Reel.
+The first Studio probe used an obsolete selector and failed to find the
+button. Targeting its visible accessible name succeeded. An Instagram
+composer also decoded a 47-second 1080×1920 attachment on a background
+tab. The test discarded that draft inside the composer.
+The change documents the existing native helper in the profile skill.
+
 ## Stable 0.21.2 dialog verification
 
 On macOS 27.2.1, Chrome 158.0.8127.107, Hermes 0.23.5 and Browser Harness
