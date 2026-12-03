@@ -14,6 +14,22 @@ The main branch provides the selected original Chrome device and profile, launch
 
 Install, enable, update, disable and remove through the [documented Hermes lifecycle](README.md#update-and-lifecycle). The [experimental branch](https://github.com/dhansxd/hermes-original-chrome-cdp/tree/restore-native-browser) retains the reusable-button catalog and its history.
 
+## Stable 0.21.1 verification
+
+On macOS 27.2.1 with Chrome 158.0.8127.107 and Hermes 0.23.5, stable
+`f64b26c7` rejected retention of a task with a second physical window on IANA.
+The relay regression also reproduced the rejection of an owned new tab when
+Chrome placed it in another window. Ordinary turn cleanup of a site popup and
+retention of a single window passed on that revision.
+
+On `c6b56a32`, 238 unit tests and the six public-site cases in
+`tests/live_click_and_input.py` passed. Native Hermes opened an ordinary tab
+in the same window, retained and resumed the same three page IDs across two
+windows, and closed only the owning task's pages. After the original page was
+closed between turns, the native `ensure_real_tab()` helper selected the
+surviving popup. Ordinary turn cleanup also closed a separate `noopener` popup
+while the other task continued browsing on the same profile.
+
 ## Stable 0.21.0 verification
 
 Compared the installed experiment at `28f037420f770089260d5bfcf2326a3a3eeda127` with the 0.21.0 revision containing this record on macOS 27.2.1, Chrome 158.0.8127.38 and Hermes 0.23.5.
