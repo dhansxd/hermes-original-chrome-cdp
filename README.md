@@ -138,7 +138,7 @@ Choose a directory ID from the returned list and select it for a named session.
 Use the same session alias in `browser_exec`.
 
 ```json
-{"session": "research", "code": "# Opening a page in the selected profile\nnew_tab('https://example.com')\nprint(page_info())"}
+{"session": "research", "code": "# Opening a page in the selected profile\ngoto_url('https://example.com')\nwait_for_load()\nprint(page_info())"}
 ```
 
 Each agent has its own session namespace and windows, including when agents use

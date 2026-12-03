@@ -14,6 +14,31 @@ The main branch provides the selected original Chrome device and profile, launch
 
 Install, enable, update, disable and remove through the [documented Hermes lifecycle](README.md#update-and-lifecycle). The [experimental branch](https://github.com/dhansxd/hermes-original-chrome-cdp/tree/restore-native-browser) retains the reusable-button catalog and its history.
 
+## Stable 0.21.2 dialog verification
+
+On macOS 27.2.1, Chrome 158.0.8127.107, Hermes 0.23.5 and Browser Harness
+0.1.13, an unsaved edit in the real YouTube Studio channel editor triggered
+Chrome's `beforeunload` dialog when reloaded. The test used two task-owned
+tabs and never published the edit. With a DOM read outstanding, both
+`f64b26c7` and `0b737dee` blocked target discovery on the same client
+connection. Direct CDP to the same Chrome installation could still find the
+target, cancel leaving and read the unsaved text.
+
+The stable fix ports the dialog transport and regression tests from
+`ac5416fb`. Both the direct protocol probe and the native Hermes dispatcher
+could dismiss the dialog and read the original unsaved text on the same
+target. With the native dispatcher attached to the sibling tab, the dialog
+event's CDP session also delivered the answer to the correct editor. An
+initial sibling-tab run timed out in native navigation before reaching the
+editor. The rerun reached the editor and passed. The comparison establishes
+a blocked-recovery bug across the two stable revisions. It does not attribute
+the site's decision to prompt to the number of tabs.
+
+All 241 unit tests, the Hermes plugin validator, six public-site browser
+checks, and the live file-transfer scenario passed. The latter verified a
+W3C upload, RFC scrolling, Python documentation input and a PyPI download
+against its published checksum.
+
 ## Stable 0.21.1 verification
 
 On macOS 27.2.1 with Chrome 158.0.8127.107 and Hermes 0.23.5, stable
