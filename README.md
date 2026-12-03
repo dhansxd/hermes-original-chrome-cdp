@@ -203,7 +203,7 @@ After the requested page or action is ready, use `{"action":"keep_window"}` with
 Use it for a request to keep a window open or a task that clearly needs to remain
 available. In the same Hermes conversation, `{"action":"list_windows"}` shows
 the kept windows. Pass the listed session ID to `browser_exec` to continue in that
-window, or use `{"action":"close_window"}` with that ID to close it.
+session, or use `{"action":"close_window"}` with that ID to close all its owned pages, including popups.
 
 The window stays available across turns while the Hermes process and its
 Chrome connection are running. Ending the conversation or unloading the plugin
@@ -229,8 +229,9 @@ The explicit profile-directory launch selects the requested profile directly.
 
 Each session opens one initial window. After consent and profile verification,
 the relay hands that same blank page to the native driver's first bootstrap
-request. Later native tab requests open beside the task’s page in that window.
-An explicit request for another Chrome window is tracked under the same task.
+request. Ordinary new tabs open from the task’s page, usually in the same
+window. If Chrome opens a separate window for a tab or a site popup, the
+owned child stays with its task. Keep, resume and cleanup use that ownership.
 
 For running Chrome, the plugin forwards explicit profile/window arguments through
 Chrome's local ProcessSingleton socket after checking the connected process ID,

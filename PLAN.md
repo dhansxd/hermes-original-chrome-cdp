@@ -7,7 +7,8 @@ The main branch provides the selected original Chrome device and profile, launch
 - Plugin loading leaves the native browser tool registration and page code intact.
 - Chrome starts from a stopped or windowless state and supports an existing desktop session. The plugin only cleans up the windows it owns.
 - Concurrent tasks can use the same or different profiles. Profile rules and subagent inheritance continue to apply. Changing the default leaves existing sessions intact.
-- A retained window can be resumed and closed within its owning conversation. Stop, failure, disconnect and normal completion retain their established cleanup behavior.
+- Normal tabs may share a window. A site, Chrome or Browser Harness may open another window during the task. Keep, resume and close operate on the task's own pages across those windows. Preserve the windows and tabs of other tasks and the user.
+- Retention is available within the owning conversation. Stop, failure, disconnect and normal completion retain their established cleanup behavior.
 - The selected device handles the session. Remote Windows uses the existing SSH companion. Each installation uses its own local settings.
 - Test page interactions through the upstream dispatcher on real sites. Compare profile and session behavior against the previous installed revision.
 

@@ -55,11 +55,42 @@ class RelayTests(unittest.TestCase):
                          self.info('other-profile', 'owned', 'other-profile')]
         self.assertEqual({t['targetId'] for t in self.command('Target.getTargets')['targetInfos']}, {'owned', 'popup'})
 
+    def test_new_tab_remains_owned_if_chrome_opens_it_in_another_window(self):
+        upstream = self.wire.call.side_effect
+
+        def call(method, params=None, *args, **kwargs):
+            if method == 'Page.getFrameTree':
+                return {'frameTree': {'frame': {'id': 'frame'}}}
+            if method == 'Page.createIsolatedWorld':
+                return {'executionContextId': 1}
+            if method == 'Runtime.evaluate' and 'window.open(' in params['expression']:
+                marker = json.loads(params['expression'].split('window.open(')[1].split(',')[0])
+                self.targets.append(dict(self.info('child', 'owned'), url=marker))
+                return {'result': {'value': True}}
+            return upstream(method, params, *args, **kwargs)
+
+        self.wire.call.side_effect = call
+        self.assertEqual(self.session._open_owned_tab('owned', 'about:blank'), {'targetId': 'child'})
+        self.assertEqual({p['targetId'] for p in self.session._inventory()}, {'owned', 'child'})
+
     def test_foreign_attach_close_activate_are_refused_before_forwarding(self):
         for method in ('Target.attachToTarget', 'Target.closeTarget', 'Target.activateTarget'):
             with self.assertRaisesRegex(RuntimeError, 'does not belong'):
                 self.command(method, {'targetId': 'manual'})
             self.assertFalse(any(c.args[0] == method for c in self.wire.call.call_args_list))
+
+    def test_retained_task_with_closed_anchor_can_resume_its_surviving_popup(self):
+        self.targets.append(self.info('popup', 'owned'))
+        self.session.ready = True
+        self.session.kept_target = 'owned'
+        self.session._inventory()
+        self.targets.pop(1)
+        self.session._event({'method': 'Target.targetDestroyed', 'params': {'targetId': 'owned'}})
+        self.assertTrue(self.session.kept_window_exists())
+        self.assertEqual(self.session.kept_target, 'popup')
+        self.targets.pop()
+        self.session._event({'method': 'Target.targetDestroyed', 'params': {'targetId': 'popup'}})
+        self.assertFalse(self.session.kept_window_exists())
 
     def test_page_commands_remain_native(self):
         params = {'expression': 'document.querySelector("widget").shadowRoot.innerHTML', 'returnByValue': True}

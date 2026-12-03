@@ -171,7 +171,7 @@ Ask Hermes to leave the Chrome window open when you want to return to the page.
 In the same Hermes conversation, ask Hermes to continue in that window or close
 it. Hermes uses `keep_window`, `list_windows`, and `close_window` through
 `chrome_profiles`. Use the returned session ID to resume or close
-the exact window. The window remains available while the Hermes process and
+the same task, including its tabs and any popup windows it opened. Its pages remain available while the Hermes process and
 Chrome connection are running.
 
 ## Update

@@ -5,7 +5,7 @@ Read [PLAN.md](PLAN.md), [HANDOFF.md](HANDOFF.md), the README and the tutorial b
 ## Stable provider contract
 
 - Register original Chrome as a browser provider. Hermes owns the native browser_exec handler, schema and page code, including clicks, typing, forms, DOM, screenshots, uploads and downloads.
-- The pre-tool hook selects the owned session. Keep device selection, default and individual profile selection, subagent rules, original Chrome startup and connection consent, and one window per task. Agents may use the same profile concurrently. Preserve manual and peer windows during startup, browsing and cleanup.
+- The pre-tool hook selects the owned session. Keep device selection, default and individual profile selection, subagent rules, original Chrome startup and connection consent. Each task starts in its own window. Chrome or Browser Harness may open additional tabs or windows for that task. Track them by ownership throughout browsing, retention and cleanup. Agents may share a profile. Preserve manual and peer tabs and windows.
 - Use one selected device. Report a failure on that device. Use the actual Chrome profile through CDP without copying cookies or starting a second Chrome application.
 - Ordinary task windows close when the task ends. Keep a window when requested, resume its exact session in the same conversation, and close it when requested. Keep the existing stop, interruption, disconnect and cleanup behavior.
 - Use Hermes’s official plugin manager. Document the manual browser-provider selection and switch-back steps. Keep Hermes chat, replies, tools, core, Browser Harness and 9Router upstream.

@@ -174,24 +174,39 @@ class ChromeSession:
     def disconnected(self):
         return self.ready and self.wire.closed
 
+    def _resume_page(self, targets):
+        pages = [t for t in targets if t['type'] == 'page']
+        if not pages:
+            return None
+        ids = {p['targetId'] for p in pages}
+        return (next((p for p in pages if p['targetId'] == self.kept_target), None)
+                or next((p for p in pages if p.get('openerId') not in ids), pages[0]))
+
     def owned_window(self):
-        """Identify a single owned Chrome window before promising to keep it open."""
+        """Choose an owned page for resuming the whole task."""
         with self.start_lock:
             if self.closed or not self.ready or self.disconnected:
                 raise RuntimeError('Open the Chrome page before keeping its window.')
-            pages = [page for page in self._inventory() if page['type'] == 'page']
-            if not pages:
+            page = self._resume_page(self._inventory())
+            if page is None:
                 raise RuntimeError('This Chrome window has already closed.')
-            windows = {self.wire.call('Browser.getWindowForTarget', {'targetId': page['targetId']})['windowId']
-                       for page in pages}
-            if len(windows) != 1:
-                raise RuntimeError('The browser session has more than one Chrome window.')
-            page = next((page for page in pages if page['targetId'] == self.kept_target), pages[0])
             return page['targetId'], page.get('title', '')
 
     def kept_window_exists(self):
         with self.lock:
-            return not self.closed and self.ready and not self.disconnected and self.kept_target in self.owned
+            if self.closed or not self.ready or self.disconnected or not self.kept_target or not self.owned:
+                return False
+            if self.kept_target in self.owned:
+                return True
+        return self._retarget_kept_page(self._inventory())
+
+    def _retarget_kept_page(self, targets):
+        with self.lock:
+            page = self._resume_page([t for t in targets if t['targetId'] in self.owned])
+            if page is None or self.closed:
+                return False
+            self.kept_target = page['targetId']
+            return True
 
     def _profile(self):
         return self.desktop.profile(self.profile, refresh=True) if self.desktop else get_profile(self.profile, self.data)
@@ -297,8 +312,8 @@ class ChromeSession:
 
     def _open_owned_tab(self, parent, url):
         # Target.createTarget cannot address a specific Chrome window by ID.
-        # Open from the owned page and verify Chrome placed the tab beside it.
-        window = self.wire.call('Browser.getWindowForTarget', {'targetId': parent})['windowId']
+        # Opening from an owned page keeps ordinary tabs together. The marker
+        # and opener also identify the child if Chrome gives it another window.
         marker = 'about:blank#original-chrome-' + secrets.token_hex(16)
         session = self.wire.call('Target.attachToTarget', {'targetId': parent, 'flatten': True})['sessionId']
         try:
@@ -321,9 +336,6 @@ class ChromeSession:
             if time.monotonic() >= deadline:
                 raise RuntimeError('Chrome did not identify the new task tab.')
             time.sleep(.05)
-        if self.wire.call('Browser.getWindowForTarget', {'targetId': target})['windowId'] != window:
-            self.wire.call('Target.closeTarget', {'targetId': target})
-            raise RuntimeError('Chrome opened the tab outside its task window.')
         session = self.wire.call('Target.attachToTarget', {'targetId': target, 'flatten': True})['sessionId']
         try:
             self.wire.call('Runtime.evaluate', {'expression': 'window.opener = null'}, session)
@@ -442,7 +454,7 @@ class ChromeSession:
                     raise RuntimeError('Browser session is closed.')
                 targets = self._inventory()
                 if self.kept_target and bootstrap and not sessions:
-                    if any(t['targetId'] == self.kept_target for t in targets):
+                    if self._retarget_kept_page(targets):
                         return {'targetId': self.kept_target}
                     raise RuntimeError('The kept Chrome window has closed.')
                 if self.seed_url and any(t.get('url') == self.seed_url for t in targets):
