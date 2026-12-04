@@ -332,6 +332,42 @@ class ProviderTests(unittest.TestCase):
         self.assertIn(replacement_info['bb_session_id'], provider.sessions)
         self.assertIn(replacement, provider.owners)
 
+    def test_named_continuation_uses_only_live_parked_windows_in_its_conversation(self):
+        provider = plugin.ChromeProvider()
+        self.addCleanup(provider.unload)
+
+        def browse(task, session='chat', route='route', name='reading'):
+            return provider.prepare_call('browser_exec', {'session': name}, task, session_id=session,
+                                         session_key=route, turn_id=task, config=self.config())
+
+        def park(task, name):
+            session = Mock(lock=threading.RLock(), closed=False, disconnected=False, owned={'page'})
+            session.owned_window.return_value = ('page', 'Reading')
+            session.kept_window_exists.return_value = True
+            with patch('plugin.ChromeSession', return_value=session):
+                provider.create_session('bu-named-' + name)
+            provider.window_control('keep_window', name, task, 'chat', session_key='route')
+            provider.ended(session_id='chat', task_id=task, turn_id=task, completed=True)
+            return session
+
+        first = browse('one')['args']['session']
+        second = browse('two')['args']['session']
+        self.assertNotEqual(first, second)
+        old = park('one', first)
+        park('two', second)
+        self.assertNotIn(browse('peer', session='another')['args']['session'], (first, second))
+        self.assertNotIn(browse('peer', route='another')['args']['session'], (first, second))
+        self.assertNotIn(browse('new-task', name=None)['args']['session'], (first, second))
+        self.assertEqual(browse('three')['action'], 'block')
+        self.assertEqual(len(provider.sessions), 2)
+        old.kept_window_exists.return_value = False
+        with patch.object(provider, 'verify_at', side_effect=RuntimeError('Profile metadata changed')):
+            self.assertEqual(browse('three')['action'], 'block')
+        self.assertTrue(provider.profile_choices[second].parked)
+        provider.ended(session_id='chat', task_id='three', turn_id='three', failed=True)
+        self.assertEqual(browse('three')['args']['session'], second)
+        self.assertEqual(browse('three')['args']['session'], second)
+
     def test_interrupted_kept_window_is_closed_without_parking(self):
         provider = plugin.ChromeProvider()
         self.addCleanup(provider.unload)

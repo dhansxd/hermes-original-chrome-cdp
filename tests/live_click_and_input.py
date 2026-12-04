@@ -121,6 +121,11 @@ print(json.dumps({p['targetId']: cdp('Browser.getWindowForTarget', targetId=p['t
         self.assertEqual([row['session'] for row in windows], [session])
         resumed = task.call('browser_exec', session=session, code='print(js("performance.timeOrigin"))')
         self.assertEqual(resumed['output'].strip(), marker)
+        task.end()
+        task.turn_id = uuid.uuid4().hex
+        resumed = task.call('browser_exec', session='work', code='print(js("performance.timeOrigin"))')
+        self.assertEqual(resumed['session'], session)
+        self.assertEqual(resumed['output'].strip(), marker)
         closed = task.call('chrome_profiles', action='close_window', session=session)
         self.assertEqual(closed['state'], 'closed')
         self.assertEqual(task.call('chrome_profiles', action='list_windows')['windows'], [])

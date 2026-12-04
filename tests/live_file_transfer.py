@@ -10,6 +10,7 @@ from urllib.request import urlopen
 
 from native_host import Task, test_host
 from native_windows import verify_cleanup, window_keys
+from startup import PERSONAL
 
 
 class RealFileTransfers(unittest.TestCase):
@@ -31,8 +32,15 @@ class RealFileTransfers(unittest.TestCase):
                              "node=cdp('DOM.querySelector', nodeId=root, selector='#uploaded_file')['nodeId']\n"
                              f"cdp('DOM.setFileInputFiles', nodeId=node, files=[{str(page)!r}])")
                     task.run("js(\"document.querySelector('#uploaded_file').form.requestSubmit()\")")
-                    task.run("wait_for_element('#results', timeout=25)")
-                    result = task.run('print(js("document.body.innerText"))')
+                    deadline = time.monotonic() + 25
+                    result = ''
+                    while time.monotonic() < deadline:
+                        receipt = task.call('browser_exec', code='print(js("document.body.innerText"))',
+                                            expect_success=False)
+                        result = receipt.get('output', '')
+                        if receipt.get('success') and page.name in result and 'No errors' in result:
+                            break
+                        time.sleep(.25)
                     self.assertIn(page.name, result)
                     self.assertIn('No errors', result)
                     print('W3C_FILE_RECEIVED', flush=True)
@@ -62,7 +70,9 @@ class RealFileTransfers(unittest.TestCase):
                     archive = next(file for file in metadata['urls'] if file['packagetype'] == 'sdist')
                     task.run("goto_url('https://pypi.org/project/six/1.17.0/#files')")
                     task.run('wait_for_element(\'a[href*="six-1.17.0.tar.gz"]\', timeout=25)')
-                    directory = Path.home() / 'Downloads'
+                    preferences = json.loads((PERSONAL / 'Default' / 'Preferences').read_text())
+                    directory = Path(preferences.get('download', {}).get('default_directory') or
+                                     Path.home() / 'Downloads')
                     old = set(directory.glob('six-1.17.0*.gz'))
                     task.run("""js("Array.from(document.links).find(a=>a.href.endsWith('six-1.17.0.tar.gz')).click()")""")
                     for _ in range(80):

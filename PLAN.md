@@ -8,11 +8,30 @@ The main branch provides the selected original Chrome device and profile, launch
 - Chrome starts from a stopped or windowless state and supports an existing desktop session. The plugin only cleans up the windows it owns.
 - Concurrent tasks can use the same or different profiles. Profile rules and subagent inheritance continue to apply. Changing the default leaves existing sessions intact.
 - Normal tabs may share a window. A site, Chrome or Browser Harness may open another window during the task. Keep, resume and close operate on the task's own pages across those windows. Preserve the windows and tabs of other tasks and the user.
-- Retention is available within the owning conversation. Stop, failure, disconnect and normal completion retain their established cleanup behavior.
+- Retention is available within the owning conversation on every Hermes entry point and website. An explicit session name with one matching kept window resumes that window. The exact session ID can also identify a window. Stop, failure, disconnect and normal completion retain their established cleanup behavior.
 - The selected device handles the session. Remote Windows uses the existing SSH companion. Each installation uses its own local settings.
 - Test page interactions through the upstream dispatcher on real sites. Compare profile and session behavior against the previous installed revision.
 
 Install, enable, update, disable and remove through the [documented Hermes lifecycle](README.md#update-and-lifecycle). The [experimental branch](https://github.com/dhansxd/hermes-original-chrome-cdp/tree/restore-native-browser) retains the reusable-button catalog and its history.
+
+## Stable 0.21.4 window continuation
+
+On macOS 27.2.1 with Chrome 158.0.8127.108, Hermes 0.23.5 and Browser Harness
+0.1.13, the native dispatcher resumed the kept IANA document by exact ID on
+`a1a32df`. Repeating its explicit session name in a later turn opened a second
+window. With the 0.21.4 change, both calls preserved the original target ID,
+document time origin and single task window.
+
+In isolated Hermes contexts for cron and WhatsApp, the same named continuation
+worked on IANA and Python.org. A locally installed beforeunload handler in each
+test tab triggered a Chrome dialog. A separate call to the same session found
+the dialog, cancelled navigation and read the original document. Test cleanup
+preserved the pre-existing Chrome window. The six public-site scenarios passed
+together on rerun. The first pass encountered a concurrent Chrome profile
+metadata change during profile selection. The file-transfer test now waits
+for the upload receipt and checks Chrome's configured download directory.
+It passed on both revisions, including the download checksum. The 242 unit
+tests and Hermes plugin validation passed on the candidate.
 
 ## Stable 0.21.3 background tab guidance
 

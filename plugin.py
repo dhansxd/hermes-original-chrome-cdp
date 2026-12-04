@@ -325,6 +325,21 @@ class ChromeProvider(BrowserProvider):
                                 return {'action': 'block', 'message': 'This alias has several browser sessions. '
                                         'Use the session ID returned by chrome_profiles.'}
                             existing = selected[0]
+                # A new turn may have a different task ID in the same conversation.
+                # Only an explicitly named, parked window can be resumed by alias.
+                if existing is None and tool_name == 'browser_exec' and args.get('session') and session_id:
+                    parked = [
+                        item for item in self.profile_choices.values()
+                        if item.parked and not item.finished and item.owner[1:] == owner[1:]
+                        and item.alias == alias and any(session.kept_window_exists()
+                                                       for _, session in self._browser_sessions(item.browser_name))
+                    ]
+                    if len(parked) > 1:
+                        return {'action': 'block', 'message': 'Several kept windows have this name. '
+                                'Use the session ID from chrome_profiles list_windows.'}
+                    if parked:
+                        existing = parked[0]
+                        alias = existing.browser_name
                 reuse = existing is not None and existing.owner == owner and existing.turn_id == turn
                 resume = existing is not None and existing.parked
                 if resume:
@@ -348,29 +363,31 @@ class ChromeProvider(BrowserProvider):
             if result and result.get('action') == 'modify':
                 name = result['args']['session']
                 base = self.profile_routes.get(existing.browser_name if reuse else name, name)
-                choice = self.profile_choices.setdefault(base, SessionProfile(owner, alias=alias, device=self.default_device()))
+                choice = self.profile_choices.setdefault(
+                    base, SessionProfile(owner, alias=alias, device=self.default_device(), turn_id=turn))
                 if choice.finished or choice.switching:
                     return {'action': 'block', 'message': 'This browser session is finishing or changing Chrome profile.'}
+                choice.platform = get_session_env('HERMES_SESSION_PLATFORM', '')
+                if tool_name == 'browser_exec':
+                    try:
+                        self.require_device(choice.device)
+                        if choice.profile is None:
+                            choice.profile = self.choose_profile(choice)
+                            choice.browser_name = base
+                            self.profile_routes[base] = base
+                        else:
+                            choice.profile = self.verify_at(choice.device, choice.profile)
+                    except (OSError, ValueError, RuntimeError, KeyError) as error:
+                        return {'action': 'block', 'message': f'Could not access Chrome on {choice.device!r}: {error}'}
+                    name = choice.browser_name
+                    if name in self.finishing:
+                        return {'action': 'block', 'message': 'Original Chrome session is closing.'}
                 choice.owner = owner
                 choice.parked = False
-                choice.turn_id = kwargs.get('turn_id', '')
-                choice.platform = get_session_env('HERMES_SESSION_PLATFORM', '')
+                choice.turn_id = turn
                 if tool_name == PROFILE_TOOL:
                     result['args']['session'] = base
                     return result
-                try:
-                    self.require_device(choice.device)
-                    if choice.profile is None:
-                        choice.profile = self.choose_profile(choice)
-                        choice.browser_name = base
-                        self.profile_routes[base] = base
-                    else:
-                        choice.profile = self.verify_at(choice.device, choice.profile)
-                except (OSError, ValueError, RuntimeError, KeyError) as error:
-                    return {'action': 'block', 'message': f'Could not access Chrome on {choice.device!r}: {error}'}
-                name = choice.browser_name
-                if name in self.finishing:
-                    return {'action': 'block', 'message': 'Original Chrome session is closing.'}
                 if not any(session.disconnected for _, session in self._browser_sessions(name)):
                     self.owners[name] = owner
                     result['args']['session'] = name
@@ -767,7 +784,8 @@ def register(ctx):
                        'inheritance and the device default. Random is chosen once for an active session. '
                        'clear_rule restores inherited policy. Defaults affect new sessions. '
                        'keep_window retains the current task window when requested. list_windows returns retained '
-                       'session IDs for this conversation. Pass the ID to browser_exec to resume or close_window to close.',
+                       'session IDs for this conversation. Resume with the same explicit name or the listed ID '
+                       'in browser_exec. Pass the ID to close_window to close.',
         'parameters': {'type': 'object', 'properties': {
             'action': {'type': 'string', 'enum': ['list', 'list_devices', 'set_device', 'select', 'set_default', 'set_rule', 'clear_rule', *WINDOW_ACTIONS], 'default': 'list',
                        'description': 'list returns current profiles. select chooses or switches your named '
