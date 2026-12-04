@@ -1,6 +1,8 @@
 import concurrent.futures
 from contextlib import contextmanager
+import errno
 import json
+import os
 import sys
 import tempfile
 import threading
@@ -446,6 +448,7 @@ class RelayTests(unittest.TestCase):
                     ws.send(json.dumps({'id': identifier, 'method': 'Target.getTargets'}))
                     self.assertIn('fixture startup failure', json.loads(ws.recv())['error']['message'])
             self.assertEqual(launch.call_count, 1)
+        self.assertTrue(session.close(cleanup_wire=self.wire))
 
     def test_rejected_handshake_cleanup_is_not_falsely_reported_as_complete(self):
         session = relay.ChromeSession(Path('/fixture'), 'Default')
@@ -650,6 +653,47 @@ class RelayTests(unittest.TestCase):
         self.wire.close.assert_called_once()
         self.client.close.side_effect = None
         self.assertTrue(self.session.close())
+
+    @unittest.skipUnless(os.name == 'posix', 'POSIX relay wakeup pipe')
+    def test_transport_releases_listener_and_pipe_if_thread_cannot_start(self):
+        server = serve(lambda client: None, '127.0.0.1', 0)
+        descriptors = (server.shutdown_watcher, server.shutdown_notifier)
+        try:
+            with patch.object(relay, 'serve', return_value=server), \
+                    patch.object(threading.Thread, 'start', side_effect=RuntimeError('cannot start thread')):
+                with self.assertRaisesRegex(RuntimeError, 'cannot start thread'):
+                    relay.ChromeSession(Path('/fixture'), 'Default')
+            self.assertEqual(server.socket.fileno(), -1)
+            for fd in descriptors:
+                with self.assertRaises(OSError) as closed:
+                    os.fstat(fd)
+                self.assertEqual(closed.exception.errno, errno.EBADF)
+        finally:
+            server.socket.close()
+            for fd in descriptors:
+                try:
+                    os.close(fd)
+                except OSError:
+                    pass
+
+    @unittest.skipUnless(os.name == 'posix', 'POSIX relay wakeup pipe')
+    def test_transport_releases_its_pipe_even_when_chrome_cleanup_needs_retry(self):
+        descriptors = (self.session.server.shutdown_watcher, self.session.server.shutdown_notifier)
+        self.client.close.side_effect = RuntimeError('fixture failure')
+        self.assertFalse(self.session.close())
+        for fd in descriptors:
+            with self.assertRaises(OSError) as closed:
+                os.fstat(fd)
+            self.assertEqual(closed.exception.errno, errno.EBADF)
+        read_fd, write_fd = os.pipe()
+        try:
+            self.client.close.side_effect = None
+            self.assertTrue(self.session.close())
+            os.write(write_fd, b'a')
+            self.assertEqual(os.read(read_fd, 1), b'a')
+        finally:
+            os.close(read_fd)
+            os.close(write_fd)
 
     def test_target_discovery_waits_for_previous_commands_without_a_dialog(self):
         started, finish = threading.Event(), threading.Event()

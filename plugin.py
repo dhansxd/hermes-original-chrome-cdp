@@ -32,6 +32,7 @@ else:
 NAME = 'original-chrome-default'
 PROFILE_TOOL = 'chrome_profiles'
 WINDOW_ACTIONS = ('keep_window', 'list_windows', 'close_window')
+SESSION_ID = re.compile(r'hc-[0-9a-f]{20}-[0-9a-f]{20}(?:-[0-9a-f]{12})?')
 
 
 @dataclass
@@ -57,7 +58,6 @@ class ChromeProvider(BrowserProvider):
         self.get_setting, self.data = get_setting, data
         self.set_setting = set_setting
         self.cleanup_directory = cleanup_directory
-        self.instance_id = uuid.uuid4().hex
         self.sessions = {}
         self.owners = {}
         self.waiting = {}
@@ -287,6 +287,54 @@ class ChromeProvider(BrowserProvider):
                     len(self.sessions), len(self.owners))
         return complete
 
+    def _resolve_choice(self, alias, owner, turn, *, named, browse, selection, device):
+        """Resolve a live ID or an alias before allocating a native session."""
+        if not isinstance(alias, str):
+            raise ValueError('Invalid browser session name.')
+        direct = self.profile_routes.get(alias)
+        if direct is not None:
+            choice = self.profile_choices[direct]
+            if (choice.owner != owner or choice.turn_id != turn) and not choice.parked:
+                raise ValueError('This Chrome session belongs to another task or turn.')
+            if choice.parked and (not (browse or selection) or alias != choice.browser_name):
+                raise ValueError('Use the current kept Chrome window ID to continue.')
+            return direct
+        if SESSION_ID.fullmatch(alias):
+            raise ValueError('This Chrome session has closed or is unavailable. Use list_windows to see kept windows.')
+
+        current = [key for key, item in self.profile_choices.items()
+                   if item.owner == owner and item.turn_id == turn and item.alias == alias]
+        active = [key for key in current if self.profile_choices[key].browser_name in self.owners]
+        if len(active) > 1:
+            raise ValueError('Several windows have this name. Use the session ID returned by chrome_profiles.')
+        if active:
+            return active[0]
+        has_selection = any(self.profile_choices[key].profile is not None for key in current)
+        if named and owner[1] and (selection or (browse and not has_selection)):
+            parked = [key for key, item in self.profile_choices.items()
+                      if item.parked and not item.finished and item.owner[1:] == owner[1:] and item.alias == alias
+                      and (not selection or (item.device == device and item.profile.id == selection))
+                      and any(session.kept_window_exists() for _, session in self._browser_sessions(item.browser_name))]
+            if len(parked) > 1:
+                raise ValueError('Several kept windows have this name. Use the session ID from chrome_profiles list_windows.')
+            if parked:
+                return parked[0]
+        return current[0] if current else None
+
+    def _release_closed_kept_windows(self):
+        with self.lock:
+            parked = [(key, item.turn_id, self._browser_sessions(item.browser_name))
+                      for key, item in self.profile_choices.items() if item.parked and not item.finished]
+        for key, turn, sessions in parked:
+            try:
+                # A lost connection cannot establish that the user closed the window.
+                if any(not session.ready or session.closed or session.disconnected
+                       or any(t['type'] == 'page' for t in session._inventory()) for _, session in sessions):
+                    continue
+            except (OSError, RuntimeError, TimeoutError):
+                continue
+            self.finish(session_name=key, expected_turn=turn, completed=True)
+
     def prepare_call(self, tool_name, args, task_id, session_id='', session_key='', **kwargs):
         if tool_name not in {'browser_exec', PROFILE_TOOL}:
             return None
@@ -301,6 +349,9 @@ class ChromeProvider(BrowserProvider):
         if tool_name == PROFILE_TOOL and args.get('action') in WINDOW_ACTIONS:
             # These actions address an existing window using its public alias or retained ID.
             return None
+        if (tool_name == PROFILE_TOOL and args.get('action') == 'set_device' and task_id and session_id
+                and args.get('device') != self.default_device()):
+            self._release_closed_kept_windows()
         with self.lock:
             if self.unloading:
                 return {'action': 'block', 'message': 'Original Chrome provider is unloading.'}
@@ -310,48 +361,23 @@ class ChromeProvider(BrowserProvider):
                 alias = args.get('session') or 'default'
                 owner = (task_id, session_id, route)
                 turn = kwargs.get('turn_id', '')
-                existing = self.profile_choices.get(self.profile_routes.get(alias)) if isinstance(alias, str) else None
-                if existing is None:
-                    matches = [item for item in self.profile_choices.values()
-                               if item.owner == owner and item.turn_id == turn and item.alias == alias
-                               and not item.finished]
-                    existing = next((item for item in matches if item.browser_name in self.owners), None)
-                    if tool_name == 'browser_exec':
-                        # A profile can be selected before its first browser call owns a window.
-                        selected = [item for item in matches if item.profile is not None
-                                    and item.browser_name and item.browser_name not in self.owners]
-                        if selected:
-                            if existing is not None or len(selected) != 1:
-                                return {'action': 'block', 'message': 'This alias has several browser sessions. '
-                                        'Use the session ID returned by chrome_profiles.'}
-                            existing = selected[0]
-                # A new turn may have a different task ID in the same conversation.
-                # Only an explicitly named, parked window can be resumed by alias.
-                if existing is None and tool_name == 'browser_exec' and args.get('session') and session_id:
-                    parked = [
-                        item for item in self.profile_choices.values()
-                        if item.parked and not item.finished and item.owner[1:] == owner[1:]
-                        and item.alias == alias and any(session.kept_window_exists()
-                                                       for _, session in self._browser_sessions(item.browser_name))
-                    ]
-                    if len(parked) > 1:
-                        return {'action': 'block', 'message': 'Several kept windows have this name. '
-                                'Use the session ID from chrome_profiles list_windows.'}
-                    if parked:
-                        existing = parked[0]
-                        alias = existing.browser_name
-                reuse = existing is not None and existing.owner == owner and existing.turn_id == turn
+                browse = tool_name == 'browser_exec'
+                selection = args.get('profile') if not browse and args.get('action') == 'select' else None
+                device = args.get('device') or self.default_device()
+                base = self._resolve_choice(alias, owner, turn, named=bool(args.get('session')),
+                                            browse=browse, selection=selection, device=device)
+                existing = self.profile_choices.get(base)
                 resume = existing is not None and existing.parked
                 if resume:
-                    if (existing.owner[1:] != owner[1:] or not session_id or tool_name != 'browser_exec'
-                            or alias != existing.browser_name or existing.turn_id == turn):
-                        return {'action': 'block', 'message': 'The kept window requires its original Hermes conversation.'}
-                    if existing.finished or not any(s.kept_window_exists() for _, s in self._browser_sessions(alias)):
-                        return {'action': 'block', 'message': 'The kept Chrome window has closed. Start a new session if needed.'}
-                    reuse = True
-                elif existing is not None and existing.kept_title is not None and not reuse:
-                    return {'action': 'block', 'message': 'The kept Chrome window belongs to an active turn.'}
-                namespace = self.instance_id
+                    if existing.owner[1:] != owner[1:] or not session_id or existing.turn_id == turn:
+                        raise ValueError('The kept window requires its original Hermes conversation.')
+                    if selection and (existing.device != device or existing.profile.id != selection):
+                        raise ValueError('Close the kept Chrome window before switching its profile.')
+                    if existing.finished or not any(s.kept_window_exists() for _, s in self._browser_sessions(existing.browser_name)):
+                        raise ValueError('The kept Chrome window has closed. Start a new session if needed.')
+                # A newly opened window gets a fresh native cache key even if its
+                # predecessor was closed and reopened by alias in this very turn.
+                namespace = base or uuid.uuid4().hex
                 if tool_name == PROFILE_TOOL:
                     name = private_session_name(alias, task_id, session_id, kwargs.get('turn_id', ''), namespace)
                     result = {'action': 'modify', 'args': {'session': name}}
@@ -362,9 +388,10 @@ class ChromeProvider(BrowserProvider):
                 return {'action': 'block', 'message': str(error)}
             if result and result.get('action') == 'modify':
                 name = result['args']['session']
-                base = self.profile_routes.get(existing.browser_name if reuse else name, name)
+                base = base or name
                 choice = self.profile_choices.setdefault(
                     base, SessionProfile(owner, alias=alias, device=self.default_device(), turn_id=turn))
+                self.profile_routes[base] = base
                 if choice.finished or choice.switching:
                     return {'action': 'block', 'message': 'This browser session is finishing or changing Chrome profile.'}
                 choice.platform = get_session_env('HERMES_SESSION_PLATFORM', '')
@@ -374,7 +401,6 @@ class ChromeProvider(BrowserProvider):
                         if choice.profile is None:
                             choice.profile = self.choose_profile(choice)
                             choice.browser_name = base
-                            self.profile_routes[base] = base
                         else:
                             choice.profile = self.verify_at(choice.device, choice.profile)
                     except (OSError, ValueError, RuntimeError, KeyError) as error:
@@ -382,6 +408,19 @@ class ChromeProvider(BrowserProvider):
                     name = choice.browser_name
                     if name in self.finishing:
                         return {'action': 'block', 'message': 'Original Chrome session is closing.'}
+                if resume and selection:
+                    try:
+                        self.verify_at(choice.device, choice.profile)
+                    except (OSError, ValueError, RuntimeError, KeyError) as error:
+                        return {'action': 'block', 'message': str(error)}
+                    self.owners[choice.browser_name] = owner
+                if resume:
+                    # A list or an earlier selection in this turn can have reserved
+                    # this alias without opening a window. Release only that reservation.
+                    for key, item in list(self.profile_choices.items()):
+                        if (key != base and item.owner == owner and item.turn_id == turn
+                                and item.alias == choice.alias and item.browser_name not in self.owners):
+                            self.forget_profiles(session_name=key)
                 choice.owner = owner
                 choice.parked = False
                 choice.turn_id = turn

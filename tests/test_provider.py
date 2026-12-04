@@ -368,6 +368,70 @@ class ProviderTests(unittest.TestCase):
         self.assertEqual(browse('three')['args']['session'], second)
         self.assertEqual(browse('three')['args']['session'], second)
 
+    def test_reselection_preserves_profile_and_conversation_ownership(self):
+        provider = plugin.ChromeProvider()
+        self.addCleanup(provider.unload)
+
+        def prepare(tool, task, args, chat='chat'):
+            return provider.prepare_call(tool, args, task, session_id=chat, session_key=chat,
+                                         turn_id=task, config=self.config())
+
+        first = prepare('browser_exec', 'one', {'session': 'reading'})['args']['session']
+        session = Mock(lock=threading.RLock(), closed=False, disconnected=False, owned={'page'})
+        session.owned_window.return_value = ('page', 'Reading')
+        session.kept_window_exists.return_value = True
+        with patch('plugin.ChromeSession', return_value=session):
+            provider.create_session('bu-named-' + first)
+        provider.window_control('keep_window', first, 'one', 'chat')
+        provider.ended(session_id='chat', task_id='one', turn_id='one', completed=True)
+        self.assertEqual(prepare('browser_exec', 'peer', {'session': first}, 'other')['action'], 'block')
+
+        def select(profile):
+            args = {'session': 'reading', 'action': 'select', 'profile': profile}
+            args.update(prepare('chrome_profiles', 'two', args)['args'])
+            selected = provider.profiles(args, task_id='two', session_id='chat')
+            self.assertTrue(selected['success'], selected)
+            return selected['session']
+
+        pending = select('Profile 2')
+        self.assertNotEqual(pending, first)
+        self.assertTrue(provider.profile_choices[first].parked)
+        self.assertEqual(select('Default'), first)
+        self.assertNotIn(pending, provider.profile_routes)
+        self.assertEqual(provider.owners[first][0], 'two')
+        self.assertEqual(prepare('browser_exec', 'two', {'session': 'reading'})['args']['session'], first)
+
+    def test_switch_device_requires_confirmation_that_parked_pages_are_gone(self):
+        settings = {'windows_devices': {'pc': {'ssh_host': 'test-pc'}}}
+        provider = plugin.ChromeProvider(settings.get, set_setting=settings.__setitem__)
+        self.addCleanup(provider.unload)
+        context = dict(task_id='agent', session_id='chat', turn_id='first', config=self.config())
+        name = provider.prepare_call('browser_exec', {'session': 'work'}, **context)['args']['session']
+        session = Mock(lock=threading.RLock(), closed=False, ready=True, disconnected=False, owned={'tab'})
+        session.owned_window.return_value = ('tab', 'Library')
+        session.kept_window_exists.return_value = True
+        with patch('plugin.ChromeSession', return_value=session):
+            provider.create_session('bu-named-' + name)
+        provider.window_control('keep_window', name, 'agent', 'chat')
+        provider.ended(task_id='agent', session_id='chat', turn_id='first', completed=True)
+
+        def switch():
+            args = {'action': 'set_device', 'device': 'pc'}
+            args.update(provider.prepare_call('chrome_profiles', args, **{**context, 'turn_id': 'next'})['args'])
+            return provider.profiles(args, task_id='agent', session_id='chat')
+
+        session._inventory.return_value = [{'type': 'page', 'targetId': 'tab'}]
+        self.assertFalse(switch()['success'])
+        session.owned.clear()
+        session.kept_window_exists.return_value = False
+        session._inventory.side_effect = ConnectionError('temporarily unreachable')
+        self.assertFalse(switch()['success'])
+        self.assertIn(name, provider.owners)
+        session._inventory.side_effect = None
+        session._inventory.return_value = []
+        self.assertTrue(switch()['success'])
+        self.assertNotIn(name, provider.owners)
+
     def test_interrupted_kept_window_is_closed_without_parking(self):
         provider = plugin.ChromeProvider()
         self.addCleanup(provider.unload)

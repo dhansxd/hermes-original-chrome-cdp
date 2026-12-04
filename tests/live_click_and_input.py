@@ -4,6 +4,7 @@ import os
 import tempfile
 import unittest
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from native_host import Task, test_host
 from native_windows import verify_cleanup, window_keys
@@ -23,9 +24,106 @@ class PublicActions(unittest.TestCase):
         self.addCleanup(task.end)
         return task
 
+    def open_page(self, task, url):
+        # A native navigation can still commit after the helper's 5s reply deadline.
+        result = task.call('browser_exec', code=f'goto_url({url!r})', expect_success=False)
+        if not result.get('success'):
+            self.assertIn('Page.navigate timed out', result.get('stderr', ''))
+        origin = urlsplit(url).netloc
+        location = task.run(f"""import time
+for _ in range(30):
+    host = js("new URL(document.documentURI).host")
+    if host == {origin!r}: break
+    time.sleep(.5)
+print(host)""")
+        self.assertEqual(location.strip(), origin)
+        return result['session']
+
+    def test_reselect_profile_continues_exact_document(self):
+        import uuid
+
+        task = self.task()
+        task.select('Default')
+        self.open_page(task, 'https://developer.mozilla.org/en-US/docs/Web/HTML')
+        document = "print((current_tab()['targetId'], js('location.hostname'), js('performance.timeOrigin')))"
+        before = task.run(document)
+        self.assertIn('developer.mozilla.org', before)
+        kept = task.call('chrome_profiles', action='keep_window')['session']
+        task.end()
+        task.turn_id = uuid.uuid4().hex
+        task.call('chrome_profiles', action='list')
+        selected = task.call('chrome_profiles', action='select', profile='Default')
+        after = task.call('browser_exec', code=document)
+        self.assertEqual(after['output'], before)
+        self.assertEqual(selected['session'], kept)
+        self.assertEqual(after['session'], kept)
+
+    def test_closed_id_cannot_reopen_or_follow_a_replacement(self):
+        import uuid
+
+        task = self.task()
+        task.select('Default')
+        self.open_page(task, 'https://news.ycombinator.com/newest')
+        kept = task.call('chrome_profiles', action='keep_window')['session']
+        task.call('chrome_profiles', action='close_window', session=kept)
+
+        def check_closed():
+            before = window_keys()
+            reply = task.call('browser_exec', session=kept, code='print(page_info())', expect_success=False)
+            self.assertFalse(reply.get('success'), 'An expired ID silently opened a page')
+            self.assertIn('closed', json.dumps(reply).lower())
+            self.assertEqual(window_keys(), before)
+
+        check_closed()
+        fresh = task.call('browser_exec', code='print(page_info())')
+        self.assertNotEqual(fresh['session'], kept)
+        check_closed()
+        task.end()
+        task.turn_id = uuid.uuid4().hex
+        check_closed()
+
+    def test_explicit_profile_switch_keeps_the_owners_route_and_excludes_a_peer(self):
+        task = self.task()
+        inventory = task.call('chrome_profiles', action='list')['profiles']
+        alternate = next((row['id'] for row in inventory if row['id'] != 'Default'), None)
+        if alternate is None:
+            self.skipTest('A second original Chrome profile is needed for this comparison')
+        task.select('Default')
+        old = self.open_page(task, 'https://www.kernel.org/')
+        task.select(alternate)
+        self.open_page(task, 'https://www.jpl.nasa.gov/')
+        document = "print(current_tab()['targetId'], js('location.hostname'), js('performance.timeOrigin'))"
+        current = task.run(document)
+        self.assertIn('jpl.nasa.gov', current)
+        routed = task.call('browser_exec', session=old, code=document)
+        self.assertNotEqual(routed['session'], old)
+        self.assertEqual(routed['output'], current)
+        peer = self.task()
+        foreign = peer.call('browser_exec', session=old, code=document, expect_success=False)
+        self.assertFalse(foreign.get('success'), 'An ID issued to another agent was accepted')
+        self.assertEqual(task.run(document), current)
+
+    def test_manually_closed_kept_window_allows_device_selection(self):
+        from unittest.mock import patch
+
+        original_windows = window_keys()
+        task = self.task()
+        self.open_page(task, 'https://www.loc.gov/')
+        task.call('chrome_profiles', action='keep_window')
+        task.end()
+        relay, = self.provider.sessions.values()
+        relay.wire.call('Target.closeTarget', {'targetId': relay.kept_target})
+        # Chrome acknowledges the request before the native window disappears.
+        verify_cleanup(original_windows)
+        with patch.object(self.provider, 'configured_devices', return_value={'test-device': {}}):
+            task.turn_id = 'next'
+            task.call('chrome_profiles', action='set_device', device='test-device')
+        self.assertFalse(self.provider.owners)
+        self.assertFalse(self.provider.sessions)
+
     def test_offscreen_footer_with_native_input(self):
         task = self.task()
-        task.run("goto_url('https://www.python.org/about/')")
+        self.open_page(task, 'https://www.python.org/about/')
         task.run("""selector = 'footer a[href*="Privacy-Notice"]'
 wait_for_element(selector, timeout=20)
 point = js("(()=>{const e=document.querySelector('footer a[href*=Privacy-Notice]');e.scrollIntoView({block:'center'});const b=e.getBoundingClientRect();return [b.x+b.width/2,b.y+b.height/2]})()")
@@ -36,7 +134,8 @@ print(js("location.pathname"))""")
 
     def test_multiline_input_round_trip(self):
         task = self.task()
-        task.run("goto_url('https://httpbin.org/forms/post'); wait_for_element('textarea', timeout=20)")
+        self.open_page(task, 'https://httpbin.org/forms/post')
+        task.run("wait_for_element('textarea', timeout=20)")
         value = 'السطر الأول\n\nBaris ketiga'
         task.run(f"""js("document.querySelector('textarea').focus()")
 type_text({value!r})""")

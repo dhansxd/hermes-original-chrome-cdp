@@ -438,5 +438,18 @@ class HandshakeDiagnosticTests(unittest.TestCase):
                 consent.connect_with_consent('ws://127.0.0.1:5000/devtools/browser/id','/fixture',attach,backend=backend,timeout=1)
         attach.assert_not_called();backend.prepare.assert_not_called()
 
+    def test_last_accessibility_snapshot_is_released_after_preflight_failure(self):
+        backend = consent.MacConsent('/fixture', 5000)
+        backend.ax, _, _ = exact_sheet()
+        def observe():
+            backend.ax.refs.append(321)
+            raise consent.ConsentError('consent_preexisting')
+        backend.prepare = observe
+        with self.assertRaisesRegex(consent.ConsentError, 'consent_preexisting'):
+            consent._connect_with_consent('ws://127.0.0.1:5000/devtools/browser/id',
+                                          '/fixture', Mock(), backend=backend)
+        self.assertEqual(backend.ax.refs, [])
+        backend.ax.cf.CFRelease.assert_called_once_with(321)
+
 
 if __name__=='__main__':unittest.main()

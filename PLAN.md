@@ -14,6 +14,67 @@ The main branch provides the selected original Chrome device and profile, launch
 
 Install, enable, update, disable and remove through the [documented Hermes lifecycle](README.md#update-and-lifecycle). The [experimental branch](https://github.com/dhansxd/hermes-original-chrome-cdp/tree/restore-native-browser) retains the reusable-button catalog and its history.
 
+## Stable 0.21.5 session and profile verification
+
+Compared with `9326df8` using original Chrome 158.0.8127.108 on macOS
+27.2.1, Hermes 0.23.5 and Browser Harness 0.1.13. Reselecting the same
+profile by name on the previous release lost the open MDN document. Reusing
+a closed window ID in a later turn opened a blank page. Opening the same name
+again in the closing turn could instead hit the retired driver's endpoint.
+The candidate preserves the MDN target and document time origin. The Hacker
+News regression checks that closing expires its ID and that reopening by name
+creates a distinct working session. An agent can still explicitly select a
+different profile, and other conversations retain their own windows.
+Within the same active task an explicit profile switch keeps the earlier
+session reference usable for its owner, as covered by the round-trip test
+from `5c71477`. A peer cannot use that reference to browse the new profile.
+In a real kernel.org to NASA JPL profile switch, the baseline returned
+success when a peer supplied the first task's ID. The candidate rejects that
+request and the owner can still read its JPL document.
+
+On both revisions the native dispatcher followed a Wikipedia search to an
+article, opened a GitHub repository from a topic, zoomed OpenStreetMap, read
+a Hacker News discussion, and preserved a peer's open page on cleanup. W3C
+received the test upload, the PyPI download matched its published SHA-256,
+scrolling worked on RFC Editor, and typing worked on Python Docs.
+
+USGS, SQLite and ESA were open concurrently in three task windows across two
+profiles. Ending the first task preserved the other two documents on both
+revisions. The signed-in YouTube Studio dashboard and Instagram account
+editor also loaded on both revisions. These were read-only visits.
+
+On the previous release, closing a kept Library of Congress window manually
+left its ownership record blocking a device switch. The candidate releases
+that record after Chrome confirms the pages are gone. A live page or an
+unreachable connection still protects the old device. Device selection was
+tested in an isolated Hermes home. A physical Windows desktop was unavailable.
+
+The inventory reader retries once when Chrome replaces Local State during a
+read. Continuous replacement still reports the unstable inventory. macOS
+connection setup releases the final Accessibility snapshot on success and
+failure. In one process, successive visits to Project Gutenberg, Mozilla
+and the US National Park Service left 354, 708 and 1,062 Accessibility
+references on the old version. The candidate left zero after each task.
+Process descriptor counts were 9, 11 and 13 on the old version and 7, 7
+and 7 on the candidate. The relay now releases both ends of its shutdown
+pipe after the listener exits, including on retry or thread startup failure.
+The relay tests also passed with a separate websockets 16.0 installation.
+
+The native dispatcher in cron and WhatsApp session contexts resumed the same
+documents on NASA and YouTube, produced screenshots and dismissed an induced
+beforeunload dialog on its originating tab. These checks ran locally without
+scheduling a live job or sending a message. Native idle eviction also
+preserved the open document. Public navigation sometimes exceeded the native
+five-second reply deadline. The tests check the committed document on the same
+tab before interacting. Native browser tool registration and page actions
+remain upstream.
+
+The release passed 248 unit tests, all 15 Hermes plugin validation checks,
+and the 11 real Chrome cases in `live_click_and_input` and
+`live_file_transfer`. The Chrome window inventory returned to its starting
+state. This Mac run used the existing signed-in browser and did not force
+quit it to simulate a cold start.
+
 ## Stable 0.21.4 window continuation
 
 On macOS 27.2.1 with Chrome 158.0.8127.108, Hermes 0.23.5 and Browser Harness

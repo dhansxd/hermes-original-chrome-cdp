@@ -28,17 +28,23 @@ def list_profiles(data):
     try:
         if os.fstat(root).st_uid != os.getuid():
             raise RuntimeError('Chrome directory ownership is unavailable.')
-        descriptor = os.open('Local State', os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=root)
-        with os.fdopen(descriptor) as stream:
-            before = os.fstat(stream.fileno())
-            if not stat.S_ISREG(before.st_mode) or before.st_uid != os.getuid():
-                raise RuntimeError('Chrome metadata ownership is unavailable.')
-            rows = json.load(stream)['profile']['info_cache']
-            after = os.fstat(stream.fileno())
-            current = os.stat('Local State', dir_fd=root, follow_symlinks=False)
-            signature = lambda value: (value.st_dev, value.st_ino, value.st_size, value.st_mtime_ns)
-            if signature(before) != signature(after) or signature(after) != signature(current):
-                raise RuntimeError('Chrome metadata changed. Refresh the profile inventory.')
+        def signature(info):
+            return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns
+
+        # Chrome publishes Local State with an atomic rename while it is running.
+        for _ in range(2):
+            descriptor = os.open('Local State', os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=root)
+            with os.fdopen(descriptor) as stream:
+                before = os.fstat(stream.fileno())
+                if not stat.S_ISREG(before.st_mode) or before.st_uid != os.getuid():
+                    raise RuntimeError('Chrome metadata ownership is unavailable.')
+                rows = json.load(stream)['profile']['info_cache']
+                after = os.fstat(stream.fileno())
+                current = os.stat('Local State', dir_fd=root, follow_symlinks=False)
+                if signature(before) == signature(after) == signature(current):
+                    break
+        else:
+            raise RuntimeError('Chrome metadata changed. Refresh the profile inventory.')
         if not isinstance(rows, dict):
             raise ValueError('Chrome profile metadata is unavailable.')
         profiles = []

@@ -6,8 +6,10 @@ except window activation and mirrored native keyboard codes on shared macOS Chro
 This separates cooperative browser sessions; it is not a Python or web security sandbox.
 """
 import concurrent.futures
+import errno
 import json
 import logging
+import os
 import re
 import secrets
 import threading
@@ -167,9 +169,19 @@ class ChromeSession:
         self.logger = logging.Logger('original-chrome-cdp', logging.CRITICAL + 1)
         self.server = serve(self._client, '127.0.0.1', 0, origins=[None],
                             logger=self.logger, max_size=64 * 1024 * 1024, close_timeout=1)
+        # The websockets 15/16 sync server leaves its POSIX wakeup pipe open.
+        self.wakeup_pipe = {}
+        for name in ('shutdown_watcher', 'shutdown_notifier'):
+            fd = getattr(self.server, name, None)
+            if isinstance(fd, int):
+                self.wakeup_pipe[fd] = os.fstat(fd)
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True,
                                        name='chrome-session-endpoint')
-        self.thread.start()
+        try:
+            self.thread.start()
+        except RuntimeError:
+            self._stop_endpoint()
+            raise
         self.url = f'ws://127.0.0.1:{self.server.socket.getsockname()[1]}{self.path}'
 
     @property
@@ -708,6 +720,24 @@ class ChromeSession:
             finally:
                 wire.close()
 
+    def _stop_endpoint(self):
+        if self.thread.is_alive():
+            self.server.shutdown()
+            self.thread.join(2)
+            if self.thread.is_alive():
+                return False
+        self.server.socket.close()
+        for fd, identity in list(self.wakeup_pipe.items()):
+            try:
+                # A released descriptor may already belong to another task.
+                if os.path.samestat(identity, os.fstat(fd)):
+                    os.close(fd)
+            except OSError as exc:
+                if exc.errno != errno.EBADF:
+                    raise
+            del self.wakeup_pipe[fd]
+        return True
+
     def close(self, cleanup_wire=None):
         with self.start_lock:
             if self.cleanup_complete:
@@ -754,9 +784,8 @@ class ChromeSession:
                 except Exception:
                     success = False
             try:
-                self.server.shutdown()
-                self.thread.join(2)
-                success = success and not self.thread.is_alive()
+                if not self._stop_endpoint():
+                    success = False
             except Exception:
                 success = False
             if success and self.seed_dir:

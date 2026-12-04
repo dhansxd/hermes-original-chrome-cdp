@@ -166,17 +166,20 @@ def connect_with_consent(endpoint, data_root, connect, *, backend=None, timeout=
 
 def _connect_with_consent(endpoint, data_root, connect, *, backend=None, timeout=15,deadline=None,trace=None):
     trace=trace or ConsentTrace()
-    try:return _connect_attempt(endpoint,data_root,connect,backend=backend,timeout=timeout,deadline=deadline,trace=trace)
+    url=urlsplit(endpoint)
+    backend=backend or MacConsent(data_root,url.port,url.path)
+    try:return _connect_attempt(endpoint,data_root,connect,url=url,backend=backend,timeout=timeout,deadline=deadline,trace=trace)
     except ConsentError as exc:raise trace.failure(exc)
+    finally:
+        if isinstance(backend,MacConsent) and backend.ax is not None:
+            backend.ax.clear()
 
 
-def _connect_attempt(endpoint, data_root, connect, *, backend=None, timeout=15,deadline=None,trace):
+def _connect_attempt(endpoint, data_root, connect, *, url, backend, timeout=15,deadline=None,trace):
     deadline=time.monotonic()+timeout if deadline is None else deadline
     trace.values['phase']='preflight'
-    url=urlsplit(endpoint)
     if url.scheme!='ws' or url.hostname not in {'127.0.0.1','localhost','::1'} or not url.port or url.username or not url.path.startswith('/devtools/browser/'):
         raise ConsentError('consent_endpoint: expected local browser WebSocket')
-    backend=backend or MacConsent(data_root,url.port,url.path)
     if isinstance(backend,MacConsent):backend.deadline=deadline;backend.trace=trace
     baseline=set();issue=None
     # Establish a readable baseline before initiating another consent request.

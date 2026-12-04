@@ -204,8 +204,10 @@ Use it for a request to keep a window open or a task that clearly needs to remai
 available. In the same Hermes conversation, `{"action":"list_windows"}` shows
 the kept windows. Pass the same explicit session name to `browser_exec` to continue
 in its window. If several kept windows share a name, select the listed session ID.
-The ID also works directly. Use `{"action":"close_window"}` with the ID to close
-all its owned pages, including popups.
+Selecting the same profile again with the same explicit session name continues
+in the kept window. The ID also works directly. Use `{"action":"close_window"}`
+with the ID to close all its owned pages, including popups. That ID then
+expires. Opening the same name again gives the new window its own ID.
 
 The window stays available across turns while the Hermes process and its
 Chrome connection are running. Ending the conversation or unloading the plugin

@@ -94,6 +94,23 @@ class InventoryTests(ChromeFixture):
                 profiles.list_profiles(self.data)
         self.assertEqual(len(profiles.list_profiles(self.data)), 3)
 
+    def test_single_atomic_chrome_update_uses_the_new_inventory(self):
+        load = json.load
+        reads = []
+        def update_once(stream):
+            result = load(stream)
+            if not reads:
+                result['profile']['info_cache']['Default']['name'] = 'Updated name'
+                replacement = self.data / 'next-state'
+                replacement.write_text(json.dumps(result))
+                replacement.replace(self.data / 'Local State')
+                result['profile']['info_cache']['Default']['name'] = 'Old snapshot'
+            reads.append(True)
+            return result
+        with patch('profiles.json.load', side_effect=update_once):
+            self.assertEqual(profiles.get_profile('Default', self.data).name, 'Updated name')
+        self.assertEqual(len(reads), 2)
+
 
 class ProfileRoutingTests(ChromeFixture):
     def setUp(self):
