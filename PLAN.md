@@ -14,6 +14,23 @@ The main branch provides the selected original Chrome device and profile, launch
 
 Install, enable, update, disable and remove through the [documented Hermes lifecycle](README.md#update-and-lifecycle). The [experimental branch](https://github.com/dhansxd/hermes-original-chrome-cdp/tree/restore-native-browser) retains the reusable-button catalog and its history.
 
+## Stable 0.21.6 device selection on Hermes 1.0.0
+
+Hermes 1.0.0 uses the top-level `device` tool argument to route tool execution.
+Pass the selected Chrome device ID as `chrome_device` to `chrome_profiles`.
+The saved device setting is still `default_device`. Native `browser_exec` uses
+the selected Chrome device.
+
+On Hermes 1.0.0 (`2e0157dd9307`), Chrome 158.0.8127.108 and macOS 27.2.1,
+baseline `0b8198c` failed the real-Chrome retained-window test when Hermes
+rejected the configured device ID. The candidate uses the same dispatcher
+to select an isolated Windows device ID after the kept window closes, switch
+back to local, and open IANA in Chrome. No physical Windows connection was used.
+All 248 unit tests, Hermes plugin validation, and the ten live click and
+session cases passed. The W3C file attachment check initially hit the
+validator's URL mode during the combined run. In standalone reruns on both
+revisions, W3C received the file and the PyPI download matched its checksum.
+
 ## Stable 0.21.5 session and profile verification
 
 Compared with `9326df8` using original Chrome 158.0.8127.108 on macOS

@@ -349,8 +349,10 @@ class ChromeProvider(BrowserProvider):
         if tool_name == PROFILE_TOOL and args.get('action') in WINDOW_ACTIONS:
             # These actions address an existing window using its public alias or retained ID.
             return None
+        # Hermes reserves the top-level device argument for tool execution routing.
+        chrome_device = args.get('chrome_device') if tool_name == PROFILE_TOOL else None
         if (tool_name == PROFILE_TOOL and args.get('action') == 'set_device' and task_id and session_id
-                and args.get('device') != self.default_device()):
+                and chrome_device != self.default_device()):
             self._release_closed_kept_windows()
         with self.lock:
             if self.unloading:
@@ -363,7 +365,7 @@ class ChromeProvider(BrowserProvider):
                 turn = kwargs.get('turn_id', '')
                 browse = tool_name == 'browser_exec'
                 selection = args.get('profile') if not browse and args.get('action') == 'select' else None
-                device = args.get('device') or self.default_device()
+                device = chrome_device or self.default_device()
                 base = self._resolve_choice(alias, owner, turn, named=bool(args.get('session')),
                                             browse=browse, selection=selection, device=device)
                 existing = self.profile_choices.get(base)
@@ -541,7 +543,7 @@ class ChromeProvider(BrowserProvider):
                     return {'success': True, 'devices': ['local', *sorted(self.configured_devices())],
                             'selected_device': active, 'default_device': active}
                 if action == 'set_device':
-                    requested = args.get('device')
+                    requested = args.get('chrome_device')
                     self.validate_device(requested)
                     if requested != active:
                         if self.sessions or self.owners or self.finishing:
@@ -551,7 +553,7 @@ class ChromeProvider(BrowserProvider):
                         self.set_setting('default_device', requested)
                         self.forget_profiles()
                     return {'success': True, 'selected_device': requested}
-                device = args.get('device') or choice.device
+                device = args.get('chrome_device') or choice.device
                 self.require_device(device)
                 self.require_device(choice.device)
                 namespace = self.rule_namespace(choice)
@@ -833,7 +835,8 @@ def register(ctx):
             'profile': {'type': 'string',
                         'description': 'For select and set_default, pass a profile\'s id field from list, '
                                        'such as Default or Profile 2.'},
-            'device': {'type': 'string', 'description': 'For set_device, choose local or a configured Windows ID from list_devices.'},
+            'chrome_device': {'type': 'string',
+                              'description': 'For set_device, choose local or a configured Windows ID from list_devices.'},
             'mode': {'type': 'string', 'enum': ['fixed', 'default', 'random'],
                      'description': 'For set_rule. fixed needs profile. default uses profile_directory. random chooses from fresh inventory.'},
             'scope': {'type': 'string', 'enum': ['session', 'agent', 'subagent', 'platform', 'default'],

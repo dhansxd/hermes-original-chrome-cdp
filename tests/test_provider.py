@@ -47,7 +47,7 @@ class ProviderTests(unittest.TestCase):
             desktop.profile.return_value = remote
             profiles = provider.prepare_call('chrome_profiles', {}, 'A', session_id='chat',
                                              config=self.config())['args']['session']
-            result = provider.profiles({'action': 'select', 'session': profiles, 'device': 'pc',
+            result = provider.profiles({'action': 'select', 'session': profiles, 'chrome_device': 'pc',
                                         'profile': 'Default'}, task_id='A', session_id='chat')
             self.assertTrue(result['success'], result)
             a = provider.prepare_call('browser_exec', {}, 'A', session_id='chat', config=self.config())
@@ -61,7 +61,7 @@ class ProviderTests(unittest.TestCase):
             self.assertIs(active['bu-named-' + b['args']['session']].desktop, desktop)
             self.assertNotEqual(a['args']['session'], b['args']['session'])
             rejected = provider.profiles({'action': 'select', 'session': profiles,
-                                          'device': 'local', 'profile': 'Default'}, task_id='A', session_id='chat')
+                                          'chrome_device': 'local', 'profile': 'Default'}, task_id='A', session_id='chat')
             self.assertFalse(rejected['success'])
             self.assertIn('inactive', rejected['error'])
 
@@ -76,7 +76,7 @@ class ProviderTests(unittest.TestCase):
             selection = provider.prepare_call('chrome_profiles', {'session': 'work'},
                                               'A', **owner)['args']['session']
             result = provider.profiles({'action': 'select', 'session': selection,
-                                        'device': 'pc', 'profile': 'Profile 1'}, task_id='A', session_id='chat')
+                                        'chrome_device': 'pc', 'profile': 'Profile 1'}, task_id='A', session_id='chat')
             self.assertTrue(result['success'], result)
             self.assertFalse(provider.owners)  # Profile selection happens before a browser opens.
 
@@ -104,7 +104,7 @@ class ProviderTests(unittest.TestCase):
 
             def switch(device):
                 route = provider.prepare_call('chrome_profiles', {'session': 'switch'}, 'B', **owner)
-                return provider.profiles({'action': 'set_device', 'device': device,
+                return provider.profiles({'action': 'set_device', 'chrome_device': device,
                                           'session': route['args']['session']}, task_id='B', session_id='chat')
 
             self.assertFalse(switch('pc')['success'])
@@ -416,7 +416,7 @@ class ProviderTests(unittest.TestCase):
         provider.ended(task_id='agent', session_id='chat', turn_id='first', completed=True)
 
         def switch():
-            args = {'action': 'set_device', 'device': 'pc'}
+            args = {'action': 'set_device', 'chrome_device': 'pc'}
             args.update(provider.prepare_call('chrome_profiles', args, **{**context, 'turn_id': 'next'})['args'])
             return provider.profiles(args, task_id='agent', session_id='chat')
 

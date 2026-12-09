@@ -80,7 +80,7 @@ to apply the choice to all browser sessions in this Hermes profile. Use
 as a browser error.
 
 ```json
-{"action":"set_device","device":"windows"}
+{"action":"set_device","chrome_device":"windows"}
 ```
 
 Then use `list` and `select` to pick a Chrome profile on the selected device.

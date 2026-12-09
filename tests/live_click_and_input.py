@@ -117,9 +117,13 @@ print(host)""")
         verify_cleanup(original_windows)
         with patch.object(self.provider, 'configured_devices', return_value={'test-device': {}}):
             task.turn_id = 'next'
-            task.call('chrome_profiles', action='set_device', device='test-device')
+            remote = task.call('chrome_profiles', action='set_device', chrome_device='test-device')
+            self.assertEqual(remote['selected_device'], 'test-device')
+            local = task.call('chrome_profiles', action='set_device', chrome_device='local')
+            self.assertEqual(local['selected_device'], 'local')
         self.assertFalse(self.provider.owners)
         self.assertFalse(self.provider.sessions)
+        self.open_page(task, 'https://www.iana.org/domains')
 
     def test_offscreen_footer_with_native_input(self):
         task = self.task()
