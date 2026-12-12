@@ -29,6 +29,16 @@ Ordinary browsing and passive prompt inspection preserve background behavior. Fo
 2. Handle native saved-account choices from Google Password Manager, Apple Passwords and passkey pickers in that window. Support the account picker and the subsequent Continue button for the same site and account, including a direct confirmation without a picker. Check for ambiguous choices and window changes before acting. Leave device verification to macOS and continue in the existing tab.
 3. Test cleanup, retention, ordinary browsing and the native handlers. Update the existing skill and report which interactions were verified in Chrome.
 
+### Chrome autofill from a background task on 2026-12-12
+
+Compared `97551a9` with `b26870d` on macOS 27.2.1, Chrome 158.0.8127.109
+and Hermes 1.0.2 (`750c82d8c6ea`) through the native dispatcher in temporary
+Hermes homes. The same real sign-in page and Chrome profile were used.
+
+- The baseline found no picker after clicking the empty email field in the background, even with page focus emulation. Bringing the tab forward exposed the list, but the baseline returned zero choices. Chrome marked each password row with “Sandi untuk …” on both its parent and child.
+- With the patch, passive inspection kept Chrome in the background. Requesting focus on the owned tab and clicking the empty field exposed 39 distinct choices in display order. Google Password Manager matched those rows. Apple Passwords returned `provider_unavailable`. The last choice resolved to a control supporting `AXPress`. The test intercepted the press and left the field empty. It did not authenticate or approve OAuth.
+- Passkey isolation, offscreen clicks, multiline input, retained window resumption and popup cleanup with a peer task passed on both revisions. The original window set was restored. All 292 unit tests and Hermes plugin validation passed on the candidate.
+
 ### Dynamic account selection on 2026-12-12
 
 Compared `396e712` with `a6dd97e` on macOS 27.2.1, Chrome 158.0.8127.109
