@@ -125,6 +125,17 @@ class PromptTests(unittest.TestCase):
         self.assertNotIn(USER, json.dumps(result))
         self.assertEqual((wrong.presses, self.button.presses), (0, 1))
 
+    def test_inspect_multiple_suggestions_requests_account_without_disclosing_them(self):
+        option = Node('AXStaticText', title=USER + ' Kunci sandi • Apple Passwords')
+        other = Node('AXStaticText', title='other-' + USER + ' Kunci sandi • Apple Passwords')
+        self.window.children = [Node('AXList', option, other)]
+        result = self.prompt()
+        self.assertEqual(result.get('state'), 'account_required')
+        self.assertNotIn(USER, json.dumps(result))
+        self.assertEqual((option.presses, other.presses), (0, 0))
+        self.assertEqual(self.prompt(USER).get('step'), 'select')
+        self.assertEqual((option.presses, other.presses), (1, 0))
+
     def test_apple_passwords_with_a_named_account_and_sign_in(self):
         sign_in = Node('AXButton', title='Masuk')
         self.window.children = [Node('AXSheet', Node('AXHeading', title='Kata Sandi iCloud'),
@@ -149,6 +160,85 @@ class PromptTests(unittest.TestCase):
         self.window.children = [Node('AXList', option, footer, title='Autofill suggestions')]
         self.assertEqual(self.prompt(USER).get('state'), 'choice_pressed')
         self.assertEqual((option.presses, footer.presses), (1, 0))
+
+    def test_saved_passkey_picker_with_provider_on_the_second_line(self):
+        for provider in ('Apple Passwords', 'Google Password Manager'):
+            with self.subTest(provider=provider):
+                option = Node('AXButton', title=USER + '\n' + provider)
+                other = Node('AXButton', title='other-' + USER + '\n' + provider)
+                self.dialog.children = [other, option]
+                self.dialog.attrs['AXTitle'] = 'Gunakan kunci sandi tersimpan untuk example.org'
+                self.assertEqual(self.prompt(USER).get('state'), 'choice_pressed')
+                self.assertEqual((option.presses, other.presses), (1, 0))
+
+    def test_inline_passkey_suggestions_and_manage_footer(self):
+        for suffix, footer in (
+            (' Kunci sandi • Apple Passwords', 'Kelola Sandi dan Passkeys…'),
+            (' Passkey • Google Password Manager', 'Manage passwords and passkeys…'),
+            ('\nKunci sandi · Apple Passwords', 'Kelola Sandi dan Passkeys…'),
+            (', Passkey · Google Password Manager', 'Manage passwords and passkeys...'),
+        ):
+            with self.subTest(suffix=suffix):
+                child = Node('AXStaticText', title=USER + suffix)
+                option = Node('AXStaticText', child, title=USER + suffix)
+                remote = Node('AXStaticText', title='Gunakan Kunci Sandi dari Perangkat Lain')
+                manage = Node('AXStaticText', title=footer)
+                self.window.children = [Node('AXList', option, remote, manage)]
+                self.assertEqual(self.prompt(USER).get('state'), 'choice_pressed')
+                self.assertEqual((option.presses, child.presses, remote.presses, manage.presses), (1, 0, 0, 0))
+
+    def passkey_sheet(self, text, heading='Masuk', action='Lanjutkan'):
+        self.button = Node('AXButton', title=action)
+        self.message = Node('AXStaticText', title=text)
+        self.cancel = Node('AXButton', title='Batalkan')
+        self.dialog = Node('AXSheet', Node('AXStaticText', title='Kunci Sandi'),
+                           Node('AXGroup', Node('AXHeading', title=heading), self.message),
+                           self.cancel, self.button)
+        self.window.children = [Node('AXSheet', self.dialog)]
+
+    def test_passkey_confirmation_after_selecting_the_exact_account(self):
+        self.passkey_sheet(f'Masuk ke “\u2066example.org\u2069” dengan kunci sandi Anda untuk “{USER}”?')
+        inspected = self.prompt()
+        self.assertEqual(inspected.get('state'), 'account_required')
+        self.assertEqual(inspected.get('step'), 'confirm')
+        self.assertNotIn(USER, json.dumps(inspected))
+        self.assertEqual(self.button.presses, 0)
+        result = self.prompt(USER)
+        self.assertEqual(result.get('state'), 'choice_pressed')
+        self.assertEqual(result.get('kind'), 'passkey')
+        self.assertNotIn(USER, json.dumps(result))
+        self.assertEqual((self.button.presses, self.cancel.presses), (1, 0))
+
+    def test_english_confirmation_with_exact_host(self):
+        self.passkey_sheet(f'Sign in to "login.example.org" with your passkey for "{USER}"?',
+                           'Sign In', 'Continue')
+        self.assertEqual(self.prompt(USER).get('state'), 'choice_pressed')
+        self.assertEqual(self.button.presses, 1)
+
+    def test_never_press_continue_on_an_unrelated_or_changed_prompt(self):
+        text = f'Masuk ke “example.org” dengan kunci sandi Anda untuk “{USER}”?'
+        for reason in ('account', 'domain', 'missing_context', 'create', 'duplicate', 'field', 'changed'):
+            with self.subTest(reason=reason):
+                self.passkey_sheet(text)
+                if reason == 'domain':
+                    self.message.attrs['AXTitle'] = text.replace('example.org” dengan', 'ample.org” dengan')
+                if reason == 'missing_context':
+                    self.message.attrs['AXTitle'] = USER
+                if reason == 'create':
+                    self.dialog.children[1].children[0].attrs['AXTitle'] = 'Buat kunci sandi'
+                if reason == 'duplicate':
+                    self.dialog.children.append(Node('AXButton', title='Lanjutkan'))
+                if reason == 'field':
+                    self.dialog.children.append(Node('AXTextField', subrole='AXSecureTextField'))
+                original = self.ui.roots
+                def changed(pid):
+                    self.message.attrs['AXTitle'] = text.replace(USER, 'other-' + USER)
+                    return original(pid)
+                calls = iter([original, changed if reason == 'changed' else original])
+                with patch.object(self.ui, 'roots', side_effect=lambda pid: next(calls)(pid)):
+                    result = self.prompt('other-' + USER if reason == 'account' else USER)
+                self.assertNotEqual(result.get('state'), 'choice_pressed')
+                self.assertEqual((self.button.presses, self.cancel.presses), (0, 0))
 
     def test_never_dispatch_a_dialog_command_as_an_account(self):
         for role in ('AXButton', 'AXMenuItem', 'AXRow'):

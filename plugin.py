@@ -841,7 +841,8 @@ def register(ctx):
                        'in browser_exec. Pass the ID to close_window to close. '
                        'auth_prompt checks a native sign-in prompt for a local Mac Chrome tab. '
                        'Pass its current_tab() targetId in target and the same browser session. '
-                       'Supply account only to select that exact saved login. A choice is not proof of sign-in. '
+                       'Omit account to inspect. Supply the exact requested account to select it or '
+                       'continue its matching passkey confirmation. After step select, inspect for step confirm. '
                        'Leave device approval to the user and verify sign-in in the same tab.',
         'parameters': {'type': 'object', 'properties': {
             'action': {'type': 'string', 'enum': ['list', 'list_devices', 'set_device', 'select', 'set_default', 'set_rule', 'clear_rule', *WINDOW_ACTIONS], 'default': 'list',

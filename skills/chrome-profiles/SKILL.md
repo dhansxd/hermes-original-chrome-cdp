@@ -1,11 +1,15 @@
 ---
 name: chrome-profiles
-description: Select an original Chrome device or profile for browsing, or keep and resume a task window.
+description: Use when choosing a Chrome device or profile, keeping or resuming a browser window, or signing in with Apple Passwords, Google Password Manager or a passkey.
 ---
 
 Use native `browser_exec` in the selected Chrome. Navigate the initial task tab with `goto_url`. Reuse a task tab by its `targetId` when returning to its editor or result. Open another tab or window when the task needs it. Use the native helpers for forms, uploads, downloads and authentication. Check the signed-in account before writing and the result before retrying. Use `browser_vault` for authentication forms.
 
-Only for a saved-account or passkey prompt outside the page on local Mac Chrome, call `chrome_profiles` with `action="auth_prompt"`, the same `session`, and the initiating tab's `current_tab()['targetId']` in `target`. Omit `account` to inspect or supply the exact username or email requested by the user to select it. Never pass passwords or codes here. For `account_required`, use the requested account or ask which one. After `choice_pressed`, check the same tab before taking another action. For `user_action_required` or a device prompt outside Chrome, let the user complete it on their device. If that crosses turns, keep and resume this window. `no_prompt` means no recognized native prompt on that tab. Do not use `computer_use` or assume sign-in succeeded.
+For a saved login on local Mac Chrome, use `browser_exec` to click the sign-in field if the picker has not appeared. For native prompts, call `chrome_profiles` with `action="auth_prompt"`, the same `session` and the initiating tab's `current_tab()['targetId']` in `target`. Omit `account` to inspect. For `account_required`, pass the requested exact username or email, asking only if unknown. Never pass passwords or codes here.
+
+- `step=select` chooses the saved account. After `choice_pressed`, inspect the same target without `account` if sign-in is still pending. If the prompt advances to `step=confirm`, call again with the same account to press Continue. A passkey dialog can start directly at `confirm`.
+- Verify the result in the same tab. Never repeat an unchanged selection or treat a press as proof of login. `no_prompt` only means no recognized prompt on this tab.
+- For `user_action_required` or device verification, let the user finish on their device. Keep and resume this window across turns. Do not use `computer_use`.
 
 If a control or media preview stalls in a background tab, check `document.visibilityState` on its owned target. When it is `hidden`, native `browser_exec` can temporarily focus that page with `cdp("Emulation.setFocusEmulationEnabled", enabled=True)`. Check the actual control or preview. Turn this off on the same target with `enabled=False` in `finally` before switching away.
 

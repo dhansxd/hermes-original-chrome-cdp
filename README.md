@@ -262,6 +262,10 @@ This branch adds `auth_prompt` to `chrome_profiles` for native account choices
 outside the web page. It runs only on request. Use the same session and pass the
 initiating tab's `targetId` as `target`. Omit `account` to check the prompt or
 pass the requested email or username to select a matching saved account.
+The picker reports `step=select`. If a passkey sign-in sheet appears, inspect
+the same target again. For `step=confirm`, supplying that account presses
+Continue only when the named site matches the current host or a parent domain.
+The confirmation can also appear directly. Each call acts on one prompt.
 
 The plugin can act only when Chrome exposes the picker under the owning window
 through macOS Accessibility. It recognizes English and Indonesian labels for

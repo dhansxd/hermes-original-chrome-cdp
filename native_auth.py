@@ -76,10 +76,20 @@ def _dialogs(ax, node, depth=0):
         yield from _dialogs(ax, child, depth + 1)
 
 
-def _inspect(ax, dialog, account):
+def _passkey_message(label):
+    # macOS quotes the relying party and account, with direction isolates
+    # around the domain. Preserve the account's spelling and case.
+    text = label.translate(str.maketrans('“”', '""', '\u2066\u2067\u2068\u2069'))
+    return re.fullmatch(
+        r'(?:Masuk ke|Sign in to) "([^"]+)" (?:dengan kunci sandi Anda untuk|with your passkey for) "([^"]+)"\?',
+        ' '.join(text.splitlines()), re.IGNORECASE)
+
+
+def _inspect(ax, dialog, account, host):
     # Read labels only. Never read input values, walk a website or return the
     # account list. A separate OS prompt is outside this window's authority.
     headings, choices, sign_in = [], [], []
+    confirmations, proceed = [], []
     named = set()
     protected = False
     is_list = ax.text(dialog, 'AXRole') == 'AXList'
@@ -96,8 +106,17 @@ def _inspect(ax, dialog, account):
         lower = label.casefold()
         if depth == 0 or role == 'AXHeading':
             headings.append(lower)
-        if is_list and lower.rstrip('.…') in ('manage passwords', 'kelola sandi', 'kelola kata sandi'):
+        if role == 'AXStaticText' and not is_list:
+            message = _passkey_message(label)
+            if message:
+                confirmations.append(message.groups())
+                return
+        if is_list and lower.rstrip('.…') in ('manage passwords', 'kelola sandi', 'kelola kata sandi',
+                                               'manage passwords and passkeys', 'kelola sandi dan passkeys'):
             headings.append('google password manager')
+            return
+        if role == 'AXButton' and lower in ('continue', 'lanjutkan'):
+            proceed.append(node)
             return
         if role in ('AXButton', 'AXMenuItem', 'AXRow'):
             row = node
@@ -109,6 +128,16 @@ def _inspect(ax, dialog, account):
             row = node
         if is_list:
             label = re.sub(r',?\s+[•●]{3,}$', '', label)
+        if row is not None:
+            # Chrome can expose both lines of a suggestion as one AX label.
+            option = re.fullmatch(
+                r'([^\s,]+),?\s+((?:kunci sandi|passkey)\s*[·•]\s*)?'
+                r'(Apple Passwords|Google Password Manager|Pengelola Sandi Google)', label, re.IGNORECASE)
+            if option:
+                label = option[1]
+                lower = label.casefold()
+                if is_list:
+                    headings.append('passkey' if option[2] else option[3].casefold())
         # Standalone action buttons can also say Cancel, Allow or Use another
         # device. Only treat explicit identifiers as standalone account buttons.
         email = re.fullmatch(r'[^\s@]+@[^\s@]+', label)
@@ -127,6 +156,15 @@ def _inspect(ax, dialog, account):
     title = ' '.join(headings)
     if re.search(r'\b(delete|remove|save|create|hapus|simpan|buat)\b', title):
         return None
+    if confirmations:
+        site, user = confirmations[0]
+        site = site.lower()
+        valid = (len(confirmations) == len(proceed) == 1 and not protected
+                 and not (choices or named or sign_in)
+                 and any(h in ('masuk', 'sign in') for h in headings)
+                 and (host == site or host.endswith('.' + site))
+                 and (account is None or account == user))
+        return 'passkey', 'confirm', proceed if valid else []
     if re.search(r'\b(passkeys?|kunci sandi)\b', title):
         kind = 'passkey'
     elif any(s in title for s in ('icloud passwords', 'apple passwords', 'sandi icloud', 'sandi apple')):
@@ -136,14 +174,14 @@ def _inspect(ax, dialog, account):
     else:
         return None
     buttons = choices or (sign_in if len(named) == 1 and (account is None or account in named) else [])
-    return kind, buttons[0] if len(buttons) == 1 and not protected else None
+    return kind, 'select', [] if protected else buttons
 
 
 def _match(ax, pid, document, account):
     window = _window(ax, pid, document)
     matches = []
     for dialog in _dialogs(ax, window):
-        result = _inspect(ax, dialog, account)
+        result = _inspect(ax, dialog, account, urlsplit(document[0]).hostname or '')
         if result is not None:
             matches.append((window, dialog, *result))
     if len(matches) > 1:
@@ -166,18 +204,19 @@ def auth_prompt(session, target, owns_target, account):
         match = _match(ax, pid, document, account)
         if match is None:
             return {'success': True, 'state': 'no_prompt'}
-        window, dialog, kind, button = match
-        if button is None:
+        window, dialog, kind, step, buttons = match
+        if not buttons or (account is not None and len(buttons) != 1):
             return {'success': True, 'kind': kind, 'state': 'user_action_required'}
         if account is None:
-            return {'success': True, 'kind': kind, 'state': 'account_required'}
+            return {'success': True, 'kind': kind, 'state': 'account_required', 'step': step}
+        button, = buttons
         fresh = _match(ax, pid, document, account)
-        if (not fresh or fresh[3] is None or fresh[2] != kind
+        if (not fresh or fresh[2:4] != (kind, step) or len(fresh[4]) != 1
                 or not ax.cf.CFEqual(window, fresh[0]) or not ax.cf.CFEqual(dialog, fresh[1])
-                or not ax.cf.CFEqual(button, fresh[3])
+                or not ax.cf.CFEqual(button, fresh[4][0])
                 or _document(session, target, owns_target) != document or not owns_target()):
             raise RuntimeError('Chrome authentication prompt changed. No account selected.')
         ax.press_choice(button, pid)
-        return {'success': True, 'kind': kind, 'state': 'choice_pressed'}
+        return {'success': True, 'kind': kind, 'state': 'choice_pressed', 'step': step}
     finally:
         ax.clear()
