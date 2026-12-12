@@ -27,6 +27,15 @@ The plugin exposes choices from the current native prompt in display order. The 
 2. Handle native saved-account choices from Google Password Manager, Apple Passwords and passkey pickers in that window. Support the account picker and the subsequent Continue button for the same site and account, including a direct confirmation without a picker. Check for ambiguous choices and window changes before acting. Leave device verification to macOS and continue in the existing tab.
 3. Test cleanup, retention, ordinary browsing and the native handlers. Update the existing skill and report which interactions were verified in Chrome.
 
+### Dynamic account selection on 2026-12-12
+
+Compared `396e712` with `a6dd97e` on macOS 27.2.1, Chrome 158.0.8127.109
+and Hermes 1.0.2 (`750c82d8c6ea`) in temporary Hermes homes.
+
+- A real sign-in picker returned `account_required` with zero selectable references on the baseline. The candidate exposed 23 Apple Passwords choices. The test selected the last reference through the Hermes dispatcher without supplying an email. The original tab showed a passkey confirmation with a matching masked hint. The test stopped before pressing Continue.
+- Both revisions passed the live two-task isolation check. The original window set was restored after each live test. The native browser and vault handlers and schemas remained unchanged.
+- Six of 39 prompt tests failed on the baseline due to missing choices. All 39 passed on the candidate, including the simulated mixed-manager list and the saved-account row with a separate masked password label. All 287 unit tests and Hermes plugin validation passed. Google Password Manager selection was simulated. No Mac password prompt appeared.
+
 ### Password manager selection on 2026-12-12
 
 Compared `bcec9ea` with `a117bac` in temporary Hermes 1.0.2 homes on
