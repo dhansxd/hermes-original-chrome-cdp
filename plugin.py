@@ -461,7 +461,8 @@ class ChromeProvider(BrowserProvider):
             raise RuntimeError('The profile in this Chrome rule was replaced. Select and save it again.')
         return profile
 
-    def window_control(self, action, name, task_id, session_id, *, session_key='', target=None, account=None):
+    def window_control(self, action, name, task_id, session_id, *, session_key='', target=None, account=None,
+                       password_manager=None):
         from gateway.session_context import get_session_env
         route = session_key or get_session_env('HERMES_SESSION_KEY', '') or session_id
         owner = (task_id, session_id, route)
@@ -506,7 +507,7 @@ class ChromeProvider(BrowserProvider):
                             and choice.owner == owner and not (choice.parked or choice.finished or choice.switching)
                             and choice.device == 'local' and session.desktop is None and session.ready
                             and not session.closed and not session.disconnected and target in session.owned)
-            return auth_prompt(session, target, owns_target, account)
+            return auth_prompt(session, target, owns_target, account, password_manager)
         if action == 'close_window':
             if choice.kept_title is None:
                 raise ValueError('Only a kept Chrome window can be closed with this action.')
@@ -542,7 +543,7 @@ class ChromeProvider(BrowserProvider):
             if args.get('action') in WINDOW_ACTIONS:
                 return self.window_control(args['action'], base, task_id, session_id,
                                            session_key=kwargs.get('session_key', ''), target=args.get('target'),
-                                           account=args.get('account'))
+                                           account=args.get('account'), password_manager=args.get('password_manager'))
             with self.lock:
                 choice = self.profile_choices.get(base)
                 if self.unloading or choice is None or choice.owner[:2] != (task_id, session_id):
@@ -860,6 +861,8 @@ def register(ctx):
                       'default': 'session', 'description': 'Policy scope. session persists for this conversation and alias. agent targets the current task. subagent targets a role or *. platform targets a channel. default applies on the selected device.'},
             'target': {'type': 'string', 'description': 'For auth_prompt, the Chrome targetId. For rules, the optional scope target.'},
             'account': {'type': 'string', 'description': 'For auth_prompt only. Omit to inspect, or pass the requested username or email. Never pass a password or code.'},
+            'password_manager': {'type': 'string', 'enum': ['apple_passwords', 'google_password_manager'],
+                                 'description': 'For auth_prompt only. Include on each step only when the user specifies a password manager. Otherwise omit.'},
             'session': {'type': 'string',
                         'description': 'Your session alias, defaulting to default. Use the same alias in '
                                        'chrome_profiles and browser_exec. Each agent selects its own session '

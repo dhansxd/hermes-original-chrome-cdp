@@ -86,10 +86,12 @@ class PromptTests(unittest.TestCase):
         self.assertEqual(method, 'Browser.getWindowForTarget')
         return {'windowId': 1, 'bounds': dict(zip(('left', 'top', 'width', 'height'), FRAME))}
 
-    def prompt(self, account=None, task='task', target='page'):
+    def prompt(self, account=None, task='task', target='page', manager=None):
         args = {'action':'auth_prompt', 'session':'work', 'target':target}
         if account is not None:
             args['account'] = account
+        if manager is not None:
+            args['password_manager'] = manager
         return self.provider.profiles(args, task_id=task, session_id='conversation', session_key='route')
 
     def test_observe_passkey_without_selecting_or_exposing_an_account(self):
@@ -143,6 +145,71 @@ class PromptTests(unittest.TestCase):
         self.assertEqual(self.prompt(USER).get('kind'), 'apple_passwords')
         self.assertEqual(sign_in.presses, 1)
 
+    def test_same_account_in_two_managers_follows_the_current_request(self):
+        apple = Node('AXStaticText', title=USER + ' Kunci sandi • Apple Passwords')
+        google = Node('AXStaticText', title=USER + ' Passkey • Google Password Manager')
+        self.window.children = [Node('AXList', apple, google)]
+        self.assertEqual(self.prompt(USER, manager='google_password_manager')['state'], 'choice_pressed')
+        self.assertEqual((apple.presses, google.presses), (0, 1))
+        self.assertEqual(self.prompt(USER, manager='apple_passwords')['state'], 'choice_pressed')
+        self.assertEqual((apple.presses, google.presses), (1, 1))
+        self.assertEqual(self.prompt(USER)['state'], 'user_action_required')
+        self.assertEqual((apple.presses, google.presses), (1, 1))
+
+    def test_footer_does_not_make_an_apple_choice_a_google_choice(self):
+        option = Node('AXStaticText', title=USER + ' Kunci sandi • Apple Passwords')
+        self.window.children = [Node('AXList', option, Node('AXStaticText', title='Kelola Sandi dan Passkeys…'))]
+        for account in (None, USER):
+            result = self.prompt(account, manager='google_password_manager')
+            self.assertEqual(result['state'], 'provider_unavailable')
+            self.assertNotIn(USER, json.dumps(result))
+        self.assertEqual(option.presses, 0)
+        self.assertEqual(self.prompt(USER)['state'], 'choice_pressed')
+
+    def test_manager_is_local_to_its_row_even_when_labels_are_separate(self):
+        def row(name):
+            return Node('AXRow', Node('AXStaticText', title=USER), Node('AXStaticText', title=name))
+        apple, google = row('Apple Passwords'), row('Pengelola Sandi Google')
+        self.window.children = [Node('AXList', google, apple)]
+        self.assertEqual(self.prompt(USER, manager='apple_passwords')['state'], 'choice_pressed')
+        self.assertEqual((apple.presses, google.presses), (1, 0))
+
+    def test_confirmation_with_a_google_source_label_in_the_sheet(self):
+        self.passkey_sheet(f'Sign in to "example.org" with your passkey for "{USER}"?',
+                           'Sign In', 'Continue')
+        self.dialog.children.append(Node('AXStaticText', title='Google Password Manager'))
+        self.assertEqual(self.prompt(USER, manager='apple_passwords')['state'], 'provider_unavailable')
+        self.assertEqual(self.prompt(USER, manager='google_password_manager')['state'], 'choice_pressed')
+        self.assertEqual(self.button.presses, 1)
+
+    def test_only_matching_manager_can_press_a_named_sign_in(self):
+        sign_in = Node('AXButton', title='Sign in')
+        self.window.children = [Node('AXSheet', Node('AXHeading', title='Google Password Manager'),
+                                     Node('AXStaticText', title=USER), sign_in)]
+        self.assertEqual(self.prompt(USER, manager='apple_passwords')['state'], 'provider_unavailable')
+        self.assertEqual(self.prompt(USER, manager='google_password_manager')['state'], 'choice_pressed')
+        self.assertEqual(sign_in.presses, 1)
+
+    def test_passkey_confirmation_checks_the_displayed_source(self):
+        self.passkey_sheet(f'Masuk ke “example.org” dengan kunci sandi Anda untuk “{USER}”?')
+        self.assertEqual(self.prompt(USER, manager='apple_passwords')['state'], 'provider_unavailable')
+        self.dialog.children.append(Node('AXRow', Node('AXStaticText', title='Kunci Sandi Dari'),
+                                         Node('AXStaticText', title='Kata Sandi')))
+        self.assertEqual(self.prompt(USER, manager='google_password_manager')['state'], 'provider_unavailable')
+        self.assertEqual(self.prompt(USER, manager='apple_passwords')['state'], 'choice_pressed')
+        self.assertEqual(self.button.presses, 1)
+
+    def test_provider_change_between_checks_does_not_press_the_same_button(self):
+        self.button.attrs['AXTitle'] = USER + '\nGoogle Password Manager'
+        original = self.ui.roots
+        def replaced(pid):
+            self.button.attrs['AXTitle'] = USER + '\nApple Passwords'
+            return original(pid)
+        calls = iter([original, replaced])
+        with patch.object(self.ui, 'roots', side_effect=lambda pid: next(calls)(pid)):
+            self.assertNotEqual(self.prompt(USER, manager='google_password_manager').get('state'), 'choice_pressed')
+        self.assertEqual(self.button.presses, 0)
+
     def test_saved_passkey_and_a_pending_device_approval(self):
         self.dialog.attrs['AXTitle'] = 'Choose a saved passkey'
         self.assertEqual(self.prompt(USER).get('state'), 'choice_pressed')
@@ -158,6 +225,8 @@ class PromptTests(unittest.TestCase):
         option = Node('AXStaticText', title=USER + ', ••••••••')
         footer = Node('AXStaticText', title='Manage passwords…')
         self.window.children = [Node('AXList', option, footer, title='Autofill suggestions')]
+        self.assertEqual(self.prompt()['kind'], 'saved_account')
+        self.assertEqual(self.prompt(USER, manager='google_password_manager')['state'], 'provider_unavailable')
         self.assertEqual(self.prompt(USER).get('state'), 'choice_pressed')
         self.assertEqual((option.presses, footer.presses), (1, 0))
 

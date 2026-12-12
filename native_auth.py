@@ -85,11 +85,20 @@ def _passkey_message(label):
         ' '.join(text.splitlines()), re.IGNORECASE)
 
 
-def _inspect(ax, dialog, account, host):
+def _manager(label):
+    if label in ('apple passwords', 'icloud passwords', 'sandi apple', 'sandi icloud', 'kata sandi icloud'):
+        return 'apple_passwords'
+    if label in ('google password manager', 'pengelola sandi google'):
+        return 'google_password_manager'
+
+
+def _inspect(ax, dialog, account, host, password_manager):
     # Read labels only. Never read input values, walk a website or return the
     # account list. A separate OS prompt is outside this window's authority.
     headings, choices, sign_in = [], [], []
     confirmations, proceed = [], []
+    sources = {}
+    from_rows = set()
     named = set()
     protected = False
     is_list = ax.text(dialog, 'AXRole') == 'AXList'
@@ -106,6 +115,9 @@ def _inspect(ax, dialog, account, host):
         lower = label.casefold()
         if depth == 0 or role == 'AXHeading':
             headings.append(lower)
+        if depth == 0 or role == 'AXHeading' or (role == 'AXStaticText' and row is None and not is_list):
+            if source := _manager(lower):
+                sources.setdefault(None, set()).add(source)
         if role == 'AXStaticText' and not is_list:
             message = _passkey_message(label)
             if message:
@@ -113,7 +125,7 @@ def _inspect(ax, dialog, account, host):
                 return
         if is_list and lower.rstrip('.…') in ('manage passwords', 'kelola sandi', 'kelola kata sandi',
                                                'manage passwords and passkeys', 'kelola sandi dan passkeys'):
-            headings.append('google password manager')
+            headings.append('manage passwords')
             return
         if role == 'AXButton' and lower in ('continue', 'lanjutkan'):
             proceed.append(node)
@@ -136,8 +148,17 @@ def _inspect(ax, dialog, account, host):
             if option:
                 label = option[1]
                 lower = label.casefold()
-                if is_list:
-                    headings.append('passkey' if option[2] else option[3].casefold())
+                if is_list and option[2]:
+                    headings.append('passkey')
+            # A list can mix providers, even for identical usernames. The
+            # browser's Manage passwords footer does not identify a row.
+            source = _manager(option[3].casefold() if option else lower)
+            if lower in ('passkey from', 'kunci sandi dari'):
+                from_rows.add(row)
+            if row in from_rows and lower in ('passwords', 'kata sandi'):
+                source = 'apple_passwords'
+            if source:
+                sources.setdefault(row, set()).add(source)
         # Standalone action buttons can also say Cancel, Allow or Use another
         # device. Only treat explicit identifiers as standalone account buttons.
         email = re.fullmatch(r'[^\s@]+@[^\s@]+', label)
@@ -156,6 +177,15 @@ def _inspect(ax, dialog, account, host):
     title = ' '.join(headings)
     if re.search(r'\b(delete|remove|save|create|hapus|simpan|buat)\b', title):
         return None
+
+    def matched(kind, step, buttons):
+        if password_manager is not None and buttons:
+            filtered = [b for b in buttons if sources.get(b, sources.get(None)) == {password_manager}]
+            if not filtered:
+                return kind, 'provider_unavailable', []
+            buttons = filtered
+        return kind, step, buttons
+
     if confirmations:
         site, user = confirmations[0]
         site = site.lower()
@@ -164,24 +194,31 @@ def _inspect(ax, dialog, account, host):
                  and any(h in ('masuk', 'sign in') for h in headings)
                  and (host == site or host.endswith('.' + site))
                  and (account is None or account == user))
-        return 'passkey', 'confirm', proceed if valid else []
+        for row in from_rows:
+            sources.setdefault(None, set()).update(sources.get(row, ()))
+        return matched('passkey', 'confirm', proceed if valid else [])
     if re.search(r'\b(passkeys?|kunci sandi)\b', title):
         kind = 'passkey'
+    elif sources:
+        managers = set().union(*sources.values())
+        kind = next(iter(managers)) if len(managers) == 1 else 'saved_account'
     elif any(s in title for s in ('icloud passwords', 'apple passwords', 'sandi icloud', 'sandi apple')):
         kind = 'apple_passwords'
     elif 'google password manager' in title or 'pengelola sandi google' in title:
         kind = 'google_password_manager'
+    elif 'manage passwords' in headings:
+        kind = 'saved_account'
     else:
         return None
     buttons = choices or (sign_in if len(named) == 1 and (account is None or account in named) else [])
-    return kind, 'select', [] if protected else buttons
+    return matched(kind, 'select', [] if protected else buttons)
 
 
-def _match(ax, pid, document, account):
+def _match(ax, pid, document, account, password_manager=None):
     window = _window(ax, pid, document)
     matches = []
     for dialog in _dialogs(ax, window):
-        result = _inspect(ax, dialog, account, urlsplit(document[0]).hostname or '')
+        result = _inspect(ax, dialog, account, urlsplit(document[0]).hostname or '', password_manager)
         if result is not None:
             matches.append((window, dialog, *result))
     if len(matches) > 1:
@@ -189,7 +226,7 @@ def _match(ax, pid, document, account):
     return matches[0] if matches else None
 
 
-def auth_prompt(session, target, owns_target, account):
+def auth_prompt(session, target, owns_target, account, password_manager=None):
     if not isinstance(target, str) or not target:
         raise ValueError('Pass the targetId from current_tab() in target.')
     if account is not None and (not isinstance(account, str) or not account.strip()):
@@ -201,16 +238,18 @@ def auth_prompt(session, target, owns_target, account):
     try:
         if not ax.trusted():
             raise RuntimeError('Chrome prompt inspection needs macOS Accessibility access.')
-        match = _match(ax, pid, document, account)
+        match = _match(ax, pid, document, account, password_manager)
         if match is None:
             return {'success': True, 'state': 'no_prompt'}
         window, dialog, kind, step, buttons = match
+        if step == 'provider_unavailable':
+            return {'success': True, 'kind': kind, 'state': step}
         if not buttons or (account is not None and len(buttons) != 1):
             return {'success': True, 'kind': kind, 'state': 'user_action_required'}
         if account is None:
             return {'success': True, 'kind': kind, 'state': 'account_required', 'step': step}
         button, = buttons
-        fresh = _match(ax, pid, document, account)
+        fresh = _match(ax, pid, document, account, password_manager)
         if (not fresh or fresh[2:4] != (kind, step) or len(fresh[4]) != 1
                 or not ax.cf.CFEqual(window, fresh[0]) or not ax.cf.CFEqual(dialog, fresh[1])
                 or not ax.cf.CFEqual(button, fresh[4][0])

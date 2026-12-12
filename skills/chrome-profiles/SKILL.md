@@ -1,12 +1,15 @@
 ---
 name: chrome-profiles
-description: Use when choosing a Chrome device or profile, keeping or resuming a browser window, or signing in with Apple Passwords, Google Password Manager or a passkey.
+description: Use when choosing a Chrome device or profile, keeping or resuming a browser window, signing in, signing up or handling password and passkey prompts.
 ---
 
-Use native `browser_exec` in the selected Chrome. Navigate the initial task tab with `goto_url`. Reuse a task tab by its `targetId` when returning to its editor or result. Open another tab or window when the task needs it. Use the native helpers for forms, uploads, downloads and authentication. Check the signed-in account before writing and the result before retrying. Use `browser_vault` for authentication forms.
+Use native `browser_exec` in the selected Chrome. Navigate the initial task tab with `goto_url`. Reuse a task tab by its `targetId` when returning to its editor or result. Open another tab or window when the task needs it. Check the signed-in account before writing and the result before retrying.
+
+For sign-in, sign-up and password tasks, follow the requested method and the form or dialog currently visible. Use native browser helpers for page controls and `browser_vault` for supported credentials or verification codes when appropriate. Skip steps that do not appear.
 
 For a saved login on local Mac Chrome, use `browser_exec` to click the sign-in field if the picker has not appeared. For native prompts, call `chrome_profiles` with `action="auth_prompt"`, the same `session` and the initiating tab's `current_tab()['targetId']` in `target`. Omit `account` to inspect. For `account_required`, pass the requested exact username or email, asking only if unknown. Never pass passwords or codes here.
 
+- If the user specified Apple Passwords or Google Password Manager, pass `password_manager="apple_passwords"` or `"google_password_manager"` on each `auth_prompt` call. Otherwise omit it. Follow the displayed provider label. A Google login page may offer Apple passkeys. On `provider_unavailable`, report that the requested source cannot be matched in this prompt. Never silently switch providers.
 - `step=select` chooses the saved account. After `choice_pressed`, inspect the same target without `account` if sign-in is still pending. If the prompt advances to `step=confirm`, call again with the same account to press Continue. A passkey dialog can start directly at `confirm`.
 - Verify the result in the same tab. Never repeat an unchanged selection or treat a press as proof of login. `no_prompt` only means no recognized prompt on this tab.
 - For `user_action_required` or device verification, let the user finish on their device. Keep and resume this window across turns. Do not use `computer_use`.
