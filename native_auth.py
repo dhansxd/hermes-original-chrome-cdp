@@ -1,0 +1,183 @@
+"""On-demand native Chrome authentication UI for one existing macOS task tab."""
+import re
+import time
+from urllib.parse import urlsplit
+
+if __package__:
+    from .consent import AX
+    from .startup import process_alive
+else:
+    from consent import AX
+    from startup import process_alive
+
+
+class NativeAX(AX):
+    def roots(self, pid):
+        app = self.ax.AXUIElementCreateApplication(pid)
+        self.refs.append(app)
+        windows = self.attr(app, 'AXWindows')
+        return [self.cf.CFArrayGetValueAtIndex(windows, i)
+                for i in range(self.cf.CFArrayGetCount(windows))] if windows else []
+
+    def press_choice(self, button, pid):
+        actual = self.c.c_int()
+        self.limit(button)
+        if self.ax.AXUIElementGetPid(button, self.c.byref(actual)) or actual.value != pid:
+            raise RuntimeError('The selected account control changed process.')
+        self.limit(button, 1)
+        if self.ax.AXUIElementPerformAction(button, self.string('AXPress')):
+            raise RuntimeError('Account selection unconfirmed. Check the existing tab before retrying.')
+
+
+def _document(session, target, owns_target):
+    if not owns_target() or not process_alive(session.identity):
+        raise ValueError('Use the active task’s local Chrome tab.')
+    wire = session.wire
+    pages = [p for p in wire.call('Target.getTargets', timeout=2)['targetInfos'] if p['type'] == 'page']
+    page = next((p for p in pages if p['targetId'] == target), None)
+    if not page or page.get('browserContextId') != session.context:
+        raise ValueError('The original Chrome tab is unavailable.')
+    url = page['url']
+    if urlsplit(url).scheme not in ('http', 'https'):
+        raise ValueError('Open the sign-in page first.')
+
+    def window(tab):
+        return wire.call('Browser.getWindowForTarget', {'targetId': tab}, timeout=2)
+
+    current = window(target)
+    bounds = current['bounds']
+    for other in pages:
+        if other['targetId'] != target and other.get('url') == url:
+            match = window(other['targetId'])
+            if match['windowId'] == current['windowId'] or match['bounds'] == bounds:
+                raise ValueError('Several identical documents could own this prompt.')
+    return url, current['windowId'], tuple(bounds[k] for k in ('left', 'top', 'width', 'height'))
+
+
+def _window(ax, pid, document):
+    url, _, frame = document
+    matches = [w for w in ax.roots(pid) if ax.text(w, 'AXSubrole') == 'AXStandardWindow'
+               and ax.geometry(w) == frame and ax.text(w, 'AXDocument') == url]
+    if len(matches) != 1:
+        raise ValueError('Cannot identify the selected tab in a unique Chrome window.')
+    return matches[0]
+
+
+def _dialogs(ax, node, depth=0):
+    # Chrome also exposes a dialog as a separate app window. Only use the
+    # reference reached through the owning window's children.
+    role = ax.text(node, 'AXRole')
+    if role in ('AXWebArea', 'AXScrollArea') or depth > 6:
+        return
+    if role in ('AXSheet', 'AXPopover', 'AXList', 'AXMenu') or ax.text(node, 'AXSubrole') == 'AXApplicationDialog':
+        yield node
+        return
+    for child in ax.children(node):
+        yield from _dialogs(ax, child, depth + 1)
+
+
+def _inspect(ax, dialog, account):
+    # Read labels only. Never read input values, walk a website or return the
+    # account list. A separate OS prompt is outside this window's authority.
+    headings, choices, sign_in = [], [], []
+    named = set()
+    protected = False
+    is_list = ax.text(dialog, 'AXRole') == 'AXList'
+
+    def visit(node, row=None, depth=0):
+        nonlocal protected
+        role = ax.text(node, 'AXRole')
+        if role in ('AXTextField', 'AXSecureTextField', 'AXWebArea', 'AXTextArea') or depth > 20:
+            protected = True
+            return
+        label = (ax.text(node, 'AXTitle') or ax.text(node, 'AXDescription')).strip()
+        if role in ('AXHeading', 'AXStaticText') and not label:
+            label = ax.text(node, 'AXValue').strip()
+        lower = label.casefold()
+        if depth == 0 or role == 'AXHeading':
+            headings.append(lower)
+        if is_list and lower.rstrip('.…') in ('manage passwords', 'kelola sandi', 'kelola kata sandi'):
+            headings.append('google password manager')
+            return
+        if role in ('AXButton', 'AXMenuItem', 'AXRow'):
+            row = node
+            if lower in ('sign in', 'log in', 'masuk', 'login'):
+                sign_in.append(node)
+                return
+        if role == 'AXStaticText' and row is None and is_list:
+            # Chromium maps list box options to AXStaticText on macOS.
+            row = node
+        if is_list:
+            label = re.sub(r',?\s+[•●]{3,}$', '', label)
+        # Standalone action buttons can also say Cancel, Allow or Use another
+        # device. Only treat explicit identifiers as standalone account buttons.
+        email = re.fullmatch(r'[^\s@]+@[^\s@]+', label)
+        username = (role in ('AXStaticText', 'AXRow', 'AXMenuItem') and label == account
+                    and lower not in ('allow', 'izinkan', 'batal', 'cancel', 'ok', 'continue', 'lanjutkan')
+                    and not any(c.isspace() for c in label))
+        if row is not None and (username or email) and (account is None or label == account):
+            if not any(ax.cf.CFEqual(c, row) for c in choices):
+                choices.append(row)
+        if role == 'AXStaticText' and row is None and (username or email):
+            named.add(label)
+        for child in ax.children(node):
+            visit(child, row, depth + 1)
+
+    visit(dialog)
+    title = ' '.join(headings)
+    if re.search(r'\b(delete|remove|save|create|hapus|simpan|buat)\b', title):
+        return None
+    if re.search(r'\b(passkeys?|kunci sandi)\b', title):
+        kind = 'passkey'
+    elif any(s in title for s in ('icloud passwords', 'apple passwords', 'sandi icloud', 'sandi apple')):
+        kind = 'apple_passwords'
+    elif 'google password manager' in title or 'pengelola sandi google' in title:
+        kind = 'google_password_manager'
+    else:
+        return None
+    buttons = choices or (sign_in if len(named) == 1 and (account is None or account in named) else [])
+    return kind, buttons[0] if len(buttons) == 1 and not protected else None
+
+
+def _match(ax, pid, document, account):
+    window = _window(ax, pid, document)
+    matches = []
+    for dialog in _dialogs(ax, window):
+        result = _inspect(ax, dialog, account)
+        if result is not None:
+            matches.append((window, dialog, *result))
+    if len(matches) > 1:
+        raise ValueError('Cannot distinguish the native authentication prompts.')
+    return matches[0] if matches else None
+
+
+def auth_prompt(session, target, owns_target, account):
+    if not isinstance(target, str) or not target:
+        raise ValueError('Pass the targetId from current_tab() in target.')
+    if account is not None and (not isinstance(account, str) or not account.strip()):
+        raise ValueError('Omit account to inspect or supply an exact username or email.')
+    document = _document(session, target, owns_target)
+    pid = session.identity['pid']
+    ax = NativeAX()
+    ax.deadline = time.monotonic() + 5
+    try:
+        if not ax.trusted():
+            raise RuntimeError('Chrome prompt inspection needs macOS Accessibility access.')
+        match = _match(ax, pid, document, account)
+        if match is None:
+            return {'success': True, 'state': 'no_prompt'}
+        window, dialog, kind, button = match
+        if button is None:
+            return {'success': True, 'kind': kind, 'state': 'user_action_required'}
+        if account is None:
+            return {'success': True, 'kind': kind, 'state': 'account_required'}
+        fresh = _match(ax, pid, document, account)
+        if (not fresh or fresh[3] is None or fresh[2] != kind
+                or not ax.cf.CFEqual(window, fresh[0]) or not ax.cf.CFEqual(dialog, fresh[1])
+                or not ax.cf.CFEqual(button, fresh[3])
+                or _document(session, target, owns_target) != document or not owns_target()):
+            raise RuntimeError('Chrome authentication prompt changed. No account selected.')
+        ax.press_choice(button, pid)
+        return {'success': True, 'kind': kind, 'state': 'choice_pressed'}
+    finally:
+        ax.clear()

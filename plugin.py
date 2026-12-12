@@ -17,12 +17,14 @@ from weakref import WeakSet
 from agent.browser_provider import BrowserProvider
 
 if __package__:
+    from .native_auth import auth_prompt
     from .relay import ChromeSession, DISCONNECTED
     from .startup import CHROME, PERSONAL
     from .profiles import ChromeProfile, get_profile, list_profiles, profile_directory, verify_profile
     from .profile_rules import ProfileRules
     from .windows_chrome import WindowsChrome
 else:
+    from native_auth import auth_prompt
     from relay import ChromeSession, DISCONNECTED
     from startup import CHROME, PERSONAL
     from profiles import ChromeProfile, get_profile, list_profiles, profile_directory, verify_profile
@@ -31,7 +33,7 @@ else:
 
 NAME = 'original-chrome-default'
 PROFILE_TOOL = 'chrome_profiles'
-WINDOW_ACTIONS = ('keep_window', 'list_windows', 'close_window')
+WINDOW_ACTIONS = ('keep_window', 'list_windows', 'close_window', 'auth_prompt')
 SESSION_ID = re.compile(r'hc-[0-9a-f]{20}-[0-9a-f]{20}(?:-[0-9a-f]{12})?')
 
 
@@ -459,7 +461,7 @@ class ChromeProvider(BrowserProvider):
             raise RuntimeError('The profile in this Chrome rule was replaced. Select and save it again.')
         return profile
 
-    def window_control(self, action, name, task_id, session_id, *, session_key=''):
+    def window_control(self, action, name, task_id, session_id, *, session_key='', target=None, account=None):
         from gateway.session_context import get_session_env
         route = session_key or get_session_env('HERMES_SESSION_KEY', '') or session_id
         owner = (task_id, session_id, route)
@@ -474,12 +476,13 @@ class ChromeProvider(BrowserProvider):
                            and not choice.finished and choice.owner[1:] == owner[1:]
                            and any(session.kept_window_exists() for _, session in self._browser_sessions(choice.browser_name))]
                 return {'success': True, 'status': 'ok', 'windows': windows}
-            if action == 'keep_window' and name is None:
+            active = action in ('keep_window', 'auth_prompt')
+            if active and name is None:
                 name = 'default'
             if not isinstance(name, str) or not name:
                 raise ValueError('Pass the session of the Chrome window.')
             choice = self.profile_choices.get(self.profile_routes.get(name))
-            if choice is None and action == 'keep_window':
+            if choice is None and active:
                 matches = [item for item in self.profile_choices.values()
                            if item.alias == name and item.owner == owner and item.browser_name in self.owners
                            and not (item.parked or item.finished)]
@@ -488,14 +491,22 @@ class ChromeProvider(BrowserProvider):
                     name = choice.browser_name
             if choice is None or choice.browser_name != name or choice.owner[1:] != owner[1:]:
                 raise ValueError('No matching Chrome window. Use the session ID returned by browser_exec.')
-            if action == 'keep_window':
+            if active:
                 self.require_device(choice.device)
                 if choice.owner != owner or choice.parked or choice.finished or choice.switching:
-                    raise RuntimeError('Keep a window from the current turn after its browser action has finished.')
+                    raise RuntimeError('Use a live Chrome window from the current task.')
                 sessions = self._browser_sessions(name)
                 if len(sessions) != 1:
-                    raise RuntimeError('Open the Chrome page before keeping its window.')
+                    raise RuntimeError('Open the Chrome page before using its window.')
                 _, session = sessions[0]
+        if action == 'auth_prompt':
+            def owns_target():
+                with self.lock, session.lock:
+                    return (not self.unloading and name not in self.finishing and self.owners.get(name) == owner
+                            and choice.owner == owner and not (choice.parked or choice.finished or choice.switching)
+                            and choice.device == 'local' and session.desktop is None and session.ready
+                            and not session.closed and not session.disconnected and target in session.owned)
+            return auth_prompt(session, target, owns_target, account)
         if action == 'close_window':
             if choice.kept_title is None:
                 raise ValueError('Only a kept Chrome window can be closed with this action.')
@@ -530,7 +541,8 @@ class ChromeProvider(BrowserProvider):
         try:
             if args.get('action') in WINDOW_ACTIONS:
                 return self.window_control(args['action'], base, task_id, session_id,
-                                           session_key=kwargs.get('session_key', ''))
+                                           session_key=kwargs.get('session_key', ''), target=args.get('target'),
+                                           account=args.get('account'))
             with self.lock:
                 choice = self.profile_choices.get(base)
                 if self.unloading or choice is None or choice.owner[:2] != (task_id, session_id):
@@ -826,7 +838,11 @@ def register(ctx):
                        'clear_rule restores inherited policy. Defaults affect new sessions. '
                        'keep_window retains the current task window when requested. list_windows returns retained '
                        'session IDs for this conversation. Resume with the same explicit name or the listed ID '
-                       'in browser_exec. Pass the ID to close_window to close.',
+                       'in browser_exec. Pass the ID to close_window to close. '
+                       'auth_prompt checks a native sign-in prompt for a local Mac Chrome tab. '
+                       'Pass its current_tab() targetId in target and the same browser session. '
+                       'Supply account only to select that exact saved login. A choice is not proof of sign-in. '
+                       'Leave device approval to the user and verify sign-in in the same tab.',
         'parameters': {'type': 'object', 'properties': {
             'action': {'type': 'string', 'enum': ['list', 'list_devices', 'set_device', 'select', 'set_default', 'set_rule', 'clear_rule', *WINDOW_ACTIONS], 'default': 'list',
                        'description': 'list returns current profiles. select chooses or switches your named '
@@ -841,7 +857,8 @@ def register(ctx):
                      'description': 'For set_rule. fixed needs profile. default uses profile_directory. random chooses from fresh inventory.'},
             'scope': {'type': 'string', 'enum': ['session', 'agent', 'subagent', 'platform', 'default'],
                       'default': 'session', 'description': 'Policy scope. session persists for this conversation and alias. agent targets the current task. subagent targets a role or *. platform targets a channel. default applies on the selected device.'},
-            'target': {'type': 'string', 'description': 'Optional scope target. Defaults to the caller conversation/task/platform, current child role or *, or * for default.'},
+            'target': {'type': 'string', 'description': 'For auth_prompt, the Chrome targetId. For rules, the optional scope target.'},
+            'account': {'type': 'string', 'description': 'For auth_prompt only. Omit to inspect, or pass the requested username or email. Never pass a password or code.'},
             'session': {'type': 'string',
                         'description': 'Your session alias, defaulting to default. Use the same alias in '
                                        'chrome_profiles and browser_exec. Each agent selects its own session '

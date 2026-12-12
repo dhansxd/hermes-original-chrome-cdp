@@ -61,6 +61,7 @@ print(host)""")
     def test_closed_id_cannot_reopen_or_follow_a_replacement(self):
         import uuid
 
+        original = window_keys()
         task = self.task()
         task.select('Default')
         self.open_page(task, 'https://news.ycombinator.com/newest')
@@ -74,11 +75,14 @@ print(host)""")
             self.assertIn('closed', json.dumps(reply).lower())
             self.assertEqual(window_keys(), before)
 
+        # Chrome can acknowledge CDP close while the native window is still retiring.
+        verify_cleanup(original)
         check_closed()
         fresh = task.call('browser_exec', code='print(page_info())')
         self.assertNotEqual(fresh['session'], kept)
         check_closed()
         task.end()
+        verify_cleanup(original)
         task.turn_id = uuid.uuid4().hex
         check_closed()
 
