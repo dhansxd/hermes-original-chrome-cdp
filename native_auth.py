@@ -6,10 +6,10 @@ import time
 from urllib.parse import urlsplit
 
 if __package__:
-    from .consent import AX
+    from .consent import AX, ConsentError
     from .startup import process_alive
 else:
-    from consent import AX
+    from consent import AX, ConsentError
     from startup import process_alive
 
 
@@ -276,16 +276,42 @@ def _match(ax, pid, document, account, password_manager, target, choice):
     return matches[0] if matches else None
 
 
+def _chrome_verification(ax):
+    # SecurityAgent has no link to a particular tab. Only check for a
+    # Chrome-wide blocker after Chrome itself has stopped responding.
+    import psutil
+    for process in psutil.process_iter(['name']):
+        if process.info['name'] != 'SecurityAgent':
+            continue
+        try:
+            if not process.exe().startswith('/System/Library/'):
+                continue
+            for window in ax.roots(process.pid):
+                chrome = secure = False
+                for node in ax.nodes(window):
+                    role = ax.text(node, 'AXRole')
+                    if role == 'AXStaticText' and not chrome:
+                        label = ax.text(node, 'AXTitle') or ax.text(node, 'AXValue')
+                        chrome = bool(re.search(r'\bGoogle Chrome\b', label))
+                    elif role == 'AXTextField' and not secure:
+                        secure = ax.text(node, 'AXSubrole') == 'AXSecureTextField'
+                    if chrome and secure:
+                        return True
+        except (psutil.Error, ConsentError):
+            continue
+    return False
+
+
 def auth_prompt(session, target, owns_target, account, password_manager=None, choice=None, *, focus=False):
     if not isinstance(target, str) or not target:
         raise ValueError('Pass the targetId from current_tab() in target.')
     if account is not None and (not isinstance(account, str) or not account.strip()):
         raise ValueError('Omit account to inspect or supply an exact username or email.')
-    document = _document(session, target, owns_target)
-    pid = session.identity['pid']
     ax = NativeAX()
-    ax.deadline = time.monotonic() + 5
     try:
+        document = _document(session, target, owns_target)
+        pid = session.identity['pid']
+        ax.deadline = time.monotonic() + 5
         if not ax.trusted():
             raise RuntimeError('Chrome prompt inspection needs macOS Accessibility access.')
         inspect = account is None and choice is None
@@ -318,5 +344,15 @@ def auth_prompt(session, target, owns_target, account, password_manager=None, ch
             raise RuntimeError(changed)
         ax.press_choice(button, pid)
         return {'success': True, 'kind': kind, 'state': 'choice_pressed', 'step': step}
+    except (TimeoutError, ConsentError) as error:
+        if isinstance(error, ConsentError) and str(error) != 'consent_ax_read:-25204':
+            raise
+        ax.deadline = time.monotonic() + 2
+        if owns_target() and ax.trusted() and _chrome_verification(ax) and owns_target():
+            return {'success': True, 'state': 'user_action_required',
+                    'kind': 'device_verification', 'scope': 'chrome'}
+        if str(error):
+            raise
+        raise RuntimeError('Chrome did not respond while checking the sign-in prompt.') from error
     finally:
         ax.clear()

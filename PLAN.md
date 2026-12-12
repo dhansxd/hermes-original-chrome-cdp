@@ -29,6 +29,12 @@ Ordinary browsing and passive prompt inspection preserve background behavior. Fo
 2. Handle native saved-account choices from Google Password Manager, Apple Passwords and passkey pickers in that window. Support the account picker and the subsequent Continue button for the same site and account, including a direct confirmation without a picker. Check for ambiguous choices and window changes before acting. Leave device verification to macOS and continue in the existing tab.
 3. Test cleanup, retention, ordinary browsing and the native handlers. Update the existing skill and report which interactions were verified in Chrome.
 
+If a native prompt check times out, report a Chrome-wide macOS verification
+only when the system dialog identifies Chrome and contains a secure field.
+The operating system may give no link to an originating tab. Leave the
+dialog to the user. Keep the login tab by its existing target ID while
+Chrome is unresponsive, then check the same tab when the user returns.
+
 ### Chrome autofill from a background task on 2026-12-12
 
 Compared `97551a9` with `b26870d` on macOS 27.2.1, Chrome 158.0.8127.109

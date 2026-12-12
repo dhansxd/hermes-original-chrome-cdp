@@ -294,6 +294,17 @@ choice or a device verification step needs the user. The plugin never enters a
 Mac password, stores credentials or returns full account identifiers. After a selection,
 verify sign-in in the same tab.
 
+If Chrome stops responding during sign-in, inspect `auth_prompt` with the
+existing tab ID. A macOS password dialog can block all Chrome windows.
+In that case `user_action_required` with `kind=device_verification` and
+`scope=chrome` reports the interruption without identifying a source tab.
+The user handles the system dialog on the Mac. The plugin leaves it untouched.
+
+Before waiting across turns, pass the same `session` and `target` to
+`keep_window`. This retains the owned tab even while Chrome cannot list
+pages. Resume the returned session ID in `browser_exec`, check the original
+tab and verify the result. Close the kept session when the task is done.
+
 ### Profile storage
 
 The installation configuration consists of the browser backend and an existing

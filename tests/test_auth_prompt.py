@@ -9,6 +9,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import plugin
+from consent import AX, ConsentError
 
 
 URL = 'https://login.example.org/auth'
@@ -47,6 +48,8 @@ class Desktop:
 
     def children(self, node):
         return node.children
+
+    nodes = AX.nodes
 
     def press_choice(self, button, pid):
         button.presses += 1
@@ -506,6 +509,93 @@ class PromptTests(unittest.TestCase):
         self.dialog.children.append(Node('AXTextField', subrole='AXSecureTextField'))
         self.assertEqual(self.prompt(USER).get('state'), 'user_action_required')
         self.assertEqual(self.button.presses, 0)
+
+    def system_prompt(self, app='Google Chrome'):
+        process = SimpleNamespace(pid=89, info={'name': 'SecurityAgent'},
+                                  exe=lambda: '/System/Library/Frameworks/Security.framework/Versions/A/'
+                                              'MachServices/SecurityAgent.bundle/Contents/MacOS/SecurityAgent')
+        self.enterContext(patch('psutil.process_iter', return_value=[process]))
+        self.cancel = Node('AXButton', title='Batalkan')
+        label = Node('AXStaticText')
+        label.attrs['AXValue'] = app + ' meminta verifikasi.'
+        field = Node('AXTextField', subrole='AXSecureTextField')
+        system = Node('AXWindow', label, field, self.cancel)
+        self.ui.roots = lambda pid: [system] if pid == 89 else self.ui.windows
+        return system
+
+    def test_blocked_chrome_reports_device_verification_without_claiming_or_pressing_it(self):
+        self.system_prompt()
+        expected = dict(success=True, state='user_action_required', kind='device_verification', scope='chrome')
+        with patch.object(self.session.wire, 'call', side_effect=TimeoutError):
+            self.assertEqual(self.prompt(), expected)
+            self.assertEqual(self.prompt(USER), expected)
+            self.assertFalse(self.prompt(target='manual')['success'])
+            self.assertFalse(self.prompt(task='peer')['success'])
+        # A system dialog by itself cannot identify a tab. A responsive
+        # Chrome window must keep its own result.
+        self.window.children = []
+        self.assertEqual(self.prompt()['state'], 'no_prompt')
+        self.assertEqual((self.cancel.presses, self.button.presses), (0, 0))
+
+    def block_chrome_ax(self):
+        roots = self.ui.roots
+
+        def read(pid):
+            if pid == 31:
+                raise ConsentError('consent_ax_read:-25204')
+            return roots(pid)
+
+        self.ui.roots = read
+
+    def test_chrome_accessibility_can_block_while_cdp_still_responds(self):
+        self.system_prompt()
+        self.block_chrome_ax()
+        self.assertEqual(self.prompt().get('kind'), 'device_verification')
+        self.assertEqual(self.cancel.presses, 0)
+
+    def test_a_chrome_ax_error_without_verification_keeps_its_diagnostic(self):
+        self.system_prompt('Other App')
+        self.block_chrome_ax()
+        self.assertEqual(self.prompt().get('error'), 'consent_ax_read:-25204')
+
+    def test_timeout_without_a_chrome_secure_prompt_is_still_an_error(self):
+        other = self.system_prompt('Other App')
+        with patch.object(self.session.wire, 'call', side_effect=TimeoutError):
+            for windows in ([other], [Node('AXWindow', Node('AXStaticText', title='Google Chrome')),
+                                      other], []):
+                self.ui.roots = lambda pid: windows
+                result = self.prompt()
+                self.assertFalse(result['success'])
+                self.assertTrue(result['error'])
+
+    def test_verification_cannot_outlive_target_ownership(self):
+        self.system_prompt()
+
+        def ended(*args, **kwargs):
+            self.session.owned.clear()
+            raise TimeoutError
+
+        self.session.wire.call = ended
+        self.assertFalse(self.prompt()['success'])
+
+    def test_keep_the_exact_login_tab_while_chrome_cannot_list_pages(self):
+        self.session.owned.add('login')
+
+        def keep(target):
+            return self.provider.profiles(dict(action='keep_window', session='work', target=target),
+                                          task_id='task', session_id='conversation', session_key='route')
+
+        def blocked():
+            raise TimeoutError
+
+        self.session.owned_window = blocked
+        self.assertFalse(keep('manual')['success'])
+        self.assertIsNone(self.choice.kept_title)
+        kept = keep('login')
+        self.assertEqual(kept.get('state'), 'kept', kept)
+        self.assertEqual(self.session.kept_target, 'login')
+        self.session.owned_window = lambda: ('page', 'Unrelated tab')
+        self.assertEqual(keep(None)['title'], 'Unrelated tab')
 
     def test_no_debugging_consent_or_regular_menu_actions(self):
         for title in ('Allow remote debugging?', 'User profiles', 'Save password?', 'Delete passkey?',

@@ -1,6 +1,6 @@
 ---
 name: chrome-profiles
-description: Use when choosing a Chrome device or profile, keeping or resuming a browser window, signing in, signing up or handling password and passkey prompts.
+description: Choose a Chrome device or profile, keep or resume a task window, or handle sign-in, sign-up, password, passkey and Mac verification prompts.
 ---
 
 Use native `browser_exec` in the selected Chrome. Navigate the initial task tab with `goto_url`. Reuse a task tab by its `targetId` when returning to its editor or result. Open another tab or window when the task needs it. Check the signed-in account before writing and the result before retrying.
@@ -14,7 +14,8 @@ For a native sign-in prompt on local Mac Chrome, call `chrome_profiles` with `ac
 - If the user specified Apple Passwords or Google Password Manager, pass `password_manager="apple_passwords"` or `"google_password_manager"` on each `auth_prompt` call. Otherwise omit it. Follow the displayed provider label. A Google login page may offer Apple passkeys. On `provider_unavailable`, report that the requested source cannot be matched in this prompt. Never silently switch providers.
 - `step=select` chooses the saved account. If sign-in is still pending after `choice_pressed`, inspect the current prompt on the same target. For `step=confirm`, use the matching confirmation's own `choice` or the same exact `account` to press Continue. A passkey dialog can start directly at `confirm`.
 - Verify the result in the same tab. Never repeat an unchanged selection or treat a press as proof of login. `no_prompt` only means no recognized prompt on this tab.
-- For `user_action_required` or device verification, let the user finish on their device. Keep and resume this window across turns. Do not use `computer_use`.
+- If Chrome stops responding during sign-in, inspect `auth_prompt` with the login tab's existing `target`. With `kind=device_verification` and `scope=chrome`, a macOS prompt is blocking Chrome and may belong to another window. Leave device verification to the user on their Mac. Never request a Mac password in chat, act on the system dialog or use `computer_use`.
+- When waiting across turns for `user_action_required`, call `keep_window` with the same session and `target` before ending the turn. Resume the returned session ID with `browser_exec`. If needed, use `switch_tab(target)` for the original tab. Check the page before taking another action. Dismissal alone does not confirm sign-in. Release the kept window with `close_window` when finished unless it should remain open.
 
 If a control or media preview stalls in a background tab, check `document.visibilityState` on its owned target. When it is `hidden`, native `browser_exec` can temporarily focus that page with `cdp("Emulation.setFocusEmulationEnabled", enabled=True)`. Check the actual control or preview. Turn this off on the same target with `enabled=False` in `finally` before switching away.
 

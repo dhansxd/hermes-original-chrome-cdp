@@ -516,7 +516,14 @@ class ChromeProvider(BrowserProvider):
                 if name in self.owners:
                     raise RuntimeError('Chrome window cleanup is pending. Try close_window again.')
             return {'success': True, 'status': 'ok', 'session': name, 'state': 'closed'}
-        target, title = session.owned_window()
+        if target is None:
+            target, title = session.owned_window()
+        else:
+            # A macOS verification dialog can block Chrome's page inventory.
+            # Keep the specified tab using the existing task ownership below.
+            if not isinstance(target, str) or not target or not session.ready:
+                raise ValueError('Use an open task tab for keep_window.')
+            title = 'Google Chrome'
         with self.lock, session.lock:
             if (self.unloading or choice.finished or choice.switching or choice.owner != owner
                     or choice.parked or self.owners.get(name) != owner
@@ -815,7 +822,8 @@ def register(ctx):
     root = Path(__file__).parent
     if hasattr(ctx, 'register_skill'):
         ctx.register_skill('chrome-profiles', root / 'skills' / 'chrome-profiles' / 'SKILL.md',
-                           description='Select an original Chrome device or profile, or retain and resume a task window.',
+                           description='Choose a Chrome device or profile, keep or resume a task window, '
+                                       'or handle sign-in, sign-up, password, passkey and Mac verification prompts.',
                            frontmatter={'platforms': ['macos'],
                                         'metadata': {'hermes': {'requires_tools': [PROFILE_TOOL]}}})
 
@@ -848,6 +856,7 @@ def register(ctx):
                        'login field using browser_exec and inspect again before typing. '
                        'Choose according to the user request and prompt. Pass the returned choice or exact account. '
                        'A passkey confirmation has its own choice. '
+                       'For device_verification, use keep_window with the same target before waiting for the user. '
                        'Leave device approval to the user and verify sign-in in the same tab.',
         'parameters': {'type': 'object', 'properties': {
             'action': {'type': 'string', 'enum': ['list', 'list_devices', 'set_device', 'select', 'set_default', 'set_rule', 'clear_rule', *WINDOW_ACTIONS], 'default': 'list',
@@ -863,7 +872,7 @@ def register(ctx):
                      'description': 'For set_rule. fixed needs profile. default uses profile_directory. random chooses from fresh inventory.'},
             'scope': {'type': 'string', 'enum': ['session', 'agent', 'subagent', 'platform', 'default'],
                       'default': 'session', 'description': 'Policy scope. session persists for this conversation and alias. agent targets the current task. subagent targets a role or *. platform targets a channel. default applies on the selected device.'},
-            'target': {'type': 'string', 'description': 'For auth_prompt, the Chrome targetId. For rules, the optional scope target.'},
+            'target': {'type': 'string', 'description': 'Chrome targetId for auth_prompt or an optional tab to resume for keep_window. For rules, the optional scope target.'},
             'account': {'type': 'string', 'description': 'For auth_prompt only. Exact username or email if known. Never pass a password or code.'},
             'choice': {'type': 'string', 'description': 'For auth_prompt only. Copy the choice from the selected row of the current prompt.'},
             'focus': {'type': 'boolean', 'description': 'For auth_prompt inspection only. Bring the owned login tab to the foreground for a native picker.'},
