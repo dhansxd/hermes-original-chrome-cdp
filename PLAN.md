@@ -35,6 +35,39 @@ The operating system may give no link to an originating tab. Leave the
 dialog to the user. Keep the login tab by its existing target ID while
 Chrome is unresponsive, then check the same tab when the user returns.
 
+### macOS device verification on 2026-12-13
+
+Compared `db7a347` with `f895868` on macOS 27.2.1 arm64, Chrome
+158.0.8127.109 and Hermes 1.0.2 (`750c82d8c6ea`) using the native
+dispatcher in temporary Hermes homes.
+
+- Opening a saved entry in Chrome's password manager triggered a separate
+  SecurityAgent window. It identified Chrome and had a secure field, with no
+  link to a tab. CDP timed out and Chrome Accessibility returned -25204.
+  A second task's prompt inspection on the baseline returned an empty error.
+- On the candidate the affected task received `user_action_required` with
+  `kind=device_verification` and `scope=chrome`. With two tabs, the task
+  retained its login tab and rejected the other task's target. The test
+  operator cancelled the system prompt. The next turn resumed the same
+  target, both owned tabs were present and the original window set was
+  restored after cleanup. No Mac password was entered or revealed.
+- On both revisions, the last of 39 Google Password Manager choices filled
+  an email field and the last of 23 Apple Passwords choices opened a passkey
+  confirmation. Neither interaction prompted for a Mac password. Tests stopped
+  before submission or approval. A complete sign-in with Mac verification
+  remains unverified. An early test inspected a transitioning login page
+  before Chrome's document and the tab agreed. The repeat used the ready form.
+- Four of the 50 prompt cases failed on the baseline. All 298 unit tests,
+  native passkey isolation, skill lookup and plugin validation passed on the
+  candidate. The ten browsing and session checks passed on both revisions
+  and installed stable `9a55147`. A temporary test helper hit an exiting
+  process during discovery. Repeating with process names read during
+  enumeration passed.
+- Intermittent socket warnings occurred on the feature branch before and
+  after this change. Allocation tracing pointed to the Hermes CDP supervisor
+  connection. The three repeated lifecycle checks ended with zero open TCP
+  connections in the test process on both revisions.
+
 ### Chrome autofill from a background task on 2026-12-12
 
 Compared `97551a9` with `b26870d` on macOS 27.2.1, Chrome 158.0.8127.109
