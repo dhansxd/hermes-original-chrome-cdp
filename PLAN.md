@@ -25,6 +25,22 @@ For sign-in, registration and password prompts, follow the user's instructions a
 2. Handle native saved-account choices from Google Password Manager, Apple Passwords and passkey pickers in that window. Support the account picker and the subsequent Continue button for the same site and account, including a direct confirmation without a picker. Check for ambiguous choices and window changes before acting. Leave device verification to macOS and continue in the existing tab.
 3. Test cleanup, retention, ordinary browsing and the native handlers. Update the existing skill and report which interactions were verified in Chrome.
 
+### Password manager selection on 2026-12-12
+
+Compared `bcec9ea` with `a117bac` in temporary Hermes 1.0.2 homes on
+macOS 27.2.1 and Chrome 158.0.8127.109. In an Apple-only picker, the
+previous revision reported an available choice when Google Password Manager
+was requested. On the candidate, both the picker and the passkey confirmation
+reported `provider_unavailable` for Google. Apple and unspecified requests
+still found a choice on the same target. These live checks only inspected
+prompts. The two-task passkey isolation test passed on both revisions and
+all test windows closed.
+
+The candidate passed 280 unit tests and Hermes plugin validation. Duplicate
+accounts across managers, source changes and Google Password Manager controls
+were simulated. Google Password Manager sign-in and Mac password entry were
+not tested on a real account.
+
 ### Saved passkey verification on 2026-12-12
 
 Compared `2e3b71e` and `6a99c0d` on macOS 27.2.1 arm64, Chrome 158.0.8127.109
