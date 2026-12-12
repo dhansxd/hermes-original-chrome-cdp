@@ -251,9 +251,15 @@ profile, then resumes CDP operations. The session's unique startup page identifi
 the new window and retains it for cleanup if creation is interrupted.
 [Chromium browser-context resolution](https://chromium.googlesource.com/chromium/src/+/refs/heads/main/chrome/browser/devtools/devtools_browser_context_manager.cc)
 
-Authentication comes from each user's local Chrome profile. The installation
-configuration consists of the browser backend and an existing profile-directory
-name. Profile paths are resolved from the macOS user's home directory at runtime.
+Existing sign-ins stay in the selected local Chrome profile. Hermes uses its
+native `browser_exec` for web forms and, when available, `browser_vault` for
+supported saved logins and verification codes in the task's tab. Hermes handles
+the code prompt or generates a TOTP from a saved authenticator key. The provider
+does not store credentials or approve password manager or passkey prompts.
+
+The installation configuration consists of the browser backend and an existing
+profile-directory name. Profile paths are resolved from the macOS user's home
+directory at runtime.
 
 Shared-profile cookies and website storage follow Chrome's normal behavior. Signing
 out, changing account settings, or modifying shared website data can affect every

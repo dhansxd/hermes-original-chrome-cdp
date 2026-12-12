@@ -1,10 +1,11 @@
 # Stable Chrome provider
 
-The main branch provides the selected original Chrome device and profile, launches or attaches to Chrome, and gives each task its own window. All page operations use the browser_exec implementation supplied by the installed Hermes version.
+The main branch provides the selected original Chrome device and profile, launches or attaches to Chrome, and gives each task its own window. Use the installed Hermes and Browser Harness unchanged. Add only capabilities they lack.
 
 ## Acceptance
 
-- Plugin loading leaves the native browser tool registration and page code intact.
+- Loading the provider preserves the registrations, handlers and schemas of native `browser_exec` and `browser_vault` when available. Hermes owns all page operations and authentication forms.
+- Use the task's existing tab for sign-in, sign-up and verification. Let Hermes fill supported saved logins, request a code from the user or generate TOTP from its vault. Keep secrets and code handling out of the provider.
 - Chrome starts from a stopped or windowless state and supports an existing desktop session. The plugin only cleans up the windows it owns.
 - Concurrent tasks can use the same or different profiles. Profile rules and subagent inheritance continue to apply. Changing the default leaves existing sessions intact.
 - Normal tabs may share a window. A site, Chrome or Browser Harness may open another window during the task. Keep, resume and close operate on the task's own pages across those windows. Preserve the windows and tabs of other tasks and the user.
@@ -13,6 +14,23 @@ The main branch provides the selected original Chrome device and profile, launch
 - Test page interactions through the upstream dispatcher on real sites. Compare profile and session behavior against the previous installed revision.
 
 Install, enable, update, disable and remove through the [documented Hermes lifecycle](README.md#update-and-lifecycle). The [experimental branch](https://github.com/dhansxd/hermes-original-chrome-cdp/tree/restore-native-browser) retains the reusable-button catalog and its history.
+
+## Native authentication prompts
+
+Apple Passwords, Google Password Manager and passkeys can present UI outside the page. Any future provider support should cover only the missing native interaction in the initiating task's window, without a separate skill or `computer_use`. The existing remote debugging consent handler is for connecting to Chrome only.
+
+## Stable 0.21.6 authentication checks on Hermes 1.0.2
+
+Compared stable `9a55147` with the updated test host on macOS 27.2.1,
+Chrome 158.0.8127.109, Hermes `750c82d8c6ea` and Browser Harness 0.1.13.
+The provider code was identical. The native tool handlers and schemas
+survived plugin loading unchanged.
+
+- [SeleniumBase](https://seleniumbase.io/realworld/login) accepted a demo login and TOTP from an isolated Hermes vault. A second task on the same profile kept its own blank form and tab.
+- The [QA Practice registration demo](https://www.qapractice.com/register) confirmed submission after native `browser_exec` entered a dummy email, password and confirmation. This exercised ordinary form input. Hermes's saved-login classifier excludes new-password fields.
+- [QA Practice](https://www.qapractice.com/practice-otp-login) accepted all six digits through the Hermes Telegram adapter. The SMS inbox and Telegram transport were simulated. An early fill reverted while the form was loading. Both runs passed with the form ready.
+- [Passkeys.io](https://www.passkeys.io/) opened a native Chrome window. Accessibility reported the application as its parent and no sheet on the initiating window. This observation does not identify the owning task. No passkey was selected or approved.
+- The IANA cleanup check left one test session registered with the raw macOS temporary path and zero with Hermes's canonical home key. Both runs closed their test windows. The first live suite run missed the Python.org page. The repeat passed all ten cases and all 248 unit tests passed.
 
 ## Stable 0.21.6 device selection on Hermes 1.0.0
 

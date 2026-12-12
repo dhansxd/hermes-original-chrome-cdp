@@ -4,7 +4,9 @@ Read [PLAN.md](PLAN.md), [HANDOFF.md](HANDOFF.md), the README and the tutorial b
 
 ## Stable provider contract
 
-- Register original Chrome as a browser provider. Hermes owns the native browser_exec handler, schema and page code, including clicks, typing, forms, DOM, screenshots, uploads and downloads.
+- Register original Chrome as a browser provider. Add only capabilities missing from the installed Hermes and Browser Harness. Never patch, replace or restrict their native tools, handlers, schemas or page actions. Keep clicks, typing, forms, DOM, screenshots, uploads and downloads in native `browser_exec`.
+- Use Hermes's existing `browser_vault` for supported login and verification fields in the task's Chrome tab. Leave password storage, OTP prompts and TOTP generation to Hermes. Keep sign-up and other web forms in the native browser. Do not add a second credential store or login flow.
+- If a future feature needs a native Chrome or macOS authentication prompt outside the page, handle only that missing interaction in this provider, bound to the task's own window. Keep it separate from remote debugging consent. Do not add a separate skill or depend on `computer_use`.
 - The pre-tool hook selects the owned session. Keep device selection, default and individual profile selection, subagent rules, original Chrome startup and connection consent. Each task starts in its own window. Chrome or Browser Harness may open additional tabs or windows for that task. Track them by ownership throughout browsing, retention and cleanup. Agents may share a profile. Preserve manual and peer tabs and windows.
 - Use one selected device. Report a failure on that device. Use the actual Chrome profile through CDP without copying cookies or starting a second Chrome application.
 - Ordinary task windows close when the task ends. Keep a window when requested, resume its exact session in the same conversation, and close it when requested. The same ownership and resume rules apply to every website and Hermes entry point. Keep the existing stop, interruption, disconnect and cleanup behavior.

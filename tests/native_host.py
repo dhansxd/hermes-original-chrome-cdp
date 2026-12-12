@@ -8,7 +8,7 @@ from agent.browser_registry import get_provider
 from gateway.session_context import clear_session_vars, set_session_vars
 from hermes_cli.plugins import get_plugin_manager, invoke_hook
 from hermes_cli.plugins_manifest import parse_manifest_file
-from hermes_constants import set_hermes_home_override
+from hermes_constants import hermes_home_key, set_hermes_home_override
 from model_tools import handle_function_call
 from tools.browser_session_lifecycle import cleanup_profile_browsers
 from tools.registry import discover_builtin_tools, registry
@@ -29,19 +29,23 @@ plugins:
 ''')
     with set_hermes_home_override(home):
         discover_builtin_tools()
-        entry = registry.get_entry('browser_exec')
-        assert entry is not None
-        original_handler, original_schema = entry.handler, copy.deepcopy(entry.schema)
+        native = {}
+        for name in ('browser_exec', 'browser_vault'):
+            entry = registry.get_entry(name)
+            if entry is not None:
+                native[name] = (entry, entry.handler, copy.deepcopy(entry.schema))
+        assert 'browser_exec' in native
         manager = get_plugin_manager()
         manager._load_plugin(parse_manifest_file(source / 'plugin.yaml', source, 'user', ''))
         provider = get_provider(PLUGIN)
         try:
-            assert registry.get_entry('browser_exec') is entry
-            assert entry.handler is original_handler and entry.schema == original_schema
+            for name, (entry, handler, schema) in native.items():
+                assert registry.get_entry(name) is entry, name
+                assert entry.handler is handler and entry.schema == schema, name
             yield provider
         finally:
             assert provider.unload()
-            cleanup_profile_browsers(str(home))
+            cleanup_profile_browsers(hermes_home_key(home))
             manager.unload(PLUGIN)
 
 
