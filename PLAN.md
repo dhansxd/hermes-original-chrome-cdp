@@ -23,6 +23,8 @@ For sign-in, registration and password prompts, follow the user's instructions a
 
 The plugin exposes choices from the current native prompt in display order. The agent chooses according to the user's request and the current dialog. The plugin executes the selected row in the owning tab. A requested account can also be selected by exact identifier. The plugin has no default account or manager.
 
+Ordinary browsing and passive prompt inspection preserve background behavior. For a missing saved-login picker, the agent can request focus on the owned login tab and click the empty field through native browsing. Inspect the picker before typing. Recognize Chrome's accessibility labels for password rows independently of passkeys, the footer and the website.
+
 1. Check `auth_prompt` through the native dispatcher against stable and the candidate. Bind the requested owned target to the selected Chrome document and its native dialog. A second task on the same site must remain untouched.
 2. Handle native saved-account choices from Google Password Manager, Apple Passwords and passkey pickers in that window. Support the account picker and the subsequent Continue button for the same site and account, including a direct confirmation without a picker. Check for ambiguous choices and window changes before acting. Leave device verification to macOS and continue in the existing tab.
 3. Test cleanup, retention, ordinary browsing and the native handlers. Update the existing skill and report which interactions were verified in Chrome.

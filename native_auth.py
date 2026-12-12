@@ -111,6 +111,7 @@ def _inspect(ax, dialog, account, host, password_manager, target, choice):
     headings, sign_in = [], []
     confirmations, proceed = [], []
     sources = {}
+    password_rows = set()
     choices = {}
     from_rows = set()
     named = set()
@@ -158,6 +159,16 @@ def _inspect(ax, dialog, account, host, password_manager, target, choice):
             label, masked = re.subn(r',?\s+[•●]{3,}$', '', label)
             lower = label.casefold()
         labeled = bool(masked)
+        if is_list and role == 'AXStaticText':
+            # Chromium's IDS_PASSWORD_MANAGER_PASSWORD_FOR_ACCOUNT can
+            # include a related sign-in domain after the username.
+            account_label = re.fullmatch(r'(?:Sandi untuk|Password for)\s+([^\s,]+)(?:,\s+\S+)?',
+                                         label, re.IGNORECASE)
+            if account_label:
+                label = account_label[1]
+                lower = label.casefold()
+                labeled = True
+                password_rows.add(row)
         if row is not None:
             # Chrome can expose both lines of a suggestion as one AX label.
             option = re.fullmatch(
@@ -200,6 +211,11 @@ def _inspect(ax, dialog, account, host, password_manager, target, choice):
     title = ' '.join(headings)
     if re.search(r'\b(delete|remove|save|create|hapus|simpan|buat)\b', title):
         return None
+    if password_rows and ('manage passwords' in headings
+                          or headings[0] in ('isi otomatis', 'autofill', 'autofill suggestions')):
+        for row in password_rows:
+            if row not in sources and None not in sources:
+                sources[row] = {'google_password_manager'}
 
     def matched(kind, step, buttons, shared_name=None):
         options = []
@@ -260,7 +276,7 @@ def _match(ax, pid, document, account, password_manager, target, choice):
     return matches[0] if matches else None
 
 
-def auth_prompt(session, target, owns_target, account, password_manager=None, choice=None):
+def auth_prompt(session, target, owns_target, account, password_manager=None, choice=None, *, focus=False):
     if not isinstance(target, str) or not target:
         raise ValueError('Pass the targetId from current_tab() in target.')
     if account is not None and (not isinstance(account, str) or not account.strip()):
@@ -272,13 +288,19 @@ def auth_prompt(session, target, owns_target, account, password_manager=None, ch
     try:
         if not ax.trusted():
             raise RuntimeError('Chrome prompt inspection needs macOS Accessibility access.')
+        inspect = account is None and choice is None
+        if inspect and focus is True:
+            # Native autofill needs the actual tab in front. Keep ordinary
+            # Browser Harness activation requests in the background.
+            if not owns_target():
+                raise ValueError('Use the active task’s local Chrome tab.')
+            session.wire.call('Target.activateTarget', {'targetId': target}, timeout=2)
         match = _match(ax, pid, document, account, password_manager, target, choice)
         if match is None:
             return {'success': True, 'state': 'no_prompt'}
         window, dialog, kind, step, options = match
         if step == 'provider_unavailable':
             return {'success': True, 'kind': kind, 'state': step}
-        inspect = account is None and choice is None
         if not options or (not inspect and len(options) != 1):
             return {'success': True, 'kind': kind, 'state': 'user_action_required'}
         if inspect:

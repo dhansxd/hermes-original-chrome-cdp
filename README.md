@@ -266,11 +266,20 @@ of the account rows. Each has a masked hint, its password manager when
 identified and a `choice` reference. The agent picks the requested row and
 passes its `choice` back. For example, the last row can be selected without
 knowing the email. A known email or username still works directly via `account`.
+
+When a saved-login picker is missing, inspect with `focus=true` to bring the
+task's login tab forward. If the picker is still absent, click the empty sign-in
+field through `browser_exec` and inspect again before typing. Ordinary inspection
+preserves foreground focus.
+
 When the user specifies Apple Passwords or Google Password Manager, include
 `password_manager` with `apple_passwords` or `google_password_manager` on
 each prompt call. Otherwise omit it. The selection applies to this call only.
 If the requested manager cannot be matched to the displayed choice,
 `provider_unavailable` leaves the prompt untouched.
+Chrome autofill rows labeled “Password for …” or “Sandi untuk …” identify
+saved Chrome passwords. Other rows keep their own provider labels, even
+when the same account also has a passkey.
 The picker reports `step=select`. If a passkey sign-in sheet appears, inspect
 the same target again. For `step=confirm`, pass the confirmation's own
 `choice` or the matching `account` to press Continue when the named site
@@ -298,7 +307,7 @@ user of that same profile. Tab ownership governs the plugin's target routing.
 The relay refuses browser-wide shutdown, browser-wide cookie/cache clearing, and
 operations targeting another session's windows. It forwards native DOM, JavaScript,
 input, screenshots, iframe, and shadow-DOM operations for owned targets.
-CDP window-activation requests are acknowledged while Chrome keeps its current
+Ordinary Browser Harness activation requests are acknowledged while Chrome keeps its current
 foreground window. Native helpers select and operate on their owned CDP targets
 in the background. Each agent owns its own window in the selected profile.
 

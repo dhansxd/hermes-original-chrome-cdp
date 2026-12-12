@@ -71,6 +71,7 @@ class PromptTests(unittest.TestCase):
         self.provider.profile_routes[self.name] = self.name
         self.provider.owners[self.name] = owner
         self.pages = [dict(type='page', targetId='page', url=URL, browserContextId='profile')]
+        self.activations = []
         self.session = SimpleNamespace(
             lock=threading.RLock(), closed=False, ready=True, disconnected=False, desktop=None,
             owned={'page'}, identity={'pid': 31, 'started': 2}, context='profile',
@@ -83,11 +84,16 @@ class PromptTests(unittest.TestCase):
     def cdp(self, method, params=None, **kwargs):
         if method == 'Target.getTargets':
             return {'targetInfos': self.pages}
+        if method == 'Target.activateTarget':
+            self.activations.append(params['targetId'])
+            return {}
         self.assertEqual(method, 'Browser.getWindowForTarget')
         return {'windowId': 1, 'bounds': dict(zip(('left', 'top', 'width', 'height'), FRAME))}
 
-    def prompt(self, account=None, task='task', target='page', manager=None, choice=None):
+    def prompt(self, account=None, task='task', target='page', manager=None, choice=None, focus=False):
         args = {'action':'auth_prompt', 'session':'work', 'target':target}
+        if focus:
+            args['focus'] = True
         if choice is not None:
             args['choice'] = choice
         if account is not None:
@@ -101,6 +107,63 @@ class PromptTests(unittest.TestCase):
         self.assertEqual(result.get('kind'), 'passkey', result)
         self.assertNotIn(USER, json.dumps(result))
         self.assertEqual(self.button.presses, 0)
+
+    def test_only_an_explicit_picker_request_can_focus_the_owned_tab(self):
+        self.window.children = []
+        self.assertEqual(self.prompt()['state'], 'no_prompt')
+        self.assertFalse(self.prompt(focus=True, task='other')['success'])
+        self.assertFalse(self.prompt(focus=True, target='unowned')['success'])
+        self.assertEqual(self.activations, [])
+        self.assertEqual(self.prompt(focus=True)['state'], 'no_prompt')
+        self.assertEqual(self.activations, ['page'])
+        self.window.children = [self.dialog]
+        self.assertEqual(self.prompt(USER)['state'], 'choice_pressed')
+        self.assertEqual(self.activations, ['page'])
+
+    def test_focus_is_cancelled_if_the_task_ends_during_document_lookup(self):
+        def interrupted(method, params=None, **kwargs):
+            if method == 'Browser.getWindowForTarget':
+                self.choice.finished = True
+            return self.cdp(method, params, **kwargs)
+        self.session.wire.call = interrupted
+        self.assertFalse(self.prompt(focus=True)['success'])
+        self.assertEqual(self.activations, [])
+
+    def test_chrome_password_voiceover_rows_are_counted_once_and_selectable(self):
+        def row(i):
+            child = Node('AXStaticText')
+            parent = Node('AXStaticText', child)
+            child.attrs['AXValue'] = parent.attrs['AXValue'] = f'Sandi untuk {i}-{USER}'
+            return parent
+        rows = [row(i) for i in range(39)]
+        footer = Node('AXStaticText', title='Kelola Sandi…')
+        self.window.children = [Node('AXList', Node('AXScrollArea', *rows), footer, title='Isi otomatis')]
+        result = self.prompt()
+        self.assertEqual(result['state'], 'account_required')
+        self.assertNotIn(USER, json.dumps(result))
+        self.assertEqual(len(result['choices']), 39)
+        self.assertEqual(self.prompt(manager='google_password_manager')['choices'], result['choices'])
+        self.assertEqual(self.prompt(manager='apple_passwords')['state'], 'provider_unavailable')
+        self.assertEqual(self.prompt(choice=result['choices'][-1]['choice'])['state'], 'choice_pressed')
+        self.assertEqual([r.presses for r in rows], [0] * 38 + [1])
+        self.assertEqual(rows[-1].children[0].presses + footer.presses, 0)
+
+    def test_chrome_password_and_apple_passkey_for_same_account(self):
+        google = Node('AXStaticText', title='Password for ' + USER + ', login.example.org')
+        apple = Node('AXStaticText', title=USER + ' Passkey • Apple Passwords')
+        self.window.children = [Node('AXList', apple, google, Node('AXStaticText', title='Manage passwords and passkeys…'),
+                                     title='Autofill suggestions')]
+        self.assertEqual([r['password_manager'] for r in self.prompt()['choices']],
+                         ['apple_passwords', 'google_password_manager'])
+        self.assertEqual(self.prompt(USER)['state'], 'user_action_required')
+        self.assertEqual(self.prompt(USER, manager='google_password_manager')['state'], 'choice_pressed')
+        self.assertEqual((apple.presses, google.presses), (0, 1))
+
+    def test_password_prefix_in_unrelated_list_is_not_a_login(self):
+        row = Node('AXStaticText', title='Password for ' + USER)
+        self.window.children = [Node('AXList', row, title='History')]
+        self.assertEqual(self.prompt(USER)['state'], 'no_prompt')
+        self.assertEqual(row.presses, 0)
 
     def test_ignore_page_dialog_and_unattached_window(self):
         self.ui.windows.append(Node('AXWindow', self.dialog, subrole='AXUnknown'))
