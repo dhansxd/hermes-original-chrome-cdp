@@ -35,6 +35,31 @@ The operating system may give no link to an originating tab. Leave the
 dialog to the user. Keep the login tab by its existing target ID while
 Chrome is unresponsive, then check the same tab when the user returns.
 
+### Live saved-account sign-in on 2026-12-13
+
+Tested `224e1bf` (provider code `f895868`) through the Hermes CLI tool
+dispatcher with a temporary Hermes home, macOS 27.2.1 arm64, Chrome
+158.0.8127.109, Hermes 1.0.2 (`750c82d8c6ea`) and Browser Harness 0.1.13.
+
+- Apple Passwords completed Google reauthentication on the original tab.
+  A separate Google sign-in offered both managers in one picker. Choosing
+  a Google Password Manager row filled the identifier. The subsequent
+  passkey sheet offered only Apple Passwords. A Google-only inspection
+  returned `provider_unavailable`. Explicitly selecting the matching Apple
+  confirmation reached Google Account on the same target. The displayed
+  account matched the selected masked hint.
+- Google Password Manager filled the email and password on the OpenAI
+  Platform sign-in flow using the last saved row. The site then required
+  an authenticator code. No matching vault entry was available. The same
+  challenge and tab resumed in the next turn after the other task closed.
+  This test did not complete OpenAI sign-in or exercise Mac password entry.
+- Two navigations exceeded the native reply deadline but reached their
+  pages. During a separate redirect Chrome exposed no Accessibility
+  document for the selected window until the page finished loading.
+  Prompt inspection then succeeded. Existing sessions were excluded
+  from new sign-in results. Cleanup restored the original window inventory.
+  All 298 unit tests passed.
+
 ### macOS device verification on 2026-12-13
 
 Compared `db7a347` with `f895868` on macOS 27.2.1 arm64, Chrome
