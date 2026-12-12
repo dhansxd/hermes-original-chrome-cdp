@@ -20,10 +20,20 @@ Install, enable, update, disable and remove through the [documented Hermes lifec
 On the Mac feature branch, extend only `chrome_profiles`. Leave Hermes, Browser Harness, the remote debugging consent handler and ordinary page actions unchanged.
 
 1. Check `auth_prompt` through the native dispatcher against stable and the candidate. Bind the requested owned target to the selected Chrome document and its native dialog. A second task on the same site must remain untouched.
-2. Handle native saved-account choices from Google Password Manager, Apple Passwords and passkey pickers in that window. Check for ambiguous choices and window changes before acting. Leave device verification to macOS and continue in the existing tab.
+2. Handle native saved-account choices from Google Password Manager, Apple Passwords and passkey pickers in that window. Support the account picker and the subsequent Continue button for the same site and account, including a direct confirmation without a picker. Check for ambiguous choices and window changes before acting. Leave device verification to macOS and continue in the existing tab.
 3. Test cleanup, retention, ordinary browsing and the native handlers. Update the existing skill and report which interactions were verified in Chrome.
 
-### Feature branch verification
+### Saved passkey verification on 2026-12-12
+
+Compared `2e3b71e` and `6a99c0d` on macOS 27.2.1 arm64, Chrome 158.0.8127.109
+and Hermes 1.0.2 (`750c82d8c6ea`) using the native dispatcher in temporary Hermes homes.
+
+- The earlier revision returned `no_prompt` for a real Indonesian sign-in sheet. The heading identified the action, while the static text identified the site and account. The candidate recognized the sheet, selected a saved Apple Passwords account from Chrome's picker, pressed Continue and reached the requested Google Account page on the original target. This verified reauthentication with an existing passkey. No account settings or passkeys were changed.
+- A separate test of the inline suggestions initially inspected the page before the picker appeared. With the field clicked and the list visible, the candidate matched one account among multiple suggestions and opened the corresponding confirmation. This test stopped at the sheet. All test windows closed.
+- Google Password Manager labels and English confirmation text were tested with simulated controls. A real Google Password Manager sign-in remains unverified. The live example did not ask for a device password.
+- The public passkey isolation case passed before and after the change. All 273 unit tests, plugin validation and ten live browsing and window scenarios passed on the candidate.
+
+### Initial feature branch verification
 
 Compared installed stable `9a55147` with `e314f73` on macOS 27.2.1 arm64,
 Chrome 158.0.8127.109, Hermes 1.0.2 (`750c82d8c6ea`) and Browser Harness
