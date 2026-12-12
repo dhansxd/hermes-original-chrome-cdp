@@ -260,16 +260,21 @@ the code prompt or generates a TOTP from a saved authenticator key.
 
 This branch adds `auth_prompt` to `chrome_profiles` for native account choices
 outside the web page. It runs only on request. Use the same session and pass the
-initiating tab's `targetId` as `target`. Omit `account` to check the prompt or
-pass the requested email or username to select a matching saved account.
+initiating tab's `targetId` as `target`. Omit both `account` and `choice` to
+inspect the prompt without clicking. The returned `choices` follow the order
+of the account rows. Each has a masked hint, its password manager when
+identified and a `choice` reference. The agent picks the requested row and
+passes its `choice` back. For example, the last row can be selected without
+knowing the email. A known email or username still works directly via `account`.
 When the user specifies Apple Passwords or Google Password Manager, include
 `password_manager` with `apple_passwords` or `google_password_manager` on
 each prompt call. Otherwise omit it. The selection applies to this call only.
 If the requested manager cannot be matched to the displayed choice,
 `provider_unavailable` leaves the prompt untouched.
 The picker reports `step=select`. If a passkey sign-in sheet appears, inspect
-the same target again. For `step=confirm`, supplying that account presses
-Continue only when the named site matches the current host or a parent domain.
+the same target again. For `step=confirm`, pass the confirmation's own
+`choice` or the matching `account` to press Continue when the named site
+matches the current host or a parent domain.
 The confirmation can also appear directly. Each call acts on one prompt.
 
 The plugin can act only when Chrome exposes the picker under the owning window
@@ -277,7 +282,7 @@ through macOS Accessibility. It recognizes English and Indonesian labels for
 passkeys, Google Password Manager and Apple Passwords. Inline page controls
 still use the native Hermes browser. An unlinked system window, an ambiguous
 choice or a device verification step needs the user. The plugin never enters a
-Mac password, stores credentials or returns account lists. After a selection,
+Mac password, stores credentials or returns full account identifiers. After a selection,
 verify sign-in in the same tab.
 
 ### Profile storage

@@ -7,10 +7,11 @@ Use native `browser_exec` in the selected Chrome. Navigate the initial task tab 
 
 For sign-in, sign-up and password tasks, follow the requested method and the form or dialog currently visible. Use native browser helpers for page controls and `browser_vault` for supported credentials or verification codes when appropriate. Skip steps that do not appear.
 
-For a saved login on local Mac Chrome, use `browser_exec` to click the sign-in field if the picker has not appeared. For native prompts, call `chrome_profiles` with `action="auth_prompt"`, the same `session` and the initiating tab's `current_tab()['targetId']` in `target`. Omit `account` to inspect. For `account_required`, pass the requested exact username or email, asking only if unknown. Never pass passwords or codes here.
+For a saved login on local Mac Chrome, use `browser_exec` to click the sign-in field if the picker has not appeared. For native prompts, call `chrome_profiles` with `action="auth_prompt"`, the same `session` and the initiating tab's `current_tab()['targetId']` in `target`. Never pass passwords or codes here.
 
+- Omit `account` and `choice` to inspect. For `account_required`, choose from `choices` in display order using the user's request, masked hints and displayed managers. Pass the chosen row's `choice` back. For “last account”, use the last row. If the exact username or email is known, you can pass it directly as `account`.
 - If the user specified Apple Passwords or Google Password Manager, pass `password_manager="apple_passwords"` or `"google_password_manager"` on each `auth_prompt` call. Otherwise omit it. Follow the displayed provider label. A Google login page may offer Apple passkeys. On `provider_unavailable`, report that the requested source cannot be matched in this prompt. Never silently switch providers.
-- `step=select` chooses the saved account. After `choice_pressed`, inspect the same target without `account` if sign-in is still pending. If the prompt advances to `step=confirm`, call again with the same account to press Continue. A passkey dialog can start directly at `confirm`.
+- `step=select` chooses the saved account. If sign-in is still pending after `choice_pressed`, inspect the current prompt on the same target. For `step=confirm`, use the matching confirmation's own `choice` or the same exact `account` to press Continue. A passkey dialog can start directly at `confirm`.
 - Verify the result in the same tab. Never repeat an unchanged selection or treat a press as proof of login. `no_prompt` only means no recognized prompt on this tab.
 - For `user_action_required` or device verification, let the user finish on their device. Keep and resume this window across turns. Do not use `computer_use`.
 

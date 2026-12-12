@@ -86,8 +86,10 @@ class PromptTests(unittest.TestCase):
         self.assertEqual(method, 'Browser.getWindowForTarget')
         return {'windowId': 1, 'bounds': dict(zip(('left', 'top', 'width', 'height'), FRAME))}
 
-    def prompt(self, account=None, task='task', target='page', manager=None):
+    def prompt(self, account=None, task='task', target='page', manager=None, choice=None):
         args = {'action':'auth_prompt', 'session':'work', 'target':target}
+        if choice is not None:
+            args['choice'] = choice
         if account is not None:
             args['account'] = account
         if manager is not None:
@@ -144,6 +146,90 @@ class PromptTests(unittest.TestCase):
                                     Node('AXStaticText', title=USER), sign_in)]
         self.assertEqual(self.prompt(USER).get('kind'), 'apple_passwords')
         self.assertEqual(sign_in.presses, 1)
+
+    def test_agent_can_select_the_last_suggestion_without_a_known_email(self):
+        rows = [Node('AXStaticText', title=f'{i}-{USER} Kunci sandi • Apple Passwords')
+                for i in range(23)]
+        footer = Node('AXStaticText', title='Kelola Sandi dan Passkeys…')
+        self.window.children = [Node('AXList', *rows, footer)]
+        options = self.prompt()['choices']
+        self.assertEqual(len(options), len(rows))
+        self.assertEqual(len({o['choice'] for o in options}), len(rows))
+        self.assertNotIn(USER, json.dumps(options))
+        self.assertTrue(all(o['password_manager'] == 'apple_passwords' for o in options))
+        self.assertFalse(any(row.presses for row in rows))
+        self.assertEqual(self.prompt(choice=options[-1]['choice'])['state'], 'choice_pressed')
+        self.assertEqual([row.presses for row in rows], [0]*22 + [1])
+        self.assertEqual(footer.presses, 0)
+
+    def test_choice_follows_the_displayed_manager_without_a_default(self):
+        google = Node('AXStaticText', title=USER + ' Passkey • Google Password Manager')
+        apple = Node('AXStaticText', title=USER + ' Kunci sandi • Apple Passwords')
+        self.window.children = [Node('AXList', google, apple)]
+        choices = self.prompt()['choices']
+        self.assertEqual([o['password_manager'] for o in choices],
+                         ['google_password_manager', 'apple_passwords'])
+        self.assertEqual(self.prompt(manager='apple_passwords')['choices'], [choices[1]])
+        self.assertNotEqual(self.prompt(choice=choices[1]['choice'], manager='google_password_manager')['state'],
+                            'choice_pressed')
+        self.assertEqual(self.prompt(choice=choices[1]['choice'])['state'], 'choice_pressed')
+        self.assertEqual((google.presses, apple.presses), (0, 1))
+        self.assertEqual(self.prompt(choice=choices[0]['choice'])['state'], 'choice_pressed')
+        self.assertEqual((google.presses, apple.presses), (1, 1))
+
+    def test_labeled_username_and_masked_password_are_selectable_without_input_values(self):
+        name = Node('AXButton', title='sample-name\nApple Passwords')
+        password = Node('AXStaticText', title='other-user, ••••••••')
+        footer = Node('AXStaticText', title='Manage passwords…')
+        self.window.children = [Node('AXList', name, password, footer)]
+        options = self.prompt()['choices']
+        self.assertEqual(len(options), 2)
+        self.assertEqual(options[0]['password_manager'], 'apple_passwords')
+        self.assertIsNone(options[1].get('password_manager'))
+        for text in ['sample-name', 'other-user', '••••']:
+            self.assertNotIn(text, json.dumps(options))
+        self.assertEqual(self.prompt(choice=options[1]['choice'])['state'], 'choice_pressed')
+        self.assertEqual((name.presses, password.presses, footer.presses), (0, 1, 0))
+
+    def test_old_choice_never_selects_a_replacement_or_a_different_target(self):
+        ref = self.prompt()['choices'][0]['choice']
+        self.assertFalse(self.prompt(choice=ref, task='other')['success'])
+        self.pages[0]['targetId'] = 'another'
+        self.session.owned.add('another')
+        self.assertNotEqual(self.prompt(target='another', choice=ref)['state'], 'choice_pressed')
+        self.pages[0]['targetId'] = 'page'
+        self.button.attrs['AXTitle'] = 'other-' + USER
+        self.assertNotEqual(self.prompt(choice=ref)['state'], 'choice_pressed')
+        self.assertEqual(self.button.presses, 0)
+
+    def test_plain_account_rows_and_separate_manager_labels_in_ui_order(self):
+        first = Node('AXRow', title='demo')
+        last = Node('AXRow', Node('AXStaticText', title='sample'),
+                    Node('AXStaticText', title='Google Password Manager'))
+        cancel = Node('AXRow', title='Cancel')
+        self.window.children = [Node('AXList', first, last, cancel, title='Apple Passwords')]
+        options = self.prompt()['choices']
+        self.assertEqual([o['password_manager'] for o in options],
+                         ['apple_passwords', 'google_password_manager'])
+        self.assertEqual(self.prompt(choice=options[-1]['choice'])['state'], 'choice_pressed')
+        self.assertEqual((first.presses, last.presses, cancel.presses), (0, 1, 0))
+
+    def test_masked_password_child_cannot_hide_the_saved_account(self):
+        row = Node('AXRow', Node('AXStaticText', title='••••••••'), Node('AXStaticText', title=USER))
+        self.window.children = [Node('AXList', row, title='Google Password Manager')]
+        self.assertEqual(self.prompt(USER)['state'], 'choice_pressed')
+        self.assertEqual(row.presses, 1)
+
+    def test_confirm_is_a_separate_choice_and_can_also_appear_directly(self):
+        option = self.prompt()['choices'][0]
+        self.passkey_sheet(f'Sign in to "example.org" with your passkey for "{USER}"?',
+                           'Sign In', 'Continue')
+        self.assertNotEqual(self.prompt(choice=option['choice'])['state'], 'choice_pressed')
+        confirmation = self.prompt()['choices'][0]
+        self.assertEqual(confirmation['hint'], option['hint'])
+        self.assertEqual(self.button.presses, 0)
+        self.assertEqual(self.prompt(choice=confirmation['choice'])['state'], 'choice_pressed')
+        self.assertEqual((self.button.presses, self.cancel.presses), (1, 0))
 
     def test_same_account_in_two_managers_follows_the_current_request(self):
         apple = Node('AXStaticText', title=USER + ' Kunci sandi • Apple Passwords')

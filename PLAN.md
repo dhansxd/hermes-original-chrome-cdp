@@ -21,6 +21,8 @@ On the Mac feature branch, extend only `chrome_profiles`. Leave Hermes, Browser 
 
 For sign-in, registration and password prompts, follow the user's instructions and the controls that actually appear. Match a requested password manager against the displayed source for that account, including when the same account appears twice. Do not infer it from the website or switch managers without the user's direction. With no preference, keep the normal flow. No site-specific sequence is required.
 
+The plugin exposes choices from the current native prompt in display order. The agent chooses according to the user's request and the current dialog. The plugin executes the selected row in the owning tab. A requested account can also be selected by exact identifier. The plugin has no default account or manager.
+
 1. Check `auth_prompt` through the native dispatcher against stable and the candidate. Bind the requested owned target to the selected Chrome document and its native dialog. A second task on the same site must remain untouched.
 2. Handle native saved-account choices from Google Password Manager, Apple Passwords and passkey pickers in that window. Support the account picker and the subsequent Continue button for the same site and account, including a direct confirmation without a picker. Check for ambiguous choices and window changes before acting. Leave device verification to macOS and continue in the existing tab.
 3. Test cleanup, retention, ordinary browsing and the native handlers. Update the existing skill and report which interactions were verified in Chrome.

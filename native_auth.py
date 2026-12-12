@@ -1,4 +1,6 @@
 """On-demand native Chrome authentication UI for one existing macOS task tab."""
+import hashlib
+import os
 import re
 import time
 from urllib.parse import urlsplit
@@ -92,18 +94,30 @@ def _manager(label):
         return 'google_password_manager'
 
 
-def _inspect(ax, dialog, account, host, password_manager):
-    # Read labels only. Never read input values, walk a website or return the
-    # account list. A separate OS prompt is outside this window's authority.
-    headings, choices, sign_in = [], [], []
+_CHOICE_KEY = os.urandom(32)
+
+
+def _option(target, host, step, index, name, manager):
+    # Recreate references from the current prompt without storing account data.
+    identity = repr((target, host, step, index, name, manager)).encode()
+    ref = hashlib.blake2s(identity, key=_CHOICE_KEY, digest_size=8).hexdigest()
+    local, sep, domain = name.partition('@')
+    hint = (local[:1] + '…' + local[-1:] if len(local) > 2 else '…') + sep + domain
+    return {'choice': ref, 'hint': hint, 'password_manager': manager}
+
+
+def _inspect(ax, dialog, account, host, password_manager, target, choice):
+    # Read native labels only. Never read input values or walk a website.
+    headings, sign_in = [], []
     confirmations, proceed = [], []
     sources = {}
+    choices = {}
     from_rows = set()
     named = set()
     protected = False
     is_list = ax.text(dialog, 'AXRole') == 'AXList'
 
-    def visit(node, row=None, depth=0):
+    def visit(node, row=None, depth=0, account_row=False):
         nonlocal protected
         role = ax.text(node, 'AXRole')
         if role in ('AXTextField', 'AXSecureTextField', 'AXWebArea', 'AXTextArea') or depth > 20:
@@ -132,20 +146,25 @@ def _inspect(ax, dialog, account, host, password_manager):
             return
         if role in ('AXButton', 'AXMenuItem', 'AXRow'):
             row = node
+            account_row = is_list and role == 'AXRow'
             if lower in ('sign in', 'log in', 'masuk', 'login'):
                 sign_in.append(node)
                 return
         if role == 'AXStaticText' and row is None and is_list:
             # Chromium maps list box options to AXStaticText on macOS.
             row = node
+        masked = 0
         if is_list:
-            label = re.sub(r',?\s+[•●]{3,}$', '', label)
+            label, masked = re.subn(r',?\s+[•●]{3,}$', '', label)
+            lower = label.casefold()
+        labeled = bool(masked)
         if row is not None:
             # Chrome can expose both lines of a suggestion as one AX label.
             option = re.fullmatch(
                 r'([^\s,]+),?\s+((?:kunci sandi|passkey)\s*[·•]\s*)?'
                 r'(Apple Passwords|Google Password Manager|Pengelola Sandi Google)', label, re.IGNORECASE)
             if option:
+                labeled = True
                 label = option[1]
                 lower = label.casefold()
                 if is_list and option[2]:
@@ -162,29 +181,42 @@ def _inspect(ax, dialog, account, host, password_manager):
         # Standalone action buttons can also say Cancel, Allow or Use another
         # device. Only treat explicit identifiers as standalone account buttons.
         email = re.fullmatch(r'[^\s@]+@[^\s@]+', label)
-        username = (role in ('AXStaticText', 'AXRow', 'AXMenuItem') and label == account
+        exact = role in ('AXStaticText', 'AXRow', 'AXMenuItem') and label == account
+        username = ((labeled or account_row or exact) and label.strip('•●')
                     and lower not in ('allow', 'izinkan', 'batal', 'cancel', 'ok', 'continue', 'lanjutkan')
                     and not any(c.isspace() for c in label))
-        if row is not None and (username or email) and (account is None or label == account):
-            if not any(ax.cf.CFEqual(c, row) for c in choices):
-                choices.append(row)
+        if row is not None and (username or email):
+            existing = next((c for c in choices if ax.cf.CFEqual(c, row)), None)
+            if existing is None:
+                choices[row] = label
+            elif email or label == account:
+                choices[existing] = label
         if role == 'AXStaticText' and row is None and (username or email):
             named.add(label)
         for child in ax.children(node):
-            visit(child, row, depth + 1)
+            visit(child, row, depth + 1, account_row)
 
     visit(dialog)
     title = ' '.join(headings)
     if re.search(r'\b(delete|remove|save|create|hapus|simpan|buat)\b', title):
         return None
 
-    def matched(kind, step, buttons):
-        if password_manager is not None and buttons:
-            filtered = [b for b in buttons if sources.get(b, sources.get(None)) == {password_manager}]
-            if not filtered:
+    def matched(kind, step, buttons, shared_name=None):
+        options = []
+        for index, button in enumerate(buttons):
+            name = shared_name or choices[button]
+            if account is not None and name != account:
+                continue
+            labels = sources.get(button, sources.get(None, ()))
+            manager = next(iter(labels)) if len(labels) == 1 else None
+            options.append((button, _option(target, host, step, index, name, manager)))
+        if password_manager is not None and options:
+            options = [(b, o) for b, o in options if o['password_manager'] == password_manager]
+            if not options:
                 return kind, 'provider_unavailable', []
-            buttons = filtered
-        return kind, step, buttons
+        if choice is not None:
+            options = [(b, o) for b, o in options if o['choice'] == choice]
+        return kind, step, options
 
     if confirmations:
         site, user = confirmations[0]
@@ -196,7 +228,7 @@ def _inspect(ax, dialog, account, host, password_manager):
                  and (account is None or account == user))
         for row in from_rows:
             sources.setdefault(None, set()).update(sources.get(row, ()))
-        return matched('passkey', 'confirm', proceed if valid else [])
+        return matched('passkey', 'confirm', proceed if valid else [], user)
     if re.search(r'\b(passkeys?|kunci sandi)\b', title):
         kind = 'passkey'
     elif sources:
@@ -210,15 +242,17 @@ def _inspect(ax, dialog, account, host, password_manager):
         kind = 'saved_account'
     else:
         return None
-    buttons = choices or (sign_in if len(named) == 1 and (account is None or account in named) else [])
-    return matched(kind, 'select', [] if protected else buttons)
+    if not choices and len(named) == 1:
+        return matched(kind, 'select', [] if protected else sign_in, next(iter(named)))
+    return matched(kind, 'select', [] if protected else choices)
 
 
-def _match(ax, pid, document, account, password_manager=None):
+def _match(ax, pid, document, account, password_manager, target, choice):
     window = _window(ax, pid, document)
     matches = []
     for dialog in _dialogs(ax, window):
-        result = _inspect(ax, dialog, account, urlsplit(document[0]).hostname or '', password_manager)
+        result = _inspect(ax, dialog, account, urlsplit(document[0]).hostname or '', password_manager,
+                          target, choice)
         if result is not None:
             matches.append((window, dialog, *result))
     if len(matches) > 1:
@@ -226,7 +260,7 @@ def _match(ax, pid, document, account, password_manager=None):
     return matches[0] if matches else None
 
 
-def auth_prompt(session, target, owns_target, account, password_manager=None):
+def auth_prompt(session, target, owns_target, account, password_manager=None, choice=None):
     if not isinstance(target, str) or not target:
         raise ValueError('Pass the targetId from current_tab() in target.')
     if account is not None and (not isinstance(account, str) or not account.strip()):
@@ -238,23 +272,28 @@ def auth_prompt(session, target, owns_target, account, password_manager=None):
     try:
         if not ax.trusted():
             raise RuntimeError('Chrome prompt inspection needs macOS Accessibility access.')
-        match = _match(ax, pid, document, account, password_manager)
+        match = _match(ax, pid, document, account, password_manager, target, choice)
         if match is None:
             return {'success': True, 'state': 'no_prompt'}
-        window, dialog, kind, step, buttons = match
+        window, dialog, kind, step, options = match
         if step == 'provider_unavailable':
             return {'success': True, 'kind': kind, 'state': step}
-        if not buttons or (account is not None and len(buttons) != 1):
+        inspect = account is None and choice is None
+        if not options or (not inspect and len(options) != 1):
             return {'success': True, 'kind': kind, 'state': 'user_action_required'}
-        if account is None:
-            return {'success': True, 'kind': kind, 'state': 'account_required', 'step': step}
-        button, = buttons
-        fresh = _match(ax, pid, document, account, password_manager)
-        if (not fresh or fresh[2:4] != (kind, step) or len(fresh[4]) != 1
-                or not ax.cf.CFEqual(window, fresh[0]) or not ax.cf.CFEqual(dialog, fresh[1])
-                or not ax.cf.CFEqual(button, fresh[4][0])
+        if inspect:
+            return {'success': True, 'kind': kind, 'state': 'account_required', 'step': step,
+                    'choices': [o for _, o in options]}
+        button, option = options[0]
+        fresh = _match(ax, pid, document, account, password_manager, target, choice)
+        changed = 'Chrome authentication prompt changed. No account selected.'
+        if not fresh or fresh[2:4] != (kind, step) or len(fresh[4]) != 1:
+            raise RuntimeError(changed)
+        fresh_button, fresh_option = fresh[4][0]
+        if (not ax.cf.CFEqual(window, fresh[0]) or not ax.cf.CFEqual(dialog, fresh[1])
+                or not ax.cf.CFEqual(button, fresh_button) or option != fresh_option
                 or _document(session, target, owns_target) != document or not owns_target()):
-            raise RuntimeError('Chrome authentication prompt changed. No account selected.')
+            raise RuntimeError(changed)
         ax.press_choice(button, pid)
         return {'success': True, 'kind': kind, 'state': 'choice_pressed', 'step': step}
     finally:
