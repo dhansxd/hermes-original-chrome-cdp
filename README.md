@@ -254,8 +254,24 @@ the new window and retains it for cleanup if creation is interrupted.
 Existing sign-ins stay in the selected local Chrome profile. Hermes uses its
 native `browser_exec` for web forms and, when available, `browser_vault` for
 supported saved logins and verification codes in the task's tab. Hermes handles
-the code prompt or generates a TOTP from a saved authenticator key. The provider
-does not store credentials or approve password manager or passkey prompts.
+the code prompt or generates a TOTP from a saved authenticator key.
+
+### Native sign-in prompts on macOS
+
+This branch adds `auth_prompt` to `chrome_profiles` for native account choices
+outside the web page. It runs only on request. Use the same session and pass the
+initiating tab's `targetId` as `target`. Omit `account` to check the prompt or
+pass the requested email or username to select a matching saved account.
+
+The plugin can act only when Chrome exposes the picker under the owning window
+through macOS Accessibility. It recognizes English and Indonesian labels for
+passkeys, Google Password Manager and Apple Passwords. Inline page controls
+still use the native Hermes browser. An unlinked system window, an ambiguous
+choice or a device verification step needs the user. The plugin never enters a
+Mac password, stores credentials or returns account lists. After a selection,
+verify sign-in in the same tab.
+
+### Profile storage
 
 The installation configuration consists of the browser backend and an existing
 profile-directory name. Profile paths are resolved from the macOS user's home
@@ -371,6 +387,7 @@ Real-site regression checks use the native Hermes dispatcher in a temporary Herm
 ```sh
 hermes --run-module unittest discover -s tests -p live_click_and_input.py
 hermes --run-module unittest discover -s tests -p live_file_transfer.py
+hermes --run-module unittest discover -s tests -p live_native_auth.py
 ```
 
 ## License

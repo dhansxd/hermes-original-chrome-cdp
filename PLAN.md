@@ -17,7 +17,23 @@ Install, enable, update, disable and remove through the [documented Hermes lifec
 
 ## Native authentication prompts
 
-Apple Passwords, Google Password Manager and passkeys can present UI outside the page. Any future provider support should cover only the missing native interaction in the initiating task's window, without a separate skill or `computer_use`. The existing remote debugging consent handler is for connecting to Chrome only.
+On the Mac feature branch, extend only `chrome_profiles`. Leave Hermes, Browser Harness, the remote debugging consent handler and ordinary page actions unchanged.
+
+1. Check `auth_prompt` through the native dispatcher against stable and the candidate. Bind the requested owned target to the selected Chrome document and its native dialog. A second task on the same site must remain untouched.
+2. Handle native saved-account choices from Google Password Manager, Apple Passwords and passkey pickers in that window. Check for ambiguous choices and window changes before acting. Leave device verification to macOS and continue in the existing tab.
+3. Test cleanup, retention, ordinary browsing and the native handlers. Update the existing skill and report which interactions were verified in Chrome.
+
+### Feature branch verification
+
+Compared installed stable `9a55147` with `e314f73` on macOS 27.2.1 arm64,
+Chrome 158.0.8127.109, Hermes 1.0.2 (`750c82d8c6ea`) and Browser Harness
+0.1.13 through the Hermes dispatcher in isolated test homes.
+
+- Stable rejected `auth_prompt`. On the candidate, two tasks used the same profile and [Passkeys.io](https://www.passkeys.io/) page. Chrome exposed the application dialog through the initiating window's children. Only the owner saw the prompt. A separate live check pressed Cancel through Accessibility and confirmed that the prompt disappeared while both targets remained intact.
+- A kept window resumed with the pending passkey prompt on its original target in the next turn. The first two attempts failed before retention when the demo prompt or its trigger did not appear. The comparison profile completed the scenario and closed the kept window after cancellation.
+- No saved-account choice appeared on the demo login forms. The 19 new unit cases use simulated native controls for account selection and failure handling. An actual Apple Passwords or Google Password Manager selection and a completed passkey sign-in remain unverified.
+- Both revisions passed the ten live browsing scenarios, W3C upload, scrolling, typing and the PyPI checksum check. Both initially hit a transient accessibility read after Chrome acknowledged a close. The test now verifies the original window set before checking the expired ID. The stable W3C run initially submitted in URL mode and passed on repeat.
+- The candidate passed 267 unit tests and Hermes plugin validation. Demo sign-up, saved login, TOTP and the simulated Telegram OTP reply passed again with the native handlers and schemas unchanged. All 26 hashed Browser Harness files matched the installed package.
 
 ## Stable 0.21.6 authentication checks on Hermes 1.0.2
 
