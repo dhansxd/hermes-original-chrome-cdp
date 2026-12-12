@@ -26,14 +26,21 @@ The plugin exposes choices from the current native prompt in display order. The 
 Ordinary browsing and passive prompt inspection preserve background behavior. For a missing saved-login picker, the agent can request focus on the owned login tab and click the empty field through native browsing. Inspect the picker before typing. Recognize Chrome's accessibility labels for password rows independently of passkeys, the footer and the website.
 
 1. Check `auth_prompt` through the native dispatcher against stable and the candidate. Bind the requested owned target to the selected Chrome document and its native dialog. A second task on the same site must remain untouched.
-2. Handle native saved-account choices from Google Password Manager, Apple Passwords and passkey pickers in that window. Support the account picker and the subsequent Continue button for the same site and account, including a direct confirmation without a picker. Check for ambiguous choices and window changes before acting. Leave device verification to macOS and continue in the existing tab.
+2. Handle native saved-account choices from Google Password Manager, Apple Passwords and passkey pickers in that window. Support the account picker and the subsequent Continue button for the same site and account, including a direct confirmation without a picker. Check for ambiguous choices and window changes before acting. Continue in the existing tab after verification.
 3. Test cleanup, retention, ordinary browsing and the native handlers. Update the existing skill and report which interactions were verified in Chrome.
 
-If a native prompt check times out, report a Chrome-wide macOS verification
-only when the system dialog identifies Chrome and contains a secure field.
-The operating system may give no link to an originating tab. Leave the
-dialog to the user. Keep the login tab by its existing target ID while
-Chrome is unresponsive, then check the same tab when the user returns.
+### Unattended sign-in and the current macOS limitation
+
+The requested outcome includes completing sign-in when macOS asks for
+the device password, with credentials stored outside the plugin. This
+step remains unimplemented. Hermes 1.0.2 `browser_vault` fills fields on
+a matching web origin. The macOS dialog observed in testing identified
+Chrome without identifying the requesting tab or task.
+
+The current branch reports `device_verification` after a timeout when
+the system dialog identifies Chrome and contains a secure field. It keeps
+the owned login tab available for resumption after manual verification.
+Detection and resumption alone do not demonstrate unattended sign-in.
 
 ### Live saved-account sign-in on 2026-12-13
 
