@@ -495,6 +495,20 @@ class RelayTests(unittest.TestCase):
         cdp.assert_not_called()
         self.assertIsNone(session.seed_url)
 
+    def test_same_session_can_try_again_after_the_profile_notice_clears(self):
+        session = relay.ChromeSession(Path('/fixture'), 'Default')
+        self.addCleanup(session.close)
+        notice = relay.startup.ChromeProfileNotice('profile error')
+        with patch('relay.startup.launch', side_effect=notice):
+            with self.assertRaises(relay.startup.ChromeProfileNotice):
+                session._start()
+        self.assertIsNone(session.seed_url)
+        self.assertIsNone(session.seed_dir)
+        with patch('relay.startup.launch', side_effect=relay.startup.ChromeLaunchNotDispatched('new attempt')) as launch:
+            with self.assertRaisesRegex(RuntimeError, 'new attempt'):
+                session._start()
+        launch.assert_called_once()
+
     def test_unacknowledged_launch_retains_verified_identity_for_exact_seed_cleanup(self):
         session = relay.ChromeSession(Path('/fixture'), 'Default')
         self.addCleanup(session.close)

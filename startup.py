@@ -15,6 +15,10 @@ class ChromeLaunchNotDispatched(RuntimeError):
     """Chrome rejected before any window request was sent."""
 
 
+class ChromeProfileNotice(ChromeLaunchNotDispatched):
+    """The running browser is waiting on its profile error dialog."""
+
+
 def process_alive(identity):
     import psutil
     try:
@@ -149,6 +153,43 @@ def accessibility_trusted():
     return bool(ax.AXIsProcessTrusted())
 
 
+def _chrome_windows(ax, pid):
+    app = ax.ax.AXUIElementCreateApplication(pid)
+    ax.refs.append(app)
+    values = ax.attr(app, 'AXWindows')
+    return [ax.cf.CFArrayGetValueAtIndex(values, i) for i in range(ax.cf.CFArrayGetCount(values))] if values else []
+
+
+def _profile_error_visible(ax, windows):
+    messages = {
+        'Terjadi error saat membuka profil Anda. Beberapa fitur mungkin tidak tersedia.',
+        'Something went wrong when opening your profile. Some features may be unavailable.',
+    }
+    return any(ax.text(window, 'AXSubrole') == 'AXDialog'
+               and any(ax.text(label, 'AXRole') == 'AXStaticText' and ax.text(label, 'AXValue') in messages
+                       for label in ax.children(window))
+               for window in windows)
+
+
+def _check_profile_notice(pid):
+    if __package__:
+        from .consent import AX, ConsentError
+    else:
+        from consent import AX, ConsentError
+    ax = AX()
+    try:
+        ax.deadline = time.monotonic() + .5
+        if _profile_error_visible(ax, _chrome_windows(ax, pid)):
+            raise ChromeProfileNotice(
+                'Chrome is showing a profile error. Resolve the notice in Chrome before retrying. '
+                'No window request was sent.')
+    except ConsentError:
+        # An inconclusive read is not evidence of a blocked profile.
+        pass
+    finally:
+        ax.clear()
+
+
 def notify_running_chrome(data, identity, arguments):
     """Forward startup arguments to the verified Chrome singleton on macOS."""
     import errno
@@ -158,6 +199,9 @@ def notify_running_chrome(data, identity, arguments):
     nonce = (data / 'SingletonCookie').readlink()
     if (address.parent / 'SingletonCookie').readlink() != nonce:
         raise RuntimeError('Chrome startup socket identity is unavailable.')
+    # Chrome can process queued window requests long after the sender times out.
+    if data.resolve() == PERSONAL.resolve():
+        _check_profile_notice(identity[0])
     message = b'\0'.join(os.fsencode(part) for part in ['START', str(data), *arguments])
     # A short, private alias also supports Chrome's socket paths exceeding
     # Python's sockaddr_un path limit. It contains no browser/profile data.
@@ -263,9 +307,9 @@ def close_seed_tab(data,identity,seed_url,title):
     ax=AX()
     ax.deadline=time.monotonic()+3
     def matches():
-        app=ax.ax.AXUIElementCreateApplication(identity['pid']);ax.refs.append(app)
-        values=ax.attr(app,'AXWindows')
-        windows=[ax.cf.CFArrayGetValueAtIndex(values,i) for i in range(ax.cf.CFArrayGetCount(values))] if values else []
+        windows = _chrome_windows(ax, identity['pid'])
+        if _profile_error_visible(ax, windows):
+            raise RuntimeError('Chrome profile error prevents confirming startup window cleanup.')
         found=[];groups=[]
         def visit(node,window,depth=0):
             role=ax.text(node,'AXRole')

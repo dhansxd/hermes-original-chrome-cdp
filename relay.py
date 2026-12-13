@@ -309,6 +309,11 @@ class ChromeSession:
                     self.initial_target = target
                     self.ready = True
                     self._retry_windows_cleanup()
+            except startup.ChromeProfileNotice:
+                # Nothing was sent. A later call can check Chrome again in this same session.
+                self.seed_dir.cleanup()
+                self.seed_dir = None
+                raise
             except Exception as exc:
                 self.error = str(exc)
                 if self.seed_url and self.identity is None:

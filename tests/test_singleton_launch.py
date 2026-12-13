@@ -99,6 +99,51 @@ class SingletonNotificationTests(unittest.TestCase):
     def notify(self):
         startup.notify_running_chrome(self.data, (42, 1), self.arguments)
 
+    def profile_notice(self, message):
+        ax = self.enterContext(patch('consent.AX')).return_value
+        self.enterContext(patch('startup.PERSONAL', self.data))
+        ax.attr.return_value = ['window']
+        ax.cf.CFArrayGetCount.side_effect = len
+        ax.cf.CFArrayGetValueAtIndex.side_effect = lambda array, index: array[index]
+        ax.children.return_value = ['label']
+        attrs = {('window', 'AXSubrole'): 'AXDialog', ('label', 'AXRole'): 'AXStaticText',
+                 ('label', 'AXValue'): message}
+        ax.text.side_effect = lambda node, attr: attrs.get((node, attr), '')
+        return ax
+
+    def test_profile_error_cannot_queue_windows_before_dismissal(self):
+        ax = self.profile_notice('Terjadi error saat membuka profil Anda. Beberapa fitur mungkin tidak tersedia.')
+        for _ in range(6):
+            with self.assertRaisesRegex(startup.ChromeLaunchNotDispatched, 'profile'):
+                self.notify()
+        self.channel.sendall.assert_not_called()
+        ax.ax.AXUIElementPerformAction.assert_not_called()
+        ax.attr.return_value = []
+        self.notify()
+        self.channel.sendall.assert_called_once()
+
+    def test_english_profile_error_also_prevents_dispatch(self):
+        self.profile_notice('Something went wrong when opening your profile. Some features may be unavailable.')
+        with self.assertRaises(startup.ChromeLaunchNotDispatched):
+            self.notify()
+        self.channel.sendall.assert_not_called()
+
+    def test_other_dialogs_do_not_change_chrome_startup(self):
+        ax = self.profile_notice('Use a passkey')
+        self.notify()
+        self.channel.sendall.assert_called_once()
+        ax.ax.AXUIElementPerformAction.assert_not_called()
+
+    def test_profile_check_skips_web_content_and_preserves_startup_on_an_unreadable_window(self):
+        from consent import ConsentError
+        ax = self.profile_notice('Something went wrong when opening your profile. Some features may be unavailable.')
+        ax.text.side_effect = ['AXStandardWindow', ConsentError('consent_ax_read:-25204')]
+        self.channel.recv.side_effect = [b'ACK', b'', b'ACK', b'']
+        self.notify()
+        self.notify()
+        ax.children.assert_not_called()
+        self.assertEqual(self.channel.sendall.call_count, 2)
+
     def replace_nonce(self, parent):
         (parent / 'SingletonCookie').unlink()
         (parent / 'SingletonCookie').symlink_to('replacement-nonce')

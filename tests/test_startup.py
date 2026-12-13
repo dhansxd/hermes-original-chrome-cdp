@@ -115,6 +115,20 @@ class SeedCleanupTests(unittest.TestCase):
         self.assertTrue(self.close())
         self.ax.ax.AXUIElementPerformAction.assert_not_called()
 
+    def test_late_startup_window_is_not_lost_behind_a_profile_error(self):
+        self.data[8] = {'AXSubrole': 'AXDialog'}
+        self.data[9] = {'AXRole': 'AXStaticText', 'AXValue':
+                        'Terjadi error saat membuka profil Anda. Beberapa fitur mungkin tidak tersedia.'}
+        self.children[8] = [9]
+        self.ax.attr.side_effect = None
+        self.ax.attr.return_value = [8]
+        self.assertFalse(self.close())
+        self.ax.ax.AXUIElementPerformAction.assert_not_called()
+        self.ax.attr.return_value = [1]
+        self.assertTrue(self.close())
+        self.ax.ax.AXUIElementPerformAction.assert_called_once_with(4, 'AXPress')
+        self.assertEqual(self.children[2], [6])
+
     def test_unavailable_tab_tree_is_unconfirmed(self):
         self.children[1]=[]
         self.assertFalse(self.close())

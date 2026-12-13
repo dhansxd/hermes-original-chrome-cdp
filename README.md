@@ -413,6 +413,7 @@ site state after an interrupted click or submission before issuing it again.
 | Accessibility error | Grant access to the application that actually runs Hermes and apply the process restart macOS requests |
 | Remote-debugging error | [Check the Remote debugging checkbox](docs/TUTORIAL.md#enable-chrome-remote-debugging-once) in your installed Chrome, then retry in Hermes |
 | Selected profile missing | Create or open that profile in Chrome, then verify its directory in `chrome://version` |
+| Chrome is showing a profile error | Resolve the warning in Chrome, then retry in the same session. When the plugin sees the English or Indonesian profile-open warning before startup, it sends no window request. |
 | Browser/profile override conflict | Review the competing CDP override settings listed above |
 | Private URL rejected | Review Hermes's normal private-URL permission setting for the intended destination |
 | Plugin configured after removal | Restore the previous browser settings and apply the reported reload |
