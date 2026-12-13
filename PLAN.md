@@ -43,12 +43,38 @@ Automatic device verification remains unimplemented. Hermes 1.0.2
 dialog identified Chrome. In a two-task simulation both tasks received
 the same Chrome-wide signal. That test did not evaluate timing.
 
-After a timeout or Chrome Accessibility error `-25204`, the branch reports
-`device_verification` when a SecurityAgent dialog contains a secure field
-and supported English or Indonesian text naming Chrome as the requester.
-This is a display-based signal at application scope. The agent can use
-`keep_window` to retain its login tab for resumption after manual verification.
+Each `auth_prompt` call checks the current macOS UI for a SecurityAgent
+dialog with a secure field and supported English or Indonesian text naming
+Chrome as the requester. A responsive tab keeps its own result, with a
+separate `chrome_prompt` when visible. After a timeout or Chrome Accessibility
+error `-25204`, a matching dialog still yields `user_action_required`.
+With only the action and the active local task's session, the same tool
+checks verification without contacting Chrome. This is a point-in-time
+observation at application scope. It cannot establish which tab caused the
+request. The agent can use `keep_window` to retain its login tab across turns.
 Detection and resumption alone do not demonstrate unattended sign-in.
+
+### On-demand device verification checks on 2026-12-13
+
+Compared `56c5b42` with `cb23b04` on macOS 27.2.1 arm64, Chrome
+158.0.8127.109, Hermes 1.0.2 (`750c82d8c6ea`) and Python 3.14.9.
+
+- Five of the 63 prompt checks failed on the previous revision. All passed
+  on the candidate, including simulated appearance during account selection,
+  dismissal, inspection without CDP, unavailable system reads and loss of
+  task ownership. A failed observation preserves the original tab result
+  or CDP error. The separate system check reports an error if unreadable.
+- Through the Hermes dispatcher, two tasks used real IANA and Python.org
+  pages. Ordinary browsing made zero device prompt checks. The live macOS
+  check found no prompt. With only the visibility signal simulated, both
+  tasks kept their tab results, cross-task access failed, the notice cleared
+  and the peer survived cleanup. No real Mac password prompt appeared.
+- Passkeys.io isolation passed on both revisions. Installed stable `9a55147`
+  and the candidate passed the same ten live browsing and window cases
+  plus W3C upload, RFC scroll, Python Docs input and PyPI download checksum.
+  Window counts returned to baseline. Stable passed 248 unit tests and the
+  candidate passed 311. Plugin validation, skill lookup and preservation of
+  native browser and vault handlers and schemas passed in temporary homes.
 
 ### Native prompt identification on 2026-12-13
 
