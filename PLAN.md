@@ -48,6 +48,22 @@ the system dialog identifies Chrome and contains a secure field. It keeps
 the owned login tab available for resumption after manual verification.
 Detection and resumption alone do not demonstrate unattended sign-in.
 
+### Chrome request timing reviewed on 2026-12-13
+
+At `cd29ab0`, we reviewed retained macOS 27.2.1 logs from the earlier
+Chrome 158.0.8127.109 tests using application names and event times
+without requiring a tab ID. Three authorization transactions explicitly
+named Chrome. In each transaction the first explicit Chrome attribution
+appeared in the cancellation record, about 5.3, 22.7 and 5.3 seconds
+after the respective first retained records. These intervals measure
+the elapsed time between log entries. Dialog visibility was not timed.
+
+Chrome also made 52 authentication capability checks in the same nine
+minutes. A separate sign-in interval had 10 checks and no matching Chrome
+authorization result in the records reviewed. The logs help reconstruct
+the requesting application after cancellation. This review did not
+establish the purpose of a live prompt or test password submission.
+
 ### Live saved-account sign-in on 2026-12-13
 
 Tested `224e1bf` (provider code `f895868`) through the Hermes CLI tool
