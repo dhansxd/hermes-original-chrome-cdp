@@ -54,6 +54,37 @@ observation at application scope. It cannot establish which tab caused the
 request. The agent can use `keep_window` to retain its login tab across turns.
 Detection and resumption alone do not demonstrate unattended sign-in.
 
+### Returning to the requested login tab on 2026-12-13
+
+Compared `2305a21` and `d04549d` through the Hermes dispatcher in temporary
+homes on macOS 27.2.1 arm64, Chrome 158.0.8127.109, Hermes 1.0.2
+(`750c82d8c6ea`), Browser Harness 0.1.13 and Python 3.14.9.
+
+- On the earlier revision, retaining the Passkeys.io tab while attached to
+  IANA resumed on IANA. Neither window action exposed the requested ID.
+  Two of 64 prompt tests and the live recovery check failed there.
+- The candidate returns an explicitly requested `target` from both
+  `keep_window` and `list_windows`. The skill uses native `list_tabs()` and
+  `switch_tab(target)` on resume. Session selection alone still preserves
+  the harness attachment. The original tab ID and document time origin
+  matched across turns. A peer in the same Chrome profile could not list
+  the retained window and kept its own document after owner cleanup.
+- In separate live checks a closed target was absent from the native tab
+  list while the sibling document survived. A pending passkey prompt
+  remained pending on its original tab across turns. No device password
+  was entered and no completed login was claimed.
+- Stable `9a55147` passed 248 unit tests and the candidate passed 312.
+  Both passed ten live browsing and window tests plus upload, scroll,
+  typing and download verification. Both candidate authentication cases,
+  plugin validation, skill lookup and native handler and schema checks passed.
+- One Passkeys.io navigation hit the native reply deadline. The test checks
+  the actual origin and form after this timeout without resending navigation.
+  On one comparison run Chrome displayed a profile error and six scenarios
+  timed out. Six delayed test windows appeared after dismissal. Each was
+  identified by its temporary startup file and closed. The rerun passed
+  and the window count returned to baseline. The profile warning's cause
+  remains unknown. Python also emitted an intermittent transport warning.
+
 ### On-demand device verification checks on 2026-12-13
 
 Compared `56c5b42` with `cb23b04` on macOS 27.2.1 arm64, Chrome
