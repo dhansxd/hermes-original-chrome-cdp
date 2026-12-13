@@ -50,6 +50,14 @@ class SessionProfile:
     kept_title: str | None = None
     parked: bool = False
     device: str = 'local'
+    requested_target: str | None = None
+
+    def kept_window_info(self):
+        info = {'session': self.browser_name, 'title': self.kept_title}
+        # The relay may reconnect through a surviving popup if the requested tab closes.
+        if self.requested_target is not None:
+            info['target'] = self.requested_target
+        return info
 
 
 class ChromeProvider(BrowserProvider):
@@ -470,8 +478,7 @@ class ChromeProvider(BrowserProvider):
             if self.unloading or not task_id or not session_id:
                 raise RuntimeError('Chrome window controls require the calling Hermes conversation.')
             if action == 'list_windows':
-                windows = [{'session': choice.browser_name, 'title': choice.kept_title,
-                            'alias': choice.alias,
+                windows = [{**choice.kept_window_info(), 'alias': choice.alias,
                             'state': 'parked' if choice.parked else 'active'}
                            for choice in self.profile_choices.values() if choice.kept_title is not None
                            and not choice.finished and choice.owner[1:] == owner[1:]
@@ -517,6 +524,7 @@ class ChromeProvider(BrowserProvider):
                 if name in self.owners:
                     raise RuntimeError('Chrome window cleanup is pending. Try close_window again.')
             return {'success': True, 'status': 'ok', 'session': name, 'state': 'closed'}
+        requested_target = target
         if target is None:
             target, title = session.owned_window()
         else:
@@ -532,7 +540,8 @@ class ChromeProvider(BrowserProvider):
                 raise RuntimeError('The Chrome window changed before it could be kept.')
             session.kept_target = target
             choice.kept_title = title
-        return {'success': True, 'status': 'ok', 'session': name, 'title': title, 'state': 'kept'}
+            choice.requested_target = requested_target
+            return {'success': True, 'status': 'ok', 'state': 'kept', **choice.kept_window_info()}
 
     def child_started(self, parent_session_id='', child_session_id='', child_role='', **kwargs):
         if parent_session_id and child_session_id:
@@ -860,6 +869,8 @@ def register(ctx):
                        'An optional chrome_prompt applies to Chrome across windows. '
                        'With just action and session, auth_prompt checks macOS verification without contacting Chrome. '
                        'When waiting for device verification, use keep_window with the original target. '
+                       'keep_window and list_windows return that target. On resume in browser_exec, '
+                       'find it in list_tabs() and use switch_tab(target) before reading the page. '
                        'Leave device approval to the user and verify sign-in in the same tab.',
         'parameters': {'type': 'object', 'properties': {
             'action': {'type': 'string', 'enum': ['list', 'list_devices', 'set_device', 'select', 'set_default', 'set_rule', 'clear_rule', *WINDOW_ACTIONS], 'default': 'list',

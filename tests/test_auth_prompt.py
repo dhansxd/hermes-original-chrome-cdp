@@ -730,8 +730,32 @@ class PromptTests(unittest.TestCase):
         kept = keep('login')
         self.assertEqual(kept.get('state'), 'kept', kept)
         self.assertEqual(self.session.kept_target, 'login')
+        self.assertEqual(kept.get('target'), 'login')
         self.session.owned_window = lambda: ('page', 'Unrelated tab')
-        self.assertEqual(keep(None)['title'], 'Unrelated tab')
+        ordinary = keep(None)
+        self.assertEqual(ordinary['title'], 'Unrelated tab')
+        self.assertNotIn('target', ordinary)
+        self.session.kept_window_exists = lambda: True
+        windows = self.provider.window_control('list_windows', None, 'task', 'conversation', session_key='route')
+        self.assertNotIn('target', windows['windows'][0])
+
+    def test_kept_login_target_remains_identifiable_when_the_window_survives_it(self):
+        self.session.owned.add('popup')
+        self.provider.window_control('keep_window', 'work', 'task', 'conversation',
+                                     session_key='route', target='page')
+        self.choice.parked = True
+        self.session.kept_window_exists = lambda: True
+
+        def windows(route):
+            return self.provider.window_control('list_windows', None, 'next', 'conversation',
+                                                session_key=route)['windows']
+
+        self.assertEqual(windows('peer'), [])
+        self.assertEqual(windows('route')[0].get('target'), 'page')
+        # The relay can keep the surviving popup as the task's new connection anchor.
+        self.session.owned.remove('page')
+        self.session.kept_target = 'popup'
+        self.assertEqual(windows('route')[0].get('target'), 'page')
 
     def test_no_debugging_consent_or_regular_menu_actions(self):
         for title in ('Allow remote debugging?', 'User profiles', 'Save password?', 'Delete passkey?',

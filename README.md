@@ -312,9 +312,14 @@ English or Indonesian request naming Google Chrome in the same system
 dialog. It never acts on that dialog. Ordinary browsing runs no such checks.
 
 Before waiting across turns, pass the same `session` and `target` to
-`keep_window`. This retains the owned tab even while Chrome cannot list
-pages. Resume the returned session ID in `browser_exec`, check the original
-tab and verify the result. Close the kept session when the task is done.
+`keep_window`. This works even while Chrome cannot list pages. Both
+`keep_window` and `list_windows` return the explicitly requested tab ID as
+`target` alongside the session ID. Browser Harness can still be attached
+to the last tab used. Resume that session in `browser_exec`, find the
+original `targetId` in `list_tabs()` and use `switch_tab(target)` before
+checking the sign-in result. If the original tab closed, inspect the
+remaining task tabs. The saved ID still identifies the original tab.
+Close the kept session when the task is done.
 
 ### Profile storage
 
