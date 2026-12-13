@@ -43,10 +43,38 @@ Automatic device verification remains unimplemented. Hermes 1.0.2
 dialog identified Chrome. In a two-task simulation both tasks received
 the same Chrome-wide signal. That test did not evaluate timing.
 
-The current branch reports `device_verification` after a timeout when
-the system dialog identifies Chrome and contains a secure field. It keeps
-the owned login tab available for resumption after manual verification.
+After a timeout or Chrome Accessibility error `-25204`, the branch reports
+`device_verification` when a SecurityAgent dialog contains a secure field
+and supported English or Indonesian text naming Chrome as the requester.
+This is a display-based signal at application scope. The agent can use
+`keep_window` to retain its login tab for resumption after manual verification.
 Detection and resumption alone do not demonstrate unattended sign-in.
+
+### Native prompt identification on 2026-12-13
+
+Compared `5879a6e` and `aa69b62` on macOS 27.2.1 arm64, Chrome
+158.0.8127.109, Hermes 1.0.2 (`750c82d8c6ea`) and Python 3.14.9.
+
+- The 55 prompt tests produced 12 failures including subtests on the
+  previous revision and passed on the candidate. Simulated system dialogs
+  covered incidental Chrome mentions during CDP timeouts and Accessibility
+  errors. The original error now survives those cases. A change from a
+  password to a passkey invalidates a choice even at the same position with
+  the same account and manager. No actual Mac password dialog was exercised.
+- On the real Google sign-in picker, the previous revision called the
+  entire list a passkey. The candidate distinguished password and passkey
+  rows even within one manager. Both kept the same provider order and
+  filtered subsets. The field stayed empty. Early probes looked for an
+  email input by type or inspected too soon. The repeat used the visible
+  identifier field after the document was ready. The live Passkeys.io
+  two-task isolation test passed on both revisions.
+- Installed stable `9a55147` and the candidate passed the same ten native
+  browsing and window checks plus the W3C upload, RFC scroll, Python Docs
+  input and PyPI checksum scenario using temporary Hermes homes. Stable
+  emitted a socket resource warning. Both restored the initial window set.
+  The dispatcher preserved the native browser and vault handlers and schemas.
+  Stable passed 248 unit tests and the candidate passed 303. Hermes plugin
+  validation and the candidate's bundled skill lookup passed.
 
 ### Chrome request timing reviewed on 2026-12-13
 
