@@ -296,7 +296,12 @@ choice or a device verification step needs the user. The plugin never enters a
 Mac password, stores credentials or returns full account identifiers. After a selection,
 verify sign-in in the same tab.
 
-During sign-in, `auth_prompt` also checks for a macOS verification dialog.
+When macOS attaches a secure verification sheet to the current passkey
+confirmation, `auth_prompt` with the original `target` reports
+`state=user_action_required`, `kind=device_verification` and `scope=tab`.
+Keep that target for resumption after the user verifies on their Mac.
+
+During sign-in, `auth_prompt` also checks for a separate macOS verification dialog.
 A tab result can include a separate `chrome_prompt` with
 `kind=device_verification` and `scope=chrome`, even on `no_prompt` or
 `choice_pressed`. The tab result still describes that tab. Another window
@@ -306,7 +311,8 @@ return `user_action_required` with the same kind and scope.
 To inspect only the system dialog in a live local task session, call
 `{"action":"auth_prompt","session":"work"}` using your session name. This
 reads the current macOS UI without contacting Chrome or changing focus.
-It reports `visible` or `no_prompt` at Chrome scope. An unavailable check
+It reports `visible` or `no_prompt` at Chrome scope. This check cannot see
+the sheet inside a tab's passkey confirmation. An unavailable check
 returns an error. The plugin looks for a secure field and a supported
 English or Indonesian request naming Google Chrome in the same system
 dialog. It never acts on that dialog. Ordinary browsing runs no such checks.

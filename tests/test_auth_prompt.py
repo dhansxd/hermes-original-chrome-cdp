@@ -470,6 +470,43 @@ class PromptTests(unittest.TestCase):
         self.assertEqual(self.prompt(USER).get('state'), 'choice_pressed')
         self.assertEqual(self.button.presses, 1)
 
+    def test_device_verification_inside_the_owned_passkey_sheet(self):
+        self.passkey_sheet(f'Masuk ke “example.org” dengan kunci sandi Anda untuk “{USER}”?')
+        previous = self.prompt()['choices'][0]['choice']
+        unlock = Node('AXButton', title='Buka')
+        field = Node('AXTextField', subrole='AXSecureTextField')
+        self.dialog.children.append(Node('AXSheet', Node('AXGroup', field, unlock)))
+        for args in ({}, {'choice': previous}, {'account': USER}):
+            with self.subTest(args=args):
+                self.assertEqual(self.prompt(**args), dict(success=True, state='user_action_required',
+                                                            kind='device_verification', scope='tab'))
+        self.assertEqual(self.prompt(target=None)['state'], 'no_prompt')
+        self.assertFalse(self.prompt(task='peer')['success'])
+        self.assertEqual((unlock.presses, self.button.presses, self.cancel.presses), (0, 0, 0))
+        self.dialog.children.pop()
+        self.assertEqual(self.prompt()['step'], 'confirm')
+
+    def test_tab_verification_cannot_outlive_the_task(self):
+        self.passkey_sheet(f'Masuk ke “example.org” dengan kunci sandi Anda untuk “{USER}”?')
+        self.dialog.children.append(Node('AXSheet', Node('AXSecureTextField')))
+        def ended(_attrs):
+            self.session.owned.clear()
+            return []
+        with patch('psutil.process_iter', side_effect=ended):
+            self.assertFalse(self.prompt()['success'])
+
+    def test_unrelated_fields_are_not_device_verification_for_a_passkey(self):
+        for case in ('sibling', 'ordinary', 'other_site', 'same_sheet'):
+            with self.subTest(case=case):
+                domain = 'elsewhere.test' if case == 'other_site' else 'example.org'
+                self.passkey_sheet(f'Sign in to "{domain}" with your passkey for "{USER}"?',
+                                   'Sign In', 'Continue')
+                field = Node('AXTextField', subrole='' if case == 'ordinary' else 'AXSecureTextField')
+                parent = self.window.children[0] if case == 'sibling' else self.dialog
+                parent.children.append(field if case == 'same_sheet' else Node('AXSheet', field))
+                result = self.prompt()
+                self.assertEqual((result['state'], result['kind']), ('user_action_required', 'passkey'))
+
     def test_never_press_continue_on_an_unrelated_or_changed_prompt(self):
         text = f'Masuk ke “example.org” dengan kunci sandi Anda untuk “{USER}”?'
         for reason in ('account', 'domain', 'missing_context', 'create', 'duplicate', 'field', 'changed'):

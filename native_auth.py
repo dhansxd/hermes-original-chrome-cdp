@@ -110,6 +110,7 @@ def _inspect(ax, dialog, account, host, password_manager, target, choice):
     # Read native labels only. Never read input values or walk a website.
     headings, sign_in = [], []
     confirmations, proceed = [], []
+    verification_parents = set()
     sources = {}
     password_rows = set()
     credential_types = {}
@@ -119,11 +120,20 @@ def _inspect(ax, dialog, account, host, password_manager, target, choice):
     protected = False
     is_list = ax.text(dialog, 'AXRole') == 'AXList'
 
-    def visit(node, row=None, depth=0, account_row=False):
+    def visit(node, row=None, depth=0, account_row=False, sheets=()):
         nonlocal protected
         role = ax.text(node, 'AXRole')
+        if role == 'AXSheet':
+            sheets = (*sheets, node)
         if role in ('AXTextField', 'AXSecureTextField', 'AXWebArea', 'AXTextArea') or depth > 20:
             protected = True
+            # macOS can attach a second sheet to the passkey confirmation.
+            # Only inspect the field role, never its contents.
+            if len(sheets) >= 2 and (
+                role == 'AXSecureTextField' or
+                (role == 'AXTextField' and ax.text(node, 'AXSubrole') == 'AXSecureTextField')
+            ):
+                verification_parents.add(sheets[-2])
             return
         label = (ax.text(node, 'AXTitle') or ax.text(node, 'AXDescription')).strip()
         if role in ('AXHeading', 'AXStaticText') and not label:
@@ -137,7 +147,7 @@ def _inspect(ax, dialog, account, host, password_manager, target, choice):
         if role == 'AXStaticText' and not is_list:
             message = _passkey_message(label)
             if message:
-                confirmations.append(message.groups())
+                confirmations.append((*message.groups(), sheets[-1] if sheets else None))
                 return
         if is_list and lower.rstrip('.…') in ('manage passwords', 'kelola sandi', 'kelola kata sandi',
                                                'manage passwords and passkeys', 'kelola sandi dan passkeys'):
@@ -209,7 +219,7 @@ def _inspect(ax, dialog, account, host, password_manager, target, choice):
         if role == 'AXStaticText' and row is None and (username or email):
             named.add(label)
         for child in ax.children(node):
-            visit(child, row, depth + 1, account_row)
+            visit(child, row, depth + 1, account_row, sheets)
 
     visit(dialog)
     title = ' '.join(headings)
@@ -249,13 +259,14 @@ def _inspect(ax, dialog, account, host, password_manager, target, choice):
         return kind, step, options
 
     if confirmations:
-        site, user = confirmations[0]
+        site, user, sheet = confirmations[0]
         site = site.lower()
-        valid = (len(confirmations) == len(proceed) == 1 and not protected
-                 and not (choices or named or sign_in)
-                 and any(h in ('masuk', 'sign in') for h in headings)
-                 and (host == site or host.endswith('.' + site))
-                 and (account is None or account == user))
+        sign_in_matches = (len(confirmations) == 1 and any(h in ('masuk', 'sign in') for h in headings)
+                           and (host == site or host.endswith('.' + site))
+                           and (account is None or account == user))
+        if sign_in_matches and sheet in verification_parents:
+            return 'device_verification', 'confirm', []
+        valid = sign_in_matches and len(proceed) == 1 and not (protected or choices or named or sign_in)
         for row in from_rows:
             sources.setdefault(None, set()).update(sources.get(row, ()))
         return matched('passkey', 'confirm', proceed if valid else [], user)
@@ -371,6 +382,11 @@ def auth_prompt(session, target, owns_target, account, password_manager=None, ch
         if match is None:
             return tab_result(state='no_prompt')
         window, dialog, kind, step, options = match
+        if kind == 'device_verification':
+            result = tab_result(kind=kind, state='user_action_required', scope='tab')
+            if not owns_target():
+                raise RuntimeError('Chrome session ended during prompt inspection.')
+            return result
         if step == 'provider_unavailable':
             return tab_result(kind=kind, state=step)
         if not options or (not inspect and len(options) != 1):
