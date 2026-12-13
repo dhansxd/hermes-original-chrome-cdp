@@ -31,11 +31,17 @@ Ordinary browsing and passive prompt inspection preserve background behavior. Fo
 
 ### Unattended sign-in and the current macOS limitation
 
-The requested outcome includes completing sign-in when macOS asks for
-the device password, with credentials stored outside the plugin. This
-step remains unimplemented. Hermes 1.0.2 `browser_vault` fills fields on
-a matching web origin. The macOS dialog observed in testing identified
-Chrome without identifying the requesting tab or task.
+The requested scope is limited to macOS verification triggered by Google
+Chrome during sign-in. Other applications and unrelated system prompts
+are out of scope. The user identified the displayed application name
+and timing relative to Chrome activity as context. The user does not
+require an originating tab ID for a system prompt. Browser tabs and
+windows still belong to their respective tasks.
+
+Automatic device verification remains unimplemented. Hermes 1.0.2
+`browser_vault` fills fields on a matching web origin. The observed macOS
+dialog identified Chrome. In a two-task simulation both tasks received
+the same Chrome-wide signal. That test did not evaluate timing.
 
 The current branch reports `device_verification` after a timeout when
 the system dialog identifies Chrome and contains a secure field. It keeps
