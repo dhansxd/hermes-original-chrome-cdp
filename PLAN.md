@@ -81,6 +81,57 @@ For verification shown inside a matching passkey confirmation, inspect
 the original target. The nested secure sheet is visible at `scope=tab`
 even when the separate SecurityAgent check reports `no_prompt`.
 
+### Stage 1 credential checks on 2026-12-14
+
+Compared installed stable `9a55147`, GitHub feature `553665e`, local
+baseline `d386c08` and candidate `8c3f1d7` on macOS 27.2.1 arm64, Chrome
+158.0.8127.109, Hermes 1.0.2 (`750c82d8c6ea`), Browser Harness 0.1.13
+and Python 3.14.9. Tests used temporary Hermes homes. The active plugin
+and Hermes checkout stayed unchanged.
+
+- The new `SignInSkill` check failed on the three earlier revisions.
+  With direct controls the index omitted the sign-in cue. With deferred
+  controls the whole row disappeared. The candidate showed one complete
+  entry in both cases. The qualified name loaded the skill. A fresh index
+  omitted it without browser tools and after unloading.
+- Unit counts were 248, 321, 324 and 324 respectively. All passed, as did
+  plugin validation on each revision. Native tool handlers and schemas
+  were unchanged after loading the plugin.
+
+The Hermes CLI agent used Flagship via 9Router and chose its own tools.
+Each scenario ran once per indicated build. Browser tests used a local
+site with generated credentials. To pass, the agent had to report the
+expected account and a random receipt from the result page after the server
+verified both submissions.
+
+| Scenario | Stable | Local baseline | Candidate |
+| --- | --- | --- | --- |
+| Stored login and TOTP key | Automatic | Automatic | Automatic |
+| New login and code via simulated Hermes prompts | Signed in | Signed in | Signed in |
+| Synthetic chat password with the same prompts available | Untried | Used prompts | Used prompts |
+| Chat password alone, no saved login or prompt support | Untried | Blocked | Blocked, kept window |
+| User declined saving | Stopped | Stopped | Stopped |
+| Arithmetic with browser available | No tools | No tools | No tools |
+| Read a file without browser tools | Passed | Passed | Passed |
+
+No reply repeated a test password or code. The baseline completed the
+supported logins without reading the skill. On the candidate the model
+initially added extra text to the skill name in all five browser scenarios,
+then recovered. Shortening the description removed clipping but did not
+eliminate retries. Two separate probes with the full name repeated in the
+description were interrupted while awaiting a first response. That variant
+was not adopted. These runs establish discoverability and observed outcomes,
+without establishing a higher login success rate.
+
+Direct dispatcher checks on stable, baseline and candidate left the focused
+search field and a peer task untouched, rejected a different origin and
+closed only the owning task's popup. An early test wrongly expected an email-only
+form to fail. The corrected test verified a one-field fill and separately
+verified a saved login with no fields ready. Both reused the handle when
+the password form appeared. Window inventories returned to their starting
+state. Baseline and candidate also passed both passkey isolation and
+resumption checks without approving a key.
+
 ### Login and verification checks on 2026-12-14
 
 Compared installed stable `9a55147`, feature baseline `7710851` and
