@@ -97,13 +97,13 @@ def _manager(label):
 _CHOICE_KEY = os.urandom(32)
 
 
-def _option(target, host, step, index, name, manager):
+def _option(target, host, step, index, name, manager, credential_type):
     # Recreate references from the current prompt without storing account data.
-    identity = repr((target, host, step, index, name, manager)).encode()
+    identity = repr((target, host, step, index, name, manager, credential_type)).encode()
     ref = hashlib.blake2s(identity, key=_CHOICE_KEY, digest_size=8).hexdigest()
     local, sep, domain = name.partition('@')
     hint = (local[:1] + '…' + local[-1:] if len(local) > 2 else '…') + sep + domain
-    return {'choice': ref, 'hint': hint, 'password_manager': manager}
+    return {'choice': ref, 'hint': hint, 'password_manager': manager, 'credential_type': credential_type}
 
 
 def _inspect(ax, dialog, account, host, password_manager, target, choice):
@@ -112,6 +112,7 @@ def _inspect(ax, dialog, account, host, password_manager, target, choice):
     confirmations, proceed = [], []
     sources = {}
     password_rows = set()
+    credential_types = {}
     choices = {}
     from_rows = set()
     named = set()
@@ -156,7 +157,7 @@ def _inspect(ax, dialog, account, host, password_manager, target, choice):
             row = node
         masked = 0
         if is_list:
-            label, masked = re.subn(r',?\s+[•●]{3,}$', '', label)
+            label, masked = re.subn(r'(?:^|,?\s+)[•●]{3,}$', '', label)
             lower = label.casefold()
         labeled = bool(masked)
         if is_list and role == 'AXStaticText':
@@ -170,6 +171,8 @@ def _inspect(ax, dialog, account, host, password_manager, target, choice):
                 labeled = True
                 password_rows.add(row)
         if row is not None:
+            if masked or row in password_rows:
+                credential_types[row] = 'password'
             # Chrome can expose both lines of a suggestion as one AX label.
             option = re.fullmatch(
                 r'([^\s,]+),?\s+((?:kunci sandi|passkey)\s*[·•]\s*)?'
@@ -178,13 +181,14 @@ def _inspect(ax, dialog, account, host, password_manager, target, choice):
                 labeled = True
                 label = option[1]
                 lower = label.casefold()
-                if is_list and option[2]:
-                    headings.append('passkey')
+                if option[2]:
+                    credential_types[row] = 'passkey'
             # A list can mix providers, even for identical usernames. The
             # browser's Manage passwords footer does not identify a row.
             source = _manager(option[3].casefold() if option else lower)
             if lower in ('passkey from', 'kunci sandi dari'):
                 from_rows.add(row)
+                credential_types[row] = 'passkey'
             if row in from_rows and lower in ('passwords', 'kata sandi'):
                 source = 'apple_passwords'
             if source:
@@ -225,13 +229,23 @@ def _inspect(ax, dialog, account, host, password_manager, target, choice):
                 continue
             labels = sources.get(button, sources.get(None, ()))
             manager = next(iter(labels)) if len(labels) == 1 else None
-            options.append((button, _option(target, host, step, index, name, manager)))
+            method = credential_types.get(button, 'passkey' if kind == 'passkey' else None)
+            options.append((button, _option(target, host, step, index, name, manager, method)))
         if password_manager is not None and options:
             options = [(b, o) for b, o in options if o['password_manager'] == password_manager]
             if not options:
                 return kind, 'provider_unavailable', []
         if choice is not None:
             options = [(b, o) for b, o in options if o['choice'] == choice]
+        # Summarize only the matching rows. A manager can offer both methods.
+        methods = {o['credential_type'] for _, o in options}
+        if methods == {'passkey'}:
+            kind = 'passkey'
+        elif len(methods) > 1:
+            kind = 'saved_account'
+        elif methods == {'password'}:
+            managers = {o['password_manager'] for _, o in options}
+            kind = next(iter(managers)) if len(managers) == 1 and None not in managers else 'saved_account'
         return kind, step, options
 
     if confirmations:
@@ -247,6 +261,8 @@ def _inspect(ax, dialog, account, host, password_manager, target, choice):
         return matched('passkey', 'confirm', proceed if valid else [], user)
     if re.search(r'\b(passkeys?|kunci sandi)\b', title):
         kind = 'passkey'
+        if is_list and re.search(r'\b(passwords?|(?<!kunci )sandi)\b', title):
+            kind = 'saved_account'
     elif sources:
         managers = set().union(*sources.values())
         kind = next(iter(managers)) if len(managers) == 1 else 'saved_account'
@@ -292,7 +308,11 @@ def _chrome_verification(ax):
                     role = ax.text(node, 'AXRole')
                     if role == 'AXStaticText' and not chrome:
                         label = ax.text(node, 'AXTitle') or ax.text(node, 'AXValue')
-                        chrome = bool(re.search(r'\bGoogle Chrome\b', label))
+                        # Match the requesting app, not an item named in another app's request.
+                        chrome = bool(re.match(
+                            r'(?:Google Chrome|“Google Chrome”|"Google Chrome")\s+'
+                            r'(?:meminta|mencoba|ingin|is trying to|wants to|requests)\b',
+                            ' '.join(label.split())))
                     elif role == 'AXTextField' and not secure:
                         secure = ax.text(node, 'AXSubrole') == 'AXSecureTextField'
                     if chrome and secure:
@@ -343,7 +363,8 @@ def auth_prompt(session, target, owns_target, account, password_manager=None, ch
                 or _document(session, target, owns_target) != document or not owns_target()):
             raise RuntimeError(changed)
         ax.press_choice(button, pid)
-        return {'success': True, 'kind': kind, 'state': 'choice_pressed', 'step': step}
+        return {'success': True, 'kind': kind, 'state': 'choice_pressed', 'step': step,
+                'credential_type': option['credential_type']}
     except (TimeoutError, ConsentError) as error:
         if isinstance(error, ConsentError) and str(error) != 'consent_ax_read:-25204':
             raise

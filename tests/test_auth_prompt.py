@@ -156,11 +156,44 @@ class PromptTests(unittest.TestCase):
         apple = Node('AXStaticText', title=USER + ' Passkey • Apple Passwords')
         self.window.children = [Node('AXList', apple, google, Node('AXStaticText', title='Manage passwords and passkeys…'),
                                      title='Autofill suggestions')]
-        self.assertEqual([r['password_manager'] for r in self.prompt()['choices']],
+        result = self.prompt()
+        self.assertEqual(result['kind'], 'saved_account')
+        self.assertEqual([r['password_manager'] for r in result['choices']],
                          ['apple_passwords', 'google_password_manager'])
+        self.assertEqual([r.get('credential_type') for r in result['choices']], ['passkey', 'password'])
+        self.assertEqual(self.prompt(manager='google_password_manager')['kind'], 'google_password_manager')
+        self.assertEqual(self.prompt(manager='apple_passwords')['kind'], 'passkey')
         self.assertEqual(self.prompt(USER)['state'], 'user_action_required')
-        self.assertEqual(self.prompt(USER, manager='google_password_manager')['state'], 'choice_pressed')
+        selected = self.prompt(USER, manager='google_password_manager')
+        self.assertEqual(selected['state'], 'choice_pressed')
+        self.assertEqual(selected['kind'], 'google_password_manager')
+        self.assertEqual(selected.get('credential_type'), 'password')
         self.assertEqual((apple.presses, google.presses), (0, 1))
+
+    def test_password_and_passkey_in_the_same_manager_follow_the_selected_row(self):
+        password = Node('AXStaticText', title='Sandi untuk ' + USER)
+        passkey = Node('AXStaticText', title=USER + ' Kunci sandi • Pengelola Sandi Google')
+        self.window.children = [Node('AXList', password, passkey, title='Isi otomatis')]
+        first, last = self.prompt()['choices']
+        self.assertEqual(self.prompt(choice=first['choice']).get('credential_type'), 'password')
+        self.assertEqual(self.prompt(choice=last['choice']).get('credential_type'), 'passkey')
+        self.assertEqual((password.presses, passkey.presses), (1, 1))
+
+    def test_choice_expires_if_only_the_credential_type_changes(self):
+        row = Node('AXStaticText', title='Password for ' + USER)
+        self.window.children = [Node('AXList', row, title='Autofill suggestions')]
+        old = self.prompt()['choices'][0]['choice']
+        row.attrs['AXTitle'] = USER + ' Passkey • Google Password Manager'
+        self.assertNotEqual(self.prompt(choice=old).get('state'), 'choice_pressed')
+        self.assertEqual(row.presses, 0)
+
+    def test_mixed_list_heading_does_not_turn_an_unlabeled_account_into_a_passkey(self):
+        password = Node('AXRow', Node('AXStaticText', title='••••••••'), Node('AXStaticText', title=USER))
+        other = Node('AXRow', title='another')
+        self.window.children = [Node('AXList', password, other, title='Passwords and passkeys')]
+        result = self.prompt()
+        self.assertEqual([o.get('credential_type') for o in result['choices']], ['password', None])
+        self.assertEqual(result['kind'], 'saved_account')
 
     def test_password_prefix_in_unrelated_list_is_not_a_login(self):
         row = Node('AXStaticText', title='Password for ' + USER)
@@ -557,6 +590,33 @@ class PromptTests(unittest.TestCase):
         self.system_prompt('Other App')
         self.block_chrome_ax()
         self.assertEqual(self.prompt().get('error'), 'consent_ax_read:-25204')
+
+    def test_a_mention_of_chrome_is_not_a_request_from_chrome(self):
+        label = self.system_prompt().children[0]
+        self.block_chrome_ax()
+        for text in ('Aplikasi lain meminta akses ke data Google Chrome.',
+                     'Another App wants to use “Google Chrome” in your keychain.',
+                     'Google Chrome Helper meminta verifikasi.',
+                     'Google Chrome is the item requested by Another App.'):
+            label.attrs['AXValue'] = text
+            with self.subTest(text=text, failure='ax'):
+                self.assertEqual(self.prompt().get('error'), 'consent_ax_read:-25204')
+            with self.subTest(text=text, failure='cdp'), patch.object(
+                    self.session.wire, 'call', side_effect=TimeoutError('CDP timeout')):
+                self.assertEqual(self.prompt().get('error'), 'CDP timeout')
+        self.assertEqual(self.cancel.presses, 0)
+
+    def test_chrome_as_requester_in_localized_system_prompts(self):
+        label = self.system_prompt().children[0]
+        self.block_chrome_ax()
+        for text in ('Google Chrome mencoba menampilkan kata sandi.',
+                     'Google Chrome is trying to show passwords.',
+                     '“Google Chrome” ingin mengakses kunci.',
+                     '“Google Chrome” wants to use a key.'):
+            with self.subTest(text=text):
+                label.attrs['AXValue'] = text
+                self.assertEqual(self.prompt().get('kind'), 'device_verification')
+        self.assertEqual(self.cancel.presses, 0)
 
     def test_timeout_without_a_chrome_secure_prompt_is_still_an_error(self):
         other = self.system_prompt('Other App')

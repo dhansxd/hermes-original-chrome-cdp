@@ -262,8 +262,9 @@ This branch adds `auth_prompt` to `chrome_profiles` for native account choices
 outside the web page. It runs only on request. Use the same session and pass the
 initiating tab's `targetId` as `target`. Omit both `account` and `choice` to
 inspect the prompt without clicking. The returned `choices` follow the order
-of the account rows. Each has a masked hint, its password manager when
-identified and a `choice` reference. The agent picks the requested row and
+of the account rows. Each has a masked hint, a `password_manager`, a
+`credential_type` (`password`, `passkey` or `null` when unknown) and a `choice`
+reference. A mixed list reports `kind=saved_account`. The agent picks the requested row and
 passes its `choice` back. For example, the last row can be selected without
 knowing the email. A known email or username still works directly via `account`.
 
@@ -279,7 +280,8 @@ If the requested manager cannot be matched to the displayed choice,
 `provider_unavailable` leaves the prompt untouched.
 Chrome autofill rows labeled “Password for …” or “Sandi untuk …” identify
 saved Chrome passwords. Other rows keep their own provider labels, even
-when the same account also has a passkey.
+when the same account also has a passkey. A change in credential type invalidates
+the old choice. The `choice_pressed` result reports the selected `credential_type`.
 The picker reports `step=select`. If a passkey sign-in sheet appears, inspect
 the same target again. For `step=confirm`, pass the confirmation's own
 `choice` or the matching `account` to press Continue when the named site
@@ -296,8 +298,11 @@ verify sign-in in the same tab.
 
 If Chrome stops responding during sign-in, inspect `auth_prompt` with the
 existing tab ID. A macOS password dialog can block all Chrome windows.
-In that case `user_action_required` with `kind=device_verification` and
-`scope=chrome` reports the interruption without identifying a source tab.
+After a timeout or an unresponsive Accessibility read, the plugin looks for
+a secure field and a supported English or Indonesian request naming Google
+Chrome as the requester in the same system dialog. A mention of Chrome as an
+item alone leaves the original error intact. The result `user_action_required`
+with `kind=device_verification` and `scope=chrome` identifies no source tab.
 The user handles the system dialog on the Mac. The plugin leaves it untouched.
 
 Before waiting across turns, pass the same `session` and `target` to
