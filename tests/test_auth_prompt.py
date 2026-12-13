@@ -83,6 +83,7 @@ class PromptTests(unittest.TestCase):
         self.addCleanup(self.provider.sessions.clear)
         self.enterContext(patch('native_auth.NativeAX', return_value=self.ui))
         self.enterContext(patch('native_auth.process_alive', return_value=True))
+        self.enterContext(patch('psutil.process_iter', return_value=[]))
 
     def cdp(self, method, params=None, **kwargs):
         if method == 'Target.getTargets':
@@ -569,6 +570,81 @@ class PromptTests(unittest.TestCase):
         self.window.children = []
         self.assertEqual(self.prompt()['state'], 'no_prompt')
         self.assertEqual((self.cancel.presses, self.button.presses), (0, 0))
+
+    def test_responsive_tab_keeps_its_own_result_while_system_prompt_appears_and_closes(self):
+        self.window.children = []
+        system = self.system_prompt('Another App')
+        self.assertEqual(self.prompt(), {'success': True, 'state': 'no_prompt'})
+        system.children[0].attrs['AXValue'] = 'Google Chrome meminta verifikasi.'
+        result = self.prompt()
+        self.assertEqual(result['state'], 'no_prompt')
+        self.assertEqual(result.get('chrome_prompt'), {'kind': 'device_verification', 'scope': 'chrome'})
+        system.children.clear()
+        self.assertEqual(self.prompt(), {'success': True, 'state': 'no_prompt'})
+        self.assertEqual((self.activations, self.cancel.presses), ([], 0))
+
+    def test_shared_device_prompt_does_not_replace_a_responsive_picker(self):
+        self.system_prompt()
+        result = self.prompt()
+        self.assertEqual((result['state'], result['kind']), ('account_required', 'passkey'))
+        self.assertEqual(len(result['choices']), 1)
+        self.assertEqual(result.get('chrome_prompt'), {'kind': 'device_verification', 'scope': 'chrome'})
+        self.assertEqual((self.button.presses, self.cancel.presses), (0, 0))
+
+    def test_verification_that_appears_on_selection_does_not_lose_the_press_result(self):
+        def select(button, pid):
+            button.presses += 1
+            self.system_prompt()
+        self.ui.press_choice = select
+        result = self.prompt(USER)
+        self.assertEqual(result['state'], 'choice_pressed')
+        self.assertEqual(result.get('chrome_prompt'), {'kind': 'device_verification', 'scope': 'chrome'})
+        self.assertEqual((self.button.presses, self.cancel.presses), (1, 0))
+
+    def test_device_only_inspection_never_contacts_chrome_or_needs_a_tab_id(self):
+        system = self.system_prompt()
+        with patch.object(self.session.wire, 'call', side_effect=AssertionError('CDP must not be used')):
+            self.assertEqual(self.prompt(target=None), dict(success=True, scope='chrome',
+                                                           state='visible', kind='device_verification'))
+            system.children.clear()
+            self.assertEqual(self.prompt(target=None), dict(success=True, scope='chrome', state='no_prompt'))
+        self.assertEqual((self.activations, self.cancel.presses), ([], 0))
+
+    def test_device_only_inspection_cannot_act_or_use_another_session(self):
+        self.system_prompt()
+        for args in (dict(account=USER), dict(choice='stale'), dict(focus=True), dict(task='peer')):
+            self.assertFalse(self.prompt(target=None, **args)['success'])
+        self.choice.device = 'other'
+        self.assertFalse(self.prompt(target=None)['success'])
+        self.choice.device = 'local'
+        self.session.owned.clear()
+        self.assertFalse(self.prompt(target=None)['success'])
+        self.assertEqual((self.activations, self.button.presses, self.cancel.presses), ([], 0, 0))
+
+    def test_device_only_inspection_discards_signal_when_task_ends_during_read(self):
+        self.system_prompt()
+        roots = self.ui.roots
+        def ended(pid):
+            self.session.owned.clear()
+            return roots(pid)
+        self.ui.roots = ended
+        self.assertFalse(self.prompt(target=None)['success'])
+
+    def test_unavailable_system_observation_does_not_turn_a_press_into_a_failure(self):
+        with patch('psutil.process_iter', side_effect=PermissionError('process list unavailable')):
+            result = self.prompt(USER)
+            self.assertEqual(result.get('state'), 'choice_pressed')
+            self.assertEqual(self.button.presses, 1)
+            self.assertNotIn('chrome_prompt', result)
+            self.assertFalse(self.prompt(target=None)['success'])
+            with patch.object(self.session.wire, 'call', side_effect=TimeoutError('CDP timeout')):
+                self.assertEqual(self.prompt().get('error'), 'CDP timeout')
+
+    def test_inaccessible_system_window_is_not_reported_as_absent(self):
+        self.system_prompt()
+        with patch.object(self.ui, 'roots', side_effect=ConsentError('consent_ax_read:-25204')):
+            self.assertFalse(self.prompt(target=None)['success'])
+        self.assertEqual(self.cancel.presses, 0)
 
     def block_chrome_ax(self):
         roots = self.ui.roots

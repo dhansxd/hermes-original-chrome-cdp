@@ -1,4 +1,4 @@
-"""On-demand native Chrome authentication UI for one existing macOS task tab."""
+"""On-demand Chrome authentication UI and read-only macOS verification status."""
 import hashlib
 import os
 import re
@@ -293,12 +293,15 @@ def _match(ax, pid, document, account, password_manager, target, choice):
 
 
 def _chrome_verification(ax):
-    # SecurityAgent has no link to a particular tab. Only check for a
-    # Chrome-wide blocker after Chrome itself has stopped responding.
+    # A SecurityAgent request can name Chrome without identifying the source tab.
     import psutil
-    for process in psutil.process_iter(['name']):
-        if process.info['name'] != 'SecurityAgent':
-            continue
+    ax.deadline = time.monotonic() + 2
+    try:
+        agents = [p for p in psutil.process_iter(['name']) if p.info['name'] == 'SecurityAgent']
+    except (psutil.Error, OSError):
+        return None
+    unreadable = False
+    for process in agents:
         try:
             if not process.exe().startswith('/System/Library/'):
                 continue
@@ -317,24 +320,47 @@ def _chrome_verification(ax):
                         secure = ax.text(node, 'AXSubrole') == 'AXSecureTextField'
                     if chrome and secure:
                         return True
-        except (psutil.Error, ConsentError):
-            continue
-    return False
+        except (psutil.Error, OSError, ConsentError):
+            unreadable = True
+    return None if unreadable else False
 
 
 def auth_prompt(session, target, owns_target, account, password_manager=None, choice=None, *, focus=False):
-    if not isinstance(target, str) or not target:
+    inspect = account is None and choice is None
+    system_only = target is None and inspect and not focus and password_manager is None
+    if not system_only and (not isinstance(target, str) or not target):
         raise ValueError('Pass the targetId from current_tab() in target.')
     if account is not None and (not isinstance(account, str) or not account.strip()):
         raise ValueError('Omit account to inspect or supply an exact username or email.')
     ax = NativeAX()
+
+    def tab_result(**fields):
+        # Sample after a selection too. A device prompt can appear during AXPress.
+        # Never replace this tab's result with a signal shared by all windows.
+        if owns_target() and _chrome_verification(ax) and owns_target():
+            fields['chrome_prompt'] = {'kind': 'device_verification', 'scope': 'chrome'}
+        return {'success': True, **fields}
+
     try:
+        if system_only:
+            # The caller still needs a live local session. Do not query or focus Chrome.
+            if not owns_target() or not process_alive(session.identity):
+                raise ValueError('Use the active task’s local Chrome session.')
+            if not ax.trusted():
+                raise RuntimeError('Chrome prompt inspection needs macOS Accessibility access.')
+            visible = _chrome_verification(ax)
+            if not owns_target():
+                raise RuntimeError('Chrome session ended during prompt inspection.')
+            if visible is None:
+                raise RuntimeError('Could not inspect macOS verification for Chrome.')
+            if visible:
+                return {'success': True, 'scope': 'chrome', 'state': 'visible', 'kind': 'device_verification'}
+            return {'success': True, 'scope': 'chrome', 'state': 'no_prompt'}
         document = _document(session, target, owns_target)
         pid = session.identity['pid']
         ax.deadline = time.monotonic() + 5
         if not ax.trusted():
             raise RuntimeError('Chrome prompt inspection needs macOS Accessibility access.')
-        inspect = account is None and choice is None
         if inspect and focus is True:
             # Native autofill needs the actual tab in front. Keep ordinary
             # Browser Harness activation requests in the background.
@@ -343,15 +369,15 @@ def auth_prompt(session, target, owns_target, account, password_manager=None, ch
             session.wire.call('Target.activateTarget', {'targetId': target}, timeout=2)
         match = _match(ax, pid, document, account, password_manager, target, choice)
         if match is None:
-            return {'success': True, 'state': 'no_prompt'}
+            return tab_result(state='no_prompt')
         window, dialog, kind, step, options = match
         if step == 'provider_unavailable':
-            return {'success': True, 'kind': kind, 'state': step}
+            return tab_result(kind=kind, state=step)
         if not options or (not inspect and len(options) != 1):
-            return {'success': True, 'kind': kind, 'state': 'user_action_required'}
+            return tab_result(kind=kind, state='user_action_required')
         if inspect:
-            return {'success': True, 'kind': kind, 'state': 'account_required', 'step': step,
-                    'choices': [o for _, o in options]}
+            return tab_result(kind=kind, state='account_required', step=step,
+                              choices=[o for _, o in options])
         button, option = options[0]
         fresh = _match(ax, pid, document, account, password_manager, target, choice)
         changed = 'Chrome authentication prompt changed. No account selected.'
@@ -363,12 +389,11 @@ def auth_prompt(session, target, owns_target, account, password_manager=None, ch
                 or _document(session, target, owns_target) != document or not owns_target()):
             raise RuntimeError(changed)
         ax.press_choice(button, pid)
-        return {'success': True, 'kind': kind, 'state': 'choice_pressed', 'step': step,
-                'credential_type': option['credential_type']}
+        return tab_result(kind=kind, state='choice_pressed', step=step,
+                          credential_type=option['credential_type'])
     except (TimeoutError, ConsentError) as error:
         if isinstance(error, ConsentError) and str(error) != 'consent_ax_read:-25204':
             raise
-        ax.deadline = time.monotonic() + 2
         if owns_target() and ax.trusted() and _chrome_verification(ax) and owns_target():
             return {'success': True, 'state': 'user_action_required',
                     'kind': 'device_verification', 'scope': 'chrome'}

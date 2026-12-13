@@ -506,7 +506,8 @@ class ChromeProvider(BrowserProvider):
                     return (not self.unloading and name not in self.finishing and self.owners.get(name) == owner
                             and choice.owner == owner and not (choice.parked or choice.finished or choice.switching)
                             and choice.device == 'local' and session.desktop is None and session.ready
-                            and not session.closed and not session.disconnected and target in session.owned)
+                            and not session.closed and not session.disconnected
+                            and (bool(session.owned) if target is None else target in session.owned))
             return auth_prompt(session, target, owns_target, account, password_manager, choice_ref, focus=focus)
         if action == 'close_window':
             if choice.kept_title is None:
@@ -849,14 +850,16 @@ def register(ctx):
                        'keep_window retains the current task window when requested. list_windows returns retained '
                        'session IDs for this conversation. Resume with the same explicit name or the listed ID '
                        'in browser_exec. Pass the ID to close_window to close. '
-                       'auth_prompt checks a native sign-in prompt for a local Mac Chrome tab. '
-                       'Pass its current_tab() targetId in target and the same browser session. '
+                       'auth_prompt checks native sign-in UI in the same local Mac Chrome session. '
+                       'Pass the tab’s current_tab() targetId in target for account choices. '
                        'Omit account and choice to see the current options in display order. '
                        'For a missing picker, inspect with focus=true. If still missing, click the empty '
                        'login field using browser_exec and inspect again before typing. '
                        'Choose according to the user request and prompt. Pass the returned choice or exact account. '
                        'A passkey confirmation has its own choice. '
-                       'For device_verification, use keep_window with the same target before waiting for the user. '
+                       'An optional chrome_prompt applies to Chrome across windows. '
+                       'With just action and session, auth_prompt checks macOS verification without contacting Chrome. '
+                       'When waiting for device verification, use keep_window with the original target. '
                        'Leave device approval to the user and verify sign-in in the same tab.',
         'parameters': {'type': 'object', 'properties': {
             'action': {'type': 'string', 'enum': ['list', 'list_devices', 'set_device', 'select', 'set_default', 'set_rule', 'clear_rule', *WINDOW_ACTIONS], 'default': 'list',

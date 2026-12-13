@@ -275,7 +275,7 @@ preserves foreground focus.
 
 When the user specifies Apple Passwords or Google Password Manager, include
 `password_manager` with `apple_passwords` or `google_password_manager` on
-each prompt call. Otherwise omit it. The selection applies to this call only.
+each prompt call for that tab. Otherwise omit it. The selection applies to this call only.
 If the requested manager cannot be matched to the displayed choice,
 `provider_unavailable` leaves the prompt untouched.
 Chrome autofill rows labeled “Password for …” or “Sandi untuk …” identify
@@ -296,14 +296,20 @@ choice or a device verification step needs the user. The plugin never enters a
 Mac password, stores credentials or returns full account identifiers. After a selection,
 verify sign-in in the same tab.
 
-If Chrome stops responding during sign-in, inspect `auth_prompt` with the
-existing tab ID. A macOS password dialog can block all Chrome windows.
-After a timeout or an unresponsive Accessibility read, the plugin looks for
-a secure field and a supported English or Indonesian request naming Google
-Chrome as the requester in the same system dialog. A mention of Chrome as an
-item alone leaves the original error intact. The result `user_action_required`
-with `kind=device_verification` and `scope=chrome` identifies no source tab.
-The user handles the system dialog on the Mac. The plugin leaves it untouched.
+During sign-in, `auth_prompt` also checks for a macOS verification dialog.
+A tab result can include a separate `chrome_prompt` with
+`kind=device_verification` and `scope=chrome`, even on `no_prompt` or
+`choice_pressed`. The tab result still describes that tab. Another window
+may have triggered the system dialog. A blocked tab inspection can still
+return `user_action_required` with the same kind and scope.
+
+To inspect only the system dialog in a live local task session, call
+`{"action":"auth_prompt","session":"work"}` using your session name. This
+reads the current macOS UI without contacting Chrome or changing focus.
+It reports `visible` or `no_prompt` at Chrome scope. An unavailable check
+returns an error. The plugin looks for a secure field and a supported
+English or Indonesian request naming Google Chrome in the same system
+dialog. It never acts on that dialog. Ordinary browsing runs no such checks.
 
 Before waiting across turns, pass the same `session` and `target` to
 `keep_window`. This retains the owned tab even while Chrome cannot list
