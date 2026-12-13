@@ -37,6 +37,11 @@ Follow the current form and the requested account and manager. Use
 `browser_vault` for saved logins and `enter_code` with the matching handle
 for TOTP. Check for automatic submission before acting again.
 
+[Stage 1](docs/CREDENTIAL-ENTRY.md) keeps guidance in the existing Chrome
+skill. If the user wants to save a new login, use Hermes' own prompt and
+check the fill result separately. The user accepts that credentials may
+remain in Hermes conversation history, including recorded tool arguments.
+
 The agent clicks the visible CAPTCHA start button or checkbox with
 `browser_exec` in the task's own tab. Inspect the next page state. Keep the
 tab across turns if a challenge still needs a person. A click, a dismissed

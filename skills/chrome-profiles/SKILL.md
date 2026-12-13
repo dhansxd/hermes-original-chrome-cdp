@@ -1,6 +1,6 @@
 ---
 name: chrome-profiles
-description: Use when choosing a Chrome device or profile, keeping or resuming a window, or handling sign-in, sign-up, passwords, passkeys, Mac verification, 2FA or CAPTCHA.
+description: Chrome profiles, windows, sign-in, 2FA, passkeys, CAPTCHA and Mac verification. Also use for device selection, sign-up and passwords.
 ---
 
 Use native `browser_exec` in the selected Chrome. Navigate the initial task tab with `goto_url`. Reuse a task tab by its `targetId` when returning to its editor or result. Open another tab or window when the task needs it. Check the signed-in account before writing and the result before retrying.
@@ -8,7 +8,8 @@ Use native `browser_exec` in the selected Chrome. Navigate the initial task tab 
 For sign-in, sign-up and password tasks, complete each available step automatically. Follow the requested account and method. Check the current form or prompt after each action, including redirects and automatic submissions. Stop signing in once the page shows the expected account.
 
 - For saved web credentials, use `browser_vault` with `action="list"`. Match the account and exact site, then use `action="fill"` with that login's `handle`. Keep credentials in the manager. Use the native account picker below for a requested Chrome or Apple login.
-- When a 2FA code field appears, use `browser_vault` with `action="enter_code"` and the matching login handle, even if Chrome filled the password. Hermes generates TOTP when the authenticator key is saved. Otherwise Hermes handles the code request. Check for automatic submission before clicking the form's submit button.
+- If no login matches and the user wants to save one, open the intended login form and use `browser_vault` with `action="save_login"`. Hermes prompts, saves and tries to fill. Check `fill.success`. If saved but unfilled, reuse the returned handle with `fill` once the form is ready. Stop on `save_declined`. Do not repeat passwords or codes in replies.
+- When a 2FA code field appears, use `browser_vault` with `action="enter_code"`. Pass the matching login handle even if Chrome filled the password. Omit the handle if no login matches. Hermes generates TOTP from a saved authenticator key or prompts for the code. Check for automatic submission before clicking the form's submit button.
 - When a CAPTCHA offers a start button or checkbox, click the visible control once with `browser_exec` on the task's tab. Check for the next form, a completed verification or a further challenge. If the site requires a person to complete a challenge, keep the original tab available for them. Resume from the current page without repeating a completed step.
 
 For a native sign-in prompt on local Mac Chrome, call `chrome_profiles` with `action="auth_prompt"`, the same `session` and the initiating tab's `current_tab()['targetId']` in `target`. Never pass passwords or codes here.

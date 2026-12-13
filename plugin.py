@@ -831,11 +831,11 @@ def register(ctx):
     ctx.register_browser_provider(provider)
     root = Path(__file__).parent
     if hasattr(ctx, 'register_skill'):
+        # Hermes can defer chrome_profiles to tool search while browser_exec stays visible.
         ctx.register_skill('chrome-profiles', root / 'skills' / 'chrome-profiles' / 'SKILL.md',
-                           description='Use when choosing a Chrome device or profile, keeping or resuming a window, '
-                                       'or handling sign-in, sign-up, passwords, passkeys, Mac verification, 2FA or CAPTCHA.',
+                           description='Use for sign-in, 2FA, passkeys, CAPTCHA, profiles & windows.',
                            frontmatter={'platforms': ['macos'],
-                                        'metadata': {'hermes': {'requires_tools': [PROFILE_TOOL]}}})
+                                        'metadata': {'hermes': {'requires_tools': ['browser_exec']}}})
 
     def profile_control(args, **context):
         return json.dumps(provider.profiles(args, **context), ensure_ascii=False)

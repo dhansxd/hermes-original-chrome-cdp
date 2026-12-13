@@ -1,4 +1,5 @@
-"""Observe the public passkey demo on original Chrome. Never approve or register a key."""
+"""Check the Hermes skill index and observe passkey prompts without approving or registering a key."""
+import json
 import os
 import tempfile
 import time
@@ -8,6 +9,34 @@ from pathlib import Path
 
 from native_host import Task, test_host
 from native_windows import verify_cleanup, window_keys
+
+
+class SignInSkill(unittest.TestCase):
+    def test_sign_in_guidance_with_direct_and_deferred_profile_controls(self):
+        from agent.prompt_builder import build_skills_system_prompt
+        from tools.skills_tool import skill_view
+
+        home = Path(self.enterContext(tempfile.TemporaryDirectory())) / 'home'
+        source = Path(os.environ.get('ORIGINAL_CHROME_TEST_SOURCE', Path(__file__).resolve().parents[1]))
+        name = 'original-chrome-default:chrome-profiles'
+
+        def rows(*tools):
+            prompt = build_skills_system_prompt(available_tools={'skill_view', *tools},
+                                                skills_dir_override=home / 'skills')
+            return [line for line in prompt.splitlines() if name in line]
+
+        with test_host(home, source):
+            (home / 'skills').mkdir(exist_ok=True)
+            for control in ('chrome_profiles', 'tool_call'):
+                with self.subTest(control=control):
+                    visible = rows('browser_exec', control)
+                    self.assertEqual(len(visible), 1)
+                    self.assertIn('sign-in', visible[0])
+                    self.assertIn('2FA', visible[0])
+                    self.assertFalse(visible[0].endswith('...'), visible[0])
+            self.assertTrue(json.loads(skill_view(name))['success'])
+            self.assertEqual(rows('read_file', 'tool_call'), [])
+        self.assertEqual(rows('browser_exec', 'chrome_profiles'), [])
 
 
 class NativeAuthentication(unittest.TestCase):

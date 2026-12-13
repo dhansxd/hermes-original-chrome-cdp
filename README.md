@@ -258,6 +258,12 @@ the code prompt or generates a TOTP from a saved authenticator key. Use the
 matching login handle with `browser_vault` action `enter_code` even if Chrome
 filled the password. Check whether the page submitted the code automatically.
 
+If there is no matching login and you want to save one, Hermes can open its
+login prompt on the current site. Saving and filling have separate results.
+With both the login and authenticator key saved, Hermes can fill both steps
+without prompting. See [credential entry](docs/CREDENTIAL-ENTRY.md) for the
+tested paths and limits.
+
 The bundled skill guides the agent to click a visible CAPTCHA start button
 or checkbox through `browser_exec`, then inspect the result on the same page.
 If the site requires a person to complete a challenge, keep that tab available.
