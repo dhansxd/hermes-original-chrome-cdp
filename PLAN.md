@@ -76,6 +76,35 @@ For verification shown inside a matching passkey confirmation, inspect
 the original target. The nested secure sheet is visible at `scope=tab`
 even when the separate SecurityAgent check reports `no_prompt`.
 
+### Login and verification checks on 2026-12-14
+
+Compared installed stable `9a55147`, feature baseline `7710851` and
+`138c7e3` on macOS 27.2.1 arm64, Chrome 158.0.8127.109, Hermes 1.0.2
+(`750c82d8c6ea`), Browser Harness 0.1.13 and Python 3.14.9.
+
+- All three passed a combined login in one original Chrome tab via the
+  Hermes dispatcher. A temporary Hermes home allowed the local test server.
+  A temporary vault held a generated password and authenticator key for
+  that origin. `fill` wrote two fields and `enter_code` wrote the third.
+  One click on [Google's test reCAPTCHA v2](https://developers.google.com/recaptcha/docs/faq)
+  triggered the page callback once. The server checked the credentials,
+  TOTP and callback count, then displayed the expected test account.
+  The test key always passes. Production CAPTCHA challenges remain untested.
+- Both feature revisions completed the SeleniumBase MFA demo, passed the
+  two Passkeys.io isolation and resumption tests and preserved a simulated
+  checkbox across turns with zero clicks in the peer tab. All three versions
+  passed native offscreen input, multiline typing and kept-window resumption.
+  Window inventories returned to their initial state.
+- Three of 70 simulated prompt cases failed on `7710851`. The candidate
+  matched a passkey despite colliding masked hints, kept account references
+  distinct across tabs and hosts, and recognized a direct secure field role
+  in a Chrome system request. All 70 passed. No Mac password was entered.
+- Unit totals were 248, 321 and 324 respectively, all passing. Plugin
+  validation passed on the candidate. Hermes listed 2FA and CAPTCHA in
+  the existing skill and retained its native browser and vault tools.
+  These tests drove the dispatcher directly. They did not evaluate an
+  autonomous model's decisions.
+
 ### Passkey verification inside a Chrome window on 2026-12-14
 
 Compared `9081dae` with `a43e894` via the Hermes CLI tool dispatcher in
