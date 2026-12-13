@@ -832,8 +832,8 @@ def register(ctx):
     root = Path(__file__).parent
     if hasattr(ctx, 'register_skill'):
         ctx.register_skill('chrome-profiles', root / 'skills' / 'chrome-profiles' / 'SKILL.md',
-                           description='Choose a Chrome device or profile, keep or resume a task window, '
-                                       'or handle sign-in, sign-up, password, passkey and Mac verification prompts.',
+                           description='Use when choosing a Chrome device or profile, keeping or resuming a window, '
+                                       'or handling sign-in, sign-up, passwords, passkeys, Mac verification, 2FA or CAPTCHA.',
                            frontmatter={'platforms': ['macos'],
                                         'metadata': {'hermes': {'requires_tools': [PROFILE_TOOL]}}})
 
@@ -859,19 +859,23 @@ def register(ctx):
                        'keep_window retains the current task window when requested. list_windows returns retained '
                        'session IDs for this conversation. Resume with the same explicit name or the listed ID '
                        'in browser_exec. Pass the ID to close_window to close. '
+                       'Follow the visible sign-in steps automatically. Use browser_vault list and fill for a matching '
+                       'saved login and enter_code with its handle for 2FA. Use browser_exec for page controls, '
+                       'including a visible CAPTCHA start button or checkbox. Check the result before acting again. '
                        'auth_prompt checks native sign-in UI in the same local Mac Chrome session. '
                        'Pass the tab’s current_tab() targetId in target for account choices. '
                        'Omit account and choice to see the current options in display order. '
                        'For a missing picker, inspect with focus=true. If still missing, click the empty '
                        'login field using browser_exec and inspect again before typing. '
                        'Choose according to the user request and prompt. Pass the returned choice or exact account. '
-                       'A passkey confirmation has its own choice. '
+                       'For a passkey confirmation after selection, match account_ref from choice_pressed '
+                       'and press the confirmation’s own choice. '
                        'An optional chrome_prompt applies to Chrome across windows. '
                        'With just action and session, auth_prompt checks macOS verification without contacting Chrome. '
                        'When waiting for device verification, use keep_window with the original target. '
                        'keep_window and list_windows return that target. On resume in browser_exec, '
                        'find it in list_tabs() and use switch_tab(target) before reading the page. '
-                       'Leave device approval to the user and verify sign-in in the same tab.',
+                       'Verify sign-in on the page. Keep the tab for any required personal approval.',
         'parameters': {'type': 'object', 'properties': {
             'action': {'type': 'string', 'enum': ['list', 'list_devices', 'set_device', 'select', 'set_default', 'set_rule', 'clear_rule', *WINDOW_ACTIONS], 'default': 'list',
                        'description': 'list returns current profiles. select chooses or switches your named '

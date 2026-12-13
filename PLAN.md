@@ -29,10 +29,28 @@ Ordinary browsing and passive prompt inspection preserve background behavior. Fo
 2. Handle native saved-account choices from Google Password Manager, Apple Passwords and passkey pickers in that window. Support the account picker and the subsequent Continue button for the same site and account, including a direct confirmation without a picker. Check for ambiguous choices and window changes before acting. Continue in the existing tab after verification.
 3. Test cleanup, retention, ordinary browsing and the native handlers. Update the existing skill and report which interactions were verified in Chrome.
 
-### Unattended sign-in and the current macOS limitation
+### Unattended sign-in
 
-The requested scope is limited to macOS verification triggered by Google
-Chrome during sign-in. Other applications and unrelated system prompts
+The user wants the agent to complete sign-in automatically, including
+credentials, passwords, passkeys, 2FA, macOS verification and CAPTCHA.
+Follow the current form and the requested account and manager. Use
+`browser_vault` for saved logins and `enter_code` with the matching handle
+for TOTP. Check for automatic submission before acting again.
+
+The agent clicks the visible CAPTCHA start button or checkbox with
+`browser_exec` in the task's own tab. Inspect the next page state. Keep the
+tab across turns if a challenge still needs a person. A click, a dismissed
+dialog or an accepted code alone does not establish sign-in. Check the
+expected account on the destination page.
+
+For a passkey confirmation following account selection, compare the
+`account_ref` on the same tab and host with the selection result. Masked
+hints can collide. The confirmation has its own actionable `choice`.
+
+### Current macOS limitation
+
+The macOS scope is limited to verification triggered by Google Chrome
+during sign-in. Other applications and unrelated system prompts
 are out of scope. The user identified the displayed application name
 and timing relative to Chrome activity as context. The user does not
 require an originating tab ID for a system prompt. Browser tabs and

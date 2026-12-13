@@ -254,7 +254,14 @@ the new window and retains it for cleanup if creation is interrupted.
 Existing sign-ins stay in the selected local Chrome profile. Hermes uses its
 native `browser_exec` for web forms and, when available, `browser_vault` for
 supported saved logins and verification codes in the task's tab. Hermes handles
-the code prompt or generates a TOTP from a saved authenticator key.
+the code prompt or generates a TOTP from a saved authenticator key. Use the
+matching login handle with `browser_vault` action `enter_code` even if Chrome
+filled the password. Check whether the page submitted the code automatically.
+
+The bundled skill guides the agent to click a visible CAPTCHA start button
+or checkbox through `browser_exec`, then inspect the result on the same page.
+If the site requires a person to complete a challenge, keep that tab available.
+Verify the account on the resulting page before reporting a successful login.
 
 ### Native sign-in prompts on macOS
 
@@ -283,7 +290,10 @@ saved Chrome passwords. Other rows keep their own provider labels, even
 when the same account also has a passkey. A change in credential type invalidates
 the old choice. The `choice_pressed` result reports the selected `credential_type`.
 The picker reports `step=select`. If a passkey sign-in sheet appears, inspect
-the same target again. For `step=confirm`, pass the confirmation's own
+the same target again. Match the confirmation's `account_ref` to the value
+in `choice_pressed`. This opaque reference compares exact account identifiers
+on the same tab and host during the current plugin process. Two accounts can
+have the same masked hint. For `step=confirm`, pass the confirmation's own
 `choice` or the matching `account` to press Continue when the named site
 matches the current host or a parent domain.
 The confirmation can also appear directly. Each call acts on one prompt.

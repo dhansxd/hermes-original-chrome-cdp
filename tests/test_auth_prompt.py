@@ -331,6 +331,42 @@ class PromptTests(unittest.TestCase):
         self.assertEqual(self.prompt(choice=confirmation['choice'])['state'], 'choice_pressed')
         self.assertEqual((self.button.presses, self.cancel.presses), (1, 0))
 
+    def test_match_a_selected_passkey_across_prompts_with_identical_masked_hints(self):
+        other = 'dino@example.org'
+        rows = [Node('AXStaticText', title=name + ' Passkey • Apple Passwords')
+                for name in (other, USER)]
+        self.window.children = [Node('AXList', *rows)]
+        first, last = self.prompt()['choices']
+        self.assertEqual(first['hint'], last['hint'])
+        self.assertNotEqual(first.get('account_ref'), last.get('account_ref'))
+        pressed = self.prompt(choice=last['choice'])
+        self.assertEqual(pressed['state'], 'choice_pressed')
+        self.assertEqual(pressed['account_ref'], last['account_ref'])
+        self.assertEqual([row.presses for row in rows], [0, 1])
+
+        for name in (other, USER):
+            self.passkey_sheet(f'Masuk ke “example.org” dengan kunci sandi Anda untuk “{name}”?')
+            confirm, = self.prompt()['choices']
+            self.assertEqual(confirm['hint'], last['hint'])
+            self.assertNotEqual(confirm['choice'], last['choice'])
+            self.assertNotIn(name, json.dumps([first, last, pressed, confirm]))
+            if confirm['account_ref'] == pressed['account_ref']:
+                self.assertEqual(self.prompt(choice=confirm['choice'])['state'], 'choice_pressed')
+            self.assertEqual(self.button.presses, int(name == USER))
+
+    def test_account_reference_cannot_press_or_link_accounts_across_tabs_or_sites(self):
+        row, = self.prompt()['choices']
+        ref = row.get('account_ref')
+        self.assertTrue(ref)
+        self.assertNotEqual(self.prompt(choice=ref)['state'], 'choice_pressed')
+        self.assertEqual(self.button.presses, 0)
+        self.pages[0]['targetId'] = 'another'
+        self.session.owned.add('another')
+        self.assertNotEqual(self.prompt(target='another')['choices'][0]['account_ref'], ref)
+        self.pages[0].update(targetId='page', url='https://elsewhere.test/')
+        self.window.attrs['AXDocument'] = self.pages[0]['url']
+        self.assertNotEqual(self.prompt()['choices'][0]['account_ref'], ref)
+
     def test_same_account_in_two_managers_follows_the_current_request(self):
         apple = Node('AXStaticText', title=USER + ' Kunci sandi • Apple Passwords')
         google = Node('AXStaticText', title=USER + ' Passkey • Google Password Manager')
@@ -593,6 +629,17 @@ class PromptTests(unittest.TestCase):
         system = Node('AXWindow', label, field, self.cancel)
         self.ui.roots = lambda pid: [system] if pid == 89 else self.ui.windows
         return system
+
+    def test_system_verification_accepts_the_same_secure_field_roles_as_a_passkey_sheet(self):
+        system = self.system_prompt()
+        system.children[1] = Node('AXSecureTextField')
+        self.assertEqual(self.prompt(target=None)['state'], 'visible')
+        with patch.object(self.session.wire, 'call', side_effect=TimeoutError):
+            self.assertEqual(self.prompt(), dict(success=True, state='user_action_required',
+                                                 kind='device_verification', scope='chrome'))
+        system.children[1] = Node('AXTextField')
+        self.assertEqual(self.prompt(target=None)['state'], 'no_prompt')
+        self.assertEqual(self.cancel.presses, 0)
 
     def test_blocked_chrome_reports_device_verification_without_claiming_or_pressing_it(self):
         self.system_prompt()

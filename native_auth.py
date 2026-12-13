@@ -101,9 +101,18 @@ def _option(target, host, step, index, name, manager, credential_type):
     # Recreate references from the current prompt without storing account data.
     identity = repr((target, host, step, index, name, manager, credential_type)).encode()
     ref = hashlib.blake2s(identity, key=_CHOICE_KEY, digest_size=8).hexdigest()
+    # The picker and confirmation have different controls. Masked hints can collide.
+    account = repr((target, host, name)).encode()
+    account_ref = hashlib.blake2s(account, key=_CHOICE_KEY, digest_size=8).hexdigest()
     local, sep, domain = name.partition('@')
     hint = (local[:1] + '…' + local[-1:] if len(local) > 2 else '…') + sep + domain
-    return {'choice': ref, 'hint': hint, 'password_manager': manager, 'credential_type': credential_type}
+    return {'choice': ref, 'account_ref': account_ref, 'hint': hint,
+            'password_manager': manager, 'credential_type': credential_type}
+
+
+def _secure_field(ax, node, role):
+    return role == 'AXSecureTextField' or (
+        role == 'AXTextField' and ax.text(node, 'AXSubrole') == 'AXSecureTextField')
 
 
 def _inspect(ax, dialog, account, host, password_manager, target, choice):
@@ -129,10 +138,7 @@ def _inspect(ax, dialog, account, host, password_manager, target, choice):
             protected = True
             # macOS can attach a second sheet to the passkey confirmation.
             # Only inspect the field role, never its contents.
-            if len(sheets) >= 2 and (
-                role == 'AXSecureTextField' or
-                (role == 'AXTextField' and ax.text(node, 'AXSubrole') == 'AXSecureTextField')
-            ):
+            if len(sheets) >= 2 and _secure_field(ax, node, role):
                 verification_parents.add(sheets[-2])
             return
         label = (ax.text(node, 'AXTitle') or ax.text(node, 'AXDescription')).strip()
@@ -327,8 +333,8 @@ def _chrome_verification(ax):
                             r'(?:Google Chrome|“Google Chrome”|"Google Chrome")\s+'
                             r'(?:meminta|mencoba|ingin|is trying to|wants to|requests)\b',
                             ' '.join(label.split())))
-                    elif role == 'AXTextField' and not secure:
-                        secure = ax.text(node, 'AXSubrole') == 'AXSecureTextField'
+                    elif not secure:
+                        secure = _secure_field(ax, node, role)
                     if chrome and secure:
                         return True
         except (psutil.Error, OSError, ConsentError):
@@ -406,7 +412,7 @@ def auth_prompt(session, target, owns_target, account, password_manager=None, ch
             raise RuntimeError(changed)
         ax.press_choice(button, pid)
         return tab_result(kind=kind, state='choice_pressed', step=step,
-                          credential_type=option['credential_type'])
+                          account_ref=option['account_ref'], credential_type=option['credential_type'])
     except (TimeoutError, ConsentError) as error:
         if isinstance(error, ConsentError) and str(error) != 'consent_ax_read:-25204':
             raise
