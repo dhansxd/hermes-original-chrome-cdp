@@ -54,6 +54,42 @@ observation at application scope. It cannot establish which tab caused the
 request. The agent can use `keep_window` to retain its login tab across turns.
 Detection and resumption alone do not demonstrate unattended sign-in.
 
+For verification shown inside a matching passkey confirmation, inspect
+the original target. The nested secure sheet is visible at `scope=tab`
+even when the separate SecurityAgent check reports `no_prompt`.
+
+### Passkey verification inside a Chrome window on 2026-12-14
+
+Compared `9081dae` with `a43e894` via the Hermes CLI tool dispatcher in
+temporary Hermes homes. The host ran macOS 27.2.1 arm64, Chrome
+158.0.8127.109, Hermes 1.0.2 (`750c82d8c6ea`), Browser Harness 0.1.13
+and Python 3.14.9.
+
+- On `9081dae`, Google Password Manager completed Google sign-in with a
+  passkey. The Google Account page showed the expected masked account.
+  The tab ID and document time origin survived resumption. A page read
+  during redirection failed once. Reading the destination resolved it
+  without repeating sign-in.
+- On the same revision, selecting the last of 39 Google Password Manager
+  entries filled the OpenAI sign-in form and reached the authenticator
+  challenge. The challenge survived resumption. No second factor was
+  submitted, so this test did not complete OpenAI sign-in.
+- Apple Passwords showed a Mac password sheet inside Google's passkey
+  confirmation. The earlier plugin reported only `passkey`. The candidate
+  reported `device_verification` with `scope=tab` before and after resuming
+  the same target. The Chrome-wide check correctly found no separate
+  system dialog. The plugin read no secure input value and the test
+  closed its window without completing Apple verification.
+- The 67 prompt tests produced four failures including subtests on
+  `9081dae` and passed on the candidate. They cover an old selection,
+  unrelated fields and loss of ownership during inspection.
+- Installed stable `9a55147` passed 248 unit tests and the candidate
+  passed 321. Both passed the same 11 live window, input and transfer
+  checks. The candidate also passed two Passkeys.io tests for task
+  isolation and resuming a login after switching tabs. Window counts
+  returned to baseline. Plugin validation, bundled skill lookup and
+  native browser and vault handler and schema checks passed.
+
 ### Chrome profile warning and delayed windows on 2026-12-13
 
 Compared installed stable `9a55147` and branch `5404235` with `365dd44` on
