@@ -54,6 +54,35 @@ observation at application scope. It cannot establish which tab caused the
 request. The agent can use `keep_window` to retain its login tab across turns.
 Detection and resumption alone do not demonstrate unattended sign-in.
 
+### Chrome profile warning and delayed windows on 2026-12-13
+
+Compared installed stable `9a55147` and branch `5404235` with `365dd44` on
+macOS 27.2.1 arm64, Chrome 158.0.8127.109, Hermes 1.0.2 (`750c82d8c6ea`),
+Browser Harness 0.1.13 and Python 3.14.9.
+
+- Chrome's aggregate diagnostics showed six profile errors. Its
+  [database opening metrics](https://chromium.googlesource.com/chromium/src/+/refs/heads/main/sql/database.cc)
+  showed six occurrences of [SQLite code 5](https://www.sqlite.org/rescode.html#busy)
+  across History, Passwords and Web. These counters indicate contention.
+  They cannot identify the competing connection or link an individual
+  sample to the earlier dialog. Counts remained unchanged during this run.
+- Both older revisions failed three regression checks. A visible profile
+  error allowed window requests to queue, and a missing startup tab could
+  count as closed while Chrome was blocked. The candidate recognizes the
+  observed Indonesian and English messages in native Chrome dialogs.
+  It leaves the notice untouched. A request already sent may still arrive
+  late. Cleanup stays unconfirmed while the warning remains visible.
+- Six simulated starts sent zero window requests during the warning.
+  A separate native macOS test alert exercised the actual Accessibility
+  reader. With the notice signal simulated in the Hermes dispatcher, the
+  first attempt exposed a cached startup failure. After the relay fix the
+  same session reached IANA on a new call once the signal cleared. The
+  actual Chrome profile error did not recur during testing.
+- Stable passed 248 unit tests and the candidate passed 318. Both passed
+  the same 11 live browsing, window and transfer tests. Both additional
+  authentication checks passed on the candidate. Window counts returned
+  to baseline. Plugin validation, skill lookup and native handlers passed.
+
 ### Returning to the requested login tab on 2026-12-13
 
 Compared `2305a21` and `d04549d` through the Hermes dispatcher in temporary
