@@ -81,6 +81,50 @@ For verification shown inside a matching passkey confirmation, inspect
 the original target. The nested secure sheet is visible at `scope=tab`
 even when the separate SecurityAgent check reports `no_prompt`.
 
+### Stage 2 audit of Mac verification on 2026-12-14
+
+Compared feature `553665e` and local `f625ac1` in temporary Hermes homes
+on macOS 27.2.1 arm64, Chrome 158.0.8127.109, Hermes 1.0.2
+(`750c82d8c6ea`), Browser Harness 0.1.13 and Python 3.14.9. The existing
+67 and 70 simulated prompt tests passed respectively. Both builds passed
+the two live Passkeys.io checks for prompt isolation and returning to the
+original document. These checks stopped before device approval.
+
+- The live system check saw no Mac password dialog. With the Chrome-wide
+  visibility signal simulated, two tasks saw the same signal. The
+  cross-task tab request failed as expected. An inspection of the peer's
+  own tab returned an error once. Both comparison runs then returned
+  separate tab and Chrome results. The shared signal alone cannot
+  identify the initiating task.
+- During one active turn, Flagship via 9Router was asked to recheck
+  verification. It observed a simulated system signal, read the expected
+  account and a fresh receipt on the loopback page, then observed the
+  signal clear. The test changed the signal and page result. The agent
+  continued without another user message or a second login request.
+- After `keep_window` and a completed turn, `list_windows` returned the
+  original target in the owning conversation. Both system-only and
+  tab-specific `auth_prompt` calls were rejected while parked, using
+  either the alias or the saved ID. Neither reached the system reader.
+  Resuming the ID via `browser_exec` restored access. The tab ID and
+  document time origin matched. The peer remained open after cleanup.
+- In three local simulations a dispatcher task kept the login tab while
+  another tab was selected. A loopback page received a new result while
+  parked. No Mac check ran while parked. On the next explicit request,
+  the agent used `list_windows`, `list_tabs()` and
+  `switch_tab(target)`. It correctly reported the expected account,
+  cancellation and a different active account in separate runs. Each
+  reply included the new status receipt. The login page loaded once
+  per run. A changed page alone did not start a new Hermes turn. The
+  earlier skill lookup retry recurred in three of the four model runs.
+
+[Apple LocalAuthentication](https://developer.apple.com/documentation/localauthentication/lacontext)
+evaluates a request made through the caller's context.
+[AuthenticationServices](https://developer.apple.com/documentation/authenticationservices/asauthorizationcontroller)
+reports results to the requesting controller's delegate. Neither reviewed
+interface documents approving a pending request owned by Chrome. This
+audit entered no device password, approved no passkey and did not verify
+unattended completion of a real Mac password sheet.
+
 ### Stage 1.1 sign-in after logout on 2026-12-14
 
 Compared installed stable `9a55147` with `58c1ad9` on macOS 27.2.1 arm64,
