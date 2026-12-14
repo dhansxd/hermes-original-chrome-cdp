@@ -81,6 +81,58 @@ For verification shown inside a matching passkey confirmation, inspect
 the original target. The nested secure sheet is visible at `scope=tab`
 even when the separate SecurityAgent check reports `no_prompt`.
 
+### Stage 1.1 sign-in after logout on 2026-12-14
+
+Compared installed stable `9a55147` with `58c1ad9` on macOS 27.2.1 arm64,
+Chrome 158.0.8127.109, Hermes 1.0.2 (`750c82d8c6ea`), Browser Harness
+0.1.13 and Python 3.14.9. Each pair used a fresh temporary Hermes home.
+The fixture saved one generated login and authenticator key before the
+first session. Two separate Hermes processes with distinct session IDs
+then used that home and the same loopback origin. Neither had a human
+prompt callback or the other process's conversation.
+
+Flagship via 9Router chose the tools. The request in Indonesian asked it
+to sign in, report the active account and receipt, then sign out. The
+server checked the password, independently verified TOTP and confirmed
+logout before the next process started. Both receipts in each pair were
+different. No cookies were copied.
+
+| Build and skills index | Verified sign-ins and logouts | First skill lookup | Seconds between failed lookup and retry |
+| --- | --- | --- | --- |
+| Stable, Chrome skill absent from the index | 2/2 | No lookup | — |
+| Local, Chrome skill alone | 2/2 | Both retried | 2.73 and 2.37 |
+| Local, 43 entries including bundled skills | 2/2 | First exact, second retried | 2.54 |
+
+The three retries in these four local sign-ins all followed the same
+pattern. The assistant's recorded `skill_view` name already contained
+an extra colon and suffix. Its value matched the argument observed at
+tool start. The plugin's pre-tool hook ignores `skill_view`. In a direct
+dispatcher check on both builds, the exact qualified name worked, a bare
+name failed and a suffixed name failed with the correct name in the
+available skills. Every retry used the exact name and succeeded.
+
+This locates the error before skill lookup. The observations do not
+distinguish model output from upstream response formatting. These small
+samples do not establish a reliable effect of index size on retries or
+overall login time. Leave native dispatch and the plugin hook unchanged.
+
+Two additional local runs tested missing credentials without interactive
+prompts. With a synthetic password only in chat, the agent inspected the
+Chrome picker and kept the window. No login reached the server. With a
+saved password but no authenticator key, the server accepted the password
+and `enter_code` reported `prompt_unavailable`. The agent kept the window
+on the challenge. Neither run produced a receipt. Both recovered from a
+suffixed skill name, for five first-call misses in six local runs overall.
+
+Both [dispatcher tests](tests/live_saved_login.py) passed on stable, the
+archived local revision and the working tree. Unit counts were 248, 324
+and 324 respectively. Plugin validation passed on all three. Every
+window inventory returned to its starting state. Python intermittently
+warned about an unclosed asynchronous transport on the two archived
+builds. Traced reruns on stable and the working tree did not reproduce
+the warning. Both test processes had zero loopback TCP connections after
+each test, including before garbage collection. The cause remains open.
+
 ### Stage 1 credential checks on 2026-12-14
 
 Compared installed stable `9a55147`, GitHub feature `553665e`, local

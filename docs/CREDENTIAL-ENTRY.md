@@ -30,6 +30,22 @@ verification after each action. When a later turn is needed, keep the owned
 window and resume the original target. Do not repeat passwords or codes in
 replies.
 
+## What a new session can reuse
+
+For unattended sign-in on a site that accepts a password and TOTP, the
+same Hermes profile needs a matching login and its authenticator key.
+`hermes vault add --kind login` supports both through interactive prompts.
+In Hermes 1.0.2, the browser's `save_login` prompt saves the identifier
+and password. Entering one code during sign-in does not save a key that
+can generate the next code.
+
+The native `browser_vault` arguments are `action`, `handle`, `backend`,
+`label` and `target`. There is no password or code argument. If interactive
+prompts are unavailable, `save_login` can return `prompt_unavailable` on
+the first form. A password-only login can instead reach the code field
+and get that result from `enter_code`. A password supplied in chat does
+not provision the vault.
+
 ## Why the skill is the right place
 
 Hermes 1.0.2 can expose `browser_exec` directly while listing
@@ -55,6 +71,12 @@ Run `hermes --run-module unittest discover -s tests -p 'live_native_auth.py' -k 
 on the Mac. The test renders the Hermes skills index with direct and deferred
 profile controls, without browsing and after unloading the plugin.
 `ORIGINAL_CHROME_TEST_SOURCE` can point to an archived comparison revision.
+
+Run `hermes --run-module unittest discover -s tests -p 'live_saved_login.py' -v`
+for the login regression tests. These use the native dispatcher in original
+Chrome with a temporary Hermes home and a loopback site. One test verifies
+two different receipts across logout and a new task. The other checks
+the two missing-prompt cases. Neither test calls a model.
 
 For the model comparison, use fresh temporary Hermes homes and generated
 logins on a loopback site. Ask Hermes to sign in and report the active
