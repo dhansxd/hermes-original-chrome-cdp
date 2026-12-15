@@ -19,7 +19,9 @@ Install, enable, update, disable and remove through the [documented Hermes lifec
 
 Develop site extensions on `codex/chrome-site-extensions`, based on `codex/chrome-login-verification` at `6b9b106` (0.22.0). Use `restore-native-browser` and `experiment/mac-native-click-catalog` as historical references only. Do not resume or merge either experiment.
 
-The goal is to install and update per-site DOM catalogs and actions independently of the browser plugin. A person or an agent can supply a catalog. Automatic learning is optional. Automatic replies to incoming Threads messages are one example of a site extension.
+The goal is to install and update per-site DOM catalogs, actions and automation independently of the browser plugin. A person or an agent can supply a catalog. Automatic learning is optional. The requested use cases include accepting message requests, replying to DMs and comments, and publishing scheduled posts.
+
+See the [research and baseline audit](docs/SITE-EXTENSIONS-AUDIT.md) and the [proposed product requirements and staged tests](docs/superpowers/specs/2026-12-16-site-extensions-design.md). The design is under review. The installed provider remains unchanged.
 
 ## Native authentication prompts
 
