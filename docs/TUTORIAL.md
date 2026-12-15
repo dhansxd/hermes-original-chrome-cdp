@@ -181,6 +181,60 @@ If several kept windows share the name, use the ID. Close by ID to release the
 task's tabs and popup windows. Its pages remain available while the Hermes process and
 Chrome connection are running.
 
+## Manage experimental site catalogs
+
+On `codex/chrome-site-extensions`, give Hermes a local JSON file and name the
+site you want to add or update. For example, ask Hermes to install
+`demo-inbox.json` for the inbox page, then check account `shop` and item `new`
+in a new task. Use the actual site and selectors in place of this fixture.
+
+```json
+{
+  "format": 1,
+  "id": "demo-inbox",
+  "version": "1",
+  "origins": ["https://inbox.example"],
+  "paths": ["/inbox"],
+  "catalog": {
+    "account": {"selector": "header", "attribute": "data-account"},
+    "item": {"selector": "article", "attribute": "data-request"},
+    "control": "button"
+  }
+}
+```
+
+Use each exact Chrome origin, including any non-default port. List aliases
+separately. Optional `paths` match `location.pathname` exactly, including a
+trailing slash. Omit `paths` to cover all routes on the listed origins.
+Queries and fragments are ignored. A match requires one visible account,
+one item with the requested ID and one visible control inside it.
+
+Hermes and manual callers use the same Python helpers inside native
+`browser_exec`. From the active profile's `plugins/original-chrome-default`
+directory, import `install_site`, `disable_site` and `restore_site` from
+`site_packages`, and `read_site` from `site_reader`.
+
+| Request | Call |
+|---|---|
+| Install a local file or update it with a new version string | `install_site(js, path)` |
+| Check the current page after it loads | `read_site(js, "shop", "new")` |
+| Disable on the next lookup in all tasks | `disable_site("demo-inbox")` |
+| Reactivate a stored version | `restore_site(js, "demo-inbox", "1")` |
+
+The first lookup on an indexed origin fixes the catalog versions for that
+task. Check an update or rollback in a new task. If more than one catalog
+covers a route, the reader reports `conflict`. A site without a matching
+catalog returns `no_package`. Native browsing remains available in both cases.
+No catalog clicks, types, posts or schedules work.
+
+The profile keeps manifests and the active index in
+`plugin-data/agent-plugin-original-chrome-default-31c84a78/sites/`.
+The first management operation indexes existing stage 1 manifests.
+Use the helpers for subsequent changes. Installation checks the format and
+CSS syntax. Verify the actual selectors on the page with `read_site`.
+Keep a separate copy of your source files outside the plugin data directory
+if you plan a full uninstall.
+
 ## Update
 
 Use the official update command for a tracked Git installation.

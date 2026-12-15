@@ -90,7 +90,7 @@ class Page(BaseHTTPRequestHandler):
 
 
 def browser_step(origins, baseline):
-    # The checkpoint is test instrumentation. The reader never writes to the page or disk.
+    # This test checkpoint is separate from the task’s catalog versions. The page stays read-only.
     return f'''# Inspect local test pages without clicking
 import json, os, sys, time
 from pathlib import Path
