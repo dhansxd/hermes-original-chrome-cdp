@@ -6,7 +6,7 @@ isolated task windows. Hermes registers and runs its own `browser_exec` tool.
 Use the helpers described by the installed Hermes version for all page interactions.
 
 See the [setup tutorial](docs/TUTORIAL.md) and the [stable provider contract](PLAN.md).
-Button learning is an experiment on the [restore-native-browser branch](https://github.com/dhansxd/hermes-original-chrome-cdp/tree/restore-native-browser).
+The [site extensions experiment](PLAN.md#site-extensions-experiment) starts on `codex/chrome-site-extensions`. The [earlier button catalog](https://github.com/dhansxd/hermes-original-chrome-cdp/tree/restore-native-browser) is a historical reference only.
 An upgrade to stable leaves existing experimental data on disk. Stable does not load it.
 
 The plugin connects through Chrome DevTools Protocol (CDP). Each agent session gets

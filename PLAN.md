@@ -13,7 +13,13 @@ The main branch provides the selected original Chrome device and profile, launch
 - The selected device handles the session. Remote Windows uses the existing SSH companion. Each installation uses its own local settings.
 - Test page interactions through the upstream dispatcher on real sites. Compare profile and session behavior against the previous installed revision.
 
-Install, enable, update, disable and remove through the [documented Hermes lifecycle](README.md#update-and-lifecycle). The [experimental branch](https://github.com/dhansxd/hermes-original-chrome-cdp/tree/restore-native-browser) retains the reusable-button catalog and its history.
+Install, enable, update, disable and remove through the [documented Hermes lifecycle](README.md#update-and-lifecycle).
+
+## Site extensions experiment
+
+Develop site extensions on `codex/chrome-site-extensions`, based on `codex/chrome-login-verification` at `6b9b106` (0.22.0). Use `restore-native-browser` and `experiment/mac-native-click-catalog` as historical references only. Do not resume or merge either experiment.
+
+The goal is to install and update per-site DOM catalogs and actions independently of the browser plugin. A person or an agent can supply a catalog. Automatic learning is optional. Automatic replies to incoming Threads messages are one example of a site extension.
 
 ## Native authentication prompts
 
