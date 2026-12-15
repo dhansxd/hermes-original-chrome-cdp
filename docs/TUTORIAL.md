@@ -41,6 +41,11 @@ hermes plugins enable original-chrome-default
 hermes plugins list
 ```
 
+The command above installs the default branch. To install the macOS sign-in
+build, add `--ref` followed by the full commit SHA from
+[`codex/chrome-login-verification`](https://github.com/dhansxd/hermes-original-chrome-cdp/commits/codex/chrome-login-verification).
+See [Update](#update) for an existing pinned installation.
+
 Hermes displays source-scan and dependency information during installation or
 enablement. Review the findings for the revision being installed. The declared
 Python dependencies are `psutil` and `websockets`.
@@ -94,8 +99,9 @@ The task should use a new agent-owned Chrome window in the chosen profile. Chrom
 can initially be stopped, running without windows, or already have windows open.
 At task finalization, the plugin closes the targets it owns.
 
-For a sign-in check, ask Hermes to open a website that you already use in that
-profile and describe the signed-in state. This verifies the login stored by Chrome.
+To check an existing session, ask Hermes to open a website that you already
+use in that profile and describe the signed-in state. An active session
+does not establish whether Chrome can sign in again after logout.
 Review any screenshots or page excerpts locally before sharing them.
 
 ## Use another Chrome profile

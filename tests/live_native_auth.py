@@ -1,11 +1,13 @@
 """Check the Hermes skill index and observe passkey prompts without approving or registering a key."""
 import json
 import os
+import sys
 import tempfile
 import time
 import unittest
 import uuid
 from pathlib import Path
+from unittest.mock import patch
 
 from native_host import Task, test_host
 from native_windows import verify_cleanup, window_keys
@@ -14,6 +16,7 @@ from native_windows import verify_cleanup, window_keys
 class SignInSkill(unittest.TestCase):
     def test_sign_in_guidance_with_direct_and_deferred_profile_controls(self):
         from agent.prompt_builder import build_skills_system_prompt
+        from tools.registry import registry
         from tools.skills_tool import skill_view
 
         home = Path(self.enterContext(tempfile.TemporaryDirectory())) / 'home'
@@ -32,9 +35,33 @@ class SignInSkill(unittest.TestCase):
                     visible = rows('browser_exec', control)
                     self.assertEqual(len(visible), 1)
                     self.assertIn('sign-in', visible[0])
+                    self.assertIn('sign-up', visible[0])
                     self.assertIn('2FA', visible[0])
                     self.assertFalse(visible[0].endswith('...'), visible[0])
-            self.assertTrue(json.loads(skill_view(name))['success'])
+            skill = json.loads(skill_view(name))
+            self.assertTrue(skill['success'])
+            for term in ('fill_input', 'new-password', 'current-password', 'identifier_filled',
+                         'prompt_unavailable', 'code_declined'):
+                with self.subTest(term=term):
+                    self.assertIn(term, skill['content'])
+            control = registry.get_entry('chrome_profiles').schema['description']
+            for source, guide in [('skill', skill['content']), ('chrome_profiles', control)]:
+                with self.subTest(source=source):
+                    self.assertIn('TOTP', guide)
+                    self.assertRegex(guide, r'email or SMS[^.]*without (?:a )?`?handle')
+                text = guide.replace('`', '')
+                with self.subTest(source=source, topic='split sign-in with a saved password'):
+                    self.assertRegex(text, r'identifier-only [^.]*fill_input')
+                    self.assertRegex(text, r'empty password field[^.]*picker')
+                with self.subTest(source=source, topic='missing picker after account selection'):
+                    self.assertRegex(text, r'no_prompt[^.]*edit[^.]*fill_input')
+                for topic in ('SecurityAgent', 'user_action_required', 'verification_pending',
+                              'verification_submitted', 'wait_for_verification', 'scope=tab', 'scope=chrome'):
+                    with self.subTest(source=source, topic=topic):
+                        self.assertIn(topic, text)
+                with self.subTest(source=source, topic='window retention'):
+                    self.assertRegex(text, r'keep_window only (?:when|if) the user (?:asks|requests)')
+                    self.assertNotIn('or the task needs one to stay available', text)
             self.assertEqual(rows('read_file', 'tool_call'), [])
         self.assertEqual(rows('browser_exec', 'chrome_profiles'), [])
 
@@ -45,7 +72,7 @@ class NativeAuthentication(unittest.TestCase):
         tmp = self.enterContext(tempfile.TemporaryDirectory())
         home = Path(tmp) / 'home'
         source = Path(os.environ.get('ORIGINAL_CHROME_TEST_SOURCE', Path(__file__).resolve().parents[1]))
-        self.enterContext(test_host(home, source))
+        self.provider = self.enterContext(test_host(home, source))
         owner, peer = Task(home), Task(home)
         for task in (owner, peer):
             self.addCleanup(task.end)
@@ -59,6 +86,22 @@ class NativeAuthentication(unittest.TestCase):
 assert js('location.origin') == 'https://www.passkeys.io'""")
         return owner, peer
 
+    def test_system_verification_clears_without_parking_the_login_tab(self):
+        owner, peer = self.open_login_pages()
+        document = "print(current_tab()['targetId'], js('performance.timeOrigin'))"
+        original, other = owner.run(document), peer.run(document)
+        # Only the macOS visibility signal is simulated. Both tasks use real Chrome.
+        plugin = sys.modules[type(self.provider).__module__]
+        auth = sys.modules[plugin.auth_prompt.__module__]
+        with patch.object(auth, '_chrome_verification', side_effect=[True, True, False]):
+            visible = owner.call('chrome_profiles', action='auth_prompt')
+            self.assertEqual((visible['scope'], visible['state']), ('chrome', 'visible'))
+            cleared = owner.call('chrome_profiles', action='auth_prompt', wait_for_verification=True)
+            self.assertEqual((cleared['scope'], cleared['state']), ('chrome', 'no_prompt'))
+        self.assertEqual(owner.run(document), original)
+        self.assertEqual(owner.call('chrome_profiles', action='list_windows')['windows'], [])
+        self.assertEqual(peer.run(document), other)
+
     def test_resume_login_after_using_another_tab_in_the_same_window(self):
         owner, peer = self.open_login_pages()
         document = "print(current_tab()['targetId'], js('performance.timeOrigin'))"
@@ -67,6 +110,7 @@ assert js('location.origin') == 'https://www.passkeys.io'""")
         owner.run("new_tab('https://www.iana.org/domains')")
         self.assertNotEqual(owner.run(document).split()[0], target)
         kept = owner.call('chrome_profiles', action='keep_window', target=target)
+        original_turn = owner.turn_id
         owner.end()
         owner.turn_id = uuid.uuid4().hex
 
@@ -79,6 +123,15 @@ assert target in [tab['targetId'] for tab in list_tabs()]
 switch_tab(target)
 {document}""")
         self.assertEqual(resumed['output'], original)
+        # Same task, session and tab. Only the resumed turn may inspect the prompt.
+        plugin = sys.modules[type(self.provider).__module__]
+        with patch.object(plugin, 'auth_prompt', return_value={'success': True, 'state': 'no_prompt'}) as inspect:
+            with patch.object(owner, 'turn_id', original_turn):
+                stale = owner.call('chrome_profiles', action='auth_prompt', target=target, expect_success=False)
+            self.assertFalse(stale.get('success'))
+            inspect.assert_not_called()
+            owner.call('chrome_profiles', action='auth_prompt', target=target)
+            inspect.assert_called_once()
         self.assertEqual(owner.call('chrome_profiles', action='close_window', session=window['session'])['state'],
                          'closed')
         self.assertEqual(peer.run(document), other)

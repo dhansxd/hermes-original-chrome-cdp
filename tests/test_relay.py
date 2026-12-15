@@ -439,6 +439,36 @@ class RelayTests(unittest.TestCase):
         self.assertTrue(self.session.close())
         self.assertEqual({row['targetId'] for row in self.targets}, {'manual', 'site-worker'})
 
+    def test_keep_window_refuses_attached_worker_and_preserves_page(self):
+        import plugin
+        provider = plugin.ChromeProvider()
+        self.addCleanup(provider.unload)
+        owner = ('task', 'chat', 'chat')
+        provider.profile_choices['work'] = plugin.SessionProfile(owner, browser_name='work')
+        provider.profile_routes['work'] = 'work'
+        provider.owners['work'] = owner
+        self.session.cache_key = 'bu-named-work'
+        self.session.ready = True
+        provider.sessions['fixture'] = self.session
+        self.addCleanup(provider.sessions.clear)
+        worker = {**self.info('worker'), 'type': 'service_worker'}
+        self.session._inventory()
+        self.session._event({'method': 'Target.attachedToTarget', 'sessionId': 'page-sid',
+                             'params': {'sessionId': 'worker-sid', 'targetInfo': worker}})
+        self.assertIn('worker', self.session.owned)
+
+        def keep(target):
+            return provider.profiles(dict(action='keep_window', session='work', target=target),
+                                     task_id='task', session_id='chat')
+
+        with patch.object(self.session, '_inventory', side_effect=AssertionError('Unexpected page lookup')):
+            self.assertTrue(keep('owned')['success'])
+            self.assertFalse(keep('worker')['success'])
+            self.assertEqual(self.session.kept_target, 'owned')
+        self.session._event({'method': 'Target.targetDestroyed', 'params': {'targetId': 'owned'}})
+        self.targets = [worker]
+        self.assertFalse(self.session.kept_window_exists())
+
     def test_start_failure_stays_a_cdp_error_on_the_same_endpoint(self):
         session = relay.ChromeSession(Path('/fixture'), 'Default')
         self.addCleanup(session.close)

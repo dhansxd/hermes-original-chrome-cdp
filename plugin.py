@@ -357,6 +357,9 @@ class ChromeProvider(BrowserProvider):
                 return None
             kwargs['config'] = config
         if tool_name == PROFILE_TOOL and args.get('action') in WINDOW_ACTIONS:
+            if args['action'] == 'auth_prompt':
+                # Hermes supplies the turn to the pre-tool hook but not the profile handler.
+                return {'action': 'modify', 'args': {'_auth_turn_id': kwargs.get('turn_id', '')}}
             # These actions address an existing window using its public alias or retained ID.
             return None
         # Hermes reserves the top-level device argument for tool execution routing.
@@ -469,8 +472,9 @@ class ChromeProvider(BrowserProvider):
             raise RuntimeError('The profile in this Chrome rule was replaced. Select and save it again.')
         return profile
 
-    def window_control(self, action, name, task_id, session_id, *, session_key='', target=None, account=None,
-                       password_manager=None, choice_ref=None, focus=False):
+    def window_control(self, action, name, task_id, session_id, *, session_key='', turn_id='', target=None, account=None,
+                       password_manager=None, choice_ref=None, focus=False, wait_for_verification=False,
+                       verification_secret=None, verification_keychain=None):
         from gateway.session_context import get_session_env
         route = session_key or get_session_env('HERMES_SESSION_KEY', '') or session_id
         owner = (task_id, session_id, route)
@@ -493,6 +497,7 @@ class ChromeProvider(BrowserProvider):
             if choice is None and active:
                 matches = [item for item in self.profile_choices.values()
                            if item.alias == name and item.owner == owner and item.browser_name in self.owners
+                           and (action != 'auth_prompt' or item.turn_id == turn_id)
                            and not (item.parked or item.finished)]
                 if len(matches) == 1:
                     choice = matches[0]
@@ -503,19 +508,29 @@ class ChromeProvider(BrowserProvider):
                 self.require_device(choice.device)
                 if choice.owner != owner or choice.parked or choice.finished or choice.switching:
                     raise RuntimeError('Use a live Chrome window from the current task.')
+                if action == 'auth_prompt' and choice.turn_id != turn_id:
+                    raise RuntimeError('Use a Chrome window from the current turn.')
                 sessions = self._browser_sessions(name)
                 if len(sessions) != 1:
                     raise RuntimeError('Open the Chrome page before using its window.')
                 _, session = sessions[0]
         if action == 'auth_prompt':
-            def owns_target():
+            system_action = target is None and (verification_secret is not None or verification_keychain is not None)
+
+            def owns_target(*, after_press=False):
                 with self.lock, session.lock:
+                    if system_action and not after_press and any(key != name for key in self.owners):
+                        raise RuntimeError('Cannot attribute a shared macOS prompt to this Chrome session.')
                     return (not self.unloading and name not in self.finishing and self.owners.get(name) == owner
-                            and choice.owner == owner and not (choice.parked or choice.finished or choice.switching)
+                            and choice.owner == owner and choice.turn_id == turn_id
+                            and not (choice.parked or choice.finished or choice.switching)
                             and choice.device == 'local' and session.desktop is None and session.ready
                             and not session.closed and not session.disconnected
                             and (bool(session.owned) if target is None else target in session.owned))
-            return auth_prompt(session, target, owns_target, account, password_manager, choice_ref, focus=focus)
+            return auth_prompt(session, target, owns_target, account, password_manager, choice_ref,
+                               focus=focus, wait_for_verification=wait_for_verification,
+                               verification_secret=verification_secret,
+                               verification_keychain=verification_keychain)
         if action == 'close_window':
             if choice.kept_title is None:
                 raise ValueError('Only a kept Chrome window can be closed with this action.')
@@ -536,7 +551,8 @@ class ChromeProvider(BrowserProvider):
         with self.lock, session.lock:
             if (self.unloading or choice.finished or choice.switching or choice.owner != owner
                     or choice.parked or self.owners.get(name) != owner
-                    or session.closed or session.disconnected or target not in session.owned):
+                    or session.closed or session.disconnected or target not in session.owned
+                    or (requested_target is not None and target not in session.owned_pages)):
                 raise RuntimeError('The Chrome window changed before it could be kept.')
             session.kept_target = target
             choice.kept_title = title
@@ -559,9 +575,13 @@ class ChromeProvider(BrowserProvider):
         try:
             if args.get('action') in WINDOW_ACTIONS:
                 return self.window_control(args['action'], base, task_id, session_id,
+                                           turn_id=kwargs.get('turn_id', args.get('_auth_turn_id', '')),
                                            session_key=kwargs.get('session_key', ''), target=args.get('target'),
                                            account=args.get('account'), password_manager=args.get('password_manager'),
-                                           choice_ref=args.get('choice'), focus=args.get('focus', False))
+                                           choice_ref=args.get('choice'), focus=args.get('focus', False),
+                                           wait_for_verification=args.get('wait_for_verification', False),
+                                           verification_secret=args.get('verification_secret'),
+                                           verification_keychain=args.get('verification_keychain'))
             with self.lock:
                 choice = self.profile_choices.get(base)
                 if self.unloading or choice is None or choice.owner[:2] != (task_id, session_id):
@@ -833,7 +853,7 @@ def register(ctx):
     if hasattr(ctx, 'register_skill'):
         # Hermes can defer chrome_profiles to tool search while browser_exec stays visible.
         ctx.register_skill('chrome-profiles', root / 'skills' / 'chrome-profiles' / 'SKILL.md',
-                           description='Use for sign-in, 2FA, passkeys, CAPTCHA, profiles & windows.',
+                           description='Profiles, windows, sign-in, sign-up, 2FA, passkeys, CAPTCHA.',
                            frontmatter={'platforms': ['macos'],
                                         'metadata': {'hermes': {'requires_tools': ['browser_exec']}}})
 
@@ -856,26 +876,53 @@ def register(ctx):
                        'role, platform or default. Rules resolve in that order, followed by parent '
                        'inheritance and the device default. Random is chosen once for an active session. '
                        'clear_rule restores inherited policy. Defaults affect new sessions. '
-                       'keep_window retains the current task window when requested. list_windows returns retained '
-                       'session IDs for this conversation. Resume with the same explicit name or the listed ID '
+                       'Use keep_window only when the user asks to leave the window open. Otherwise allow normal '
+                       'cleanup even for unfinished forms. list_windows returns retained session IDs for this '
+                       'conversation. Resume with the same explicit name or the listed ID '
                        'in browser_exec. Pass the ID to close_window to close. '
-                       'Follow the visible sign-in steps automatically. Use browser_vault list and fill for a matching '
-                       'saved login and enter_code with its handle for 2FA. Use browser_exec for page controls, '
+                       'Follow the visible sign-in, sign-up or sign-out steps and verify the requested result. '
+                       'Use browser_exec on the requested form. For sign-up, fill ordinary fields first, '
+                       'then check new password and confirmation after manager autofill. A vault login fill '
+                       'can target a different sign-in form on the same page. For sign-in, use the requested '
+                       'manager or browser_vault list and fill with the matching login handle. '
+                       'Save only on request. For email or SMS codes use enter_code without a handle. '
+                       'For TOTP use enter_code with the matching handle. Use browser_exec for page controls, '
                        'including a visible CAPTCHA start button or checkbox. Check the result before acting again. '
                        'auth_prompt checks native sign-in UI in the same local Mac Chrome session. '
                        'Pass the tab’s current_tab() targetId in target for account choices. '
                        'Omit account and choice to see the current options in display order. '
+                       'For a saved password from the picker, fill an empty identifier-only step with '
+                       'fill_input if the exact email or username is known. At an empty password field, '
+                       'inspect the current picker. For a passkey or a requested row, use that choice. '
                        'For a missing picker, inspect with focus=true. If still missing, click the empty '
                        'login field using browser_exec and inspect again before typing. '
+                       'If selecting a password row on the email step leaves the empty password field '
+                       'at no_prompt after focus and click, use the site’s edit option if available to '
+                       're-enter the same exact identifier once with fill_input, only if known and before '
+                       'password submission. '
                        'Choose according to the user request and prompt. Pass the returned choice or exact account. '
                        'For a passkey confirmation after selection, match account_ref from choice_pressed '
                        'and press the confirmation’s own choice. '
-                       'An optional chrome_prompt applies to Chrome across windows. '
+                       'A separate chrome_prompt can belong to another window. Follow the tab result while usable. '
                        'With just action and session, auth_prompt checks macOS verification without contacting Chrome. '
-                       'When waiting for device verification, use keep_window with the original target. '
+                       'For kind=device_verification continue in the same turn and session. For scope=tab keep '
+                       'the original target and requested password_manager. For scope=chrome omit both. '
+                       'If SecurityAgent asks to display a saved password, leave it alone and use the sign-in form '
+                       'when available. Do not wait for that request or send a secret. It can return user_action_required, '
+                       'which alone does not identify the request. Never act on a shared chrome_prompt. '
+                       'For matching login verification, use verification_keychain or verification_secret once '
+                       'if the user supplied it for this task. '
+                       'Omit account, choice, focus and wait_for_verification for that action. '
+                       'If the tab was empty, the call can report a late sheet for up to five seconds without '
+                       'acting on it. Never repeat a secret in a reply. '
+                       'After verification_pending or verification_submitted check the original page first. '
+                       'Never repeat the press. Verify the expected account after redirects. '
+                       'Use wait_for_verification=true only while verification is in progress and no other step '
+                       'is available. Reassess after each wait and continue on the original tab. If progress requires '
+                       'personal input, report the remaining step instead of polling indefinitely. '
+                       'If window retention was requested, pass the original target to keep_window. '
                        'keep_window and list_windows return that target. On resume in browser_exec, '
-                       'find it in list_tabs() and use switch_tab(target) before reading the page. '
-                       'Verify sign-in on the page. Keep the tab for any required personal approval.',
+                       'find it in list_tabs() and use switch_tab(target) before reading the page.',
         'parameters': {'type': 'object', 'properties': {
             'action': {'type': 'string', 'enum': ['list', 'list_devices', 'set_device', 'select', 'set_default', 'set_rule', 'clear_rule', *WINDOW_ACTIONS], 'default': 'list',
                        'description': 'list returns current profiles. select chooses or switches your named '
@@ -894,8 +941,17 @@ def register(ctx):
             'account': {'type': 'string', 'description': 'For auth_prompt only. Exact username or email if known. Never pass a password or code.'},
             'choice': {'type': 'string', 'description': 'For auth_prompt only. Copy the choice from the selected row of the current prompt.'},
             'focus': {'type': 'boolean', 'description': 'For auth_prompt inspection only. Bring the owned login tab to the foreground for a native picker.'},
-            'password_manager': {'type': 'string', 'enum': ['apple_passwords', 'google_password_manager'],
-                                 'description': 'For auth_prompt only. Include on each step only when the user specifies a password manager. Otherwise omit.'},
+            'wait_for_verification': {'type': 'boolean',
+                                      'description': 'For auth_prompt inspection during verification. Omit focus, account, choice and credentials. '
+                                                     'Poll a visible device prompt for up to 10 seconds and return the latest status.'},
+            'verification_secret': {'type': 'string',
+                                    'description': 'For auth_prompt only. Mac login secret supplied by the user for this task. Omit with verification_keychain.'},
+            'verification_keychain': {'type': 'string',
+                                      'description': 'For auth_prompt only. Keychain service containing the user’s Mac login secret. Uses the current macOS account.'},
+            'password_manager': {'type': 'string',
+                                 'description': 'For auth_prompt only. If requested, match apple_passwords, '
+                                                'google_password_manager or the displayed source name on each step. '
+                                                'Otherwise omit.'},
             'session': {'type': 'string',
                         'description': 'Your session alias, defaulting to default. Use the same alias in '
                                        'chrome_profiles and browser_exec. Each agent selects its own session '

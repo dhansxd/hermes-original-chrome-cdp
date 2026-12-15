@@ -1,14 +1,15 @@
 # Credential entry in Original Chrome
 
-## Stage 1
+## Current support
 
-Hermes should finish sign-in in the task's Chrome tab whenever it has the
-requested login and a usable second factor. Judge success by the account
-shown on the destination page. A successful tool call can still leave the
-browser on a login form.
+Identify the requested form before choosing a credential source. One page
+can offer registration and sign-in side by side. A vault login is bound
+to a site and has no form selector. A fill on that page can populate the
+sign-in form while leaving registration untouched.
 
 The plugin supplies the existing `chrome-profiles` skill. Hermes owns
-`browser_exec`, `browser_vault`, their schemas and all credential prompts.
+`browser_exec`, `browser_vault`, their schemas and its vault prompts.
+Chrome and macOS present their own account and device prompts.
 The plugin adds no credential store, page handler or global prompt section.
 
 ## What the agent uses
@@ -16,19 +17,32 @@ The plugin adds no credential store, page handler or global prompt section.
 | State in the task tab | Next action |
 | --- | --- |
 | The expected account is already signed in | Continue the task. |
-| The user chose Chrome or Apple Passwords | Follow the requested manager and account in the [native picker](../README.md#native-sign-in-prompts-on-macos). |
-| Matching login in Hermes | Match the exact origin and identifier from `browser_vault` → `list`. Use `fill` with its handle. |
-| No match and the user wants to save the login | Open the intended form. `save_login` prompts through Hermes, saves the login and tries to fill it. Check the nested `fill.success`. If only saving succeeded, reuse the returned handle when the form is ready. |
-| Code field | Use `enter_code` with the matching handle, even after a Chrome fill. Hermes uses a stored authenticator key or requests the code. Without a matching login, omit the handle for a code prompt. |
-| The user declines saving | Stop on `save_declined`. |
+| The user supplies ordinary details | Use `fill_input` for the name, username or email in the requested form. Keep correct entries. Follow the requested credential source and save only on request. |
+| The site asks for an email or username before offering a saved password | If the exact identifier is known, fill the empty field with `fill_input`. Inspect Chrome's picker at the empty password field. If an earlier row selection left no suggestions after focus and click, use the site's edit option once to re-enter the same known identifier before submitting a password. |
+| Chrome offers an account | Follow the requested manager and account in the [native picker](../README.md#native-sign-in-prompts-on-macos). Match the source shown on that row and recheck it on confirmation. Omit the manager filter if the user has no preference. |
+| Signing in with a login available to Hermes | Match the exact origin and identifier from `browser_vault` → `list`. Use `fill` with the matching handle. |
+| No match and the user wants to save the login in Hermes | Open the intended form. `save_login` prompts through Hermes, saves the login and tries to fill it. Check the nested `fill.success`. If only saving succeeded, reuse the returned handle when the form is ready. |
+| Registration form | Use `fill_input` in `browser_exec` for ordinary fields in that form. Activate the empty new password field for the requested manager. Check both password and confirmation after autofill. Verify registration on the site. |
+| Sign-out | Use the site's sign-out control and check the resulting account state. |
+| Email or SMS code | Use `enter_code` without a handle. This requests the sent code through Hermes even when the account also has a saved authenticator key. |
+| Authenticator or generic code field | Use `enter_code` with the matching handle, even after a Chrome fill. Hermes uses a stored authenticator key or requests the code. Without a matching login, omit the handle for a code prompt. |
+| Chrome requests device verification on a Mac | Continue in the same turn. Use `wait_for_verification=true` only while [verification](../README.md#native-sign-in-prompts-on-macos) is in progress and no other step is available. Include the original target for a passkey sheet. Omit it for a separate system dialog. Reassess after each wait and verify the original page. |
+| SecurityAgent asks to display a saved password | Leave the request alone and use the sign-in form when available. Several prompts can return `user_action_required`. Check the request itself. |
+| The user supplied their Mac login secret for this task | Keep the original target and requested manager for a tab verification. A late sheet is reported without applying the earlier credential. Never switch to a shared system prompt. After `verification_pending` or `verification_submitted`, check the original page without repeating the press. Never repeat the value in a reply. |
+| The user declines saving or code entry | Respect `save_declined` or `code_declined`. Do not repeat the prompt. |
 | A required prompt is unavailable | Report which step remains. A session with no saved login and no interactive prompt cannot complete this path from a chat password alone. |
 
-On an email-only step, a successful fill can mean that only the identifier
-was entered. If the next page asks for the password on the same origin,
-use the saved handle again. Check for automatic submission, redirects or
-verification after each action. When a later turn is needed, keep the owned
-window and resume the original target. Do not repeat passwords or codes in
-replies.
+Hermes 1.0.2 excludes `new-password` from saved-login fills. If a required
+field is still empty and the manager offers no matching option, report the
+missing field. A successful login fill does not establish registration.
+
+On an email-only sign-in step, `identifier_filled` confirms the email was
+entered. If the next step on the same origin has an empty
+`current-password` field, reuse the saved handle. After a redirect to a
+different origin, match the site and account again. Check for automatic
+submission, redirects or verification after each action. Recheck in the same turn and
+continue in the original tab when it clears. Only use `keep_window` for
+requested window retention. Do not repeat passwords or codes in replies.
 
 ## What a new session can reuse
 
@@ -45,6 +59,10 @@ prompts are unavailable, `save_login` can return `prompt_unavailable` on
 the first form. A password-only login can instead reach the code field
 and get that result from `enter_code`. A password supplied in chat does
 not provision the vault.
+
+The [pending items in the plan](../PLAN.md#pending-official-hermes-support)
+track first-use credentials from chat, Vault registration confirmation
+and automatic retrieval of email and SMS codes.
 
 ## Why the skill is the right place
 
@@ -73,10 +91,16 @@ profile controls, without browsing and after unloading the plugin.
 `ORIGINAL_CHROME_TEST_SOURCE` can point to an archived comparison revision.
 
 Run `hermes --run-module unittest discover -s tests -p 'live_saved_login.py' -v`
-for the login regression tests. These use the native dispatcher in original
-Chrome with a temporary Hermes home and a loopback site. One test verifies
-two different receipts across logout and a new task. The other checks
-the two missing-prompt cases. Neither test calls a model.
+for the form regression tests. These use the native dispatcher in original
+Chrome with a temporary Hermes home and a loopback site. They cover a split
+login with a saved account or a simulated first-time save prompt, logout
+and a second login, missing prompts, and registration alongside sign-in.
+One fixture asks for an emailed code despite a saved TOTP key. A simulated
+Hermes prompt supplies six digits beginning with zero. The form submits
+automatically on the last digit. The registration fixture simulates a
+manager filling both password fields on focus. It checks the adjacent
+form, the registration receipt and the vault inventory. These tests call
+no model.
 
 For the model comparison, use fresh temporary Hermes homes and generated
 logins on a loopback site. Ask Hermes to sign in and report the active

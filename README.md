@@ -67,9 +67,11 @@ hermes plugins enable original-chrome-default
 hermes tools
 ```
 
-For a reproducible install, pass the full commit SHA from a
-[GitHub release](https://github.com/dhansxd/hermes-original-chrome-cdp/releases)
-to `hermes plugins install --ref`.
+The command above installs the default branch. For the macOS sign-in
+features in 0.22.0, use the full 40-character commit SHA from
+[`codex/chrome-login-verification`](https://github.com/dhansxd/hermes-original-chrome-cdp/commits/codex/chrome-login-verification)
+with `hermes plugins install --ref`. For an existing pinned installation,
+follow the [update steps](docs/TUTORIAL.md#update).
 
 Review the source and dependency prompts that Hermes displays. In Browser Automation,
 select **Original Chrome · CDP**. Enable the native Browser Automation and Terminal
@@ -198,10 +200,10 @@ changes, parallel sessions, updates, and switching back to the built-in browser.
 
 ## Keep a window available across turns
 
-After the requested page or action is ready, use `{"action":"keep_window"}` with
-`chrome_profiles` with the current browser `session`.
-Use it for a request to keep a window open or a task that clearly needs to remain
-available. In the same Hermes conversation, `{"action":"list_windows"}` shows
+Only when the user asks to leave the window open, call `chrome_profiles`
+with `{"action":"keep_window"}` and the current browser `session`.
+An unfinished form or verification does not change normal cleanup.
+In the same Hermes conversation, `{"action":"list_windows"}` shows
 the kept windows. Pass the same explicit session name to `browser_exec` to continue
 in its window. If several kept windows share a name, select the listed session ID.
 Selecting the same profile again with the same explicit session name continues
@@ -254,19 +256,28 @@ the new window and retains it for cleanup if creation is interrupted.
 Existing sign-ins stay in the selected local Chrome profile. Hermes uses its
 native `browser_exec` for web forms and, when available, `browser_vault` for
 supported saved logins and verification codes in the task's tab. Hermes handles
-the code prompt or generates a TOTP from a saved authenticator key. Use the
-matching login handle with `browser_vault` action `enter_code` even if Chrome
-filled the password. Check whether the page submitted the code automatically.
+the code prompt or generates a TOTP from a saved authenticator key. For an
+authenticator code, use `browser_vault` action `enter_code` with the matching
+login handle even if Chrome filled the password. For a code sent by email
+or SMS, omit the handle so Hermes asks for that specific code. Check whether
+the page submitted it automatically.
+
+When signing up, use the registration form even if the site also shows a
+sign-in form. A saved-login fill can populate that neighboring form. Check
+whether the requested manager filled the new password and confirmation,
+then verify the site's registration result.
 
 If there is no matching login and you want to save one, Hermes can open its
 login prompt on the current site. Saving and filling have separate results.
-With both the login and authenticator key saved, Hermes can fill both steps
-without prompting. See [credential entry](docs/CREDENTIAL-ENTRY.md) for the
-tested paths and limits.
+With both the login and authenticator key saved, Hermes can fill a password
+and TOTP without prompting. With the vault available, Hermes 1.0.2 directs
+the agent to use its credential tools and prompts for passwords and codes.
+Sending those values in chat alone does not complete this flow.
+See [credential entry](docs/CREDENTIAL-ENTRY.md) for the tested paths.
 
 The bundled skill guides the agent to click a visible CAPTCHA start button
 or checkbox through `browser_exec`, then inspect the result on the same page.
-If the site requires a person to complete a challenge, keep that tab available.
+If the site requires a person to complete a challenge, stay on that tab during the turn.
 Verify the account on the resulting page before reporting a successful login.
 
 ### Native sign-in prompts on macOS
@@ -286,15 +297,20 @@ task's login tab forward. If the picker is still absent, click the empty sign-in
 field through `browser_exec` and inspect again before typing. Ordinary inspection
 preserves foreground focus.
 
-When the user specifies Apple Passwords or Google Password Manager, include
-`password_manager` with `apple_passwords` or `google_password_manager` on
-each prompt call for that tab. Otherwise omit it. The selection applies to this call only.
+When the user requests a particular manager, pass `password_manager` on each
+tab-specific call, including confirmation. Apple Passwords and Google
+Password Manager retain the IDs `apple_passwords` and `google_password_manager`.
+Other sources use the full name shown after a password or passkey marker,
+such as `Example Manager` in `Passkey • Example Manager`. Matching ignores
+letter case. Omit the filter when no manager was requested.
 If the requested manager cannot be matched to the displayed choice,
 `provider_unavailable` leaves the prompt untouched.
 Chrome autofill rows labeled “Password for …” or “Sandi untuk …” identify
 saved Chrome passwords. Other rows keep their own provider labels, even
-when the same account also has a passkey. A change in credential type invalidates
-the old choice. The `choice_pressed` result reports the selected `credential_type`.
+when the same account also has a passkey. A change in source, credential type
+or displayed sign-in domain invalidates the old choice. Inspect the current
+options again if the picker changes. The `choice_pressed` result reports the
+selected `credential_type`.
 The picker reports `step=select`. If a passkey sign-in sheet appears, inspect
 the same target again. Match the confirmation's `account_ref` to the value
 in `choice_pressed`. This opaque reference compares exact account identifiers
@@ -305,17 +321,18 @@ matches the current host or a parent domain.
 The confirmation can also appear directly. Each call acts on one prompt.
 
 The plugin can act only when Chrome exposes the picker under the owning window
-through macOS Accessibility. It recognizes English and Indonesian labels for
-passkeys, Google Password Manager and Apple Passwords. Inline page controls
-still use the native Hermes browser. An unlinked system window, an ambiguous
-choice or a device verification step needs the user. The plugin never enters a
-Mac password, stores credentials or returns full account identifiers. After a selection,
-verify sign-in in the same tab.
+through macOS Accessibility. It recognizes English and Indonesian credential
+markers. A manager that does not supply a recognizable source label cannot
+be selected by name through this picker. Inline page controls
+still use the native Hermes browser. An unlinked window or an ambiguous
+choice needs the user. The plugin does not store credentials or return full
+account identifiers. After a selection, verify sign-in in the same tab.
 
 When macOS attaches a secure verification sheet to the current passkey
 confirmation, `auth_prompt` with the original `target` reports
 `state=user_action_required`, `kind=device_verification` and `scope=tab`.
-Keep that target for resumption after the user verifies on their Mac.
+Recheck that target in the same turn. After verification clears, check the
+page and continue the task.
 
 During sign-in, `auth_prompt` also checks for a separate macOS verification dialog.
 A tab result can include a separate `chrome_prompt` with
@@ -331,16 +348,65 @@ It reports `visible` or `no_prompt` at Chrome scope. This check cannot see
 the sheet inside a tab's passkey confirmation. An unavailable check
 returns an error. The plugin looks for a secure field and a supported
 English or Indonesian request naming Google Chrome in the same system
-dialog. It never acts on that dialog. Ordinary browsing runs no such checks.
+dialog. Inspection alone never acts on it. Ordinary browsing runs no such checks.
+When SecurityAgent asks to display a saved password for Chrome using a
+recognized English or Indonesian message, inspection reports `visible`.
+Leave the dialog alone and continue on the sign-in form when usable.
+A verification action reports `user_action_required` without looking up or
+entering a Mac password. Other prompts can return that state too.
+This dialog also counts when checking for multiple Chrome requests.
 
-Before waiting across turns, pass the same `session` and `target` to
-`keep_window`. This works even while Chrome cannot list pages. Both
-`keep_window` and `list_windows` return the explicitly requested tab ID as
-`target` alongside the session ID. Browser Harness can still be attached
+Use `wait_for_verification=true` in the same turn only while verification
+is in progress and no other step is available. For a separate system dialog use
+`{"action":"auth_prompt","session":"work","wait_for_verification":true}`.
+For a passkey sheet include the original `target` and any requested manager.
+The plugin checks the requested scope every half second with a 10-second
+polling budget. It returns the current result as soon as the prompt clears
+or changes. Reassess after each wait. If personal input is still needed,
+report the remaining step. A focus or selection request runs once. After dismissal, verify
+the account on the original page, since the user may have cancelled.
+
+Verification actions accept a user-supplied Keychain service name
+(`verification_keychain`) or a value supplied for this task
+(`verification_secret`). Omit `account`, `choice`, `focus` and
+`wait_for_verification` for that action. A request with a `target` stays
+on that tab. If the tab starts empty, the plugin watches the original
+document for up to five seconds. A newly observed verification sheet
+returns `user_action_required` without applying the earlier credential.
+`no_prompt` refers only to the requested scope.
+
+After a press, `verification_submitted` means the prompt closed.
+`verification_pending` means closure could not be confirmed. In either
+case check the original page before doing anything else. A separate
+ambiguous system observation cannot undo or replace a tab selection.
+
+For a nested passkey sheet, Chrome must own the dialog and confirmation
+button. A requested manager must match a single displayed source, including
+on a recheck. A missing, conflicting or different source returns
+`provider_unavailable` before any credential lookup. The secure field may
+belong to Chrome or to Apple's signed AuthenticationServices helper.
+The plugin checks both controls before looking up the password. Before
+writing and again before pressing, it rechecks their owners and the
+account, site and source shown on the passkey sheet. A change cancels
+the pending action. It never redirects the password to the focused application.
+
+The system dialog identifies Chrome without identifying the requesting tab.
+Inspection remains available when multiple sessions share this provider.
+The provider declines a system action while another session owns a window
+or the system inspection is ambiguous or incomplete. This check cannot
+identify manual windows or tasks in another Hermes process. A separate
+`chrome_prompt` alone never authorizes a tab action.
+
+If the user asks to keep the window, pass the same `session` and `target` to
+`keep_window`. Only an owned page can be retained as the target, even while
+Chrome cannot list pages. Both `keep_window` and `list_windows` return the
+explicitly requested tab ID as `target` alongside the session ID.
+Browser Harness can still be attached
 to the last tab used. Resume that session in `browser_exec`, find the
 original `targetId` in `list_tabs()` and use `switch_tab(target)` before
 checking the sign-in result. If the original tab closed, inspect the
 remaining task tabs. The saved ID still identifies the original tab.
+After resuming, only the current turn can use `auth_prompt` on that window.
 Close the kept session when the task is done.
 
 ### Profile storage
@@ -461,6 +527,7 @@ Real-site regression checks use the native Hermes dispatcher in a temporary Herm
 hermes --run-module unittest discover -s tests -p live_click_and_input.py
 hermes --run-module unittest discover -s tests -p live_file_transfer.py
 hermes --run-module unittest discover -s tests -p live_native_auth.py
+hermes --run-module unittest discover -s tests -p live_saved_login.py
 ```
 
 ## License

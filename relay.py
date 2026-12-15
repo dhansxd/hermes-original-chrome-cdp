@@ -153,6 +153,8 @@ class ChromeSession:
         self.error = None
         self.closed = False
         self.owned = set()
+        # The relay also owns attached workers. Only pages can anchor a kept window.
+        self.owned_pages = set()
         self.context = None
         self.initial_target = None
         self.kept_target = None
@@ -282,6 +284,7 @@ class ChromeSession:
                         raise RuntimeError('The requested Chrome window could not be identified.')
                     target = seeds[0]['targetId']
                     self.owned.add(target)
+                    self.owned_pages.add(target)
                     self.context = seeds[0].get('browserContextId')
                     sid = self.wire.call('Target.attachToTarget', {'targetId': target, 'flatten': True})['sessionId']
                     self.wire.call('Page.navigate', {'url': 'chrome://version/'}, sid)
@@ -327,7 +330,9 @@ class ChromeSession:
     def _inventory(self, wire=None):
         infos = (wire or self.wire).call('Target.getTargets')['targetInfos']
         with self.lock:
-            return task_targets(infos, self.owned, self.seed_url, self.context)
+            targets = task_targets(infos, self.owned, self.seed_url, self.context)
+            self.owned_pages.update(t['targetId'] for t in targets if t.get('type') == 'page')
+            return targets
 
     def _open_owned_tab(self, parent, url):
         # Target.createTarget cannot address a specific Chrome window by ID.
@@ -417,11 +422,14 @@ class ChromeSession:
             if (method == 'Target.targetCreated' and info.get('type') == 'page'
                     and info.get('browserContextId') == self.context and info.get('openerId') in self.owned):
                 self.owned.add(target)
+                self.owned_pages.add(target)
             clients = list(self.clients.items())
             for ws, sessions in clients:
                 if sid in sessions and method == 'Target.attachedToTarget':
                     sessions[params['sessionId']] = target
                     self.owned.add(target)
+                    if info.get('type') == 'page':
+                        self.owned_pages.add(target)
                 visible = sid in sessions if sid else target in self.owned
                 if visible:
                     if method == 'Page.javascriptDialogOpening':
@@ -435,6 +443,7 @@ class ChromeSession:
                         pass
             if method == 'Target.targetDestroyed':
                 self.owned.discard(target)
+                self.owned_pages.discard(target)
             elif method == 'Target.detachedFromTarget':
                 self.dialog_sessions.discard(params.get('sessionId'))
 
@@ -513,6 +522,8 @@ class ChromeSession:
                     result = self._create_profile_target(params)
                 with self.lock:
                     self.owned.add(result['targetId'])
+                    if not params.get('forTab'):
+                        self.owned_pages.add(result['targetId'])
                 return result
         if method in {'Target.attachToTarget', 'Target.getTargetInfo', 'Target.closeTarget',
                       'Target.activateTarget', 'Browser.getWindowForTarget'}:
@@ -759,6 +770,7 @@ class ChromeSession:
                         remaining = close_task_targets(wire, lambda: self._inventory(wire))
                         with self.lock:
                             self.owned.intersection_update(remaining)
+                            self.owned_pages.intersection_update(remaining)
                         success = not self.owned
                 except Exception:
                     success = False
@@ -770,6 +782,7 @@ class ChromeSession:
             if success:
                 # The seed is gone even if a later local transport close needs another attempt.
                 self.owned.clear()
+                self.owned_pages.clear()
                 self.seed_url = None
                 if self.cleanup_file is not None:
                     try:

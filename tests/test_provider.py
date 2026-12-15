@@ -534,6 +534,14 @@ class ProviderTests(unittest.TestCase):
         registered = {call.kwargs['name']: call.kwargs for call in ctx.register_tool.call_args_list}
         self.assertEqual(set(registered), {'chrome_profiles'})
         self.assertNotIn('override', registered['chrome_profiles'])
+        properties = registered['chrome_profiles']['schema']['parameters']['properties']
+        self.assertEqual(properties['wait_for_verification']['type'], 'boolean')
+        self.assertEqual(properties['verification_secret']['type'], 'string')
+        self.assertEqual(properties['verification_keychain']['type'], 'string')
+        self.assertNotIn('password', properties['verification_secret']['description'].casefold())
+        manager = properties['password_manager']
+        self.assertEqual(manager['type'], 'string')
+        self.assertNotIn('enum', manager)
         provider = ctx.register_browser_provider.call_args.args[0]
         hooks = {call.args[0]: call.args[1] for call in ctx.register_hook.call_args_list}
         self.assertIs(hooks['pre_tool_call'].__self__, provider)

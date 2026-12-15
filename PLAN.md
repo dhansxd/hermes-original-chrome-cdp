@@ -5,11 +5,11 @@ The main branch provides the selected original Chrome device and profile, launch
 ## Acceptance
 
 - Loading the provider preserves the registrations, handlers and schemas of native `browser_exec` and `browser_vault` when available. Hermes owns all page operations and authentication forms.
-- Use the task's existing tab for sign-in, sign-up and verification. Let Hermes fill supported saved logins, request a code from the user or generate TOTP from its vault. Keep secrets and code handling out of the provider.
+- Use the task's existing tab for sign-in, sign-up and verification. Let Hermes fill supported saved logins, request a code from the user or generate TOTP from its vault. Keep credential storage and OTP handling outside the provider. The plugin can process a Mac password transiently for the requested Chrome verification.
 - Chrome starts from a stopped or windowless state and supports an existing desktop session. The plugin only cleans up the windows it owns.
 - Concurrent tasks can use the same or different profiles. Profile rules and subagent inheritance continue to apply. Changing the default leaves existing sessions intact.
 - Normal tabs may share a window. A site, Chrome or Browser Harness may open another window during the task. Keep, resume and close operate on the task's own pages across those windows. Preserve the windows and tabs of other tasks and the user.
-- Retention is available within the owning conversation on every Hermes entry point and website. An explicit session name with one matching kept window resumes that window. The exact session ID can also identify a window. Stop, failure, disconnect and normal completion retain their established cleanup behavior.
+- Retain a window across turns only when the user asks. An unfinished form or verification does not change cleanup. Retention is available within the owning conversation on every Hermes entry point and website. An explicit session name with one matching kept window resumes that window. The exact session ID can also identify a window. Stop, failure, disconnect and normal completion retain their established cleanup behavior.
 - The selected device handles the session. Remote Windows uses the existing SSH companion. Each installation uses its own local settings.
 - Test page interactions through the upstream dispatcher on real sites. Compare profile and session behavior against the previous installed revision.
 
@@ -26,25 +26,40 @@ The plugin exposes choices from the current native prompt in display order. The 
 Ordinary browsing and passive prompt inspection preserve background behavior. For a missing saved-login picker, the agent can request focus on the owned login tab and click the empty field through native browsing. Inspect the picker before typing. Recognize Chrome's accessibility labels for password rows independently of passkeys, the footer and the website.
 
 1. Check `auth_prompt` through the native dispatcher against stable and the candidate. Bind the requested owned target to the selected Chrome document and its native dialog. A second task on the same site must remain untouched.
-2. Handle native saved-account choices from Google Password Manager, Apple Passwords and passkey pickers in that window. Support the account picker and the subsequent Continue button for the same site and account, including a direct confirmation without a picker. Check for ambiguous choices and window changes before acting. Continue in the existing tab after verification.
+2. Handle saved accounts and passkeys offered in that window by any available manager, including Google Password Manager and Apple Passwords. Support the account picker and the subsequent Continue button for the same site and account, including a direct confirmation without a picker. Check for ambiguous choices and window changes before acting. Continue in the existing tab after verification.
 3. Test cleanup, retention, ordinary browsing and the native handlers. Update the existing skill and report which interactions were verified in Chrome.
 
 ### Unattended sign-in
 
-The user wants the agent to complete sign-in automatically, including
-credentials, passwords, passkeys, 2FA, macOS verification and CAPTCHA.
-Follow the current form and the requested account and manager. Use
-`browser_vault` for saved logins and `enter_code` with the matching handle
-for TOTP. Check for automatic submission before acting again.
+Keep the stable provider's behavior. The only addition is automatic form
+filling and account actions across websites in the user's selected Chrome
+profile. From one request, the agent should open the site, complete the
+requested registration, sign-in, sign-out or other form, and check the result.
+The agent should be able to use saved credentials or details supplied
+directly for the task, including email addresses, passwords, API tokens
+and other secrets. Saving is optional. If requested, use the user's default
+password manager or the existing tool they choose.
 
-[Stage 1](docs/CREDENTIAL-ENTRY.md) keeps guidance in the existing Chrome
-skill. If the user wants to save a new login, use Hermes' own prompt and
+The same task includes passkeys, 2FA, CAPTCHA and macOS verification
+requested by Google Chrome. A verification prompt alone must not end
+the agent's turn or require a new user message.
+
+Follow the requested form, account and manager. When registering, target
+the registration controls and check the new password and confirmation
+after autofill. A vault login fill can target an adjacent sign-in form.
+For a split sign-in on the same origin, reuse the matching `browser_vault`
+handle for an empty current password field and for `enter_code` at the
+TOTP step. If the site sent an email or SMS code, omit the handle so
+Hermes requests that code even if the account has a TOTP key. Check for
+automatic submission before acting again.
+
+[Credential entry](docs/CREDENTIAL-ENTRY.md) keeps guidance in the existing Chrome
+skill. When saving a login in Hermes, use Hermes' own prompt and
 check the fill result separately. The user accepts that credentials may
 remain in Hermes conversation history, including recorded tool arguments.
 
 The agent clicks the visible CAPTCHA start button or checkbox with
-`browser_exec` in the task's own tab. Inspect the next page state. Keep the
-tab across turns if a challenge still needs a person. A click, a dismissed
+`browser_exec` in the task's own tab. Inspect the next page state. A click, a dismissed
 dialog or an accepted code alone does not establish sign-in. Check the
 expected account on the destination page.
 
@@ -52,19 +67,50 @@ For a passkey confirmation following account selection, compare the
 `account_ref` on the same tab and host with the selection result. Masked
 hints can collide. The confirmation has its own actionable `choice`.
 
+### Pending official Hermes support
+
+The user deferred these four items on 2026-12-15. All four linked
+proposals were open at review time. Revisit each when an official Hermes
+release supports it, even if it ships through a different change. Verify
+the installed version in the selected Chrome before marking an item done.
+Keep Hermes core and its native browser tools unchanged.
+
+| Deferred capability | Upstream proposal | Check before resuming |
+| --- | --- | --- |
+| Use a password or code supplied directly in chat for one task without requiring storage | [#139307](https://github.com/NousResearch/hermes-agent/pull/139307) | A synthetic login succeeds without preloading or saving credentials. |
+| Fill the new password and confirmation through Hermes Vault during registration | [#121418](https://github.com/NousResearch/hermes-agent/pull/121418) | Both registration fields are filled and the adjacent sign-in form stays untouched. |
+| Retrieve an emailed verification code automatically | [#131000](https://github.com/NousResearch/hermes-agent/pull/131000) | The intended test account completes its email challenge without manual code entry. |
+| Retrieve an SMS verification code automatically | [#137988](https://github.com/NousResearch/hermes-agent/pull/137988) | The intended test account completes its SMS challenge without manual code entry. |
+
+Hermes 1.0.2 with Vault available excludes chat passwords and codes from
+native browser input. Existing manager autofill, saved logins, TOTP,
+interactive code prompts, passkeys and Chrome-triggered macOS verification
+remain in scope. Registration with an available manager can still proceed.
+
 ### Current macOS limitation
 
+The user deferred further live tests of the separate SecurityAgent
+dialog on 2026-12-15. Revisit this check when the user reports that
+the dialog appeared during normal Chrome use. Other login work can
+continue in the meantime.
+
 The macOS scope is limited to verification triggered by Google Chrome
-during sign-in. Other applications and unrelated system prompts
+for the requested task. Other applications and unrelated system prompts
 are out of scope. The user identified the displayed application name
 and timing relative to Chrome activity as context. The user does not
 require an originating tab ID for a system prompt. Browser tabs and
 windows still belong to their respective tasks.
 
-Automatic device verification remains unimplemented. Hermes 1.0.2
-`browser_vault` fills fields on a matching web origin. The observed macOS
-dialog identified Chrome. In a two-task simulation both tasks received
-the same Chrome-wide signal. That test did not evaluate timing.
+The plugin can use a Mac password supplied for the task or a Keychain
+service designated by the user. On Chrome 159 the Hermes agent completed
+Google reauthentication in one turn through the Mac password sheet
+attached to an Apple Passwords passkey. It used a temporary Keychain item.
+The separate SecurityAgent dialog was detected live and the task resumed
+after cancellation. Submission to a separate dialog remains covered by
+simulated tests only. Hermes 1.0.2 `browser_vault` fills fields
+on a matching web origin. The observed macOS dialog identified Chrome. In a
+two-task simulation both tasks received the same Chrome-wide signal. That
+test did not evaluate timing.
 
 Each `auth_prompt` call checks the current macOS UI for a SecurityAgent
 dialog with a secure field and supported English or Indonesian text naming
@@ -72,14 +118,780 @@ Chrome as the requester. A responsive tab keeps its own result, with a
 separate `chrome_prompt` when visible. After a timeout or Chrome Accessibility
 error `-25204`, a matching dialog still yields `user_action_required`.
 With only the action and the active local task's session, the same tool
-checks verification without contacting Chrome. This is a point-in-time
-observation at application scope. It cannot establish which tab caused the
-request. The agent can use `keep_window` to retain its login tab across turns.
-Detection and resumption alone do not demonstrate unattended sign-in.
+checks verification without contacting Chrome. This application-wide
+observation cannot establish which tab caused the request. A tab action
+never falls back to a system action. Another session tracked by the same
+provider prevents a system action, but cannot prevent inspection. The
+provider cannot identify requests from manual windows or other processes
+by application name alone. Reporting the dialog does not end the turn
+or complete sign-in.
 
 For verification shown inside a matching passkey confirmation, inspect
 the original target. The nested secure sheet is visible at `scope=tab`
-even when the separate SecurityAgent check reports `no_prompt`.
+even when the separate SecurityAgent check reports `no_prompt`. An explicit
+manager must match a single source on that confirmation. A verification
+action on an empty tab watches the original document for up to five seconds.
+A late sheet is reported without applying credentials from the earlier call.
+
+An inspection returns immediately by default. In the same turn, use
+`wait_for_verification=true` only while verification is in progress and
+no other step is available. Reassess after each wait of up to 10 seconds.
+A separate `chrome_prompt` on a tab result never triggers waiting. Leave
+password-display requests alone and continue on the sign-in form when
+usable. After a verification press, check the original page first and
+verify the account without repeating the press.
+
+### One-request login with the Hermes agent on 2026-12-15
+
+Compared stable `9a55147` and the local build on `6ba82fe` (`plugin.py`
+`c7ad561`, `native_auth.py` `31c4644`, `relay.py` `7cfab28`, Chrome skill
+`096b626`). Flagship via 9Router ran in Hermes 1.0.2 (`750c82d8c6ea`)
+with Browser Harness 0.1.13, Python 3.14.9, original Chrome 159.0.8154.59
+and macOS 27.2.1 arm64.
+
+Each run used a fresh temporary Hermes home, a generated Vault login
+and authenticator key, and the local portal from `tests/live_saved_login.py`.
+The agent received one Indonesian request and chose its tools. The server
+checked the password and TOTP before generating a random receipt. In all
+four runs the browser returned the receipt and the agent reported it
+with the correct active account without a follow-up message.
+
+| Scenario | Stable | Candidate |
+| --- | --- | --- |
+| Email and password together, then TOTP | Passed in 43.5 s | Passed in 49.1 s |
+| Separate email and password steps, TOTP, then requested logout | Passed in 49.9 s | Passed in 65.8 s |
+
+Both split runs returned the signed-out page after the server confirmed
+logout. No provider sessions or task windows remained. On the candidate,
+the first skill lookup failed in both runs and the agent recovered on
+its next call. The split run showed extra text after the skill name on
+the first call. Stable made no skill lookup. These single runs establish
+the observed results only. They did not exercise real accounts, CAPTCHA
+or macOS prompts.
+
+### Stable browser regression on 2026-12-15
+
+Compared installed stable `0.21.6` (`9a55147`, exported with Git) and
+the local candidate on `6ba82fe` described below, with `startup.py`
+`cdafd95` and Chrome skill `096b626`. The tests used original Chrome
+159.0.8154.59 on macOS 27.2.1 arm64, Python 3.14.9, Hermes 1.0.2
+(`750c82d8c6ea`) and Browser Harness 0.1.13. Both ran in temporary
+Hermes homes. All 14 Browser Harness Python files matched their package
+hashes. The installed plugin and Hermes core stayed unchanged.
+
+- Both passed all 15 plugin checks. All 248 stable unit tests were
+  included in the candidate's 392 passing tests.
+- Both passed the same ten Chrome interaction and session tests twice.
+  The first run took 64 s on stable and 101 s on the candidate. In
+  reverse order the candidate took 61 s and stable took 70 s.
+- Both passed six form tests with synthetic data. W3C validated the
+  disposable HTML upload. Scrolling, typing and the PyPI download
+  passed on both builds. The test removed the new archive after
+  verifying its size and SHA-256.
+- Both passed the four-task interruption, profile switch and reload
+  tests. Six concurrent tasks kept separate windows on one profile
+  and across two profiles. The independent window and peer inputs
+  survived cleanup. With a 30 s idle timeout, both resumed the same
+  document and window after 58 s and preserved the peer on Stop.
+- All four candidate native authentication checks passed. These
+  tests used the dispatcher directly. The separate SecurityAgent
+  submission and an autonomous agent run were outside this regression.
+
+Python reported an unclosed local test server socket in `live_profiles`
+and `live_parallel` on both builds. The first candidate interaction and
+authentication runs also emitted an intermittent asyncio transport
+warning. Its source was unconfirmed. Repeating the closed-session and
+profile-switch tests on both builds and the four authentication checks
+on the candidate left zero TCP connections in each test process. The
+transport warning did not recur. Chrome windows and test downloads
+matched the initial inventory at the end.
+
+### Sign-in choices and resumed windows on 2026-12-15
+
+Compared the local builds on `6ba82fe` before and after the fixes.
+Git blobs changed from `1544b66` to `c7ad561` for `plugin.py`, `f2b2693`
+to `31c4644` for `native_auth.py` and `7d6b3a3` to `7cfab28` for `relay.py`.
+Tests used Hermes 1.0.2 (`750c82d8c6ea`), Browser Harness 0.1.13,
+Chrome 159.0.8154.59, macOS 27.2.1 arm64 and Python 3.14.9.
+
+Six new unit tests produced ten failures on the earlier local build.
+All six passed on the candidate.
+
+- An earlier turn can no longer use a resumed window's `auth_prompt` by
+  alias or session ID. A turn change during selection cancels the press.
+- Reordering password rows with different domains or changing the site on
+  a passkey confirmation invalidates the old choice. The same account
+  keeps its `account_ref` across steps.
+- A change of account or site on the passkey sheet during simulated
+  credential lookup prevented entry. A change after entry prevented
+  confirmation. The separate SecurityAgent test remains deferred.
+- With page discovery unavailable, `keep_window` retained an owned page
+  and rejected an attached service worker without replacing that page.
+
+Unit suites passed on stable `9a55147` (248), `6ba82fe` (324), the previous
+local build (386) and the candidate (392). Plugin validation passed.
+In temporary Hermes homes with original Chrome, stable and candidate both
+passed six form tests with synthetic data and three window tests. The
+dispatcher test for a delayed call after resume failed on the previous
+local build and passed on the candidate with the prompt handler mocked.
+All four candidate checks in `live_native_auth.py` passed, including
+isolation of a real passkey prompt without approving it. Chrome windows
+returned to their original state after each browser test.
+
+### Missing password picker after email selection on 2026-12-15
+
+Compared local builds on `6ba82fe`. The Chrome skill changed from
+`29f59e3` to `096b626`, the tool description in `plugin.py` from `32f05d0`
+to `1544b66`. Both local builds used `native_auth.py` blob `f2b2693`.
+Tests used the Hermes 1.0.2 dispatcher (`750c82d8c6ea`) in temporary homes,
+Browser Harness 0.1.13, Chrome 159.0.8154.59, macOS 27.2.1 arm64 and
+Python 3.14.9.
+
+- On both the commit and the earlier local build, selecting a saved
+  password row on Google's email step filled the correct email. The
+  empty password field showed no picker after focus, clicks and refocus.
+  The local inspection saw no native list under the owned window.
+  Entering the same email with `fill_input` instead exposed one matching
+  Google Password Manager row on the first click in the password field.
+- The symptom was intermittent. During development, using the site's
+  edit option to re-enter the same known address once restored the
+  matching password row in the original tab. Two repeats stopped before
+  the password step when the initial account picker or account marker
+  was unavailable. On the final run the matching password row appeared
+  after email selection without needing recovery. Checks ended at the
+  picker without selecting the password on that step, submitting it
+  or signing out. The cause inside Chrome remains unknown.
+- In five synthetic Flagship trials via 9Router the previous guidance
+  selected the password row at the email step every time. The revised
+  guidance chose direct email entry and recovered via edit in five of
+  five trials with the skill and tool description and five with the
+  description alone. Passkey, last-row and Vault choices were preserved.
+  These were model decisions. The live checks drove Hermes tools directly.
+- Four new guidance assertions failed on the earlier build and passed
+  on the candidate. Both local builds passed 386 unit tests. The split
+  Vault login passed on installed stable `9a55147` and the candidate.
+  Chrome profile warnings interrupted one native test. After dismissal
+  all four native checks passed. Plugin validation passed.
+
+### Separate SecurityAgent check during Google autofill on 2026-12-15
+
+Tested the local build on `6ba82fe` with `plugin.py` blob `32f05d0` and
+`native_auth.py` blob `f2b2693`. Tests used the Hermes 1.0.2 dispatcher
+(`750c82d8c6ea`) in temporary homes, Browser Harness 0.1.13, original
+Chrome 159.0.8154.59, macOS 27.2.1 arm64 and Python 3.14.9.
+
+- Chrome hid the [screen-lock option for password filling](https://support.google.com/chrome/answer/95606?co=GENIE.Platform%3DDesktop&hl=en)
+  on the primary and one secondary profile. macOS reported device
+  authentication available and biometrics unpaired (`-12`). No settings
+  changed. Neither observation rules out other Chrome verification flows.
+- Early inspections saw a stale Accessibility document (`about:blank`).
+  Rechecking after navigation resolved the mismatch. In some attempts
+  selecting a saved identifier left the password field empty without
+  a second picker. No password was submitted on those attempts.
+- With the known identifier entered on Google's sign-in form, Google
+  Password Manager offered the matching password and filled it. An initial
+  destination check failed. On the repeat, the first Google Account
+  document check found no account marker. The next check confirmed the
+  exact account on the same tab and turn after one submission.
+- All 95 window checks in the successful run saw zero SecurityAgent
+  windows. No Mac credential was used. Live submission to a separate
+  login dialog remains unverified. The existing session stayed signed in.
+- With a simulated SecurityAgent dialog, both the earlier local build
+  (`59a876a`, `6ffbc0e`) and the candidate submitted once, resumed the
+  original document and completed a loopback login with TOTP and a
+  matching server receipt in the same turn. Window inventories returned
+  to baseline. Unit tests passed on `6ba82fe` (324) and the candidate
+  (386). All four native authentication checks and plugin validation
+  passed on the candidate.
+
+### Google sign-in after logout on 2026-12-15
+
+Tested the local build on `6ba82fe` with `plugin.py` blob `32f05d0`,
+`native_auth.py` blob `f2b2693` and Chrome skill `29f59e3`. Flagship via
+9Router ran in a temporary Hermes 1.0.2 home (`750c82d8c6ea`) with Browser
+Harness 0.1.13, Chrome 159.0.8154.59, Python 3.14.9 and macOS 27.2.1 arm64.
+
+- All existing profiles had active Google sessions. The user authorized
+  logout on one secondary profile with a single account and a matching
+  passkey. The test checked the Apple Passwords row, the account menu
+  and the single-account logout link before clicking it once. A new task
+  observed Google's signed-out marker in the account chooser.
+- In one turn the agent opened the chooser on that profile and confirmed
+  the matching Apple Passwords passkey once. The first skill lookup and
+  an early browser call failed. The agent recovered without intervention.
+  An independent `browser_exec` observation verified the exact account in
+  a new Google Account document on the original tab.
+- A fresh task verified the restored session. The primary profile still
+  showed its original account. Window counts returned to baseline.
+  No additional Mac verification prompt was observed. The agent made
+  no Keychain submission. The temporary item was removed and a separate
+  lookup confirmed its absence. Live submission to a separate SecurityAgent
+  dialog remains unverified.
+
+On both `6ba82fe` and the local build, the loopback test verified a saved
+password and TOTP after logout. In separate agent runs the server confirmed
+a fresh receipt, the agent reported the matching account and receipt, and
+the session ended signed out. The first comparison run stalled after a
+failed skill lookup and was interrupted. Its repeat passed. Unit totals
+were 324 and 386 respectively. Local plugin validation passed.
+
+### Automatic passkey verification through Keychain on 2026-12-15
+
+Tested the local build on `6ba82fe` with `plugin.py` blob `32f05d0`,
+`native_auth.py` blob `f2b2693` and skill `29f59e3`. Flagship via 9Router
+ran in a temporary Hermes 1.0.2 home (`750c82d8c6ea`) on macOS 27.2.1
+arm64 with Python 3.14.9 and original Chrome 159.0.8154.59.
+
+- With the user's authorization, the test created one temporary Keychain
+  item before the turn. The request gave Hermes the service name. During
+  the turn the observer used only read-only `browser_exec` checks.
+- The skill loaded on the third attempt. The agent opened a fresh Google
+  sign-in form, selected the matching Apple Passwords passkey and confirmed
+  the same account on the original tab. It detected the tab-scoped Mac
+  sheet and called `auth_prompt` with `verification_keychain` once.
+  The tool completion callback confirmed the designated service and
+  `verification_submitted`. The returned conversation history did not
+  independently confirm that argument.
+- In the same turn, the agent reported success. An independent page
+  check verified a new Google Account document, the original tab and
+  the exact account identified before the run. The window count returned
+  to zero. Deletion of the temporary item succeeded and a separate
+  Keychain lookup confirmed its absence.
+- This verified reauthentication with an existing Google session. Login
+  after sign-out and submission to a separate SecurityAgent dialog remain
+  unverified in this scenario.
+
+The passkey isolation check passed on `6ba82fe` and the local build.
+Unit suites passed with 324 and 386 tests respectively. All four local
+native authentication checks and plugin validation passed. Installed
+stable `9a55147` stayed unchanged.
+
+### Hermes agent and Apple Passwords passkey on 2026-12-15
+
+Tested the local build on `6ba82fe` with `plugin.py` blob `32f05d0`,
+`native_auth.py` blob `f2b2693` and Chrome skill `29f59e3`. Flagship via
+9Router ran in temporary Hermes 1.0.2 homes (`750c82d8c6ea`) on macOS
+27.2.1 arm64 with Python 3.14.9 and original Chrome 159.0.8154.59.
+
+- The first test configuration omitted the terminal toolset. This Hermes
+  build consequently omitted `browser_exec`. Enabling the usual browser,
+  skills and terminal toolsets in the temporary home restored it.
+- The agent opened a fresh Google sign-in form, selected the Apple
+  Passwords passkey and confirmed the same account on the same tab.
+  Without local verification, the agent waited twice on the nested
+  Mac sheet and rechecked the form. It correctly reported an incomplete
+  sign-in. The test window closed normally.
+- On the repeat, the agent again selected and confirmed the passkey.
+  The test harness checked the target, account reference, manager and
+  current tab-scoped sheet. It supplied the Mac credential locally
+  through one native `auth_prompt` call, which returned
+  `verification_submitted`. The agent resumed in the same turn. An
+  independent `browser_exec` check confirmed a new Google Account
+  document with the exact expected account in the original tab.
+  The window count returned to zero.
+- This establishes reauthentication with local assistance. The agent
+  did not submit the Mac credential itself in the live run. The shared
+  session stayed signed in. A separate SecurityAgent dialog and login
+  after sign-out remain unverified here.
+
+In ten separate Hermes sessions, the agent received a simulated tab
+verification after passkey confirmation. Five used a synthetic Mac
+password and five named a mock Keychain service. The agent chose the
+matching credential source in all ten. Each run preserved the session,
+tab and manager, filled one simulated field and pressed once.
+
+Two exploratory batches of ten direct 9Router requests with tool schemas
+produced no successful simulated submissions. In the batch that recorded
+argument names, nine requests included both credential fields. The plugin
+rejected all nine before input. This did not recur through Hermes.
+
+The passkey ownership test passed on both `6ba82fe` and the local build.
+All four local native authentication checks passed. Unit totals were
+324 and 386 respectively, with no failures. Local plugin validation passed.
+
+### Chrome skill lookup retries on 2026-12-15
+
+Compared commit `6ba82fe`, its local build (`plugin.py` blob `32f05d0`,
+skill `29f59e3`) and temporary changes to the registered description.
+Tests used Hermes 1.0.2 (`750c82d8c6ea`), Python 3.14.9 and macOS 27.2.1
+arm64. Each fresh session asked Flagship via 9Router in Indonesian to
+read the Chrome skill and identify the native account action without
+opening a browser. All 43 completed sessions identified `auth_prompt`.
+Six more stopped while waiting for a response and are excluded below.
+
+- With direct and deferred profile controls, native `skill_view` loaded
+  `original-chrome-default:chrome-profiles` on both builds. The full
+  index row, a repeated skill suffix, a trailing colon and the bare
+  name all failed.
+- The first lookup succeeded in 1 of 3 sessions on the commit and 0 of 5
+  on the local build. Four local calls included the description and one
+  repeated `:chrome-profiles`. All five recovered on the next call.
+  Starting the description with `Use for windows` or `Use one colon`
+  yielded 2 first-call successes in 5 sessions each. Repeating the
+  qualified name or showing a literal call also left retries.
+- In a separate check, the local 9Router endpoint received the rendered
+  skills index, the native `skill_view` schema and the same request.
+  We tried the local description and both alternatives above five times
+  each. In every group, two raw responses already included a suffix.
+  This check cannot distinguish model output from router formatting.
+
+First-call reliability remains open. These samples showed no consistent
+advantage from changing the description. The registration and native
+dispatch remain unchanged. All 386 unit tests, the `SignInSkill` check
+and plugin validation passed on the local build.
+
+### One-turn Google sign-in with the Hermes agent on 2026-12-15
+
+Tested the local build on `6ba82fe` with `plugin.py` blob `32f05d0`,
+Chrome skill `29f59e3` and `native_auth.py` blob `f2b2693`. Flagship via
+9Router ran in Hermes 1.0.2 (`750c82d8c6ea`) with a temporary home,
+original Chrome 159.0.8154.59, Browser Harness 0.1.13, Python 3.14.9 and
+macOS 27.2.1 arm64. Installed stable `9a55147` stayed unchanged.
+
+- The test identified the primary Google account before the run. One
+  Indonesian request specified a fresh sign-in form and the password
+  saved in Google Password Manager. The agent chose its own tool calls.
+  It selected a saved row on the identifier step, used the site's password
+  option when offered a passkey and selected the saved password.
+- Independent read-only checks through native `browser_exec` observed
+  the identifier form, password form and a new Google Account document
+  on the same target. The account became visible after the redirect and
+  matched the initial account exactly. The agent reported success in the
+  same turn. It requested no retention and the window count returned to zero.
+- The first three skill lookups included extra text after the qualified
+  name. The fourth loaded the current skill. In a separate dispatcher
+  check, the exact name worked and two suffixed variants failed. Two
+  early browser calls also lacked a success response. The agent recovered
+  without user input. The cause of those browser responses is unknown.
+- This was reauthentication with an existing session. No sign-out was
+  requested and no macOS verification prompt was observed. This run
+  leaves live SecurityAgent submission unverified.
+
+### Chrome skill and tool guidance on 2026-12-15
+
+Compared local builds on `6ba82fe`. The Chrome skill changed from `699ec82`
+to `29f59e3` and `plugin.py` from `59a876a` to `32f05d0`. Tests used temporary
+Hermes 1.0.2 homes (`750c82d8c6ea`), Chrome 159.0.8154.59, Browser Harness
+0.1.13, Python 3.14.9 and macOS 27.2.1 arm64.
+
+- The expanded skill test failed six subcases on the earlier local build.
+  It also failed on stable `9a55147` and commit `6ba82fe`. The candidate
+  passed with direct and deferred profile controls. Both native schemas
+  and handlers stayed intact. Only two descriptions changed in the plugin
+  tool schema.
+- With four open-ended synthetic cases, Flagship via 9Router proposed
+  retaining an unfinished form without a request in five of five trials
+  with the old guidance. It waited for a password-display prompt in three.
+  With the revised guidance, it chose normal cleanup and returned to the
+  usable sign-in form in all five trials. The revised tool description
+  alone produced the same outcome in five trials. A multiple-choice
+  comparison did not distinguish the builds. These were simulated decisions.
+- In separate single-turn Hermes runs, stable and the candidate both
+  signed in to a loopback site with a generated login and TOTP, reported
+  the matching account and server receipt, and signed out. Neither retained
+  a window. The candidate loaded the exact skill name on its second lookup.
+  These runs did not involve a real macOS verification dialog.
+- Both local builds passed 386 unit tests and the same-turn and retention
+  checks with two live Chrome tasks. The retention check also passed on
+  `6ba82fe`. All four native authentication checks and plugin validation
+  passed on the candidate. Window inventories returned to baseline.
+
+### SecurityAgent and saved-password sign-in on 2026-12-15
+
+Compared local builds on `6ba82fe`. The `native_auth.py` blob changed from
+`6ffbc0e` to `f2b2693`. Both used `plugin.py` blob `59a876a`, Hermes 1.0.2
+(`750c82d8c6ea`) in temporary homes, Browser Harness 0.1.13, original
+Chrome 159.0.8154.59, macOS 27.2.1 arm64 and Python 3.14.9.
+
+- Before the change, Google Password Manager filled the primary account's
+  identifier. The sign-in page offered a password alternative to the
+  passkey. The matching saved password filled the form, which was submitted
+  once. The form remained briefly before the exact Google Account appeared
+  in the original tab and turn. The existing session stayed signed in.
+  No separate system prompt was observed during this flow. The visible
+  settings showed no screen-lock toggle for autofill. No settings changed.
+- The earlier build excluded the observed Indonesian password-display
+  request when counting dialogs for an action. With a second request
+  open, the simulation submitted to that other dialog. Two older display
+  messages also matched a generic verification request. The fix counts
+  the same dialogs during inspection and action, reports a recognized
+  display request as `user_action_required` and rechecks the request
+  before input and confirmation.
+- Three new tests reproduced five failures including subcases. The earlier
+  build passed its original 383 tests. The candidate passed all 386 tests,
+  four native authentication checks and plugin validation. Seven shared
+  prompt checks passed on both commit `6ba82fe` and the candidate.
+- Both local builds completed a loopback login with TOTP and a matching
+  server receipt in the same tab and turn after one simulated system
+  verification. Stable `9a55147` and the candidate also passed the loopback
+  logout and new-task sign-in test. Window inventories returned to baseline.
+  Submission to a real SecurityAgent login prompt remains unverified.
+
+### Google reauthentication with macOS verification on 2026-12-15
+
+Tested the local build on `6ba82fe` with `native_auth.py` blob `6ffbc0e`
+and `plugin.py` blob `59a876a`. The test used the Hermes 1.0.2
+(`750c82d8c6ea`) dispatcher in a temporary home, Browser Harness 0.1.13,
+original Chrome 159.0.8154.59, macOS 27.2.1 arm64 and Python 3.14.9.
+
+- A fresh Google sign-in form opened in the task tab without signing out
+  the existing account. An initial browser call and prompt inspection
+  returned errors. Rechecking the loaded page and focusing the empty
+  identifier exposed the saved choices. The selected Apple Passwords
+  passkey and its confirmation had the same account reference.
+- The Mac password sheet remained visible at tab scope through a wait.
+  The separate Chrome check reported `no_prompt`. One verification action
+  using the supplied Mac password returned `verification_submitted`.
+- The identifier form was still visible on the first check. Without
+  repeating the action, the tab reached a new Google Account document
+  showing the exact expected account in the same Hermes turn. Cleanup
+  restored the original window count of zero.
+- The test drove the native tools directly. It verified reauthentication
+  with an existing passkey. A login after logout and submission to a
+  separate SecurityAgent dialog remain unverified in this run.
+- Five passkey checks covering exact account matching, manager selection
+  and sheet recognition passed on both `6ba82fe` and the local build.
+  The local build passed all 383 unit tests, four native authentication
+  checks and plugin validation.
+
+### Separate macOS dialog on 2026-12-15
+
+Compared local builds on `6ba82fe` with `native_auth.py` blobs `a2502d7`
+and `6ffbc0e`. Both used `plugin.py` blob `59a876a`, Hermes 1.0.2
+(`750c82d8c6ea`) in temporary homes, Browser Harness 0.1.13, Chrome
+159.0.8154.59, macOS 27.2.1 arm64 and Python 3.14.9.
+
+- Google Password Manager triggered the SecurityAgent request “Google
+  Chrome sedang mencoba menampilkan sandi”. The old detector missed
+  “sedang” and reported `no_prompt`. Switching tabs timed out. The test
+  operator cancelled the dialog and closed the remaining test window.
+- On the repeat, the old detector missed the same open dialog that the
+  candidate reported as `visible` at Chrome scope. The test operator
+  pressed Batalkan during `wait_for_verification`. The call returned
+  `no_prompt` and the original tab ID and document time origin matched
+  in the same turn. Cleanup restored the original window set.
+- This wording is recognized for inspection and waiting only. No Mac
+  password was entered and no saved password was read.
+- Five existing checks for tab state, blocked Chrome access, localized
+  requests and unrelated prompts passed on both commit `6ba82fe` and the
+  candidate. All 382 previous unit tests passed on the earlier local build,
+  which failed the new regression. All 383 passed on the candidate, along
+  with the four native authentication checks and plugin validation.
+
+### Live Google reauthentication on 2026-12-15
+
+The user authorized live sign-in testing. The local build on `6ba82fe`
+used `native_auth.py` blob `a2502d7` and `plugin.py` blob `59a876a`.
+Tests ran through the Hermes 1.0.2 (`750c82d8c6ea`) dispatcher in temporary
+homes with original Chrome 158.0.8127.109, Browser Harness 0.1.13,
+macOS 27.2.1 arm64 and Python 3.14.9.
+
+- Matched the primary account already active in Chrome, then opened a
+  fresh sign-in form in the task tab. No shared session was signed out.
+  The first Apple selection stayed at the picker. An initial Google
+  selection closed the picker but left the identifier empty. Neither
+  press established login.
+- Entering the known identifier through native `fill_input` led to a
+  matching Apple Passwords passkey confirmation. The destination showed
+  the same account in the original tab.
+- On both HEAD and the local build, rechecking the displayed Google
+  Password Manager row before selecting it resulted in a matching,
+  autofilled identifier. The cause of the earlier empty field remains
+  unconfirmed. In a complete run, Google supplied the identifier and
+  Apple confirmed the matching passkey. The account reference matched
+  across managers. The Google Account destination, exact account and
+  original tab were verified again. Window inventories returned to baseline.
+- During redirects, Chrome briefly returned an Accessibility error or
+  no matching document. Rechecking the destination avoided a second
+  confirmation. No device password prompt was observed. These runs
+  establish reauthentication with a passkey. They do not establish
+  password-only login, a login after logout or macOS password entry.
+- The tests called the tools directly. Afterward the bundled skill
+  changed from `abb1f55` to `699ec82` to cover an empty identifier and
+  transient document loss. Both guidance checks failed before the edit
+  and passed afterward. Skill lookup and plugin validation passed.
+  All 382 unit tests passed before and after the guidance change.
+- The [same-turn regression](tests/live_native_auth.py) used two live
+  Chrome tasks and a simulated macOS visibility sequence of visible,
+  visible, then clear. HEAD `6ba82fe` still returned `visible` on the
+  wait call. Both local builds returned `no_prompt` and kept the original
+  document and the peer intact without retaining a window. All four
+  native authentication and skill checks passed on the candidate.
+  All six loopback form tests passed, including logout and a new task
+  signing back in with a synthetic saved login and TOTP.
+
+### Manager selection and tab ownership on 2026-12-15
+
+Compared stable `9a55147`, HEAD `6ba82fe`, the prior local tree and the
+candidate on macOS 27.2.1 arm64 with original Chrome 158.0.8127.109,
+Hermes 1.0.2 (`750c82d8c6ea`), Browser Harness 0.1.13 and Python 3.14.9.
+The local `native_auth.py` and `tests/test_auth_prompt.py` blobs changed
+from `9d494a9` and `f8bd8dc` to `a2502d7` and `bcaee42`.
+
+- **Ownership regression.** A tab could leave the task while the plugin
+  checked for a separate macOS dialog. The prior tree returned stale
+  choices in both the Apple and Google simulations. The candidate discards
+  those results and still reports a selection that closed its own tab.
+  All 128 prompt tests passed. The four unit suites passed 248, 324, 380
+  and 382 tests respectively. All four revisions passed plugin validation.
+  Native browser and vault handlers and schemas stayed unchanged. Stable
+  had no `auth_prompt` action, so live prompt comparisons used HEAD and
+  the two local builds.
+- **Original Chrome.** On HEAD, the prior tree and the candidate, the
+  Google sign-in picker offered both Apple Passwords and Google Password
+  Manager. Each filter returned the corresponding rows in display order.
+  An absent manager returned `provider_unavailable`. The identifier stayed
+  empty. Early attempts missed the identifier with an email-only selector
+  or inspected before page readiness. The final check waited for the
+  document and used the visible identifier field. Both Passkeys.io checks
+  passed on these three builds, including isolation and tab resumption.
+- **Simulated prompts in a real session.** Through the Hermes dispatcher,
+  the prior and candidate builds selected each simulated manager, matched
+  the account across picker and confirmation, and rejected a different
+  manager at confirmation and verification. The nested sheet and separate
+  system signal cleared during the original turn. The document, tab and
+  turn stayed the same with no retained window. The six candidate form
+  checks and skill lookup passed.
+- **Ordinary browsing.** Stable and the candidate passed offscreen clicks,
+  multiline input, popup retention and peer isolation. Python reported
+  an unclosed socket and transports during the candidate's popup cleanup
+  check. Both the prior tree and the candidate passed all four checks on
+  rerun without the warning. Its cause remains unconfirmed. Chrome window
+  inventories returned to their starting values.
+- The separate macOS check in live Chrome reported `no_prompt`. This
+  inspection left all accounts untouched. The later live reauthentication
+  check is recorded above. The earlier Apple sign-in below applies to its build.
+
+### First login and code selection on 2026-12-15
+
+Compared installed `9a55147`, HEAD `6ba82fe`, the prior local tree and the
+candidate on macOS 27.2.1 arm64, Chrome 158.0.8127.109, Hermes 1.0.2
+(`750c82d8c6ea`), Browser Harness 0.1.13 and Python 3.14.9. The local
+`plugin.py` and Chrome skill blobs changed from `928de65` and `1c0c00e`
+to `59a876a` and `abb1f55`.
+
+- Replaying the former instruction to always pass the matching handle
+  returned `source=local` on an email challenge. Without the handle, Hermes
+  requested the emailed code once. The six boxes accepted the leading zero
+  and the site signed in automatically after the final digit.
+- On a first login with saving requested, the simulated Hermes prompts
+  supplied a login and one current code. The first fill entered only the
+  identifier. Reusing the handle on the password step led to the code form.
+  Both scenarios verified the account and a fresh server receipt.
+- All four revisions passed the six [form checks](tests/live_saved_login.py)
+  using the same native tool calls in temporary homes. Chrome window
+  inventories returned to baseline. The [guidance check](tests/live_native_auth.py)
+  failed on HEAD and the prior local tree and passed on the candidate.
+  Unit suites passed 248, 324, 380 and 380 tests respectively. Plugin
+  validation passed on all four.
+- This change updates agent guidance. The tests exercised the dispatcher
+  and loaded instructions without a model, real inbox or SMS service.
+  Registration used simulated manager autofill. They do not demonstrate
+  automatic password or code entry from chat.
+
+### Prompt isolation and results on 2026-12-15
+
+Compared stable `9a55147`, local HEAD `6ba82fe` and the uncommitted tree
+before and after the fixes on macOS 27.2.1 arm64, original Chrome
+158.0.8127.109, Hermes 1.0.2 (`750c82d8c6ea`) and Python 3.14.9.
+Git blobs for `native_auth.py`, `plugin.py`, the Chrome skill and the prompt
+tests changed from `03c193e`, `2263873`, `b895e65`, `407760b` to
+`9d494a9`, `928de65`, `1c0c00e`, `f8bd8dc`.
+
+- The original suites passed 248, 324 and 367 tests respectively. Running
+  the expanded prompt suite on the pre-fix code produced 17 failures
+  including subcases. The candidate passed all 126 prompt tests and
+  all 380 unit tests. All four revisions passed plugin validation.
+- Simulated checks covered a system dialog beside an empty tab, a peer
+  arriving before or after a press, incomplete observations, missing or
+  changing manager labels, and a late sheet after a delay, navigation or
+  Stop. A system observation after a press no longer erases the tab result.
+  Unconfirmed closure remains `verification_pending`.
+- With temporary Hermes homes and real Chrome, stable, pre-fix and
+  candidate passed four loopback form checks. The pre-fix run emitted
+  an unclosed transport warning. Stable and candidate passed four checks
+  for multiline input, offscreen clicks, popup retention and peer isolation.
+  Pre-fix and candidate passed both Passkeys.io checks and skill lookup.
+  HEAD passed both site checks and its original skill check. The expanded
+  skill check failed on HEAD for the older sign-up and field guidance.
+  Window inventories returned to baseline.
+- This comparison used simulated device prompts and credential sources.
+  It did not submit a real Mac password or repeat the earlier Google
+  account sign-in. That earlier result applies to the pre-fix build below.
+
+### Apple Passwords in the original Chrome tab on 2026-12-15
+
+Tested the worktree based on `6ba82fe` via the Hermes 1.0.2 (`750c82d8c6ea`)
+tool dispatcher in a temporary home, using original Chrome 158.0.8127.109
+via CDP on macOS 27.2.1 arm64 with Python 3.14.9. Installed plugin `9a55147`
+was not changed.
+
+- Before the fix (`native_auth.py` blob `dc3a594`), the nested sheet returned
+  `user_action_required` without a Keychain lookup. Chrome owned the sheet
+  and **Buka**, but Apple's AuthenticationServices helper owned the writable
+  secure field. The three split-owner regression tests failed before the fix.
+- An intermediate build crashed during the process identity check before
+  lookup. The corrected Security framework binding passed its ABI test and
+  three live positive and negative identity checks. The test window left by
+  the crash was identified by its unique startup URL and title and closed.
+- Candidate blobs `03c193e` (`native_auth.py`) and `407760b` (prompt tests)
+  passed all 367 unit tests, including 113 prompt tests. The live Google
+  sign-in selected and confirmed the matching Apple passkey. One Keychain
+  lookup, one secure field write and one press returned `verification_submitted`.
+  The Google Account page matched the expected account in the original CDP
+  target. Native window count returned to zero. This was a tab-scoped test,
+  not a separate SecurityAgent prompt.
+
+### Same-turn verification wait on 2026-12-14
+
+Tested on macOS 27.2.1 arm64, Chrome 158.0.8127.109, Hermes 1.0.2
+(`750c82d8c6ea`), Browser Harness 0.1.13 and Python 3.14.9. Git blobs
+for `native_auth.py`, `plugin.py` and the Chrome skill changed from
+`4391ffb`, `187b3e9`, `274e7f8` to `8972efe`, `7ba900d`, `5734bcc`.
+
+- Stable `9a55147`, local `6ba82fe` and the pre-change tree passed their
+  original 248, 324 and 328 tests. Six wait checks and the schema check
+  failed on both feature baselines. The candidate passed all 335 tests,
+  including 81 prompt tests. These cover both scopes, the public Stop
+  hook, lost tab ownership and unreadable prompts. A simulated dialog
+  that stayed open returned `visible` after 10.08 seconds on a real clock.
+- With real Chrome and the Hermes dispatcher in a temporary home, a
+  test supplied `visible`, `visible`, then absent at the system reader.
+  Both feature baselines returned the first status. One candidate call
+  read all three and returned `no_prompt`. The target and document time
+  origin matched and the loopback account was still signed out. The test
+  then completed saved login and TOTP and checked a fresh receipt in
+  the same tab and turn. No window was retained. This tested tool calls,
+  without model-driven selection or a real macOS approval.
+- All revisions passed plugin validation. Stable, pre-change and candidate
+  passed the four live form tests. Pre-change and candidate also passed
+  the two Passkeys.io checks and skill lookup. Browser window counts
+  returned to baseline.
+
+### Supplied Mac login secret on 2026-12-14
+
+`auth_prompt` accepts `verification_keychain` (a generic-password service
+name) or `verification_secret` for the active local Chrome session. The
+plugin waits up to five seconds for the named request, fills the secure
+field and presses the sheet's own button. The outcome `verification_submitted`
+means the dialog closed after the press, not that the website accepted a
+login. The plugin reports a surviving prompt separately. Two matching Chrome
+requests are ambiguous and fail before typing. Another application, a web
+field and a confirmation with no supported button are not targets.
+
+- `hermes --run-module unittest discover -s tests -p 'test_auth_prompt.py'`
+  passed 98 tests, including the supplied and Keychain paths, the tab's
+  nested passkey sheet, the delayed arrival and absent prompt, the ambiguous
+  requester and the surviving confirmation. CDP and macOS were simulated.
+- `test_provider.py` ran 37 tests. The existing
+  `test_reselection_preserves_profile_and_conversation_ownership` failed in
+  the worktree and at HEAD `6ba82fe` with the same `No matching Chrome window`
+  error. The new schema assertions passed.
+- A real Chrome-triggered authentication with a supplied Mac password has
+  not been verified. A live result needs the actual request, its dismissal
+  and the expected signed-in account in the original tab.
+
+### Displayed password managers on 2026-12-14
+
+Compared `6ba82fe` and the pre-change tree from the registration checks
+with the candidate on macOS 27.2.1 arm64, Chrome 158.0.8127.109, Hermes
+1.0.2 (`750c82d8c6ea`), Browser Harness 0.1.13 and Python 3.14.9. The
+candidate Git blobs were `4391ffb` for `native_auth.py`, `187b3e9` for
+`plugin.py` and `274e7f8` for the Chrome skill.
+
+- The original three-source test returned two choices on both baselines
+  and all three on the candidate. Four checks in the expanded suite
+  failed on both baselines. All 328 passed on the candidate, including
+  74 prompt tests covering row order, source changes and confirmation.
+- A temporary Hermes home and a real Chrome tab exercised the dispatcher.
+  A simulated native picker used the installed English and Indonesian
+  Chrome strings 38285, 38286, 38288 and 38289 with one test account
+  and `Example Manager` substituted for the variable source. The pre-change
+  tree recognized two of four rows in English and one in Indonesian. The
+  candidate recognized all four in each language. Inspection pressed no
+  controls and a selection pressed only the requested simulated row.
+  No third-party manager was unlocked or used for a real sign-in.
+- Stable `9a55147`, pre-change and candidate passed plugin validation and
+  all four form checks. Pre-change and candidate passed native passkey
+  isolation, tab resumption and skill lookup. Window inventories returned
+  to baseline.
+
+### Registration beside sign-in on 2026-12-14
+
+Compared stable `9a55147` and the working tree based on `6ba82fe` in
+temporary Hermes homes on macOS 27.2.1 arm64, Chrome 158.0.8127.109,
+Hermes 1.0.2 (`750c82d8c6ea`), Browser Harness 0.1.13 and Python 3.14.9.
+The previous audit's working tree had Git blobs `35517c4` for `plugin.py`
+and `5a3b33c` for the Chrome skill.
+
+- On stable and the pre-change tree, a native vault fill on a local page
+  with both forms populated the login email and password. All four
+  registration inputs stayed empty. A separate new-password form showed
+  no native Chrome suggestions for either password input on this machine.
+- The four [dispatcher checks](tests/live_saved_login.py) passed on
+  stable, the pre-change tree and the candidate. They exercised separate
+  email and password steps, simulated manager autofill during registration,
+  saved login and TOTP after logout, and unavailable prompts. The same
+  native operations were available before the guidance change.
+- Flagship via 9Router was asked in Indonesian to register on a loopback
+  site and report its receipt. A vault login matched the same site and
+  email. One fixture populated both new password fields on focus after
+  email entry. The other left them blank. Before the change both runs
+  wrote to the neighboring login and neither registered. The first
+  revision corrected form selection but requested window retention on
+  the incomplete form.
+- With the final guidance (`plugin.py` blob `616752f`, skill `6d64e48`),
+  the agent submitted once and reported the server receipt when the
+  simulated manager filled both fields. Without autofill it entered the
+  name and email but did not submit. Neither run touched the adjacent
+  login, saved credentials or requested window retention. Skill lookup
+  retries still occurred. These two runs tested agent decisions with a
+  simulated manager. They did not verify real password generation, use of
+  a chat password or device approval.
+- The skill lookup check failed on the previous tree for the missing
+  `fill_input` and `current-password` guidance and passed on the candidate.
+  Stable passed 248 unit tests. Local `6ba82fe`, pre-change and candidate
+  each passed 324. Stable, pre-change and candidate passed plugin validation.
+  All browser test windows were cleaned up.
+
+### Scope audit on 2026-12-14
+
+Compared installed stable `9a55147`, GitHub feature `553665e`, local
+`6ba82fe` and the working tree on macOS 27.2.1 arm64, Chrome
+158.0.8127.109, Hermes 1.0.2 (`750c82d8c6ea`) and Python 3.14.9.
+The candidate changed agent guidance in `plugin.py` and the Chrome skill
+(Git blobs `35517c4` and `5a3b33c`). No native authentication handler
+changed. Tests used the Hermes dispatcher in temporary homes.
+
+- Stable, local and candidate passed the two saved-login tests, including
+  logout and a second sign-in with TOTP. On all three, a separate local
+  registration form with email and two `autocomplete="new-password"` inputs
+  exposed a gap. A saved login fill succeeded but only populated email.
+  First verify registration from a signed-out state and check the site's
+  result independently of the fill. The earlier chat-only password test
+  remained blocked without a saved login or an interactive prompt.
+- Stable and candidate submitted a local form with email, multiline text,
+  a menu and an API token field using dummy text. This checked ordinary
+  form input. No real token was used or validated.
+- Both feature revisions and the candidate isolated the passkey prompt
+  and recovered the owned tab. A separate simulated list with the same
+  account and three inline passkey labels exposed only Google and Apple.
+  The third label, `Example Manager`, was omitted. Verify other providers
+  against actual picker labels before claiming support.
+- On local and candidate, the real Chrome-wide status was `no_prompt`.
+  Simulating visible then clear during one turn preserved the tab and
+  document time origin with zero retained windows. The test supplied the
+  status transitions and rechecks. It did not prove model behavior or
+  automatic device approval. Check the original page after verification,
+  including cancellation, before reporting a completed login.
+- The GitHub feature failed the local skill listing check. Its direct
+  description was clipped and its deferred entry was missing. The sign-up
+  cue was absent from both listings on `6ba82fe`. Both listings passed
+  with the corrected description. Unit totals
+  were 248, 321, 324 and 324 respectively. All four passed plugin validation.
+  Stable and candidate passed native input, offscreen click and window
+  resumption checks. One transport warning occurred during the local
+  passkey suite. Window inventories returned to baseline.
 
 ### Stage 2 audit of Mac verification on 2026-12-14
 
@@ -101,21 +913,23 @@ original document. These checks stopped before device approval.
   account and a fresh receipt on the loopback page, then observed the
   signal clear. The test changed the signal and page result. The agent
   continued without another user message or a second login request.
-- After `keep_window` and a completed turn, `list_windows` returned the
+- In a separate tab retention test, the test harness called `keep_window`
+  and explicitly ended the turn with `Task.end()`. `list_windows` returned the
   original target in the owning conversation. Both system-only and
   tab-specific `auth_prompt` calls were rejected while parked, using
   either the alias or the saved ID. Neither reached the system reader.
   Resuming the ID via `browser_exec` restored access. The tab ID and
   document time origin matched. The peer remained open after cleanup.
-- In three local simulations a dispatcher task kept the login tab while
-  another tab was selected. A loopback page received a new result while
-  parked. No Mac check ran while parked. On the next explicit request,
+- In three local simulations the harness also called `owner.end()` after
+  keeping the login tab while another tab was selected. This tested tab
+  recovery. No macOS dialog triggered the end of a turn. A loopback page
+  received a new result while parked. On the next explicit test request,
   the agent used `list_windows`, `list_tabs()` and
   `switch_tab(target)`. It correctly reported the expected account,
   cancellation and a different active account in separate runs. Each
   reply included the new status receipt. The login page loaded once
-  per run. A changed page alone did not start a new Hermes turn. The
-  earlier skill lookup retry recurred in three of the four model runs.
+  per run. The earlier skill lookup retry recurred in three of the four
+  model runs.
 
 [Apple LocalAuthentication](https://developer.apple.com/documentation/localauthentication/lacontext)
 evaluates a request made through the caller's context.

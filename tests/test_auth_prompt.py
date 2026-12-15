@@ -23,19 +23,23 @@ class Node:
         self.children = list(children)
         self.frame = frame
         self.presses = 0
+        self.pid: int | None = 31
 
 
 class Desktop:
     """Expose a native tree without using a person's password manager."""
     def __init__(self, *windows):
         self.windows = list(windows)
+        self.system = []
+        self.typed = []
+        self.close_on_press = True
         self.cf = SimpleNamespace(CFEqual=lambda a, b: a is b)
 
     def trusted(self):
         return True
 
     def roots(self, pid):
-        return self.windows
+        return self.system if pid == 89 else self.windows
 
     def text(self, node, key):
         if ((node.attrs['AXRole'] == 'AXWebArea' and key != 'AXRole')
@@ -54,8 +58,72 @@ class Desktop:
     def press_choice(self, button, pid):
         button.presses += 1
 
+    def control_pid(self, node):
+        return node.pid
+
+    def can_fill_secret(self, field, pid):
+        return True
+
+    def fill_secret(self, field, pid, secret):
+        self.typed.append((field, pid, secret))
+        return True
+
+    def press_button(self, button, pid):
+        button.presses += 1
+        if self.close_on_press:
+            self.system = []
+
     def clear(self):
         pass
+
+
+class NativeFieldTests(unittest.TestCase):
+    def setUp(self):
+        import ctypes
+        from unittest.mock import Mock
+        from native_auth import NativeAX
+
+        # Exercise the production input adapter, mocking only the OS boundary.
+        self.field = Node('AXTextField', subrole='AXSecureTextField')
+        self.ui = NativeAX.__new__(NativeAX)
+        self.ui.c = ctypes
+        self.ui.ax = Mock()
+        self.ui.cf = Mock()
+        self.ui.refs = []
+        self.ui.ax.AXUIElementSetMessagingTimeout.return_value = 0
+        self.ui.ax.AXUIElementGetPid.side_effect = lambda node, out: setattr(out._obj, 'value', 31) or 0
+        self.ui.ax.AXUIElementIsAttributeSettable.side_effect = lambda node, attr, out: setattr(out._obj, 'value', True) or 0
+        self.ui.ax.AXUIElementSetAttributeValue.return_value = 0
+        self.ui.text = Desktop().text
+        self.ui.string = lambda s: s
+        self.enterContext(patch('ctypes.CDLL', side_effect=AssertionError('Unexpected global keyboard backend')))
+
+    def test_guest_attributes_are_pointer_sized_before_calling_security(self):
+        from unittest.mock import Mock
+        import ctypes as c
+        import os
+        security = Mock()
+        self.ui.cf.CFNumberCreate.return_value = 10
+        self.ui.cf.CFDictionaryCreate.return_value = 0x1_0000_0040
+        security.SecCodeCopyGuestWithAttributes.return_value = -1
+        with patch('ctypes.CDLL', return_value=security), patch.object(c.c_void_p, 'in_dll', return_value=c.c_void_p(1)):
+            self.assertFalse(self.ui.apple_auth_helper(os.getpid()))
+        guest = security.SecCodeCopyGuestWithAttributes
+        guest.assert_called_once()
+        self.assertEqual(guest.argtypes, [c.c_void_p, c.c_void_p, c.c_uint, c.POINTER(c.c_void_p)])
+        security.SecCodeCheckValidity.assert_not_called()
+
+    def test_unreadable_process_never_receives_secure_input(self):
+        self.ui.ax.AXUIElementGetPid.side_effect = None
+        self.ui.ax.AXUIElementGetPid.return_value = -25202
+        self.assertFalse(self.ui.fill_secret(self.field, 31, USER))
+        self.ui.ax.AXUIElementSetAttributeValue.assert_not_called()
+
+    def test_secure_input_targets_the_field_not_whichever_app_has_focus(self):
+        self.ui.fill_secret(self.field, 31, USER)
+        self.ui.ax.AXUIElementSetAttributeValue.assert_called_once_with(self.field, 'AXValue', USER)
+        self.ui.ax.AXUIElementCreateApplication.assert_not_called()
+        self.ui.ax.AXUIElementCopyAttributeValue.assert_not_called()
 
 
 class PromptTests(unittest.TestCase):
@@ -79,6 +147,7 @@ class PromptTests(unittest.TestCase):
             lock=threading.RLock(), closed=False, ready=True, disconnected=False, desktop=None,
             owned={'page'}, identity={'pid': 31, 'started': 2}, context='profile',
             wire=SimpleNamespace(call=self.cdp), cache_key='bu-named-' + self.name)
+        self.session.owned_pages = self.session.owned  # This fixture contains only page targets.
         self.provider.sessions['id'] = self.session
         self.addCleanup(self.provider.sessions.clear)
         self.enterContext(patch('native_auth.NativeAX', return_value=self.ui))
@@ -94,8 +163,15 @@ class PromptTests(unittest.TestCase):
         self.assertEqual(method, 'Browser.getWindowForTarget')
         return {'windowId': 1, 'bounds': dict(zip(('left', 'top', 'width', 'height'), FRAME))}
 
-    def prompt(self, account=None, task='task', target='page', manager=None, choice=None, focus=False):
+    def prompt(self, account=None, task='task', target='page', manager=None, choice=None, focus=False,
+               wait_for_verification=False, secret=None, keychain=None):
         args = {'action':'auth_prompt', 'session':'work', 'target':target}
+        if wait_for_verification:
+            args['wait_for_verification'] = True
+        if secret is not None:
+            args['verification_secret'] = secret
+        if keychain is not None:
+            args['verification_keychain'] = keychain
         if focus:
             args['focus'] = True
         if choice is not None:
@@ -110,6 +186,26 @@ class PromptTests(unittest.TestCase):
         result = self.prompt()
         self.assertEqual(result.get('kind'), 'passkey', result)
         self.assertNotIn(USER, json.dumps(result))
+        self.assertEqual(self.button.presses, 0)
+
+    def test_login_turn_rejects_delayed_calls_by_alias_and_id(self):
+        self.choice.turn_id = 'current'
+        for session in ('work', self.name):
+            with self.subTest(session=session):
+                args = dict(action='auth_prompt', session=session, target='page', account=USER)
+                who = dict(task_id='task', session_id='conversation', session_key='route')
+                stale = self.provider.profiles(args, turn_id='old', **who)
+                self.assertFalse(stale['success'])
+                self.assertEqual(self.button.presses, 0)
+        self.assertEqual(self.provider.profiles(args, turn_id='current', **who)['state'], 'choice_pressed')
+
+    def test_login_turn_change_during_selection_cancels_press(self):
+        def resumed(method, params=None, **kwargs):
+            if method == 'Browser.getWindowForTarget':
+                self.choice.turn_id = 'resumed'
+            return self.cdp(method, params, **kwargs)
+        self.session.wire.call = resumed
+        self.assertFalse(self.prompt(USER)['success'])
         self.assertEqual(self.button.presses, 0)
 
     def test_only_an_explicit_picker_request_can_focus_the_owned_tab(self):
@@ -187,6 +283,30 @@ class PromptTests(unittest.TestCase):
         row.attrs['AXTitle'] = USER + ' Passkey • Google Password Manager'
         self.assertNotEqual(self.prompt(choice=old).get('state'), 'choice_pressed')
         self.assertEqual(row.presses, 0)
+
+    def test_related_sites_reordered_invalidate_old_choice(self):
+        one = Node('AXStaticText', title=f'Password for {USER}, one.example.org')
+        two = Node('AXStaticText', title=f'Password for {USER}, two.example.org')
+        menu = Node('AXList', one, two, title='Autofill suggestions')
+        self.window.children = [menu]
+        first, second = self.prompt()['choices']
+        self.assertEqual(first['account_ref'], second['account_ref'])
+        menu.children.reverse()
+        self.assertNotEqual(self.prompt(choice=first['choice']).get('state'), 'choice_pressed')
+        self.assertEqual((one.presses, two.presses), (0, 0))
+        fresh = self.prompt()['choices'][1]
+        self.assertEqual(self.prompt(choice=fresh['choice'])['state'], 'choice_pressed')
+        self.assertEqual((one.presses, two.presses), (1, 0))
+
+    def test_changed_passkey_site_invalidates_confirmation_for_same_account(self):
+        self.passkey_sheet(f'Masuk ke “example.org” dengan kunci sandi Anda untuk “{USER}”?')
+        before, = self.prompt()['choices']
+        self.message.attrs['AXTitle'] = f'Masuk ke “login.example.org” dengan kunci sandi Anda untuk “{USER}”?'
+        self.assertNotEqual(self.prompt(choice=before['choice']).get('state'), 'choice_pressed')
+        self.assertEqual(self.button.presses, 0)
+        after, = self.prompt()['choices']
+        self.assertEqual(before['account_ref'], after['account_ref'])
+        self.assertEqual(self.prompt(choice=after['choice'])['state'], 'choice_pressed')
 
     def test_mixed_list_heading_does_not_turn_an_unlabeled_account_into_a_passkey(self):
         password = Node('AXRow', Node('AXStaticText', title='••••••••'), Node('AXStaticText', title=USER))
@@ -276,6 +396,71 @@ class PromptTests(unittest.TestCase):
         self.assertEqual((google.presses, apple.presses), (0, 1))
         self.assertEqual(self.prompt(choice=choices[0]['choice'])['state'], 'choice_pressed')
         self.assertEqual((google.presses, apple.presses), (1, 1))
+
+    def test_third_manager_is_visible_in_order_and_selectable_without_a_default(self):
+        rows = [Node('AXStaticText', title=USER + suffix) for suffix in (
+            ' Passkey • Google Password Manager', ', Kunci sandi · Kata Sandi Apple',
+            '\nPasskey • Example Manager')]
+        self.window.children = [Node('AXList', *rows)]
+        options = self.prompt()['choices']
+        self.assertEqual([o['password_manager'] for o in options],
+                         ['google_password_manager', 'apple_passwords', 'Example Manager'])
+        self.assertNotIn(USER, json.dumps(options))
+        self.assertEqual(len({o['choice'] for o in options}), 3)
+        self.assertEqual(self.prompt(USER)['state'], 'user_action_required')
+        self.assertEqual(self.prompt(manager='Example')['state'], 'provider_unavailable')
+        self.assertEqual(self.prompt(manager='example manager')['choices'], [options[2]])
+        self.assertNotEqual(self.prompt(choice=options[2]['choice'], manager='apple_passwords')['state'],
+                            'choice_pressed')
+        self.assertEqual([r.presses for r in rows], [0, 0, 0])
+        selected = self.prompt(choice=options[2]['choice'], manager='Example Manager')
+        self.assertEqual((selected['state'], selected['kind']), ('choice_pressed', 'passkey'))
+        self.assertEqual([r.presses for r in rows], [0, 0, 1])
+
+    def test_typed_manager_labels_stay_with_their_row_and_method(self):
+        def entry(text):
+            return Node('AXRow', Node('AXStaticText', title=USER), Node('AXStaticText', title=text))
+        password = entry('Sandi • Example Manager')
+        passkey = entry('Kunci sandi • Example Manager')
+        google = Node('AXStaticText', title=USER + ' Password • Google Password Manager')
+        self.window.children = [Node('AXList', password, passkey, google)]
+        options = self.prompt()['choices']
+        self.assertEqual([(o['credential_type'], o['password_manager']) for o in options],
+                         [('password', 'Example Manager'), ('passkey', 'Example Manager'),
+                          ('password', 'google_password_manager')])
+        self.assertEqual(self.prompt(USER, manager='Example Manager')['state'], 'user_action_required')
+        selected = self.prompt(choice=options[0]['choice'], manager='Example Manager')
+        self.assertEqual((selected['kind'], selected['credential_type']), ('saved_account', 'password'))
+        self.assertEqual((password.presses, passkey.presses, google.presses), (1, 0, 0))
+
+    def test_source_change_invalidates_choice_and_confirmation_checks_current_manager(self):
+        row = Node('AXStaticText', title=USER + ' Passkey • Example Manager')
+        self.window.children = [Node('AXList', row)]
+        choice = self.prompt()['choices'][0]['choice']
+        row.attrs['AXTitle'] = USER + ' Passkey • Another Manager'
+        self.assertNotEqual(self.prompt(choice=choice)['state'], 'choice_pressed')
+        self.assertEqual(row.presses, 0)
+        selected = self.prompt(USER, manager='Another Manager')
+        self.passkey_sheet(f'Sign in to "example.org" with your passkey for "{USER}"?', 'Sign In', 'Continue')
+        self.dialog.children.append(Node('AXRow', Node('AXStaticText', title='Passkey From'),
+                                         Node('AXStaticText', title='Another Manager')))
+        self.assertEqual(self.prompt(USER, manager='Example Manager')['state'], 'provider_unavailable')
+        confirm = self.prompt(manager='Another Manager')['choices'][0]
+        self.assertEqual(confirm['account_ref'], selected['account_ref'])
+        self.assertEqual(self.button.presses, 0)
+        self.assertEqual(self.prompt(choice=confirm['choice'], manager='Another Manager')['state'], 'choice_pressed')
+        self.assertEqual(self.button.presses, 1)
+
+    def test_unmarked_text_and_account_suffix_are_not_manager_names(self):
+        rows = [Node('AXStaticText', title=t) for t in (
+            USER + ' Example Manager', USER + ' Passkey • other@example.org',
+            'Use a Different Passkey', 'Manage Passwords and Passkeys…')]
+        self.window.children = [Node('AXList', *rows)]
+        result = self.prompt()
+        self.assertFalse(result.get('choices'))
+        self.assertNotIn('other@example.org', json.dumps(result))
+        self.assertNotEqual(self.prompt(USER, manager='Example Manager')['state'], 'choice_pressed')
+        self.assertFalse(any(r.presses for r in rows))
 
     def test_labeled_username_and_masked_password_are_selectable_without_input_values(self):
         name = Node('AXButton', title='sample-name\nApple Passwords')
@@ -404,6 +589,73 @@ class PromptTests(unittest.TestCase):
         self.assertEqual(self.prompt(USER, manager='google_password_manager')['state'], 'choice_pressed')
         self.assertEqual(self.button.presses, 1)
 
+    def test_nested_verification_honors_the_requested_manager_before_any_lookup(self):
+        for labels in ((), ('Google Password Manager',), ('Apple Passwords', 'Google Password Manager')):
+            with self.subTest(labels=labels):
+                self.passkey_sheet(f'Masuk ke “example.org” dengan kunci sandi Anda untuk “{USER}”?')
+                self.dialog.children.extend(Node('AXStaticText', title=name) for name in labels)
+                button = Node('AXButton', title='Buka')
+                self.dialog.children.append(Node('AXSheet', Node('AXSecureTextField'), button))
+                with patch('native_auth._keychain_secret', return_value=USER) as read, patch('native_auth.time.sleep'):
+                    result = self.prompt(manager='apple_passwords', keychain='test-service')
+                self.assertEqual(result.get('state'), 'provider_unavailable', result)
+                read.assert_not_called()
+                self.assertEqual((button.presses, self.ui.typed), (0, []))
+                self.assertEqual(self.prompt()['kind'], 'device_verification')
+
+    def test_nested_verification_uses_the_displayed_source_including_named_managers(self):
+        self.passkey_sheet(f'Sign in to "example.org" with your passkey for "{USER}"?', 'Sign In', 'Continue')
+        self.dialog.children.append(Node('AXRow', Node('AXStaticText', title='Passkey From'),
+                                         Node('AXStaticText', title='Example Manager')))
+        self.dialog.children.append(Node('AXSheet', Node('AXSecureTextField')))
+        self.assertEqual(self.prompt(manager='example manager')['kind'], 'device_verification')
+        self.assertEqual(self.prompt(manager='Example')['state'], 'provider_unavailable')
+
+    def test_manager_change_during_lookup_invalidates_the_pending_sheet(self):
+        self.passkey_sheet(f'Masuk ke “example.org” dengan kunci sandi Anda untuk “{USER}”?')
+        source = Node('AXStaticText', title='Kata Sandi Apple')
+        button = Node('AXButton', title='Buka')
+        self.dialog.children.extend([source, Node('AXSheet', Node('AXSecureTextField'), button)])
+
+        def change(_):
+            source.attrs['AXTitle'] = 'Google Password Manager'
+            return USER
+
+        with patch('native_auth._keychain_secret', side_effect=change), patch('native_auth.time.sleep'):
+            result = self.prompt(manager='Apple Passwords', keychain='test-service')
+        self.assertFalse(result['success'])
+        self.assertEqual((self.ui.typed, button.presses), ([], 0))
+
+    def test_nested_identity_change_cancels_the_next_action(self):
+        for change in ('account', 'site'):
+            for stage in ('lookup', 'input'):
+                with self.subTest(change=change, stage=stage):
+                    self.ui.typed.clear()
+                    self.passkey_sheet(f'Masuk ke “example.org” dengan kunci sandi Anda untuk “{USER}”?')
+                    unlock = Node('AXButton', title='Buka')
+                    self.dialog.children.append(Node('AXSheet', Node('AXSecureTextField'), unlock))
+
+                    def change_message():
+                        site = 'login.example.org' if change == 'site' else 'example.org'
+                        user = 'dino@example.org' if change == 'account' else USER
+                        self.message.attrs['AXTitle'] = f'Masuk ke “{site}” dengan kunci sandi Anda untuk “{user}”?'
+
+                    def lookup(_):
+                        if stage == 'lookup':
+                            change_message()
+                        return 'fixture'
+
+                    def fill(*args):
+                        if stage == 'input':
+                            change_message()
+                        return Desktop.fill_secret(self.ui, *args)
+
+                    with patch('native_auth._keychain_secret', side_effect=lookup), \
+                            patch.object(self.ui, 'fill_secret', side_effect=fill), patch('native_auth.time.sleep'):
+                        result = self.prompt(keychain='test-service')
+                    self.assertEqual((len(self.ui.typed), unlock.presses), (int(stage == 'input'), 0))
+                    self.assertFalse(result['success'])
+
     def test_only_matching_manager_can_press_a_named_sign_in(self):
         sign_in = Node('AXButton', title='Sign in')
         self.window.children = [Node('AXSheet', Node('AXHeading', title='Google Password Manager'),
@@ -531,6 +783,34 @@ class PromptTests(unittest.TestCase):
         with patch('psutil.process_iter', side_effect=ended):
             self.assertFalse(self.prompt()['success'])
 
+    def test_manager_choices_are_discarded_if_the_tab_is_lost_during_inspection(self):
+        apple = Node('AXStaticText', title=USER + ' Passkey • Apple Passwords')
+        google = Node('AXStaticText', title='Password for ' + USER)
+        self.window.children = [Node('AXList', apple, google, title='Autofill suggestions')]
+
+        def tab_closed(_attrs):
+            self.session.owned.clear()
+            return []
+
+        for manager in ('apple_passwords', 'google_password_manager'):
+            with self.subTest(manager=manager):
+                self.session.owned.add('page')
+                self.assertEqual(self.prompt(manager=manager)['state'], 'account_required')
+                with patch('psutil.process_iter', side_effect=tab_closed):
+                    result = self.prompt(manager=manager)
+                self.assertFalse(result['success'])
+                self.assertNotIn('choices', result)
+        self.assertEqual((apple.presses, google.presses), (0, 0))
+
+    def test_completed_choice_is_reported_if_the_press_closes_the_tab(self):
+        def close_after_press(button, pid):
+            button.presses += 1
+            self.session.owned.clear()
+
+        self.ui.press_choice = close_after_press
+        self.assertEqual(self.prompt(USER)['state'], 'choice_pressed')
+        self.assertEqual(self.button.presses, 1)
+
     def test_unrelated_fields_are_not_device_verification_for_a_passkey(self):
         for case in ('sibling', 'ordinary', 'other_site', 'same_sheet'):
             with self.subTest(case=case):
@@ -617,6 +897,571 @@ class PromptTests(unittest.TestCase):
         self.assertEqual(self.prompt(USER).get('state'), 'user_action_required')
         self.assertEqual(self.button.presses, 0)
 
+    def system_dialog(self, app='Google Chrome', buttons=('Continue',)):
+        process = SimpleNamespace(pid=89, info={'name': 'SecurityAgent'},
+                                  exe=lambda: '/System/Library/Frameworks/Security.framework/Versions/A/'
+                                              'MachServices/SecurityAgent.bundle/Contents/MacOS/SecurityAgent')
+        self.enterContext(patch('psutil.process_iter', return_value=[process]))
+        label = Node('AXStaticText')
+        label.attrs['AXValue'] = app + ' meminta verifikasi.'
+        self.secure = Node('AXTextField', subrole='AXSecureTextField')
+        self.confirm = Node('AXButton', title=buttons[0])
+        controls = [label, self.secure, Node('AXButton', title='Cancel'), self.confirm]
+        if len(buttons) > 1:
+            controls = [label, self.secure, *(Node('AXButton', title=title) for title in buttons)]
+        for control in controls:
+            control.pid = 89
+        self.system_window = Node('AXWindow', *controls)
+        self.system_window.pid = 89
+        self.ui.system = [self.system_window]
+        return self.system_window
+
+    def test_empty_tab_never_claims_a_chrome_wide_request(self):
+        self.window.children = []
+        self.system_dialog()
+        with patch('native_auth._VERIFICATION_WAIT', 0):
+            result = self.prompt(secret=USER)
+        self.assertEqual((self.ui.typed, self.confirm.presses), ([], 0))
+        self.assertEqual(result, dict(success=True, state='no_prompt',
+                                     chrome_prompt=dict(kind='device_verification', scope='chrome')))
+
+    def test_shared_system_prompt_remains_inspectable_with_another_owner(self):
+        self.system_dialog()
+        self.provider.owners['peer'] = ('other', 'other-conversation', 'other-route')
+        self.addCleanup(self.provider.owners.pop, 'peer')
+        self.assertEqual(self.prompt(target=None)['state'], 'visible')
+        with patch('native_auth._keychain_secret', return_value=USER) as read:
+            result = self.prompt(target=None, keychain='test-service')
+        read.assert_not_called()
+        self.assertEqual((self.ui.typed, self.confirm.presses), ([], 0))
+        self.assertNotEqual(result.get('state'), 'verification_submitted')
+
+    def test_peer_arriving_during_lookup_cancels_system_action(self):
+        self.system_dialog()
+
+        def new_peer(_):
+            self.provider.owners['peer'] = ('other', 'other-conversation', 'other-route')
+            self.addCleanup(self.provider.owners.pop, 'peer')
+            return USER
+
+        with patch('native_auth._keychain_secret', side_effect=new_peer):
+            result = self.prompt(target=None, keychain='test-service')
+        self.assertFalse(result['success'])
+        self.assertEqual((self.ui.typed, self.confirm.presses), ([], 0))
+
+    def test_peer_arriving_after_a_press_does_not_erase_the_result(self):
+        self.system_dialog()
+
+        def pressed(button, pid):
+            button.presses += 1
+            self.ui.system.clear()
+            self.provider.owners['peer'] = ('other', 'other-conversation', 'other-route')
+            self.addCleanup(self.provider.owners.pop, 'peer')
+
+        self.ui.press_button = pressed
+        result = self.prompt(target=None, secret=USER)
+        self.assertEqual(self.confirm.presses, 1)
+        self.assertEqual(result.get('state'), 'verification_submitted', result)
+
+    def test_the_mac_password_sheet_inside_a_passkey_confirmation_is_filled(self):
+        self.passkey_sheet(f'Masuk ke “example.org” dengan kunci sandi Anda untuk “{USER}”?')
+        nested = Node('AXSheet', Node('AXTextField', subrole='AXSecureTextField'),
+                      Node('AXButton', title='Continue'))
+        self.dialog.children.append(nested)
+
+        def press(button, pid):
+            button.presses += 1
+            self.dialog.children.remove(nested)
+
+        self.ui.press_button = press
+        with patch('native_auth.time.sleep', side_effect=AssertionError('No polling after a close')):
+            result = self.prompt(secret='task-Mac-secret')
+        self.assertEqual(result.get('state'), 'verification_submitted', result)
+        self.assertEqual(result.get('kind'), 'device_verification')
+        self.assertEqual([secret for _, _, secret in self.ui.typed], ['task-Mac-secret'])
+
+    def test_nested_mac_sheet_with_localized_open_button(self):
+        self.passkey_sheet(f'Masuk ke “example.org” dengan kunci sandi Anda untuk “{USER}”?')
+        field = Node('AXTextField', subrole='AXSecureTextField')
+        unlock = Node('AXButton', title='Buka')
+        nested = Node('AXSheet', Node('AXGroup', field, unlock))
+        self.dialog.children.append(nested)
+
+        def press(button, pid):
+            self.assertIs(button, unlock)
+            self.assertEqual(pid, 31)
+            button.presses += 1
+            self.dialog.children.remove(nested)
+
+        self.ui.press_button = press
+        with patch('native_auth._keychain_secret', return_value=USER) as read:
+            result = self.prompt(keychain='test-service')
+        self.assertEqual(result.get('state'), 'verification_submitted', result)
+        read.assert_called_once_with('test-service')
+        self.assertEqual(self.ui.typed, [(field, 31, USER)])
+        self.assertEqual((unlock.presses, self.button.presses), (1, 0))
+        self.assertNotIn(USER, json.dumps(result))
+
+    def split_sheet(self):
+        self.passkey_sheet(f'Masuk ke “example.org” dengan kunci sandi Anda untuk “{USER}”?')
+        field = Node('AXTextField', subrole='AXSecureTextField')
+        field.pid = 47
+        unlock = Node('AXButton', title='Buka')
+        self.dialog.children.append(Node('AXSheet', Node('AXGroup', field, unlock)))
+        return field, unlock
+
+    def test_split_sheet_checks_apple_field_separately_from_chrome_button(self):
+        field, unlock = self.split_sheet()
+        self.dialog.children.insert(0, Node('AXStaticText', title='Apple Passwords'))
+        with patch.object(self.ui, 'apple_auth_helper', create=True, side_effect=lambda pid: pid == 47) as verify, \
+                patch.object(self.ui, 'press_button', side_effect=lambda *args: self.dialog.children.pop()) as press, \
+                patch('native_auth._keychain_secret', return_value=USER) as read:
+            result = self.prompt(manager='apple_passwords', keychain='test-service')
+        self.assertEqual(result.get('state'), 'verification_submitted', result)
+        self.assertEqual(self.ui.typed, [(field, 47, USER)])
+        verify.assert_called_with(47)
+        read.assert_called_once_with('test-service')
+        press.assert_called_once_with(unlock, 31)
+        self.assertNotIn(USER, json.dumps(result))
+
+    def test_split_sheet_wrong_process_never_reads_keychain(self):
+        for bad in ('field', 'button', 'unreadable', 'sheet', 'system'):
+            with self.subTest(bad=bad), patch('native_auth.time.sleep'):
+                field, unlock = self.split_sheet()
+                if bad == 'button':
+                    unlock.pid = 47
+                elif bad == 'unreadable':
+                    field.pid = None
+                elif bad == 'sheet':
+                    self.window.children[0].pid = 47
+                elif bad == 'system':
+                    self.system_dialog()
+                    self.secure.pid = 47
+                with patch.object(self.ui, 'apple_auth_helper', create=True, return_value=bad != 'field'), \
+                        patch('native_auth._keychain_secret', return_value=USER) as read:
+                    result = self.prompt(target=None if bad == 'system' else 'page', keychain='test-service')
+                read.assert_not_called()
+                self.assertEqual(result.get('state'), 'user_action_required', result)
+                self.assertEqual((self.ui.typed, unlock.presses), ([], 0))
+
+    def test_split_sheet_rechecks_both_owners_before_input_and_press(self):
+        for change in ('field', 'button', 'after_input'):
+            with self.subTest(change=change), patch('native_auth.time.sleep'):
+                field, unlock = self.split_sheet()
+                self.ui.typed.clear()
+
+                def lookup(service):
+                    if change == 'field':
+                        field.pid = 48
+                    if change == 'button':
+                        unlock.pid = 47
+                    return USER
+
+                def fill(node, pid, value):
+                    self.ui.typed.append((node, pid, value))
+                    field.pid = 31
+                    return True
+
+                with patch.object(self.ui, 'apple_auth_helper', create=True, return_value=True), \
+                        patch.object(self.ui, 'fill_secret', side_effect=fill), \
+                        patch('native_auth._keychain_secret', side_effect=lookup):
+                    result = self.prompt(keychain='test-service')
+                self.assertFalse(result['success'], result)
+                self.assertEqual(self.ui.typed, [(field, 47, USER)] if change == 'after_input' else [])
+                self.assertEqual(unlock.presses, 0)
+
+    def test_the_fill_presses_the_nested_password_sheets_own_button(self):
+        self.passkey_sheet(f'Masuk ke “example.org” dengan kunci sandi Anda untuk “{USER}”?')
+        unlock = Node('AXButton', title='Buka Kunci')
+        # The outer passkey sheet also offers Continue. Only the sheet that
+        # holds the secure field may be confirmed by the fill.
+        self.dialog.children.insert(-2, Node('AXButton', title='Continue'))
+        nested = Node('AXSheet', Node('AXTextField', subrole='AXSecureTextField'), unlock)
+        self.dialog.children.append(nested)
+        pressed = []
+
+        def press(button, pid):
+            pressed.append(button)
+            self.dialog.children.remove(nested)
+
+        self.ui.press_button = press
+        with patch('native_auth.time.sleep', side_effect=AssertionError('No polling after a close')):
+            result = self.prompt(secret='task-Mac-secret')
+        self.assertEqual(result.get('state'), 'verification_submitted', result)
+        self.assertEqual(pressed, [unlock])
+
+    def test_unrelated_or_ambiguous_controls_never_read_the_keychain(self):
+        for case in ('other_sheet', 'two_fields', 'two_buttons', 'missing_button'):
+            with self.subTest(case=case):
+                self.ui.typed.clear()
+                self.passkey_sheet(f'Sign in to "example.org" with your passkey for "{USER}"?',
+                                   'Sign In', 'Continue')
+                field = Node('AXSecureTextField')
+                button = Node('AXButton', title='Unlock')
+                nested = Node('AXSheet', field)
+                if case == 'other_sheet':
+                    nested.children.append(Node('AXSheet', button))
+                if case == 'two_fields':
+                    nested.children.append(button)
+                    other = Node('AXSheet', Node('AXSecureTextField'), Node('AXButton', title='OK'))
+                    self.dialog.children.append(other)
+                if case == 'two_buttons':
+                    nested.children.extend([button, Node('AXButton', title='Continue')])
+                self.dialog.children.append(nested)
+                with patch('native_auth._keychain_secret') as read, patch('native_auth.time.sleep'):
+                    result = self.prompt(keychain='test-service')
+                read.assert_not_called()
+                self.assertEqual(result.get('state'), 'user_action_required', result)
+                self.assertEqual((self.ui.typed, self.button.presses, button.presses), ([], 0, 0))
+
+    def test_read_only_secure_field_never_reads_the_keychain_or_presses(self):
+        self.passkey_sheet(f'Masuk ke “example.org” dengan kunci sandi Anda untuk “{USER}”?')
+        button = Node('AXButton', title='Buka')
+        self.dialog.children.append(Node('AXSheet', Node('AXSecureTextField'), button))
+        self.ui.can_fill_secret = lambda field, pid: False
+        with patch('native_auth._keychain_secret', return_value=USER) as read, patch('native_auth.time.sleep'):
+            result = self.prompt(keychain='test-service')
+        read.assert_not_called()
+        self.assertEqual(result.get('state'), 'user_action_required', result)
+        self.assertEqual((self.ui.typed, button.presses), ([], 0))
+
+    def test_rejected_secure_write_never_confirms_or_retries(self):
+        self.system_dialog()
+        with patch.object(self.ui, 'fill_secret', return_value=False) as write:
+            result = self.prompt(target=None, secret=USER)
+        write.assert_called_once_with(self.secure, 89, USER)
+        self.assertEqual(self.confirm.presses, 0)
+        self.assertEqual(result.get('state'), 'user_action_required', result)
+        self.assertNotIn(USER, json.dumps(result))
+
+    def test_sheet_changed_after_secure_write_never_confirms(self):
+        self.passkey_sheet(f'Masuk ke “example.org” dengan kunci sandi Anda untuk “{USER}”?')
+        button = Node('AXButton', title='Buka')
+        sheet = Node('AXSheet', Node('AXSecureTextField'), button)
+        self.dialog.children.append(sheet)
+
+        def replace(field, pid, secret):
+            sheet.children[1] = Node('AXButton', title='Buka')
+            return True
+
+        with patch.object(self.ui, 'fill_secret', side_effect=replace) as write, patch('native_auth.time.sleep'):
+            result = self.prompt(secret=USER)
+        write.assert_called_once()
+        self.assertEqual((button.presses, sheet.children[1].presses), (0, 0))
+        self.assertFalse(result['success'], result)
+        self.assertNotIn(USER, json.dumps(result))
+
+    def test_tab_request_never_reads_keychain_for_another_windows_system_dialog(self):
+        self.window.children = []
+        for manager in (None, 'apple_passwords'):
+            with self.subTest(manager=manager), patch('native_auth._keychain_secret', return_value=USER) as read, \
+                    patch('native_auth._VERIFICATION_WAIT', 0):
+                self.system_dialog()
+                self.ui.typed.clear()
+                result = self.prompt(manager=manager, keychain='test-service')
+                read.assert_not_called()
+                self.assertEqual((self.ui.typed, self.confirm.presses), ([], 0))
+                self.assertEqual(result.get('state'), 'no_prompt', result)
+                self.assertEqual(result['chrome_prompt']['scope'], 'chrome')
+
+    def test_stale_verification_after_keychain_lookup_never_types_or_presses(self):
+        for case in ('tab_lost', 'field_replaced', 'button_replaced', 'system_closed'):
+            with self.subTest(case=case):
+                self.session.owned.add('page')
+                self.ui.typed.clear()
+                if case == 'system_closed':
+                    self.window.children = []
+                    sheet = self.system_dialog()
+                    button = self.confirm
+                else:
+                    self.passkey_sheet(f'Masuk ke “example.org” dengan kunci sandi Anda untuk “{USER}”?')
+                    button = Node('AXButton', title='Buka')
+                    sheet = Node('AXSheet', Node('AXSecureTextField'), button)
+                    self.dialog.children.append(sheet)
+
+                def change(_service):
+                    if case == 'tab_lost':
+                        self.session.owned.clear()
+                    elif case == 'field_replaced':
+                        sheet.children[0] = Node('AXSecureTextField')
+                    elif case == 'button_replaced':
+                        sheet.children[1] = Node('AXButton', title='Buka')
+                    else:
+                        self.ui.system.clear()
+                    return USER
+
+                with patch('native_auth._keychain_secret', side_effect=change) as read, \
+                        patch('native_auth.time.sleep'):
+                    result = self.prompt(target=None if case == 'system_closed' else 'page', keychain='test-service')
+                read.assert_called_once_with('test-service')
+                self.assertEqual((self.ui.typed, button.presses), ([], 0))
+                self.assertFalse(result['success'], result)
+                self.assertNotIn(USER, json.dumps(result))
+
+    def test_a_passkey_choice_without_a_password_request_does_not_read_keychain(self):
+        self.dialog.children = [Node('AXButton', title='Continue')]
+        with patch('native_auth._keychain_secret') as read:
+            result = self.prompt(keychain='test-service')
+        self.assertEqual((result.get('kind'), result.get('state')), ('passkey', 'user_action_required'), result)
+        self.assertEqual((self.dialog.children[0].presses, self.ui.typed), (0, []))
+        read.assert_not_called()
+
+    def test_verification_without_a_secret_never_touches_the_system_dialog(self):
+        self.window.children = []
+        self.system_dialog()
+        result = self.prompt()
+        self.assertEqual(result.get('state'), 'no_prompt', result)
+        self.assertEqual(result.get('chrome_prompt'), {'kind': 'device_verification', 'scope': 'chrome'})
+        self.assertEqual((self.ui.typed, self.confirm.presses), ([], 0))
+
+    def test_verification_never_fills_a_dialog_that_does_not_name_chrome(self):
+        self.window.children = []
+        self.system_dialog(app='Another App')
+        with patch('native_auth._VERIFICATION_WAIT', 0):
+            result = self.prompt(secret='task-Mac-secret')
+        self.assertNotEqual(result.get('state'), 'verification_submitted')
+        self.assertEqual((self.ui.typed, self.confirm.presses), ([], 0))
+
+    def test_verification_reports_a_dialog_that_survives_the_confirmation(self):
+        self.system_dialog()
+        self.ui.close_on_press = False
+        with patch('native_auth.time.sleep', side_effect=lambda _: None):
+            result = self.prompt(target=None, secret='task-Mac-secret')
+        self.assertEqual(result.get('state'), 'verification_pending', result)
+        self.assertEqual(result.get('scope'), 'chrome')
+        self.assertEqual(self.confirm.presses, 1)
+
+    def test_verification_reads_the_mac_password_from_the_keychain_without_echo(self):
+        self.window.children = []
+        self.system_dialog()
+        with patch('native_auth._keychain_secret', return_value='keychain-Mac-secret') as read:
+            result = self.prompt(target=None, keychain='dyra/macos/verify')
+        read.assert_called_once_with('dyra/macos/verify')
+        self.assertEqual(result.get('state'), 'verification_submitted', result)
+        self.assertEqual([secret for _, _, secret in self.ui.typed], ['keychain-Mac-secret'])
+        self.assertNotIn('keychain-Mac-secret', json.dumps(result))
+
+    def test_verification_refuses_two_secret_sources_or_a_wait(self):
+        self.window.children = []
+        self.system_dialog()
+        for kwargs in ({'secret': 'a', 'keychain': 'b'}, {'secret': 'a', 'wait_for_verification': True}):
+            with self.subTest(**kwargs):
+                self.assertFalse(self.prompt(**kwargs)['success'])
+        self.assertEqual((self.ui.typed, self.confirm.presses), ([], 0))
+
+    def test_a_password_sheet_is_never_read_from_a_web_page_field(self):
+        self.passkey_sheet(f'Masuk ke “example.org” dengan kunci sandi Anda untuk “{USER}”?')
+        page = Node('AXWebArea', Node('AXTextField', subrole='AXSecureTextField'))
+        self.dialog.children.append(page)
+        result = self.prompt(secret='task-Mac-secret')
+        self.assertEqual(result.get('state'), 'user_action_required', result)
+        self.assertEqual((self.ui.typed, self.button.presses), ([], 0))
+
+    def add_second_system_dialog(self):
+        second = Node('AXWindow', Node('AXStaticText', title='Google Chrome meminta verifikasi.'),
+                      Node('AXTextField', subrole='AXSecureTextField'),
+                      Node('AXButton', title='Continue'))
+        self.ui.system.append(second)
+
+    def test_two_open_chrome_requests_are_never_guessed(self):
+        self.system_dialog()
+        self.add_second_system_dialog()
+        result = self.prompt(target=None, secret='task-Mac-secret')
+        self.assertFalse(result['success'])
+        self.assertEqual((self.ui.typed, self.confirm.presses), ([], 0))
+
+    def test_password_display_counts_as_a_second_chrome_request(self):
+        self.system_dialog()
+        self.add_second_system_dialog()
+        self.ui.system[1].children[0].attrs['AXTitle'] = 'Google Chrome sedang mencoba menampilkan sandi'
+        self.assertFalse(self.prompt(target=None)['success'])
+        with patch('native_auth._keychain_secret', return_value=USER) as read:
+            result = self.prompt(target=None, keychain='test-service')
+        self.assertFalse(result['success'], result)
+        read.assert_not_called()
+        self.assertEqual((self.ui.typed, self.confirm.presses), ([], 0))
+
+    def test_password_display_stays_visible_without_applying_a_login_secret(self):
+        for text in ('Google Chrome sedang mencoba menampilkan sandi',
+                     'Google Chrome mencoba menampilkan kata sandi.',
+                     'Google Chrome is trying to show passwords.'):
+            with self.subTest(text=text), patch('native_auth._VERIFICATION_WAIT', 0), \
+                    patch('native_auth._keychain_secret', return_value=USER) as read:
+                self.system_dialog().children[0].attrs['AXValue'] = text
+                self.assertEqual(self.prompt(target=None)['state'], 'visible')
+                result = self.prompt(target=None, keychain='test-service')
+                self.assertEqual(result, dict(success=True, scope='chrome',
+                                 kind='device_verification', state='user_action_required'))
+                read.assert_not_called()
+                self.assertEqual((self.ui.typed, self.confirm.presses), ([], 0))
+
+    def test_password_display_replacing_verification_before_input_is_left_alone(self):
+        label = self.system_dialog().children[0]
+
+        def change_request(_):
+            label.attrs['AXValue'] = 'Google Chrome is trying to show passwords.'
+            return USER
+
+        with patch('native_auth._keychain_secret', side_effect=change_request):
+            result = self.prompt(target=None, keychain='test-service')
+        self.assertFalse(result['success'], result)
+        self.assertEqual((self.ui.typed, self.confirm.presses), ([], 0))
+
+    def test_ambiguous_system_signal_does_not_erase_a_tab_selection(self):
+        row, = self.prompt()['choices']
+        self.system_dialog()
+        self.add_second_system_dialog()
+        result = self.prompt(choice=row['choice'])
+        self.assertEqual(self.button.presses, 1)
+        self.assertEqual(result.get('state'), 'choice_pressed', result)
+        self.assertEqual(result['account_ref'], row['account_ref'])
+        self.assertNotIn('chrome_prompt', result)
+        self.assertEqual((self.ui.typed, self.confirm.presses), ([], 0))
+
+    def test_ambiguous_system_signal_after_a_press_reports_pending_without_repeating(self):
+        self.system_dialog()
+
+        def press(button, pid):
+            button.presses += 1
+            self.add_second_system_dialog()
+
+        self.ui.press_button = press
+        with patch('native_auth.time.sleep'):
+            result = self.prompt(target=None, secret=USER)
+        self.assertEqual(self.confirm.presses, 1)
+        self.assertEqual(result.get('state'), 'verification_pending', result)
+
+    def test_unreadable_second_window_does_not_prove_unique_ownership(self):
+        self.system_dialog()
+        unreadable = Node('AXWindow')
+        self.ui.system.append(unreadable)
+        text = self.ui.text
+
+        def inspect(node, key):
+            if node is unreadable:
+                raise ConsentError('consent_ax_read:-25204')
+            return text(node, key)
+
+        self.ui.text = inspect
+        with patch('native_auth._keychain_secret', return_value=USER) as read:
+            result = self.prompt(target=None, keychain='test-service')
+        self.assertFalse(result['success'])
+        read.assert_not_called()
+        self.assertEqual((self.ui.typed, self.confirm.presses), ([], 0))
+
+    def test_empty_tab_reports_late_verification_without_acting_on_a_different_request(self):
+        self.window.children = []
+        self.system_dialog()
+        elapsed = [0.0]
+
+        def arrive(seconds):
+            elapsed[0] += seconds
+            self.passkey_sheet(f'Masuk ke “example.org” dengan kunci sandi Anda untuk “{USER}”?')
+            self.dialog.children.append(Node('AXStaticText', title='Apple Passwords'))
+            self.dialog.children.append(Node('AXSheet', Node('AXSecureTextField'), Node('AXButton', title='Buka')))
+
+        with patch('native_auth.time.sleep', side_effect=arrive), \
+                patch('native_auth.time.monotonic', side_effect=lambda: elapsed[0]), \
+                patch('native_auth._keychain_secret') as read:
+            result = self.prompt(manager='apple_passwords', keychain='test-service')
+        self.assertEqual(result.get('scope'), 'tab', result)
+        self.assertEqual(result['kind'], 'device_verification')
+        self.assertEqual(result['state'], 'user_action_required')
+        self.assertEqual(result['chrome_prompt']['scope'], 'chrome')
+        self.assertGreater(elapsed[0], 0)
+        read.assert_not_called()
+        self.assertEqual((self.ui.typed, self.confirm.presses, self.activations), ([], 0, []))
+
+    def test_empty_tab_wait_stops_on_navigation_or_task_end(self):
+        self.window.children = []
+        for change in ('navigate', 'stop'):
+            self.pages[0]['url'] = self.window.attrs['AXDocument'] = URL
+            self.session.owned.add('page')
+
+            def changed(_):
+                if change == 'stop':
+                    self.session.owned.clear()
+                else:
+                    self.pages[0]['url'] = self.window.attrs['AXDocument'] = URL + '/next'
+
+            with self.subTest(change=change), patch('native_auth.time.sleep', side_effect=changed) as sleep, \
+                    patch('native_auth._keychain_secret') as read:
+                result = self.prompt(keychain='test-service')
+                self.assertFalse(result['success'], result)
+                sleep.assert_called_once()
+                read.assert_not_called()
+        self.assertEqual(self.ui.typed, [])
+
+    def test_empty_tab_wait_has_a_single_arrival_budget(self):
+        self.window.children = []
+        elapsed = [0.0]
+
+        def advance(seconds):
+            elapsed[0] += seconds
+
+        with patch('native_auth.time.sleep', side_effect=advance), \
+                patch('native_auth.time.monotonic', side_effect=lambda: elapsed[0]):
+            self.assertEqual(self.prompt()['state'], 'no_prompt')
+            self.assertEqual(elapsed[0], 0)
+            self.assertEqual(self.prompt(secret=USER)['state'], 'no_prompt')
+        self.assertGreaterEqual(elapsed[0], 4.75)
+        self.assertLessEqual(elapsed[0], 5.0)
+        self.assertEqual((self.ui.typed, self.activations), ([], []))
+
+    def test_system_arrival_wait_stops_before_another_scan_after_stop_or_expiry(self):
+        for reason in ('stop', 'expiry'):
+            self.session.owned.add('page')
+            with self.subTest(reason=reason), patch('native_auth.time') as clock, \
+                    patch('psutil.process_iter', return_value=[]) as scans:
+                clock.monotonic.side_effect = lambda: 6 * clock.sleep.call_count
+                if reason == 'stop':
+                    clock.sleep.side_effect = lambda _: self.session.owned.clear()
+                result = self.prompt(target=None, secret=USER)
+                self.assertEqual(scans.call_count, 1)
+                self.assertEqual(result['success'], reason == 'expiry')
+        self.assertEqual(self.ui.typed, [])
+
+    def test_system_only_request_waits_for_a_late_system_prompt(self):
+        self.window.children = []
+        self.system_dialog()
+        self.ui.system = []
+        elapsed = [0.0]
+
+        def arrive(seconds):
+            elapsed[0] += seconds
+            self.ui.system = [self.system_window]
+
+        with patch('native_auth.time.sleep', side_effect=arrive), \
+                patch('native_auth.time.monotonic', side_effect=lambda: elapsed[0]):
+            result = self.prompt(target=None, secret='task-Mac-secret')
+        self.assertEqual(result.get('state'), 'verification_submitted', result)
+        self.assertGreater(elapsed[0], 0)
+        self.assertEqual(self.confirm.presses, 1)
+        self.assertEqual(len(self.ui.typed), 1)
+
+    def test_prompt_that_never_arrives_does_not_type_anywhere(self):
+        self.window.children = []
+        elapsed = [0.0]
+
+        def advance(seconds):
+            elapsed[0] += seconds
+
+        with patch('native_auth.time.sleep', side_effect=advance), \
+                patch('native_auth.time.monotonic', side_effect=lambda: elapsed[0]):
+            result = self.prompt(target=None, secret='task-Mac-secret')
+        self.assertEqual(result.get('state'), 'no_prompt', result)
+        self.assertGreater(elapsed[0], 0)
+        self.assertLessEqual(elapsed[0], 5.0)
+        self.assertEqual(self.ui.typed, [])
+
+    def test_system_only_verification_is_filled_from_a_supplied_secret(self):
+        self.system_dialog()
+        with patch.object(self.session.wire, 'call', side_effect=AssertionError('CDP must not be used')):
+            result = self.prompt(target=None, secret='task-Mac-secret')
+        self.assertEqual(result.get('state'), 'verification_submitted', result)
+        self.assertEqual(result.get('scope'), 'chrome')
+        self.assertEqual([secret for _, _, secret in self.ui.typed], ['task-Mac-secret'])
+
     def system_prompt(self, app='Google Chrome'):
         process = SimpleNamespace(pid=89, info={'name': 'SecurityAgent'},
                                   exe=lambda: '/System/Library/Frameworks/Security.framework/Versions/A/'
@@ -694,6 +1539,174 @@ class PromptTests(unittest.TestCase):
             self.assertEqual(self.prompt(target=None), dict(success=True, scope='chrome', state='no_prompt'))
         self.assertEqual((self.activations, self.cancel.presses), ([], 0))
 
+    def test_wait_for_chrome_verification_rechecks_without_contacting_chrome(self):
+        system = self.system_prompt()
+        with patch.object(self.session.wire, 'call', side_effect=AssertionError('Unexpected CDP call')), \
+                patch('native_auth.time.sleep', side_effect=lambda _: system.children.clear()) as sleep:
+            self.assertEqual(self.prompt(target=None)['state'], 'visible')
+            sleep.assert_not_called()
+            self.assertEqual(self.prompt(target=None, wait_for_verification=True),
+                             dict(success=True, scope='chrome', state='no_prompt'))
+            sleep.assert_called_once()
+        self.assertEqual((self.activations, self.cancel.presses), ([], 0))
+
+    def test_wait_for_tab_verification_returns_current_confirmation_without_replaying_it(self):
+        self.passkey_sheet(f'Masuk ke “example.org” dengan kunci sandi Anda untuk “{USER}”?')
+        self.dialog.children.append(Node('AXSheet', Node('AXSecureTextField')))
+        with patch('native_auth.time.sleep', side_effect=lambda _: self.dialog.children.pop()) as sleep:
+            self.assertEqual(self.prompt(USER, wait_for_verification=True)['kind'], 'device_verification')
+            sleep.assert_not_called()
+            result = self.prompt(wait_for_verification=True)
+            self.assertEqual((result.get('state'), result.get('step')), ('account_required', 'confirm'))
+            sleep.assert_called_once()
+        self.assertEqual((self.button.presses, self.cancel.presses, self.activations), (0, 0, []))
+
+    def test_wait_does_not_block_a_tab_on_a_shared_chrome_signal(self):
+        self.system_prompt()
+        with patch('native_auth.time.sleep', side_effect=AssertionError('Unrelated wait')):
+            result = self.prompt(wait_for_verification=True)
+            self.assertEqual(result['state'], 'account_required')
+            self.assertEqual(result['chrome_prompt']['scope'], 'chrome')
+            with patch.object(self.session.wire, 'call', side_effect=TimeoutError):
+                self.assertEqual(self.prompt(wait_for_verification=True)['scope'], 'chrome')
+        self.assertEqual((self.cancel.presses, self.button.presses), (0, 0))
+
+    def test_wait_reports_a_still_visible_prompt_when_the_polling_budget_expires(self):
+        self.system_prompt()
+        with patch('native_auth.time') as clock:
+            clock.monotonic.side_effect = lambda: 20 * clock.sleep.call_count
+            result = self.prompt(target=None, wait_for_verification=True)
+            self.assertEqual(result, dict(success=True, scope='chrome',
+                                          state='visible', kind='device_verification'))
+            clock.sleep.assert_called_once()
+        self.assertEqual(self.cancel.presses, 0)
+
+    def test_wait_never_begins_a_read_after_the_ten_second_budget(self):
+        self.system_prompt()
+        starts = []
+        roots = self.ui.roots
+        with patch('native_auth.time') as clock:
+            # Each inspection costs 100 ms, so the next half-second tick after
+            # the 9.6 s observation would land at 10.2 s.
+            clock.monotonic.side_effect = lambda: len(starts) * 0.1 + clock.sleep.call_count * 0.5
+
+            def observe(pid):
+                starts.append(clock.monotonic())
+                return roots(pid)
+
+            self.ui.roots = observe
+            result = self.prompt(target=None, wait_for_verification=True)
+        self.assertEqual(result, dict(success=True, scope='chrome', state='visible', kind='device_verification'))
+        self.assertAlmostEqual(starts[-1], 9.6)
+        self.assertEqual(clock.sleep.call_count, len(starts) - 1)  # No sleep if another poll cannot fit.
+        self.assertEqual(self.cancel.presses, 0)
+
+    def test_wait_discards_the_last_status_when_the_tab_is_lost_at_the_deadline(self):
+        self.passkey_sheet(f'Masuk ke “example.org” dengan kunci sandi Anda untuk “{USER}”?')
+        self.dialog.children.append(Node('AXSheet', Node('AXSecureTextField')))
+        self.session.owned.add('other')
+        with patch('native_auth.time') as clock, patch.object(self.session.wire, 'call', wraps=self.cdp) as cdp:
+            clock.monotonic.side_effect = lambda: 10 * clock.sleep.call_count
+            clock.sleep.side_effect = lambda _: self.session.owned.remove('page')
+            result = self.prompt(wait_for_verification=True)
+        self.assertFalse(result['success'])
+        self.assertNotIn('state', result)
+        self.assertEqual(cdp.call_count, 2)  # Only the initial document and window lookup.
+        self.assertEqual((self.button.presses, self.cancel.presses, self.activations), (0, 0, []))
+
+    def test_wait_limits_each_cdp_read_and_stops_before_the_next_lookup(self):
+        self.passkey_sheet(f'Masuk ke “example.org” dengan kunci sandi Anda untuk “{USER}”?')
+        self.dialog.children.append(Node('AXSheet', Node('AXSecureTextField')))
+        late_calls = []
+        with patch('native_auth.time') as clock:
+            clock.monotonic.return_value = 0
+            clock.sleep.side_effect = lambda _: setattr(clock.monotonic, 'return_value', 9.75)
+
+            def slow_inventory(method, params=None, **kwargs):
+                if clock.sleep.called:
+                    late_calls.append((method, kwargs['timeout']))
+                    clock.monotonic.return_value = 10
+                return self.cdp(method, params, **kwargs)
+
+            self.session.wire.call = slow_inventory
+            result = self.prompt(wait_for_verification=True)
+        self.assertEqual(late_calls, [('Target.getTargets', 0.25)])
+        self.assertNotEqual(result.get('state'), 'no_prompt')
+        self.assertEqual((self.button.presses, self.cancel.presses, self.activations), (0, 0, []))
+
+    def test_wait_caps_both_accessibility_scopes_at_the_original_deadline(self):
+        self.passkey_sheet(f'Masuk ke “example.org” dengan kunci sandi Anda untuk “{USER}”?')
+        self.dialog.children.append(Node('AXSheet', Node('AXSecureTextField')))
+        self.system_prompt()
+        roots = self.ui.roots
+        deadlines = []
+
+        def observe(pid):
+            deadlines.append((pid, self.ui.deadline))
+            return roots(pid)
+
+        with patch.object(self.ui, 'roots', side_effect=observe), patch('native_auth.time') as clock:
+            clock.monotonic.side_effect = lambda: (0, 9.75, 10)[clock.sleep.call_count]
+            result = self.prompt(wait_for_verification=True)
+        self.assertEqual(deadlines, [(31, 5), (89, 2), (31, 10), (89, 10)])
+        self.assertEqual(result['scope'], 'tab')
+        self.assertEqual(result['chrome_prompt']['scope'], 'chrome')
+        self.assertEqual((self.button.presses, self.cancel.presses, self.activations), (0, 0, []))
+
+    def test_wait_rejects_a_clear_result_that_arrives_after_the_deadline(self):
+        self.passkey_sheet(f'Masuk ke “example.org” dengan kunci sandi Anda untuk “{USER}”?')
+        self.dialog.children.append(Node('AXSheet', Node('AXSecureTextField')))
+        system = self.system_prompt()
+        roots = self.ui.roots
+        for target, dialog in ((None, system), ('page', self.window)):
+            with self.subTest(target=target), patch('native_auth.time') as clock:
+                clock.monotonic.return_value = 0
+                clock.sleep.side_effect = lambda _: setattr(clock.monotonic, 'return_value', 9.75)
+
+                def late_read(pid):
+                    if clock.sleep.called:
+                        clock.monotonic.return_value = 10.01
+                        dialog.children.clear()
+                    return roots(pid)
+
+                self.ui.roots = late_read
+                result = self.prompt(target=target, wait_for_verification=True)
+                self.assertFalse(result['success'])
+                self.assertNotIn('state', result)
+                self.assertIn('expired', result['error'])
+        self.assertEqual((self.button.presses, self.cancel.presses, self.activations), (0, 0, []))
+
+    def test_wait_discards_a_tab_result_if_ownership_changes_during_the_last_read(self):
+        self.passkey_sheet(f'Masuk ke “example.org” dengan kunci sandi Anda untuk “{USER}”?')
+        self.dialog.children.append(Node('AXSheet', Node('AXSecureTextField')))
+
+        def read(_):
+            if not self.window.children:
+                self.session.owned.clear()
+            return False
+
+        with patch('native_auth.time.sleep', side_effect=lambda _: self.window.children.clear()), \
+                patch('native_auth._chrome_verification', side_effect=read):
+            self.assertFalse(self.prompt(wait_for_verification=True)['success'])
+        self.assertEqual((self.cancel.presses, self.button.presses), (0, 0))
+
+    def test_wait_respects_hermes_stop_before_reading_again(self):
+        def stop(_):
+            self.provider.stopped(session_key='route')
+
+        with patch.object(self.provider, 'close_session', return_value=True) as close, \
+                patch('native_auth._chrome_verification', side_effect=[True, False]) as read, \
+                patch('native_auth.time.sleep', side_effect=stop):
+            result = self.prompt(target=None, wait_for_verification=True)
+            self.assertFalse(result['success'])
+            close.assert_called_once_with('id')
+            read.assert_called_once()
+
+    def test_wait_does_not_report_clear_on_an_unreadable_system_dialog(self):
+        with patch('native_auth._chrome_verification', side_effect=[True, None]), \
+                patch('native_auth.time.sleep'):
+            self.assertFalse(self.prompt(target=None, wait_for_verification=True)['success'])
+
     def test_device_only_inspection_cannot_act_or_use_another_session(self):
         self.system_prompt()
         for args in (dict(account=USER), dict(choice='stale'), dict(focus=True), dict(task='peer')):
@@ -755,6 +1768,8 @@ class PromptTests(unittest.TestCase):
         label = self.system_prompt().children[0]
         self.block_chrome_ax()
         for text in ('Aplikasi lain meminta akses ke data Google Chrome.',
+                     'Aplikasi lain sedang mencoba menampilkan sandi Google Chrome.',
+                     'Google Chrome Helper sedang mencoba menampilkan sandi',
                      'Another App wants to use “Google Chrome” in your keychain.',
                      'Google Chrome Helper meminta verifikasi.',
                      'Google Chrome is the item requested by Another App.'):
@@ -764,6 +1779,19 @@ class PromptTests(unittest.TestCase):
             with self.subTest(text=text, failure='cdp'), patch.object(
                     self.session.wire, 'call', side_effect=TimeoutError('CDP timeout')):
                 self.assertEqual(self.prompt().get('error'), 'CDP timeout')
+        self.assertEqual(self.cancel.presses, 0)
+
+    def test_indonesian_chrome_password_prompt_is_visible_until_dismissed(self):
+        system = self.system_prompt()
+        system.children[0].attrs['AXValue'] = 'Google Chrome sedang mencoba menampilkan sandi'
+        self.assertEqual(self.prompt(target=None), dict(success=True, scope='chrome',
+                         state='visible', kind='device_verification'))
+        with patch.object(self.session.wire, 'call', side_effect=TimeoutError):
+            self.assertEqual(self.prompt(), dict(success=True, scope='chrome',
+                             state='user_action_required', kind='device_verification'))
+        with patch('native_auth.time.sleep', side_effect=lambda _: system.children.clear()):
+            self.assertEqual(self.prompt(target=None, wait_for_verification=True)['state'], 'no_prompt')
+        self.assertEqual(self.ui.typed, [])
         self.assertEqual(self.cancel.presses, 0)
 
     def test_chrome_as_requester_in_localized_system_prompts(self):
