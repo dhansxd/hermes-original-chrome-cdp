@@ -39,6 +39,8 @@ Rujukan kode pada tabel ini dikunci ke revisi yang diperiksa. Perubahan upstream
 
 ## Hasil pemeriksaan lokal
 
+**Koreksi dari pengujian tahap 1.** Pemetaan toolset di bawah hanya menunjukkan nama yang terdaftar. Di Hermes 1.0.2, [penyusunan schema sesi](https://github.com/NousResearch/hermes-agent/blob/750c82d8c6ea29fe0d431cd71d4baef86692eb64/tools/schemas.py#L209) menyembunyikan `browser_exec` saat `terminal` tidak tersedia, karena kode browser dapat menjalankan Python. Percobaan CLI dengan `browser` saja tidak dapat memanggilnya. Profil uji sementara memakai `browser,terminal` dengan model lokal terprogram yang hanya meminta `browser_exec`. Periksa izin efektif sebelum tahap otomasi. Jangan memperluas izin profil pengguna secara otomatis.
+
 | Skenario | Hasil | Batas kesimpulan |
 |---|---|---|
 | Ekspor sementara `git archive 6b9b106`, lalu jalankan suite unit dari ekspor | **392 lulus**, 5,685 detik | Pembanding kode yang terpasang. |

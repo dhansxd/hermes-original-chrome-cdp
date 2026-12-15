@@ -21,7 +21,7 @@ Develop site extensions on `codex/chrome-site-extensions`, based on `codex/chrom
 
 The goal is to install and update per-site DOM catalogs, actions and automation independently of the browser plugin. A person or an agent can supply a catalog. Automatic learning is optional. The requested use cases include accepting message requests, replying to DMs and comments, and publishing scheduled posts.
 
-See the [research and baseline audit](docs/SITE-EXTENSIONS-AUDIT.md) and the [proposed product requirements and staged tests](docs/superpowers/specs/2026-12-16-site-extensions-design.md). The design is under review. The installed provider remains unchanged.
+See the [research and baseline audit](docs/SITE-EXTENSIONS-AUDIT.md), [product requirements](docs/superpowers/specs/2026-12-16-site-extensions-design.md) and [stage 1 implementation and tests](docs/superpowers/plans/2026-12-16-site-reader.md). The experimental reader matches a known account, item and scoped control from a profile-local catalog when explicitly called inside native `browser_exec`. It has no page actions, installer or background jobs. The installed provider remains unchanged.
 
 ## Native authentication prompts
 

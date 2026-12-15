@@ -1,6 +1,6 @@
 # PRD · Ekstensi situs dan otomasi untuk Original Chrome
 
-**Status** — Usulan produk untuk ditinjau, 16 Desember 2026. Belum terpasang.
+**Status** — Tahap 1 berupa prototipe baca di cabang eksperimen, 16 Desember 2026. Belum terpasang di profil default. Tahap lanjutan masih berupa usulan.
 
 **Cabang** — `codex/chrome-site-extensions`, dimulai dari `codex/chrome-login-verification` versi 0.22.0 di `6b9b106`.
 
@@ -182,7 +182,7 @@ Jangan menjanjikan pengiriman tepat satu kali melalui DOM. Masih ada sela antara
 
 ## 7. Urutan implementasi dan syarat lulus
 
-Semua angka di bagian ini adalah **target uji yang diusulkan**, bukan hasil yang sudah diperoleh. Tahap 0 sudah dilakukan. Tahap berikutnya dikerjakan berurutan di cabang eksperimen. Pertahankan instalasi default selama pengembangan.
+Angka di kolom syarat lulus adalah target uji. Lihat [catatan pelaksanaan tahap 1](../plans/2026-12-16-site-reader.md) untuk hasil aktual. Tahap berikutnya dikerjakan berurutan di cabang eksperimen. Pertahankan instalasi default selama pengembangan.
 
 | Tahap | Yang dibuat atau diuji | Syarat lulus sebelum maju |
 |---|---|---|
@@ -206,4 +206,4 @@ Semua angka di bagian ini adalah **target uji yang diusulkan**, bukan hasil yang
 
 Jeda job yang terdampak dan hentikan pekerjaan aktif. Rekonsiliasi tindakan yang mungkin sudah terjadi. Lepaskan versi paket bermasalah atau kembalikan versi terakhir yang lulus. Jika provider terpengaruh, gunakan [prosedur resmi Hermes](../../../README.md#update-and-lifecycle) untuk kembali ke versi dasar. Jangan menghapus riwayat pencegahan duplikasi ketika mengganti versi. Posting dan pesan yang telanjur terkirim tidak dapat dibatalkan oleh rollback kode.
 
-**Langkah pertama setelah PRD disepakati** ialah tahap 1. Jika Hermes tidak dapat memilih sesi yang tepat, membaca paket dari tugas baru atau mengenali target secara konsisten, selesaikan masalah itu di simulasi sebelum membangun pengiriman. Jangan mulai dari recorder global, daemon tambahan atau penulisan adapter untuk banyak situs sekaligus.
+Jika Hermes tidak dapat memilih sesi yang tepat, membaca paket dari tugas baru atau mengenali target secara konsisten, selesaikan masalah itu di simulasi sebelum membangun pengiriman. Jangan mulai dari recorder global, daemon tambahan atau penulisan adapter untuk banyak situs sekaligus.
