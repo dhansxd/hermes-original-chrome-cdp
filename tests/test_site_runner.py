@@ -12,6 +12,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import site_packages
 from site_packages import _sites, disable_site, install_site, restore_site
 from site_runner import _monitor_window, bind_monitor, scan_monitor
 
@@ -120,3 +121,14 @@ class MonitorTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             bind_monitor('sample', 'count', url='http://127.0.0.1:8124/list', account=self.account,
                          device='local', profile='Default')
+
+    def test_interrupted_removal_revokes_monitor_before_deleting_files(self):
+        self.scan([self.old])
+        history = self.db.read_bytes()
+        with patch('shutil.rmtree', side_effect=OSError('interrupted')), self.assertRaises(OSError):
+            site_packages.remove_site('sample')
+        self.assertEqual(self.scan([], visit=lambda _: self.fail('opened'))['status'], 'inactive')
+        self.install()
+        self.assertEqual(self.scan([], visit=lambda _: self.fail('reopened'))['status'], 'inactive')
+        self.assertEqual(self.db.read_bytes(), history)
+        self.assertEqual(self.scan([self.old], self.bind('fresh'))['status'], 'baseline')

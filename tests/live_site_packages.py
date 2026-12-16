@@ -175,6 +175,69 @@ for enabled in (True, False):
 """)
         self.assertEqual(metrics.count('LOOKUP_MS'), 2)
         print(metrics.strip(), flush=True)
+        # A fresh task installs a data-only extension and one carrying dormant Python.
+        setup += """
+from site_packages import list_sites, remove_site, site_manifests
+def versions(site):
+    visit(origins[site] + '/' + site)
+    return [(m['id'], m['version']) for m in site_manifests(js('location.origin'))]
+"""
+        fourth = Task(home)
+        self.addCleanup(fourth.end)
+        run(fourth, """
+import json
+for name, site in [('riset', 'inbox'), ('formulir', 'comments')]:
+    folder = home / name
+    folder.mkdir()
+    manifest = dict(format=2, id=name, version='1', origins=[origins[site]],
+                    controls={'detail': {'selectors': ['article button', 'section a']}})
+    if name == 'riset':
+        manifest['automations'] = ['hitung']
+        (folder / 'automation.py').write_text("raise AssertionError('imported')\\ndef hitung(): return 1")
+    (folder / 'manifest.json').write_text(json.dumps(manifest))
+    install_site(js, folder)
+assert versions('inbox') == [('riset', '1')]
+assert versions('comments') == [('formulir', '1')]
+""")
+        run(fourth, """
+import json
+path = home / 'riset' / 'manifest.json'
+data = json.loads(path.read_text())
+data['version'] = '2'
+data['controls']['detail']['selectors'].append('[')
+path.write_text(json.dumps(data))
+try:
+    install_site(js, path.parent)
+except ValueError:
+    pass
+else:
+    raise AssertionError('Chrome accepted a broken selector')
+data['controls']['detail']['selectors'].pop()
+path.write_text(json.dumps(data))
+install_site(js, path.parent)
+assert versions('inbox') == [('riset', '1')]
+""")
+        fifth = Task(home)
+        self.addCleanup(fifth.end)
+        run(fifth, """
+assert versions('inbox') == [('riset', '2')]
+disable_site('riset')
+assert versions('inbox') == []
+restore_site(js, 'riset', '1')
+assert any(p['package'] == 'riset' and p['version'] == '1' and p['enabled'] for p in list_sites())
+remove_site('riset')
+assert not list((home / 'scripts').glob('site-monitor-*.py'))
+assert versions('comments') == [('formulir', '1')]
+install_site(js, home / 'riset')
+assert versions('inbox') == []
+""")
+        run(fourth, """
+assert versions('inbox') == []
+assert versions('comments') == [('formulir', '1')]
+remove_site('riset')
+remove_site('formulir')
+assert {p['package'] for p in list_sites()} == {'inbox', 'comments'}
+""")
         for server in servers:
             self.assertGreater(server.visits, 0)
             self.assertEqual(server.effects, [])

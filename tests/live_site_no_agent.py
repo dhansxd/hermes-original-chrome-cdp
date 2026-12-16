@@ -161,9 +161,8 @@ fire(create_job('Observe the local test list.', '0 0 1 1 *', deliver='local', fa
     def test_paused_disabled_and_removed(self):
         model = self.model(lambda request: Text('Unexpected model call.'))
         self.driver(SETUP + BIND + """
-import shutil
 from cron.jobs import pause_job, resume_job
-from site_packages import disable_site, _change
+from site_packages import disable_site, remove_site
 job = create(script)
 trigger_job(job['id'])
 pause_job(job['id'])
@@ -171,10 +170,7 @@ assert tick(verbose=False, sync=True) == 0
 disable_site('dm')
 resume_job(job['id'])
 fire(job)
-# F3 will supply the public removal API. Here remove the package in this disposable home.
-with _change() as (root, index):
-    del index['versions']['dm']
-    shutil.rmtree(root / 'dm')
+remove_site('dm')
 install_site(lambda selector: True, home / 'dm.json')
 fire(job)
 """)

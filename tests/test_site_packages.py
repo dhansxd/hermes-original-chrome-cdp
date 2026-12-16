@@ -8,6 +8,7 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import site_packages as sites
 from package_lifecycle import STATE_DIRECTORY
 from site_packages import disable_site, install_site, restore_site
 from site_reader import read_site
@@ -41,6 +42,155 @@ class SitePackagesTests(unittest.TestCase):
 
     def task(self, number, alias=1):
         os.environ['BU_NAME'] = f'hc-{number:020x}-{alias:020x}'
+
+    def extension(self, name='riset', version='1', **changes):
+        source = self.home / name / version
+        source.mkdir(parents=True, exist_ok=True)
+        package = dict(format=2, id=name, version=version, origins=[self.other],
+                       controls={'cari': {'selectors': ['input[type=search]']}})
+        if name == 'riset':
+            package['controls']['terbaru'] = {'selectors': ['[data-view=latest]', 'a.latest']}
+            package['automations'] = ['hitung_baru', 'ringkas_baru']
+            (source / 'automation.py').write_text(
+                "raise RuntimeError('Module imported')\n"
+                "def hitung_baru(): return 1\ndef ringkas_baru(): return 2\n")
+        package.update(changes)
+        (source / 'manifest.json').write_text(json.dumps(package))
+        return source
+
+    def test_two_extensions_and_legacy_catalog_survive_independent_changes(self):
+        self.install()
+        research = self.extension()
+        install_site(self.js, research)
+        self.assertIn('a.latest', self.js.call_args.args[0])
+        forms = self.extension('formulir', origins=[self.origin], paths=['/form'])
+        install_site(self.js, forms)
+        self.assertEqual(self.read()['package'], 'mail')
+        self.assertEqual(self.read(self.other), {'status': 'no_package'})
+        self.assertFalse((self.sites / 'formulir/1/automation.py').exists())
+        self.assertEqual((self.sites / 'riset/1/automation.py').read_bytes(),
+                         (research / 'automation.py').read_bytes())
+        self.task(1)
+        self.assertEqual(next(sites.site_manifests(self.other))['version'], '1')
+        install_site(self.js, self.extension(version='2'))
+        self.task(1, alias=2)
+        self.assertEqual(next(sites.site_manifests(self.other))['version'], '1')
+        self.task(2)
+        self.assertEqual(next(sites.site_manifests(self.other))['version'], '2')
+        disable_site('riset')
+        self.assertFalse(list(sites.site_manifests(self.other)))
+        self.assertFalse(any(p['enabled'] for p in sites.list_sites() if p['package'] == 'riset'))
+        restore_site(self.js, 'riset', '1')
+        self.task(3)
+        self.assertEqual(next(sites.site_manifests(self.other))['version'], '1')
+        with tempfile.TemporaryDirectory() as other_home, patch.dict(os.environ, HERMES_HOME=other_home):
+            self.assertEqual(sites.list_sites(), [])
+            with self.assertRaises(ValueError):
+                sites.remove_site('riset')
+        sites.remove_site('riset')
+        self.assertFalse((self.sites / 'riset').exists())
+        self.assertEqual({p['package'] for p in sites.list_sites()}, {'formulir', 'mail'})
+        self.assertEqual(self.read()['package'], 'mail')
+        self.assertTrue((research / 'automation.py').exists())
+        with self.assertRaises(ValueError):
+            restore_site(self.js, 'riset', '2')
+
+    def test_failed_update_keeps_old_package_and_never_runs_module(self):
+        install_site(self.js, self.extension())
+        for change in ({'controls': {'x': {'selectors': []}}}, {'automations': ['unknown']},
+                       {'automations': ['hitung_baru', 'hitung_baru']}, {'paths': ['bad']},
+                       {'format': 2.0}, {'catalog': self.package['catalog']}):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                install_site(self.js, self.extension(version='2', **change))
+        src = self.extension(version='2')
+        module = src / 'automation.py'
+        for code in ('def unfinished(', None):
+            if code:
+                module.write_text(code)
+            else:
+                module.unlink()
+            with self.assertRaises(ValueError):
+                install_site(self.js, src)
+        module.symlink_to(self.sites / 'riset/1/automation.py')
+        with self.assertRaises(ValueError):
+            install_site(self.js, src)
+        self.assertFalse((self.sites / 'riset/2').exists())
+        self.assertEqual(next(sites.site_manifests(self.other))['version'], '1')
+
+    def test_module_is_immutable_and_rechecked_even_after_restart(self):
+        source = self.extension()
+        install_site(self.js, source)
+        module = source / 'automation.py'
+        module.write_bytes(module.read_bytes() + b'# changed\n')
+        with self.assertRaises(ValueError):
+            install_site(self.js, source)
+        saved = self.sites / 'riset/1/automation.py'
+        saved.write_bytes(module.read_bytes())
+        self.assertFalse(list(sites.site_manifests(self.other)))
+        with self.assertRaises(ValueError):
+            restore_site(self.js, 'riset', '1')
+        saved.unlink()
+        self.assertFalse(list(sites.site_manifests(self.other)))
+
+    def test_interrupted_module_publication_can_retry(self):
+        install_site(self.js, self.extension())
+        update = self.extension(version='2')
+        replace = os.replace
+
+        def interrupt(source, destination):
+            if Path(destination).name == 'index.json':
+                raise OSError('interrupted')
+            replace(source, destination)
+
+        with patch('site_packages.os.replace', side_effect=interrupt), self.assertRaises(OSError):
+            install_site(self.js, update)
+        self.assertEqual(next(sites.site_manifests(self.other))['version'], '1')
+        install_site(self.js, update)
+        self.assertEqual(next(sites.site_manifests(self.other))['version'], '2')
+
+    def test_removed_and_reinstalled_id_cannot_revive_old_task(self):
+        self.install()
+        self.task(1)
+        self.assertEqual(self.read()['status'], 'matched')
+        disable_site('mail')
+        sites.remove_site('mail')
+        self.install()
+        self.task(1, alias=2)
+        self.assertEqual(self.read(), {'status': 'no_package'})
+        self.task(2)
+        self.assertEqual(self.read()['status'], 'matched')
+
+    def test_loose_directory_does_not_register_format_two(self):
+        source = self.extension('formulir')
+        self.sites.mkdir(parents=True)
+        source.parent.rename(self.sites / 'formulir')
+        self.assertEqual(sites.list_sites(), [])
+
+    def test_case_alias_cannot_share_another_packages_directory(self):
+        self.install()
+        if (self.sites / 'MAIL').exists():
+            with self.assertRaises(ValueError):
+                self.install(id='MAIL', version='2', origins=[self.other])
+            self.assertEqual(self.read()['status'], 'matched')
+        else:
+            self.install(id='MAIL', version='2', origins=[self.other])
+            sites.remove_site('mail')
+            self.assertEqual(self.read(self.other)['status'], 'matched')
+
+    def test_legacy_snapshot_survives_upgrade_but_not_reinstallation(self):
+        self.install()
+        index_file = self.sites / 'index.json'
+        index = json.loads(index_file.read_text())
+        index.pop('installations', None)
+        index_file.write_text(json.dumps(index))
+        self.task(1)
+        path = self.home / f'.site-packages-hc-{1:020x}.json'
+        path.write_text(json.dumps(index['origins']))
+        self.install(version='2')
+        self.assertEqual(self.read()['version'], '1')
+        sites.remove_site('mail')
+        self.install()
+        self.assertEqual(self.read(), {'status': 'no_package'})
 
     def test_one_install_path_for_two_sites_and_rollback(self):
         for name, origin in [('mail', self.origin), ('feed', self.other)]:

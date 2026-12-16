@@ -1,10 +1,13 @@
-"""Profile-local catalog versions for explicit use inside native browser_exec."""
+"""Profile-local site packages. Installation and lookup never execute extension code."""
+import ast
 import fcntl
 import hashlib
 import json
 import os
 import re
+import shutil
 import tempfile
+import uuid
 from contextlib import contextmanager
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -37,11 +40,10 @@ def _origin(value):
 
 
 def _validate(package):
-    required = {'format', 'id', 'version', 'origins', 'catalog'}
+    required = {'format', 'id', 'version', 'origins'}
     if (not isinstance(package, dict) or not required <= package.keys()
-            or package.keys() - required - {'paths', 'notes', 'observation', 'simulation'}
-            or type(package['format']) is not int or package['format'] != 1):
-        raise ValueError('Expected a format 1 read-only catalog')
+            or type(package['format']) is not int or package['format'] not in (1, 2)):
+        raise ValueError('Expected a format 1 or 2 site manifest')
     _identifier(package['id'])
     _identifier(package['version'])
     origins = package['origins']
@@ -53,6 +55,24 @@ def _validate(package):
     if not isinstance(paths, list) or not paths or not all(
             isinstance(p, str) and re.fullmatch(r'/[^?#\s\\]*', p) for p in paths):
         raise ValueError('Expected exact URL pathnames')
+    if package['format'] == 2:
+        controls = package.get('controls', {})
+        jobs = package.get('automations', [])
+        if (package.keys() - required - {'paths', 'controls', 'automations'}
+                or not isinstance(controls, dict) or not isinstance(jobs, list)
+                or not (controls or jobs) or not all(isinstance(j, str) and j.isidentifier() for j in jobs)
+                or len(set(jobs)) != len(jobs)):
+            raise ValueError('Expected named controls or automation functions')
+        selectors = []
+        for name, control in controls.items():
+            if (not name.strip() or not isinstance(control, dict) or control.keys() != {'selectors'}
+                    or not isinstance(control['selectors'], list) or not control['selectors']
+                    or not all(isinstance(s, str) and s.strip() for s in control['selectors'])):
+                raise ValueError('Expected a control name and nonempty selector list')
+            selectors.extend(control['selectors'])
+        return selectors
+    if 'catalog' not in package or package.keys() - required - {'catalog', 'paths', 'notes', 'observation', 'simulation'}:
+        raise ValueError('Expected a format 1 read-only catalog')
     catalog = package['catalog']
     if not isinstance(catalog, dict) or catalog.keys() != {'account', 'item', 'control'}:
         raise ValueError('Expected account, item and control')
@@ -85,7 +105,9 @@ def _validate(package):
 
 
 def _check_selectors(js, package):
-    selectors = _validate(package)[::2]
+    selectors = _validate(package)
+    if package['format'] == 1:
+        selectors = selectors[::2]
     if 'observation' in package:
         selectors.extend(package['observation'][key] for key in ('next', 'end'))
     selectors.extend(v for k, v in package.get('simulation', {}).items() if k not in ('request', 'reply_to'))
@@ -107,8 +129,38 @@ def _manifest(root, name, version):
     return path
 
 
-def _digest(package):
-    return hashlib.sha256(json.dumps(package, sort_keys=True).encode()).hexdigest()
+def _digest(package, module=None):
+    digest = hashlib.sha256(json.dumps(package, sort_keys=True).encode())
+    if module is not None:
+        digest.update(b'\0')
+        digest.update(module)
+    return digest.hexdigest()
+
+
+def _module(path, package):
+    if package['format'] == 1:
+        return None
+    module = path.with_name('automation.py')
+    if module.is_symlink():
+        raise ValueError('Unexpected link in site module')
+    if not package.get('automations'):
+        if module.exists():
+            raise ValueError('Declare the automation functions in the manifest')
+        return None
+    if not module.is_file():
+        raise ValueError('Missing automation.py')
+    return module.read_bytes()
+
+
+def _check_functions(package, module):
+    if module is not None:
+        try:
+            tree = ast.parse(module)
+        except SyntaxError as error:
+            raise ValueError('Invalid automation.py') from error
+        functions = {node.name for node in tree.body if isinstance(node, ast.FunctionDef)}
+        if not functions.issuperset(package['automations']):
+            raise ValueError('Missing declared function in automation.py')
 
 
 def _load(path):
@@ -119,9 +171,9 @@ def _load(path):
     return package
 
 
-def _bind(index, package):
+def _bind(index, package, digest):
     name, version = package['id'], package['version']
-    index['versions'].setdefault(name, {})[version] = _digest(package)
+    index['versions'].setdefault(name, {})[version] = digest
     for origin in set(map(_origin, package['origins'])):
         index['origins'].setdefault(origin, []).append([name, version])
 
@@ -150,7 +202,9 @@ def _index(root):
     index = {'origins': {}, 'versions': {}}
     for path in root.glob('*/*/manifest.json'):
         try:
-            _bind(index, _load(_manifest(root, path.parent.parent.name, path.parent.name)))
+            package = _load(_manifest(root, path.parent.parent.name, path.parent.name))
+            if package['format'] == 1:
+                _bind(index, package, _digest(package))
         except (ValueError, OSError):
             continue
     return index
@@ -210,30 +264,69 @@ def _installed(root, index, name, version):
     if not expected:
         raise ValueError('Unknown package version')
     package = _load(path)
-    if _digest(package) != expected:
+    if _digest(package, _module(path, package)) != expected:
         raise ValueError('Installed package changed')
     return package
 
 
+def _check_directory(root, index, name):
+    # On a case-insensitive volume, two ids must never share a removal target.
+    folder = root / _identifier(name)
+    if folder.is_symlink():
+        raise ValueError('Unexpected link in site directory')
+    if folder.exists():
+        for other in (*index['versions'], *index.get('removing', [])):
+            if other != name and other.lower() == name.lower() and folder.samefile(root / other):
+                raise ValueError('Site package ids share a directory')
+
+
+def _finish_removal(root, index, name):
+    if name in index.get('removing', []):
+        folder = root / _identifier(name)
+        if folder.exists():
+            shutil.rmtree(folder)
+        index['removing'].remove(name)
+
+
 def install_site(js, path):
-    """Install a local JSON catalog or select a new version of the same id."""
-    package = json.loads(Path(path).read_text(encoding='utf-8'))
+    """Install a format 1 JSON file or a local extension directory."""
+    source = Path(path)
+    manifest = source / 'manifest.json' if source.is_dir() else source
+    if source.is_symlink() or manifest.is_symlink():
+        raise ValueError('Unexpected link in site package')
+    package = json.loads(manifest.read_text(encoding='utf-8'))
     _check_selectors(js, package)
+    if package['format'] == 2 and manifest == source:
+        raise ValueError('Install a format 2 extension from its directory')
+    module = _module(manifest, package)
+    _check_functions(package, module)
+    digest = _digest(package, module)
     name, version = package['id'], package['version']
     with _change() as (root, index):
         dest = _manifest(root, name, version)
+        _check_directory(root, index, name)
+        _finish_removal(root, index, name)
         if version in index['versions'].get(name, {}):
-            if _installed(root, index, name, version) != package:
+            _installed(root, index, name, version)
+            if index['versions'][name][version] != digest:
                 raise ValueError('Use a new version for changed content')
         elif dest.exists():
-            if _load(dest) != package:
+            stored = _load(dest)
+            if _digest(stored, _module(dest, stored)) != digest:
                 raise ValueError('Another manifest occupies this version')
         else:
-            dest.parent.mkdir(parents=True, exist_ok=True)
-            _publish(dest, package)
+            folder = dest.parent.parent
+            folder.mkdir(exist_ok=True)
+            with tempfile.TemporaryDirectory(dir=folder) as stage:
+                _publish(Path(stage) / 'manifest.json', package)
+                if module is not None:
+                    (Path(stage) / 'automation.py').write_bytes(module)
+                os.replace(stage, dest.parent)
         if name in index['versions']:
             _unbind(index, name)
-        _bind(index, package)
+        else:
+            index.setdefault('installations', {})[name] = uuid.uuid4().hex
+        _bind(index, package, digest)
     return {'package': name, 'version': version, 'enabled': True}
 
 
@@ -244,13 +337,36 @@ def disable_site(name):
     return {'package': name, 'enabled': False}
 
 
+def remove_site(name):
+    """Revoke the installation before unlinking its versions and monitor bindings."""
+    with _change() as (root, index):
+        _check_directory(root, index, name)
+        if name not in index.get('removing', []):
+            _unbind(index, name)
+            del index['versions'][name]
+            index.get('installations', {}).pop(name, None)
+            index.setdefault('removing', []).append(name)
+            # A failed cleanup must leave the installation revoked, including on retry.
+            _publish(root / 'index.json', index)
+        _finish_removal(root, index, name)
+    return {'package': name, 'removed': True}
+
+
+def list_sites():
+    """List installed versions in this profile, including disabled ones."""
+    index = _index(_sites())
+    active = {(name, version) for pairs in index['origins'].values() for name, version in pairs}
+    return [dict(package=name, version=version, enabled=(name, version) in active)
+            for name, versions in index['versions'].items() for version in versions]
+
+
 def restore_site(js, name, version):
     """Recheck and activate an installed version."""
     with _change() as (root, index):
         package = _installed(root, index, name, version)
         _check_selectors(js, package)
         _unbind(index, name)
-        _bind(index, package)
+        _bind(index, package, index['versions'][name][version])
     return {'package': name, 'version': version, 'enabled': True}
 
 
@@ -265,14 +381,17 @@ def _task_bindings(index, origin):
     if not snapshot.exists():
         if origin not in current:
             return []
-        _publish(snapshot, current, first_only=True)
-    versions = json.loads(snapshot.read_text(encoding='utf-8'))
+        _publish(snapshot, dict(origins=current, installations=index.get('installations', {})), first_only=True)
+    saved = json.loads(snapshot.read_text(encoding='utf-8'))
+    # Older snapshots contain just the origin map and refer to untagged installations.
+    versions = saved.get('origins', saved)
     enabled = {name for pairs in current.values() for name, version in pairs}
-    return [(name, version) for name, version in _bindings(versions, origin) if name in enabled]
+    return [(name, version) for name, version in _bindings(versions, origin)
+            if name in enabled and saved.get('installations', {}).get(name) == index.get('installations', {}).get(name)]
 
 
-def packages(origin):
-    """Load only the indexed catalogs for this task and origin."""
+def site_manifests(origin):
+    """Read verified manifests for the task and origin without loading Python code."""
     root = _sites()
     try:
         index = _index(root)
@@ -286,7 +405,15 @@ def packages(origin):
                 continue
         except (OSError, ValueError, TypeError, AttributeError):
             continue
+        yield package
+
+
+def packages(origin):
+    """Keep the format 1 reader and simulation API independent of named controls."""
+    for package in site_manifests(origin):
+        if package['format'] != 1:
+            continue
         spec = package.get('observation')
         if 'simulation' in package:
             spec = dict(spec, simulation=package['simulation'])
-        yield name, version, _validate(package), package.get('paths'), spec
+        yield package['id'], package['version'], _validate(package), package.get('paths'), spec
