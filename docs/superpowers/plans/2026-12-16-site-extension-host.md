@@ -351,6 +351,22 @@ Target satu percobaan HTTP saat gagal berlaku pada kondisi yang diuji di atas. J
 
 **Provider dan batas pengujian.** Provider stabil `6b9b106` lulus validasi dan 392 unit. [Uji native](../../../tests/live_native.py) di kedua versi memeriksa 14 berkas Harness, handler, skema, empat jendela, input formulir, popup, penghentian, perlindungan tab manual, pemuatan ulang dan pembersihan. Nol sesi dan jendela uji tersisa. [Skill login](../../../tests/live_native_auth.py) lulus lewat registrasi langsung dan tertunda. Seluruh 57 berkas plugin profil default tetap sama dengan `6b9b106`. Validator eksperimen memperingatkan akses variabel lingkungan di skill dan impor internal Hermes pada host skrip. Peringatan manifest WhatsApp juga muncul pada pembanding F6. Uji login terbatas pada panduan dan regresi lokal. Tidak ada pengujian Windows fisik, dialog autentikasi nyata atau pengiriman ke situs publik.
 
+#### Pergantian versi lewat pengelola plugin Hermes
+
+17 Desember 2026 · macOS 27.2.1 arm64 · Chrome 159.0.8154.107 · Hermes 1.0.2 (`750c82d8c6ea`) · Python 3.14.9 · satu profil Hermes sementara, satu origin loopback dan data sintetis.
+
+Uji manual memakai sumber Git lokal yang sama pada ketiga pemasangan. Jalankan `hermes plugins install` dengan URL Git lokal, `--force --ref` diikuti SHA lengkap revisi, serta `--enable --yes-deps` dalam profil uji terisolasi. Periksa HEAD hasil pemasangan dan muat provider dalam proses baru setiap kali. Pilih Chrome asli melalui CDP. Pertahankan direktori data profil selama penggantian versi.
+
+| Revisi | Pemeriksaan | Hasil |
+|---|---|---|
+| F7 `dba80ca` | Pasang [katalog navigasi Threads](../../examples/threads-navigation.json) dan [paket riset](../../../tests/fixtures/sites/riset/manifest.json) dengan origin dan rute lokal. Baca tautan pesan, klik kontrol riset dan jalankan peluncur `hitung_baru`. | Tautan cocok, hasil terbaru terbuka dan satu entri baru terhitung. |
+| Stabil `6b9b106` | Periksa bahwa modul pelaksana ekstensi dan tool model eksperimen tidak tersedia. Klik tombol halaman dengan `browser_exec` native. Bandingkan SHA-256 berkas katalog, indeks, ikatan pekerjaan, peluncur dan basis data kemajuan. | Hasil terbaru terbuka. Delapan berkas uji tetap identik. |
+| F7 `dba80ca` | Bandingkan ulang delapan berkas sebelum pemakaian. Nonaktifkan, pulihkan, lalu hapus katalog Threads. Klik kontrol riset dan jalankan peluncur yang sama atas data yang sama. | Seluruh berkas cocok sebelum pemakaian. Pembaca melaporkan `no_package` setelah pelepasan Threads. Riset tetap berfungsi dengan nol entri baru. |
+
+Kelima tugas mempertahankan pembersihan jendela. Handler dan skema native tetap utuh pada ketiga pemuatan provider. Peluncur dijalankan langsung tanpa model. Uji ini tidak mencakup pemicu cron selama versi stabil aktif, akses Threads publik, atau penghapusan penuh data plugin. Validasi dan 522 uji unit lulus lagi. Seluruh 57 berkas instalasi default tetap sama dengan `6b9b106`.
+
+Percobaan awal dengan `HERMES_INSTALL_STATE_DIR` yang ditentukan peluncur ditolak saat Hermes hendak menyiapkan dependensi. Pada pemeriksaan pemasangan nonaktif, cache profil sementara masih ditulis ketika direktori hendak dibersihkan. Sisa direktori uji dibersihkan setelah prosesnya berakhir. Uji aktif di atas menggunakan lingkungan instalasi milik profil sementara dan menunggu proses uji selesai sebelum pembersihan.
+
 ## Verifikasi setiap tahap
 
 Dari akar checkout, jalankan kelompok unit relevan sebelum dan sesudah perubahan. Catat hasil pembanding dan kandidat secara terpisah.
