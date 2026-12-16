@@ -84,7 +84,7 @@ Tidak perlu menambahkan Chrome kedua, menyalin cookie, mengganti Browser Harness
 
 `disable_site` menonaktifkan pemilihan paket sambil menyimpan versinya. Penghapusan satu katalog dari profil dan pengelolaan otomasi per situs secara terpisah masih perlu dikembangkan.
 
-[Uji sesudah tahap 6](../../SITE-PACKAGES-REVIEW.md) menemukan riwayat tindakan bisa tertukar ketika satu ID paket berpindah situs dan tindakan bisa terulang ketika ID paket diganti. Simulasi juga masih memuat empat pekerjaan sosial di Python bersama. Tool `site_draft` terdaftar walaupun profil kosong. Ini menjadi pekerjaan migrasi.
+[Uji sesudah tahap 6](../../SITE-PACKAGES-REVIEW.md) menemukan riwayat tindakan bisa tertukar ketika satu ID paket berpindah situs dan tindakan bisa terulang ketika ID paket diganti. F1 memperbaiki kedua kasus itu pada simulasi lokal. Simulasi masih memuat empat pekerjaan sosial di Python bersama. Tool `site_draft` terdaftar walaupun profil kosong. Ini menjadi pekerjaan migrasi.
 
 **Batas uji tanpa agent.** Pada `1d97dbe` dengan Hermes 1.0.2 dan Chrome 159 di macOS 27.2.1, skrip `no_agent` berhasil membaca kontrol lokal lewat `browser_exec` tanpa panggilan model. Percobaan ini memakai interpreter Python Hermes yang dipilih eksplisit dan pembantu tugas dari tes repo. Pencocokan menghasilkan `matched`, tetapi proses skrip tidak menerima identitas eksekusi cron sehingga pengamatan menghasilkan `missing_state`. Jalur agent simulasi pada halaman yang sama menghasilkan `matched` dan `baseline`. Pembersihan jendela lulus pada keduanya. Verifikasi pengikatan riwayat, kepemilikan sesi dan interupsi untuk otomasi mandiri. [Audit dispatch](../../SITE-EXTENSIONS-AUDIT.md) mencatat perbedaan pemanggilan hook.
 
@@ -189,7 +189,7 @@ Jadwalkan lewat Hermes hanya bila diminta. Untuk alur seperti riset, periksa has
 
 ### Identitas dan status
 
-Simpan satu catatan per efek di penyimpanan lokal yang mendukung transaksi, misalnya SQLite bawaan Python. Penjadwal Hermes mengelola jadwal. Identitas efek mengikuti situs, akun, jenis efek, sasaran dan kejadian. Gunakan origin lengkap secara bawaan. Gabungkan alias hanya bila mewakili layanan dan akun yang sama. Pindah ke situs berbeda tidak membawa bukti tindakan situs lama. Mengganti ID atau versi paket tidak menghapus perlindungan untuk kejadian yang sama. [Audit riwayat](../../SITE-PACKAGES-REVIEW.md#riwayat-tindakan-dapat-tertukar) mendokumentasikan kasus yang belum lulus.
+Simpan satu catatan per efek di penyimpanan lokal yang mendukung transaksi, misalnya SQLite bawaan Python. Penjadwal Hermes mengelola jadwal. Identitas efek mengikuti situs, akun, jenis efek, sasaran dan kejadian. Gunakan origin lengkap secara bawaan. Gabungkan alias hanya bila mewakili layanan dan akun yang sama. Pindah ke situs berbeda tidak membawa bukti tindakan situs lama. Mengganti ID atau versi paket tidak menghapus perlindungan untuk kejadian yang sama. [Audit riwayat](../../SITE-PACKAGES-REVIEW.md#riwayat-tindakan-dapat-tertukar) mencatat kegagalan awal dan hasil pengujian ulang F1.
 
 Simpan profil dan perangkat sebagai konteks eksekusi. Jangan jadikan ID eksekusi, versi paket, teks balasan atau nama tampilan sebagai satu-satunya pembeda. Dua profil Chrome yang membuka akun situs yang sama dalam satu profil Hermes harus berbagi perlindungan terhadap duplikasi. Gunakan satu pemilik aktif untuk akun yang sama bila ada beberapa instalasi dengan penyimpanan terpisah. Tidak ada jaminan koordinasi lintas mesin tanpa status bersama.
 
@@ -227,7 +227,7 @@ Jangan menjanjikan pengiriman tepat satu kali melalui DOM. Masih ada sela antara
 
 ## 7. Urutan implementasi dan syarat lulus
 
-**Rencana aktif.** Mulai dari F1 pada [rencana teknis](../plans/2026-12-16-site-extension-host.md). Huruf F menandai tahap fondasi. Nomor 0–6 pada akhir dokumen merujuk ke eksperimen lama.
+**Rencana aktif.** F1 lulus pada dua situs lokal. Lanjutkan [F2, pembacaan terjadwal tanpa agent](../plans/2026-12-16-site-extension-host.md#f2-pembacaan-terjadwal-tanpa-agent). Huruf F menandai tahap fondasi. Nomor 0–6 pada akhir dokumen merujuk ke eksperimen lama.
 
 | Tahap | Hasil yang harus bisa ditunjukkan |
 |---|---|

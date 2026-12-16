@@ -314,6 +314,20 @@ after verified acceptance, the next scan uses the remaining requests to
 check the previous boundary. Investigate `missing_state`
 before establishing a new baseline. Use Hermes cron to pause or stop the job.
 
+Format 1 tracks each list by the page origin, account, operation, catalog ID
+and pathname. A job bound to a different origin or path returns
+`binding_changed`. A new job can establish its own baseline there. For the
+same origin, account, operation, target and event, switching catalogs or
+views preserves the evidence of a click. A second view can count the same
+item as new to that list without sending a second reply.
+
+Older records omit the origin. On observation, the plugin checks reports
+linked to the old job and all retained catalog versions, including disabled
+ones. If they establish one origin and one path, SQLite moves the binding,
+checkpoint, events and action evidence together. Otherwise the old records
+stay in place. A matching action can return `held`. Check the original
+outcome before retrying. Reinstalling a catalog does not resolve uncertainty.
+
 The active Hermes profile's plugin data directory keeps
 `observations.sqlite3` separate from the site packages. The ledger contains
 hashed identifiers, timestamps, versions and counts. Page text and message

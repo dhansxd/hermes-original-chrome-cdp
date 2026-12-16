@@ -29,61 +29,41 @@
 | [F6](#f6-model-opsional) | Model dipakai hanya pada langkah yang relevan | `site_runner.py`, akses model Hermes |
 | [F7](#f7-pelepasan-dan-regresi) | Provider bebas logika sosial permanen | `site_actions.py`, `site_observer.py`, `site_packages.py`, `plugin.py`, `plugin.yaml` |
 
-Mulai implementasi dari F1. F2 menguji batas integrasi paling awal. F3 dan F4 cukup menggunakan jalur interaktif. Bila F2 menemukan batas penjadwal, lanjutkan keduanya dan catat fungsi otomatis mana yang masih tertahan. Uji F5 dan F6 hanya untuk pemicu yang sudah terbukti. Tahap 0–6 dalam catatan lama adalah pembanding historis.
+F1 lulus pada simulasi lokal. Lanjutkan dari F2. F2 menguji batas integrasi paling awal. F3 dan F4 cukup menggunakan jalur interaktif. Bila F2 menemukan batas penjadwal, lanjutkan keduanya dan catat fungsi otomatis mana yang masih tertahan. Uji F5 dan F6 hanya untuk pemicu yang sudah terbukti. Tahap 0–6 dalam catatan lama adalah pembanding historis.
 
 ## F1 Riwayat terpisah
 
-**Mengapa pertama** — Pemasangan ulang sekarang bisa mengulang tindakan yang sudah berhasil. Memindahkan paket bisa membawa status situs A ke situs B. Perbaikan ini dapat diuji tanpa menambahkan ekstensi baru.
+**Tujuan** — Satu kejadian yang sudah ditangani di situs A tetap dikenali sesudah paket diperbarui atau diganti. Situs B membentuk riwayat sendiri, sekalipun ID paket, akun, sasaran dan jadwalnya sama.
 
-**Saat ini** — `observe_site` dan `act_site` menghitung `_key(package, account, spec['kind'])`. Dua fungsi itu harus memakai satu definisi. Pertahankan `package` untuk pemilihan versi dan ikatan job.
+- [x] Simpan [kasus publikasi dan komentar](../../../tests/test_site_publishing.py) serta [kasus sebagian grup DM](../../../tests/test_site_actions.py) sebagai regresi. Uji perubahan versi, paket, rute, origin, pekerjaan bersamaan dan koneksi putus setelah klik.
+- [x] Jalankan kasus baru di salinan sementara `1d97dbe` sebelum perbaikan. Dua contoh awal menghasilkan `verified` ketika yang diharapkan `unbound` dan `already_handled`. Versi lengkap dari 13 tes regresi baru juga gagal pada pembanding.
+- [x] Gunakan [satu definisi identitas](../../../site_observer.py#L16) untuk pengamatan, pemeriksaan sebelum klik, pencatatan niat dan rekonsiliasi di [pelaksana](../../../site_actions.py#L231).
+- [x] Pisahkan posisi baca tiap daftar dari bukti tindakan. Format 1 menggunakan origin lengkap dari halaman yang cocok, akun dan jenis operasi. Sasaran dan kejadian membedakan efek. Hanya posisi baca yang juga bergantung pada ID katalog dan rute. Versi, ID job dan nama berkas tidak memecah bukti tindakan.
+- [x] Uji [migrasi riwayat lama](../../../tests/test_site_observer.py) dengan bukti lengkap, riwayat meragukan, laporan milik pekerjaan lain dan konflik transaksi.
+- [x] Jalankan ulang [skenario audit](../../SITE-PACKAGES-REVIEW.md#riwayat-tindakan-dapat-tertukar) melalui [Chrome asli](../../../tests/live_site_publishing.py#L134) dengan sesi terpisah dan penghitung di dua server lokal.
 
-- [ ] Tambahkan kasus berikut di `PublishingTests` dalam `tests/test_site_publishing.py`. Gunakan dua origin loopback berbeda dan perangkat uji bawaan.
+**Migrasi.** Pengamatan pertama memeriksa kaitan laporan lama dengan pekerjaan dan lingkungan asal. Semua versi katalog yang tersimpan harus lolos pemeriksaan integritas dan menunjuk satu origin, rute dan jenis operasi yang sama. Satu transaksi SQLite memindahkan ikatan pekerjaan, batas daftar, entri dan bukti tindakan termasuk yang belum pasti. Konflik membatalkan seluruh pemindahan. Data yang asalnya ambigu tetap tersimpan. Ikatan lama menghasilkan `binding_changed`. Tindakan yang mungkin berulang dapat menghasilkan `held` meski paket sudah diganti. Hasil belum pasti menahan sasaran yang sama sampai ada bukti. Tidak ada pengulangan otomatis untuk mencari bukti.
 
-```python
-def test_new_origin_does_not_inherit_comment(self):
-    self.parent()
-    self.origin = 'http://127.0.0.1:8282'
-    self.install('comment', '2')
-    self.assertEqual(self.comment(text=self.content)['status'], 'unbound')
-    self.assertEqual(self.clicks, 0)
+**Batas.** Hasil ini berlaku untuk profil Hermes dengan penyimpanan bersama serta simulasi format 1. Pengujian lintas situs memasok identitas cron melalui perangkat uji. Pengujian penjadwal asli dilakukan terpisah. F1 belum membuktikan eksekusi `no_agent` atau pengiriman di situs publik.
 
-def test_copy_keeps_publication_history(self):
-    self.assertEqual(self.publish(), 'verified')
-    self.install('post', '2')
-    disable_site('post')
-    path = self.home / 'source.json'
-    package = json.loads(path.read_text())
-    package['id'] = 'copy'
-    path.write_text(json.dumps(package))
-    install_site(lambda expr: True, path)
-    self.rows = []
-    observe_site(self.js, None, 'copy', 'shop', start=True)
-    result = act_site(self.js, 'copy', 'shop', 'daily',
-                      action='publish', text=self.content)
-    self.assertEqual(result['status'], 'already_handled')
-    self.assertEqual(self.clicks, 1)
-```
+### Hasil uji F1
 
-- [ ] Lakukan uji berikut sebelum memperbaiki kode. Simpan hasil kedua kasus. Jalankan juga uji pembaruan versi pada origin yang sama dan tambahkan pemindahan publikasi ke origin berbeda. Ulangi saat dua job berjalan bersamaan.
+16 Desember 2026 · macOS 27.2.1 arm64 · Chrome 159.0.8154.107 · Hermes 1.0.2 · Python 3.14.9 · profil uji sementara · kandidat `5d54880` di atas `dcbdb04`. Kode eksperimen sebelum F1 identik dengan `1d97dbe`. Tidak ada pengiriman ke situs publik.
 
-```sh
-hermes --run-module unittest discover -s tests -p 'test_site_publishing.py'
-```
+| Pemeriksaan | Pembanding `1d97dbe` | Kandidat `5d54880` |
+|---|---|---|
+| Validasi plugin dan unit bawaan | Lulus, 461 unit termasuk 66 tes situs | Lulus, 474 unit termasuk 79 tes situs |
+| 13 tes unit baru dijalankan di kedua versi | 13 gagal | 13 lulus |
+| Dua pekerjaan memakai katalog berbeda untuk satu jadwal | Dua klik | Satu klik per percobaan, lulus 30 kali |
+| Lima sesi Chrome, dua origin, satu waktu jadwal | Salinan A mengklik lagi. B memakai bukti A dan membalas komentar lama. | A dan B masing-masing satu klik publikasi. B baru mengklik sesudah pekerjaan baru membaca B. Nol komentar dan nol panggilan model. |
+| `live_site_actions.py` | 2 lulus | 2 lulus |
+| `live_site_publishing.py` | 4 lulus dengan tes bawaan. Uji lintas situs tambahan gagal. | 5 lulus termasuk uji lintas situs |
 
-**Bukti awal.** Pada 16 Desember 2026 dua contoh di atas dijalankan dalam salinan sementara `1d97dbe` dengan Hermes 1.0.2, Python 3.14.9 dan macOS 27.2.1. Dari 14 tes, 12 tes lama lulus dan kedua tes baru gagal. Keduanya menghasilkan `verified` saat yang diharapkan masing-masing `unbound` dan `already_handled`. Berkas tes di repo belum diubah.
+Pada kedua revisi, 580 percobaan permintaan dan DM mencatat 240 klik, 180 bukti, 120 hasil tertahan dan 240 panggilan draf ke model simulasi. Sebanyak 900 percobaan komentar dan publikasi mencatat 380 klik, 220 bukti, 220 hasil tertahan dan 300 panggilan draf simulasi. Kedua rangkaian percobaan tersebut tidak memanggil model utama. Pengujian penjadwal terpisah memakai model terprogram, dengan tiga publikasi, satu komentar dan satu balasan DM. Semua pemeriksaan pembersihan melaporkan nol jendela tugas tersisa.
 
-- [ ] Di `site_observer.py`, gunakan origin yang sudah dicocokkan oleh `resolve_site`. Sediakan satu fungsi identitas untuk pengamatan dan eksekusi. Di `site_actions.py`, gunakan fungsi yang sama pada penulisan niat, pembacaan bukti dan rekonsiliasi. Bentuk minimal untuk simulasi saat ini adalah sebagai berikut.
+Uji lintas versi memakai basis data sementara yang dibuat oleh `1d97dbe`. Kandidat mengenali satu publikasi selesai dan memulihkan bukti satu publikasi terputus tanpa mengirim ulang. Dua komentar lama tidak terhitung lagi. Satu komentar yang belum dibalas masih bisa ditangani.
 
-```python
-def effect_stream(origin: str, account: str, effect: str) -> str:
-    return _key('site-v2', origin, account, effect)
-```
-
-- [ ] Untuk format 1, gunakan jenis operasi sebagai `effect`. Untuk pekerjaan baru, identitas efek logis harus tetap sama bila paket berganti nama. Pertahankan kunci sasaran dan kejadian. Bedakan daftar atau cakupan pengamatan yang berbeda di situs yang sama dari bukti efek yang sama. Jangan tambahkan nama file, ID job, versi atau rute tampilan sebagai pembeda efek.
-- [ ] Tambahkan uji migrasi di `tests/test_site_observer.py`. Buat riwayat lama berisi satu hasil pasti dan satu hasil belum pasti. Pertahankan data lama. Pindahkan catatan yang terkait dalam satu transaksi hanya jika asalnya bisa dibuktikan. Jangan menyimpulkan asal dari manifest aktif saja. Jika ambigu, tahan tindakan yang berpotensi berulang sambil merekonsiliasi. Jangan mengosongkan riwayat atau memutar ulang seluruh daftar.
-- [ ] Ulangi empat skenario [audit](../../SITE-PACKAGES-REVIEW.md#riwayat-tindakan-dapat-tertukar) di `tests/live_site_publishing.py`. Tutup sesi antara A, salinan A dan B. Periksa jumlah efek pada server lokal, termasuk ketika B sudah dibaca ulang.
-
-**Lulus** — A menghasilkan satu efek untuk kejadian yang sama. B tidak memakai bukti A dan tidak bertindak sebelum memiliki konteks sendiri. Dua kejadian berbeda tetap dapat diproses. Catatan lama yang meragukan tidak berubah menjadi izin untuk mengulang.
+Validasi dan 392 tes provider `6b9b106` lulus. Semua 57 berkas terlacak di instalasi default identik dengan pembanding dan tidak ada modul Python tambahan di direktori utama. Peringatan manifest plugin WhatsApp lain muncul di kedua versi.
 
 ## F2 Pembacaan terjadwal tanpa agent
 
