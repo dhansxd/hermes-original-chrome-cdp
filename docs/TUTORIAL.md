@@ -279,7 +279,7 @@ No jobs are created and no extension code runs.
 
 Removal revokes the installation before deleting its directory. If cleanup
 was interrupted, repeat the removal or reinstall that ID to finish cleanup.
-Old tasks and monitor launchers stay disconnected after reinstallation.
+Old tasks and job launchers stay disconnected after reinstallation.
 Other packages, external source files and history remain in place.
 Hermes still owns the schedule. An old launcher returns `inactive`.
 
@@ -351,6 +351,65 @@ The resolver checks the current document and the visible part of the
 control in the top-level DOM. It does not enter frames or shadow roots.
 Virtual rows must be rendered first. Native actions are separate calls.
 A page can change after resolution, so verify the result before any retry.
+
+### Run an extension without a model
+
+On the experimental branch, a trusted format 2 directory can supply
+`automation.py` and an `automations` list in its manifest. Each listed
+function takes `context, inputs`. Review the whole module before use.
+It runs with the local job's permissions, including any top-level code.
+Installation and control lookup leave it dormant.
+
+For example, the [research fixture](../tests/fixtures/sites/riset/automation.py)
+reads stable IDs after opening the latest view. The [integration test](../tests/live_site_no_agent.py)
+sets the manifest origin to the loopback server in a temporary copy.
+After installing the copy, use the plugin directory on the import path
+in the selected Hermes profile. Bind the requested operation once.
+
+```python
+from site_runner import bind_automation
+
+script = bind_automation('riset', 'hitung_baru', url=origin + '/riset',
+                         device='local', profile='Default')
+```
+
+Use the requested device, Chrome profile directory ID and exact start URL.
+Pass `account=` when the operation needs a stable site account ID and
+`inputs=` for JSON parameters. These values stay in the local binding.
+Keep secrets and page contents out of it. Binding creates a launcher only.
+Give Hermes cron the returned filename as `script`, `no_agent=True`, the
+Hermes Python interpreter and the requested schedule. Use local delivery
+for the test. Reuse that launcher across checks.
+
+- `context.browser(code)` opens the bound URL on the first call and runs
+  trusted Python in native `browser_exec` on the job's own task. Set
+  `result` to a JSON value. The snippet has `package`, `account`, `inputs`,
+  `list_controls` and `resolve_control`. Treat page data as data throughout.
+- `context.record_new(ids)` records stable IDs atomically and returns the
+  count newly seen by this binding. A first read of just A17 returns
+  `{"status": "ok", "new": 1}` from the example job. Later reads return zero
+  until another entry appears. Separate bindings have separate progress.
+- For a change to the site, the [form fixture](../tests/fixtures/sites/formulir/automation.py)
+  uses `effect(kind, target, event, inspect, act)` inside the native call.
+  The extension checks the account, row and event. Only `ready` permits
+  a new attempt. The helper records intent before the click and checks
+  for `verified` evidence afterwards. A lost confirmation leaves the
+  action on hold. Recheck the same event to resolve it. Do not retry
+  the click manually. An event needs its own stable ID. The script has
+  no proof of an exact scheduled instant.
+
+The profile's `automations.sqlite3` stores hashed IDs and evidence status
+outside the package. Jobs sharing an origin, account, kind, target and
+event share evidence even across Chrome profiles and package versions.
+Independent Hermes data directories cannot coordinate.
+
+Pause or remove individual schedules in Hermes. Request cancellation of a running job separately.
+Check for actions already started. Forced termination may delay window
+cleanup until the next run. A package update takes effect on a fresh run. A
+changed version or revoked binding stops further calls with `inactive`.
+Removing a function retires its old launchers even after rollback.
+Removing a package revokes all its bindings. Remove the corresponding
+schedules in Hermes too. A leftover schedule can still start its script.
 
 ### Check a Threads link
 

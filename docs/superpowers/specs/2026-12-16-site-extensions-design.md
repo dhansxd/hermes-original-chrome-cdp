@@ -2,7 +2,7 @@
 
 **Keputusan produk** — Pengguna bisa meminta Hermes menambahkan kemampuan untuk satu situs, menggunakannya, lalu mencabutnya tanpa mengganti plugin browser. Plugin tetap berfungsi saat tidak ada ekstensi terpasang.
 
-**Status 16 Desember 2026** — Format 1 sudah bisa dipakai untuk pencocokan kontrol. F2 membuktikan pemantauan daftar format 1 dengan riwayat per pekerjaan tanpa model pada halaman lokal. F3 mengelola versi format 2, termasuk modul Python opsional. F4 membuktikan pemakaian kontrol bernama di dua situs lokal. Eksekusi modul menunggu F5. Instalasi default belum memakai eksperimen ini.
+**Status 16 Desember 2026** — Format 1 sudah bisa dipakai untuk pencocokan kontrol. F2 membuktikan pemantauan daftar format 1 dengan riwayat per pekerjaan tanpa model pada halaman lokal. F3 mengelola versi format 2, termasuk modul Python opsional. F4 membuktikan pemakaian kontrol bernama di dua situs lokal. F5 menjalankan fungsi dari paket tepercaya lewat Hermes tanpa panggilan model. Instalasi default belum memakai eksperimen ini.
 
 **Mulai di sini** — [Rencana implementasi F1–F7](../plans/2026-12-16-site-extension-host.md) · [Bukti dan keterbatasan](#kondisi-saat-ini-dan-tujuan-pengembangan) · [Catatan eksperimen 0–6](#riwayat-eksperimen-0-6)
 
@@ -80,9 +80,9 @@ Tidak perlu menambahkan Chrome kedua, menyalin cookie, mengganti Browser Harness
 
 ### Kondisi saat ini dan tujuan pengembangan
 
-[Format 1](../../../site_packages.py) mendukung satu pola pencarian akun, item dan kontrol di dalam item. Pola itu dapat cocok dengan banyak item. Format 2 mendukung beberapa nama kontrol pada satu halaman, baik tombol mandiri maupun tombol di baris tertentu. Definisi alur kerja per situs belum dijalankan. [Empat jenis tindakan](../../../site_actions.py) saat ini khusus simulasi lokal.
+[Format 1](../../../site_packages.py) mendukung satu pola pencarian akun, item dan kontrol di dalam item. Pola itu dapat cocok dengan banyak item. Format 2 mendukung beberapa nama kontrol pada satu halaman, baik tombol mandiri maupun tombol di baris tertentu. Pekerjaan kode ditentukan oleh ekstensi dan dipicu lewat job Hermes tersendiri. [Empat jenis tindakan](../../../site_actions.py) saat ini khusus simulasi lokal.
 
-`disable_site` menonaktifkan pemilihan paket sambil menyimpan versinya. `remove_site` mencabut akses tugas dan pemantau lama sebelum menghapus satu paket. Pengelolaan otomasi per situs secara terpisah masih perlu dikembangkan.
+`disable_site` menonaktifkan pemilihan paket sambil menyimpan versinya. `remove_site` mencabut akses tugas dan peluncur lama sebelum menghapus satu paket. Jeda atau hapus jadwal masing-masing di Hermes.
 
 [Uji sesudah tahap 6](../../SITE-PACKAGES-REVIEW.md) menemukan riwayat tindakan bisa tertukar ketika satu ID paket berpindah situs dan tindakan bisa terulang ketika ID paket diganti. F1 memperbaiki kedua kasus itu pada simulasi lokal. Simulasi masih memuat empat pekerjaan sosial di Python bersama. Tool `site_draft` terdaftar walaupun profil kosong. Ini menjadi pekerjaan migrasi.
 
@@ -103,6 +103,7 @@ sites/
   formulir/
     1/
       manifest.json
+      automation.py
 ```
 
 [Kontrol bernama di F4](../../TUTORIAL.md#use-named-controls) mendukung `account` dan `target` opsional pada tiap kontrol. Masing-masing menyimpan `selector` dan `attribute`. ID berasal dari tugas. Daftar nama mengikuti origin dan rute. Resolusi memeriksa DOM saat itu. Beberapa selector yang menunjuk elemen sama dihitung sekali. Hermes memakai titik klik sementara atau selector unik dalam panggilan native yang sama, lalu memeriksa hasil. Tidak ada perekaman klik.
@@ -183,7 +184,9 @@ Jadwalkan lewat Hermes hanya bila diminta. Untuk alur seperti riset, periksa has
 
 **Hasil F2.** [Pelaksana pemantauan](../../../site_runner.py) memakai riwayat tersendiri untuk setiap ikatan. Uji setelah restart menemukan satu entri baru dan nol pengulangan tanpa panggilan model. [Skrip terpisah](../../../scripts/site_monitor_host.py) bergantung pada API internal Hermes 1.0.2. Ulangi [uji F2](../plans/2026-12-16-site-extension-host.md#f2-pembacaan-terjadwal-tanpa-agent) setelah perubahan Hermes. Pembatalan paksa dapat menunda pembersihan tab sampai pemantauan berikutnya. Waktu jadwal asli belum tersedia bagi skrip.
 
-**Jalur yang diusulkan untuk kode ekstensi.** Hermes memicu satu skrip lokal dengan `no_agent`. Skrip memilih pekerjaan yang sudah diikat di profil, membuka tugas lewat dispatcher native dan memuat kode ekstensi hanya untuk pekerjaan itu. Kode memakai kontrol yang sama dengan jalur interaktif. Pemanggilan alat tetap melewati hook kepemilikan. Setiap akhir tugas, kegagalan atau interupsi harus membersihkan jendela sesuai kontrak provider.
+**Jalur kode F5.** [Pelaksana](../../../site_runner.py) membuat satu peluncur lewat `bind_automation` untuk fungsi yang tercantum di manifest. Saat Hermes memicunya dengan `no_agent`, pelaksana memeriksa ikatan dan versi, membuka tugas lewat dispatcher native, lalu menjalankan modul yang sudah diperiksa di proses pekerjaan. Hanya paket lokal tepercaya yang sesuai untuk jalur ini. [Contoh riset](../../../tests/fixtures/sites/riset/automation.py) memakai kontrol F4 dan mencatat ID entri per ikatan. [Contoh formulir](../../../tests/fixtures/sites/formulir/automation.py) memeriksa akun, baris dan kejadian sebelum klik. Proses lain dalam profil Hermes yang sama berbagi bukti efek di `automations.sqlite3`.
+
+Pembaruan menghentikan pemanggilan berikutnya dari proses yang masih memakai versi lama. Pemicu baru memilih versi aktif. Nama fungsi yang dihapus kehilangan ikatan lamanya, termasuk jika pengguna memulihkan versi yang memuat fungsi itu. Pengelolaan paket tidak menghapus jadwal di Hermes. [Hasil F5](../plans/2026-12-16-site-extension-host.md#hasil-uji-f5) mencatat batas interupsi dan pengujian.
 
 **Pemicu dan identitas.** Pisahkan identitas pekerjaan yang tersimpan, satu percobaan eksekusi dan kejadian yang ingin ditangani. Untuk pemantauan, ID entri dari situs dapat mengenali kejadian yang sama pada beberapa pemeriksaan. Untuk satu publikasi per jadwal, sumber waktu yang dimaksud harus terbukti. Jangan menebaknya dari waktu mulai skrip, jadwal berikutnya atau baris eksekusi terbaru. Jika tidak tersedia, biarkan tindakan yang bergantung padanya tertahan. Katalog dan pemeriksaan baca tetap dapat dikembangkan.
 
@@ -231,7 +234,7 @@ Jangan menjanjikan pengiriman tepat satu kali melalui DOM. Masih ada sela antara
 
 ## 7. Urutan implementasi dan syarat lulus
 
-**Rencana aktif.** F1, pemantauan F2, paket F3 dan kontrol F4 lulus pada simulasi lokal. Lanjutkan [F5, otomasi kode](../plans/2026-12-16-site-extension-host.md#f5-otomasi-kode). Huruf F menandai tahap fondasi. Nomor 0–6 pada akhir dokumen merujuk ke eksperimen lama.
+**Rencana aktif.** F1, pemantauan F2, paket F3, kontrol F4 dan otomasi kode F5 diuji pada simulasi lokal. Lanjutkan [F6, model opsional](../plans/2026-12-16-site-extension-host.md#f6-model-opsional). Huruf F menandai tahap fondasi. Nomor 0–6 pada akhir dokumen merujuk ke eksperimen lama.
 
 | Tahap | Hasil yang harus bisa ditunjukkan |
 |---|---|
