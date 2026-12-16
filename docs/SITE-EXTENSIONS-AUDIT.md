@@ -2,6 +2,8 @@
 
 16 Desember 2026 · `codex/chrome-site-extensions` · [PRD dan keputusan produk](superpowers/specs/2026-12-16-site-extensions-design.md)
 
+Dokumen ini mencatat kondisi awal sebelum tahap 1. [Audit ulang setelah tahap 6](SITE-PACKAGES-REVIEW.md) membandingkan tiga cabang lama, menguji batas paket yang sudah terpasang dan menjelaskan prioritas berikutnya.
+
 **Kesimpulan.** Pertahankan jalur interaksi Hermes yang sudah ada. Tambahkan pengetahuan situs sebagai paket terpisah. Uji dahulu apakah dua tugas Hermes bisa membaca keadaan situs yang sama secara konsisten. Uji pengiriman hanya pada situs simulasi setelah identitas akun, tujuan, dan pencegahan pengulangan terbukti.
 
 ## Dasar pemeriksaan
