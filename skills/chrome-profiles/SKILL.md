@@ -1,15 +1,38 @@
 ---
 name: chrome-profiles
-description: Chrome profiles, windows, sign-in, 2FA, passkeys, CAPTCHA and Mac verification. Also use for device selection, sign-up and passwords.
+description: Use before finding site controls to check the catalog, and for Chrome profiles, windows, sign-in, sign-up, 2FA, passkeys, CAPTCHA and Mac verification.
 ---
 
 Use native `browser_exec` in the selected Chrome. Navigate the initial task tab with `goto_url`. Reuse a task tab by its `targetId` when returning to its editor or result. Open another tab or window when the task needs it. Check the signed-in account before writing and the result before retrying.
 
-For a read-only site-package lookup, wait for the requested page to load. In native `browser_exec`, import `read_site` from `site_reader.py` in the current Hermes profile's installed `plugins/original-chrome-default` directory. Call `read_site(js, account_id, item_id)` with the two IDs from the task. Repeat after navigation, tab changes or redirects. A match identifies one visible control inside that item. It performs no action. Report missing or conflicting matches. Ordinary browsing can continue with native helpers.
+For ordinary site requests, check named controls before exploring the DOM. After the requested page loads, start inside native `browser_exec` with this lookup. Repeat the imports in each fresh call.
+
+```python
+import os, sys
+sys.path.insert(0, os.path.join(os.environ['HERMES_HOME'], 'plugins', 'original-chrome-default'))
+from site_reader import list_controls, resolve_control
+print(list_controls(js))
+```
+
+Choose the package and control name that match the request. Pass only the exact IDs listed in `requires`, as `target=` for the requested row and `account=` for the requested account. In the same call as the action, resolve again on the intended tab. For example, given the chosen `package`, `name` and requested `row_id`:
+
+```python
+hit = resolve_control(js, package, name, target=row_id)
+if hit['status'] == 'matched':
+    click_at_xy(*hit['point'])
+else:
+    print(hit['status'])
+```
+
+For a standalone button omit `target`. Use `fill_input(hit['selector'], value)` for an ordinary field only when the match includes a unique selector. Verify the expected page or state after the action. Discard the result immediately. Resolve afresh after scrolling, redirects, tab, account or DOM changes. A missing or stale mapping leaves ordinary native browsing available. Never guess between conflicting packages, accounts or rows.
+
+For a read-only format 1 lookup, import `read_site` from the same module. Call `read_site(js, account_id, item_id)` with the two IDs from the task. A match identifies one visible control inside that item. It performs no action.
 
 When asked to create or update a site catalog, inspect the live DOM for the requested controls. Choose stable selectors for the account, item and control within that item. Verify the intended target. Write a local JSON file with `"format": 1`, strings `id` and `version`, an `origins` list, optional exact `paths` and a `catalog` object. In `catalog`, give `account` and `item` a `selector` and an `attribute` naming the ID attribute. Set `control` to the scoped selector. Keep personal IDs, message text and form values out. For edits, keep the package ID and use a new version. Ordinary browsing leaves catalogs unchanged.
 
-In native `browser_exec`, use `site_packages.py` from the same directory. Call `install_site(js, path)` to save a format 1 file or a format 2 directory in the active Hermes profile. The first indexed lookup fixes versions for that task. Verify format 1 with `read_site` in a new task. Format 2 stores `manifest.json` and optional `automation.py` without executing it. Inspect manifests by origin with `list(site_manifests(js('location.origin')))`. Named control resolution is pending.
+For named controls, write a format 2 directory with `manifest.json`. Keep the same identity and route fields. Replace `catalog` with `controls`, a map of meaningful names to nonempty CSS `selectors` lists. Each control can also declare `account` or `target` with `selector` and `attribute` to identify the active account or a row. Save no runtime IDs or coordinates. Optional `automation.py` is stored without executing it.
+
+In native `browser_exec`, use `site_packages.py` from the same directory. Call `install_site(js, path)` to save the file or directory in the active Hermes profile. The first indexed lookup fixes versions for that task. Verify in a new task. Inspect manifests by origin with `list(site_manifests(js('location.origin')))`.
 
 Use `list_sites()` for installed versions, `disable_site(package_id)` to disable on the next lookup or `restore_site(js, package_id, version)` to reactivate a saved version. When asked to remove a package, `remove_site(package_id)` deletes all its versions and detaches its monitors. Hermes owns the schedules.
 

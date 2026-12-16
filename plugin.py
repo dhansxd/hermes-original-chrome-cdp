@@ -881,7 +881,7 @@ def register(ctx):
     if hasattr(ctx, 'register_skill'):
         # Hermes can defer chrome_profiles to tool search while browser_exec stays visible.
         ctx.register_skill('chrome-profiles', root / 'skills' / 'chrome-profiles' / 'SKILL.md',
-                           description='Profiles, windows, sign-in, sign-up, 2FA, passkeys, CAPTCHA.',
+                           description='browser_exec catalog. sign-in/sign-up 2FA passkeys CAPTCHA',
                            frontmatter={'platforms': ['macos'],
                                         'metadata': {'hermes': {'requires_tools': ['browser_exec']}}})
 

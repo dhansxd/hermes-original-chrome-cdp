@@ -7,7 +7,9 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import site_reader
 from package_lifecycle import STATE_DIRECTORY
+from site_packages import disable_site, install_site, remove_site
 from site_reader import read_site
 
 
@@ -101,3 +103,97 @@ class SiteReaderTests(unittest.TestCase):
         self.assertIn(json.dumps(target), expression)
         self.assertNotIn('unused-content', expression)
         self.assertNotIn(target, expression)
+
+
+class NamedControlsTests(unittest.TestCase):
+    origin = 'https://research.example'
+    page = [origin, '/results', 1234]
+    latest = {'selectors': ['a.latest', '[data-view="new"]']}
+    detail = {'selectors': ['button.open'],
+              'target': {'selector': 'article', 'attribute': 'data-id'},
+              'account': {'selector': 'header', 'attribute': 'data-account'}}
+
+    def setUp(self):
+        self.home = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.enterContext(patch.dict(os.environ, HERMES_HOME=str(self.home), BU_NAME=''))
+
+    def install(self, name='research', **fields):
+        src = self.home / name
+        src.mkdir(exist_ok=True)
+        package = dict(format=2, id=name, version='1', origins=[self.origin], paths=['/results'],
+                       controls={'latest': self.latest})
+        (src / 'manifest.json').write_text(json.dumps(dict(package, **fields)))
+        check = Mock(return_value=True)
+        install_site(check, src)
+        return check.call_args.args[0]
+
+    def test_catalog_lists_names_and_requirements_only_for_current_origin_and_route(self):
+        self.install(controls={'latest': self.latest, 'detail': self.detail})
+        self.install('elsewhere', paths=['/other'])
+        self.install('another', origins=[self.origin + ':1234'])
+        js = Mock(return_value=self.page)
+        self.assertEqual(site_reader.list_controls(js), [
+            dict(package='research', name='detail', requires=['account', 'target']),
+            dict(package='research', name='latest', requires=[])])
+        self.assertEqual(js.call_count, 1)
+        self.assertNotIn('querySelector', js.call_args.args[0])
+        for origin in ('null', self.origin + ':8000'):
+            self.assertEqual(site_reader.list_controls(Mock(return_value=[origin, '/results', 1234])), [])
+        self.assertEqual(site_reader.list_controls(Mock(return_value=[self.origin, '/results/', 1234])), [])
+        disable_site('research')
+        self.assertEqual(site_reader.list_controls(js), [])
+
+    def test_no_implicit_choice_between_packages_and_no_use_after_removal(self):
+        self.install()
+        self.install('other')
+        js = Mock(return_value=self.page)
+        self.assertEqual(site_reader.resolve_control(js, None, 'latest'), {'status': 'conflict'})
+        self.assertEqual(site_reader.resolve_control(js, 'research', 'absent'), {'status': 'no_control'})
+        remove_site('research')
+        self.assertEqual(site_reader.resolve_control(js, 'research', 'latest'), {'status': 'no_package'})
+        js = Mock(side_effect=[self.page, {'status': 'matched', 'point': [25, 10]}])
+        hit = site_reader.resolve_control(js, 'other', 'latest')
+        self.assertEqual(hit, dict(status='matched', point=[25, 10], package='other', version='1', name='latest'))
+
+    def test_context_must_be_supplied_exactly_when_declared(self):
+        self.install(controls={'latest': self.latest, 'detail': self.detail})
+        for name, kwargs, reason in [('detail', {}, 'account_required'),
+                                     ('detail', dict(account='shop'), 'target_required'),
+                                     ('detail', dict(account='shop', target='  '), 'target_required'),
+                                     ('latest', dict(target='one'), 'unexpected_target'),
+                                     ('latest', dict(account='shop'), 'unexpected_account')]:
+            with self.subTest(name=name, reason=reason):
+                js = Mock(return_value=self.page)
+                self.assertEqual(site_reader.resolve_control(js, 'research', name, **kwargs), dict(status=reason))
+                self.assertEqual(js.call_count, 1)
+
+    def test_install_checks_scope_selectors_and_attribute_structure(self):
+        css = self.install(controls={'detail': self.detail})
+        for selector in ('header', 'article', 'button.open'):
+            self.assertIn(json.dumps(selector), css)
+        for value in (None, {}, {'selector': 'article', 'attribute': ''}, {'selector': 'article'},
+                      {'selector': 'article', 'attribute': 'data-id', 'id': 'A17'}):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                self.install(version='2', controls={'detail': dict(self.detail, target=value)})
+
+    def test_only_selected_control_is_forwarded_and_mismatch_has_no_reference(self):
+        self.install(controls={'latest': self.latest, 'detail': self.detail})
+        target = 'a"b\\c\n\u2028'
+        js = Mock(side_effect=[self.page, {'status': 'account_mismatch'}])
+        result = site_reader.resolve_control(js, 'research', 'detail', account='shop', target=target)
+        self.assertEqual(result, {'status': 'account_mismatch'})
+        expression = js.call_args.args[0]
+        self.assertIn(json.dumps(target), expression)
+        self.assertNotIn(target, expression)
+        self.assertNotIn('a.latest', expression)
+
+    def test_disabling_during_dom_inspection_revokes_the_match(self):
+        self.install()
+
+        def js(expression):
+            if 'querySelector' not in expression:
+                return self.page
+            disable_site('research')
+            return {'status': 'matched', 'point': [25, 10], 'selector': 'a.latest'}
+
+        self.assertEqual(site_reader.resolve_control(js, 'research', 'latest'), {'status': 'no_package'})

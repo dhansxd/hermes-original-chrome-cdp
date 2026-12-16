@@ -39,6 +39,13 @@ def _origin(value):
     return f'{url.scheme}://{host}{suffix}'
 
 
+def _scope(field):
+    if (not isinstance(field, dict) or field.keys() != {'selector', 'attribute'}
+            or not all(isinstance(s, str) and s.strip() for s in field.values())):
+        raise ValueError('Expected a selector and attribute')
+    return field['selector'], field['attribute']
+
+
 def _validate(package):
     required = {'format', 'id', 'version', 'origins'}
     if (not isinstance(package, dict) or not required <= package.keys()
@@ -65,10 +72,14 @@ def _validate(package):
             raise ValueError('Expected named controls or automation functions')
         selectors = []
         for name, control in controls.items():
-            if (not name.strip() or not isinstance(control, dict) or control.keys() != {'selectors'}
-                    or not isinstance(control['selectors'], list) or not control['selectors']
+            if (not name.strip() or not isinstance(control, dict)
+                    or control.keys() - {'selectors', 'account', 'target'}
+                    or not isinstance(control.get('selectors'), list) or not control['selectors']
                     or not all(isinstance(s, str) and s.strip() for s in control['selectors'])):
                 raise ValueError('Expected a control name and nonempty selector list')
+            for scope in ('account', 'target'):
+                if scope in control:
+                    selectors.append(_scope(control[scope])[0])
             selectors.extend(control['selectors'])
         return selectors
     if 'catalog' not in package or package.keys() - required - {'catalog', 'paths', 'notes', 'observation', 'simulation'}:
@@ -78,10 +89,7 @@ def _validate(package):
         raise ValueError('Expected account, item and control')
     fields = []
     for name in ('account', 'item'):
-        field = catalog[name]
-        if not isinstance(field, dict) or field.keys() != {'selector', 'attribute'}:
-            raise ValueError('Expected a selector and attribute')
-        fields.extend([field['selector'], field['attribute']])
+        fields.extend(_scope(catalog[name]))
     fields.append(catalog['control'])
     if not all(isinstance(value, str) and value.strip() for value in fields):
         raise ValueError('Expected nonempty selectors and attributes')

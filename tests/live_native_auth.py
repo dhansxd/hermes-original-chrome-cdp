@@ -37,11 +37,13 @@ class SignInSkill(unittest.TestCase):
                     self.assertIn('sign-in', visible[0])
                     self.assertIn('sign-up', visible[0])
                     self.assertIn('2FA', visible[0])
+                    self.assertIn('catalog', visible[0].lower())
                     self.assertFalse(visible[0].endswith('...'), visible[0])
             skill = json.loads(skill_view(name))
             self.assertTrue(skill['success'])
             for term in ('fill_input', 'new-password', 'current-password', 'identifier_filled',
-                         'prompt_unavailable', 'code_declined'):
+                         'prompt_unavailable', 'code_declined', 'list_controls(js)', 'resolve_control(',
+                         'click_at_xy', 'read_site(js, account_id, item_id)'):
                 with self.subTest(term=term):
                     self.assertIn(term, skill['content'])
             control = registry.get_entry('chrome_profiles').schema['description']
