@@ -569,24 +569,39 @@ def auth_prompt(session, target, owns_target, account, password_manager=None, ch
 
     # A Chrome-wide signal can belong to another window. Only poll the requested scope.
     scope = 'chrome' if target is None else 'tab'
-    deadline = time.monotonic() + 10
+    started = time.monotonic()
+    deadline = started + 10
     interval = 0.5
     while True:
-        result = _auth_prompt_once(session, target, owns_target, None, password_manager, None,
-                                   focus=False, deadline=deadline)
-        remaining = deadline - time.monotonic()
+        try:
+            result = _auth_prompt_once(session, target, owns_target, None, password_manager, None,
+                                       focus=False, deadline=deadline)
+        except ConsentError as error:
+            if not str(error).startswith('consent_deadline: phase=accessibility') or time.monotonic() < deadline:
+                raise
+            # The final read was incomplete. Never infer dismissal from a timeout.
+            result = None
+            break
+        finished = time.monotonic()
+        remaining = deadline - finished
         if remaining <= 0:
-            raise RuntimeError('Verification wait expired during prompt inspection.')
+            result = None
+            break
         if result.get('kind') != 'device_verification' or result.get('scope') != scope:
             break
-        if remaining <= interval:
+        # Leave time for a complete inspection, including after a delayed wake-up.
+        duration = finished - started
+        if remaining <= interval + duration:
             break
         time.sleep(interval)
-        if time.monotonic() >= deadline:
+        started = time.monotonic()
+        if deadline - started <= duration:
             break
     # The task can lose its tab during the final sleep, without another read.
     if not owns_target():
         raise RuntimeError('Chrome session ended during prompt inspection.')
+    if result is None:
+        raise RuntimeError('Verification wait expired. Recheck the original page without repeating any action.')
     return result
 
 

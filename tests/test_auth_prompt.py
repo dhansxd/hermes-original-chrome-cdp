@@ -995,6 +995,11 @@ class PromptTests(unittest.TestCase):
 
         self.ui.press_button = press
         with patch('native_auth._keychain_secret', return_value=USER) as read:
+            observation = self.prompt()
+            self.assertEqual(observation, dict(success=True, kind='device_verification',
+                                               scope='tab', state='user_action_required'))
+            self.assertEqual((unlock.presses, self.ui.typed), (0, []))
+            read.assert_not_called()
             result = self.prompt(keychain='test-service')
         self.assertEqual(result.get('state'), 'verification_submitted', result)
         read.assert_called_once_with('test-service')
@@ -1580,6 +1585,52 @@ class PromptTests(unittest.TestCase):
                                           state='visible', kind='device_verification'))
             clock.sleep.assert_called_once()
         self.assertEqual(self.cancel.presses, 0)
+
+    def timed_tab_wait(self, cost):
+        self.passkey_sheet(f'Masuk ke “example.org” dengan kunci sandi Anda untuk “{USER}”?')
+        self.dialog.children.append(Node('AXSheet', Node('AXSecureTextField')))
+        self.ui.ax = SimpleNamespace(AXUIElementSetMessagingTimeout=lambda node, timeout: 0)
+        roots = self.ui.roots
+        now = 0
+
+        def sleep(seconds):
+            nonlocal now
+            now += round(seconds * 1000)
+
+        def inspect(pid):
+            nonlocal now
+            if pid == 31:
+                now += cost(now)
+                AX.limit(self.ui, object())
+            return roots(pid)
+
+        clock = SimpleNamespace(monotonic=lambda: now / 1000, sleep=sleep)
+        with patch.object(self.ui, 'roots', side_effect=inspect), patch('consent.time', clock), \
+                patch('native_auth.time', clock), patch('native_auth._keychain_secret') as read:
+            result = self.prompt(wait_for_verification=True)
+            read.assert_not_called()
+        self.assertEqual((self.ui.typed, self.button.presses, self.cancel.presses, self.activations), ([], 0, 0, []))
+        return result, now
+
+    def test_wait_reserves_time_for_another_85ms_accessibility_read(self):
+        result, elapsed = self.timed_tab_wait(lambda _: 85)
+        self.assertEqual(result, dict(success=True, kind='device_verification',
+                                      scope='tab', state='user_action_required'))
+        self.assertGreater(elapsed, 9000)
+        self.assertLessEqual(elapsed, 10000)
+
+    def test_wait_expiry_during_unexpectedly_slow_read_requires_a_page_recheck(self):
+        result, _ = self.timed_tab_wait(lambda start: 200 if start > 9800 else 80)
+        self.assertFalse(result['success'])
+        self.assertNotIn('state', result)
+        self.assertIn('expired', result['error'])
+        self.assertIn('original page', result['error'])
+
+    def test_wait_preserves_a_shorter_accessibility_failure(self):
+        result, elapsed = self.timed_tab_wait(lambda _: 5001)
+        self.assertFalse(result['success'])
+        self.assertIn('consent_deadline', result['error'])
+        self.assertLess(elapsed, 10000)
 
     def test_wait_never_begins_a_read_after_the_ten_second_budget(self):
         self.system_prompt()
