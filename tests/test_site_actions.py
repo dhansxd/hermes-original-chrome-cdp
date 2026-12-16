@@ -12,9 +12,10 @@ from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from package_lifecycle import STATE_DIRECTORY
-from site_actions import act_site, draft_reply
+from social_fixture import act_site, prepare_social
+from site_model import complete_ticket
 from site_observer import observe_site, record_run
-from site_packages import disable_site, install_site
+from site_packages import disable_site, install_site, remove_site
 
 
 class ActionTests(unittest.TestCase):
@@ -27,6 +28,7 @@ class ActionTests(unittest.TestCase):
         self.home = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.enterContext(patch.dict(os.environ, HERMES_HOME=str(self.home), BU_NAME='test'))
         self.data = self.home / 'plugin-data' / STATE_DIRECTORY
+        install_site(lambda expr: True, prepare_social(self.home, self.origin))
         self.run_info = SimpleNamespace(job_id='one', execution_id='run', profile='here', scheduled_instant=None)
         record_run(self.data, self.run_info, 'test', 'local', 'profile')
         self.ctx = SimpleNamespace(state=SimpleNamespace(data_dir=self.data),
@@ -78,6 +80,71 @@ class ActionTests(unittest.TestCase):
 
     def act(self, **kwargs):
         return act_site(self.js, 'sample', 'shop', self.thread, action='reply', **kwargs)
+
+    def test_disabling_code_stops_pending_model_and_effect_with_catalog_still_active(self):
+        ticket = self.act()['ticket']
+        disable_site('sosial')
+        self.assertEqual(complete_ticket(self.ctx, ticket)['status'], 'inactive')
+        self.ctx.llm.complete.assert_not_called()
+        self.assertEqual(self.act(text=self.reply)['status'], 'inactive')
+        self.assertEqual(self.observe()['status'], 'ok')
+        self.assertEqual(self.sent, 0)
+
+    def test_removing_code_while_reading_prevents_click(self):
+        def page(expr):
+            result = self.js(expr)
+            if 'SITE_EFFECT' in expr and expr.endswith('false)'):
+                remove_site('sosial')
+            return result
+
+        result = act_site(page, 'sample', 'shop', self.thread, action='reply', text=self.reply)
+        self.assertEqual(result['status'], 'inactive')
+        self.assertEqual(self.sent, 0)
+
+    def test_navigation_between_step_selection_and_catalog_lookup_stops_dispatch(self):
+        paths = iter(['/requests', '/dm', '/dm'])
+
+        def page(expr):
+            if expr == 'location.pathname':
+                return next(paths)
+            return self.js(expr)
+
+        result = act_site(page, 'sample', 'shop', self.thread, action='reply', text=self.reply)
+        self.assertEqual((result['status'], self.sent), ('site_changed', 0))
+
+    def test_removal_during_final_catalog_check_stops_dispatch(self):
+        seen = False
+
+        def page(expr):
+            nonlocal seen
+            if 'SITE_EFFECT' in expr:
+                seen = True
+            if seen and expr == 'location.pathname':
+                remove_site('sosial')
+            return self.js(expr)
+
+        result = act_site(page, 'sample', 'shop', self.thread, action='reply', text=self.reply)
+        self.assertEqual(result['status'], 'inactive')
+        self.assertEqual(self.sent, 0)
+
+    def test_removal_during_completion_discards_output(self):
+        def remove(**kwargs):
+            remove_site('sosial')
+            return SimpleNamespace(text=json.dumps({'text': self.reply}))
+
+        self.ctx.llm.complete.side_effect = remove
+        result = complete_ticket(self.ctx, self.act()['ticket'])
+        self.assertEqual(result, {'status': 'inactive'})
+        self.assertFalse(list(self.data.rglob('*.draft')))
+
+    def test_reinstall_does_not_revive_model_tickets(self):
+        prepared = complete_ticket(self.ctx, self.act()['ticket'])['ticket']
+        pending = self.act()['ticket']
+        remove_site('sosial')
+        install_site(lambda expr: True, self.home / 'sosial')
+        self.assertEqual(complete_ticket(self.ctx, pending)['status'], 'inactive')
+        self.assertEqual(self.act(draft=prepared)['status'], 'stale_draft')
+        self.assertEqual(self.sent, 0)
 
     def test_only_observed_messages_and_verified_outgoing_may_finish(self):
         self.assertEqual(self.act(text=self.reply)['status'], 'verified')
@@ -147,18 +214,18 @@ class ActionTests(unittest.TestCase):
         self.assertNotIn(self.body, json.dumps(request))
         self.assertEqual(request['status'], 'needs_draft')
         self.run_info.execution_id = 'other'
-        self.assertEqual(draft_reply(self.ctx, request['ticket'])['status'], 'invalid_ticket')
+        self.assertEqual(complete_ticket(self.ctx, request['ticket'])['status'], 'invalid_ticket')
         self.ctx.llm.complete.assert_not_called()
         self.run_info.execution_id = 'run'
-        result = draft_reply(self.ctx, request['ticket'])
+        result = complete_ticket(self.ctx, request['ticket'])
         self.assertNotIn(self.reply, json.dumps(result))
-        self.assertEqual(draft_reply(self.ctx, request['ticket'])['status'], 'invalid_ticket')
+        self.assertEqual(complete_ticket(self.ctx, request['ticket'])['status'], 'invalid_ticket')
         self.assertEqual(self.act(draft=result['ticket'])['status'], 'verified')
         self.assertEqual(self.sent, 1)
         self.assertFalse(list(self.data.rglob('*.draft')))
 
     def test_changed_context_discards_draft(self):
-        ticket = draft_reply(self.ctx, self.act()['ticket'])['ticket']
+        ticket = complete_ticket(self.ctx, self.act()['ticket'])['ticket']
         self.rows.append(['newer', 'customer', 'more'])
         self.observe()
         self.assertEqual(self.act(draft=ticket)['status'], 'stale_draft')
@@ -168,7 +235,7 @@ class ActionTests(unittest.TestCase):
     def test_unexpected_model_instructions_never_run(self):
         for output in ({'text': 'a', 'recipient': 'different'}, {'tool': 'send'}, {}, {'skip': True}):
             self.ctx.llm.complete.return_value.text = json.dumps(output)
-            result = draft_reply(self.ctx, self.act()['ticket'])
+            result = complete_ticket(self.ctx, self.act()['ticket'])
             self.assertNotIn('ticket', result)
         self.assertEqual(self.sent, 0)
 
@@ -181,7 +248,7 @@ class ActionTests(unittest.TestCase):
         self.assertEqual(self.sent, 0)
 
     def test_invalidated_draft_is_consumed_even_when_human_replied(self):
-        draft_id = draft_reply(self.ctx, self.act()['ticket'])['ticket']
+        draft_id = complete_ticket(self.ctx, self.act()['ticket'])['ticket']
         self.rows.append(['manual', 'shop', 'typed by user'])
         self.assertEqual(self.act(draft=draft_id)['status'], 'already_replied')
         self.rows.pop()
@@ -196,11 +263,11 @@ class ActionTests(unittest.TestCase):
         self.assertEqual(self.sent, 1)
 
     def test_incoming_message_changes_and_refreshes_context(self):
-        draft_id = draft_reply(self.ctx, self.act()['ticket'])['ticket']
+        draft_id = complete_ticket(self.ctx, self.act()['ticket'])['ticket']
         self.rows.append(['latest', 'customer', 'last'])
         self.assertEqual(self.act(draft=draft_id)['status'], 'unobserved')
         self.observe()
-        fresh = draft_reply(self.ctx, self.act()['ticket'])
+        fresh = complete_ticket(self.ctx, self.act()['ticket'])
         prompt = self.ctx.llm.complete.call_args.kwargs['messages']
         self.assertEqual(json.loads(prompt[1]['content']), [self.body, self.body, 'last'])
         self.assertEqual(self.act(draft=fresh['ticket']), {'status': 'verified', 'covered': 3})
@@ -208,13 +275,13 @@ class ActionTests(unittest.TestCase):
 
     def test_host_rejects_forged_ticket_without_state(self):
         (self.data / 'observations.sqlite3').unlink()
-        self.assertEqual(draft_reply(self.ctx, 'a' * 96)['status'], 'invalid_ticket')
+        self.assertEqual(complete_ticket(self.ctx, 'a' * 96)['status'], 'invalid_ticket')
         self.ctx.llm.complete.assert_not_called()
 
     def test_expired_ticket_never_reaches_model(self):
         ticket = self.act()['ticket']
-        with patch('site_actions.time.time', return_value=99999999999):
-            self.assertEqual(draft_reply(self.ctx, ticket)['status'], 'invalid_ticket')
+        with patch('time.time', return_value=99999999999):
+            self.assertEqual(complete_ticket(self.ctx, ticket)['status'], 'invalid_ticket')
         self.ctx.llm.complete.assert_not_called()
         self.assertFalse(list(self.data.rglob('*.draft')))
 
@@ -231,7 +298,7 @@ class ActionTests(unittest.TestCase):
             return SimpleNamespace(text=json.dumps({'text': self.reply}))
 
         self.ctx.llm.complete.side_effect = interrupt
-        self.assertNotIn('ticket', draft_reply(self.ctx, request))
+        self.assertNotIn('ticket', complete_ticket(self.ctx, request))
         self.assertFalse(list(self.data.rglob('*.draft')))
 
     def test_unclaimed_expired_ticket_removed_on_next_request(self):

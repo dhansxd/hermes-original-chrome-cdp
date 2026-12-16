@@ -553,7 +553,7 @@ class ProviderTests(unittest.TestCase):
         self.assertTrue((data / 'observations.sqlite3').is_file())
 
     def test_interruption_removes_only_the_owned_sessions_temporary_draft(self):
-        from site_actions import _ticket, _key
+        from site_model import _ticket, _key
         ctx = Mock()
         ctx.get_config.return_value = None
         data = Path(self.enterContext(tempfile.TemporaryDirectory()))
@@ -599,14 +599,22 @@ class ProviderTests(unittest.TestCase):
         ctx.llm.complete.assert_called_once_with(messages=messages, task='original_chrome_automation')
         self.assertEqual(ctx.register_auxiliary_task.call_args.args[0], 'original_chrome_automation')
 
+    def test_provider_and_skill_have_no_required_social_workflow(self):
+        root = Path(plugin.__file__).parent
+        for name in ('plugin.yaml', 'skills/chrome-profiles/SKILL.md'):
+            with self.subTest(name=name):
+                body = (root / name).read_text()
+                self.assertFalse(any(word in body for word in ('site_draft', 'act_site', 'site_actions', 'post_id')))
+        self.assertFalse((root / 'site_actions.py').exists())
+
     def test_provider_profile_control_and_namespace_hook_are_registered(self):
         ctx = Mock()
         plugin.register(ctx)
         ctx.register_browser_provider.assert_called_once()
         registered = {call.kwargs['name']: call.kwargs for call in ctx.register_tool.call_args_list}
-        self.assertEqual(set(registered), {'chrome_profiles', 'site_draft'})
-        self.assertEqual(set(registered['site_draft']['schema']['parameters']['properties']), {'ticket'})
-        self.assertNotIn('override', registered['site_draft'])
+        self.assertEqual(set(registered), {'chrome_profiles', 'site_model'})
+        self.assertEqual(set(registered['site_model']['schema']['parameters']['properties']), {'ticket'})
+        self.assertNotIn('override', registered['site_model'])
         self.assertNotIn('override', registered['chrome_profiles'])
         properties = registered['chrome_profiles']['schema']['parameters']['properties']
         self.assertEqual(properties['wait_for_verification']['type'], 'boolean')

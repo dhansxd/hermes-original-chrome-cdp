@@ -269,10 +269,20 @@ print(json.dumps(observe_site(js, None, 'example', 'private-shop-id')))
         other = ['private-thread', 'next', 'other']
         self.assertEqual(self.scan([other, self.new, self.old])['new'], 1)
 
+    def test_package_defines_its_own_kind_and_can_use_standalone_ids(self):
+        self.package['version'] = '2'
+        self.package['observation'].update(kind='research_result', standalone=True)
+        self.install()
+        self.scan([], start=True)
+        result = self.scan([self.new, ['different-container', 'private-new', 'other']])
+        self.assertEqual((result['new'], result['duplicates']), (1, 1))
+
     def test_request_uses_request_id_even_if_container_changes(self):
         self.package['version'] = '2'
         self.package['observation']['kind'] = 'request'
         self.install()
+        from site_packages import packages
+        self.assertEqual(next(packages(self.origin))[-1]['parent'], 'data-thread')
         self.scan([], start=True)
         result = self.scan([self.new, ['different-container', 'private-new', 'other']])
         self.assertEqual((result['new'], result['duplicates']), (1, 1))

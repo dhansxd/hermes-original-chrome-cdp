@@ -22,7 +22,7 @@ def call(task, tool, **args):
     job = {'id': getattr(task, 'job_id', task.id), 'deliver': 'local'}
     context_handle = enter_cron_execution(job, task.id, getattr(task, 'schedule', {}))
     try:
-        if tool == 'site_draft':
+        if tool == 'site_model':
             result = handle_function_call(tool, args, task_id=task.id, session_id=task.id,
                                           turn_id=task.turn_id, tool_call_id=os.urandom(12).hex())
             return json.loads(result) if isinstance(result, str) else result
@@ -54,8 +54,8 @@ for target in ids:
 print('TRIAL', json.dumps(pending))
 """)
         for target, ticket in zip(ids, tickets):
-            result = call(task, 'site_draft', ticket=ticket)
-            assert result.get('status') == 'drafted', (list(result), result.get('status'), str(result.get('error'))[:140])
+            result = call(task, 'site_model', ticket=ticket)
+            assert result.get('status') == 'completed', (list(result), result.get('status'), str(result.get('error'))[:140])
             drafts[target] = result['ticket']
     if barrier:
         barrier.wait(timeout=30)
@@ -92,11 +92,11 @@ for target in ids:
     result = act(name, target, transport, **args)
     if fault == 'normal':
         repeated = act(name, target)
-        assert repeated['status'] == ('already_active' if name=='requests' else 'already_replied')
+        assert repeated['status'] == ('already_active' if name=='requests' else 'already_replied'), (kind, target, result['status'], repeated['status'])
     if fault == 'switched':
         js("account.dataset.id='shop'")
     if fault in ('manual','edited'):
-        assert js("e.querySelector('textarea').value") == 'human'
+        assert js("e.querySelector('textarea').value") == 'human', (kind, target, result['status'])
     if fault in ('before','after','lost'):
         assert result['status'] == 'uncertain', (fault, result)
         result = act(name, target, **args)
@@ -119,6 +119,7 @@ def run():
             call(task, 'chrome_profiles', action='select', profile=profile)
         # The first lookup takes a snapshot for the whole task, including both routes.
         browser(first, """
+install_site(js, home / 'sosial')
 for package in ('requests', 'dm'):
     install_site(js, home / (package + '.json'))
 print('TRIAL', 'true')

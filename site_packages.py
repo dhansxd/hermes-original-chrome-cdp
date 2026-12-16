@@ -12,7 +12,10 @@ from contextlib import contextmanager
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from package_lifecycle import STATE_DIRECTORY
+if __package__:
+    from .package_lifecycle import STATE_DIRECTORY
+else:
+    from package_lifecycle import STATE_DIRECTORY
 
 
 def _sites():
@@ -95,17 +98,15 @@ def _validate(package):
         raise ValueError('Expected nonempty selectors and attributes')
     if 'observation' in package:
         spec = package['observation']
-        if (not isinstance(spec, dict) or spec.keys() != {'kind', 'parent', 'author', 'next', 'end'}
-                or spec['kind'] not in ('dm', 'request', 'comment', 'post')
-                or not all(isinstance(s, str) and s.strip() for s in spec.values())):
+        required = {'kind', 'parent', 'author', 'next', 'end'}
+        if (not isinstance(spec, dict) or spec.keys() - {'standalone'} != required
+                or not isinstance(spec.get('standalone', False), bool)
+                or not all(isinstance(spec[k], str) and spec[k].strip() for k in required)):
             raise ValueError('Expected observation kind, ID attributes and pagination selectors')
     if 'simulation' in package:
-        kind = package.get('observation', {}).get('kind')
-        keys = {'request': {'conversation', 'request'}, 'dm': {'conversation', 'body', 'editor'},
-                'comment': {'children', 'reply_to', 'body', 'editor'},
-                'post': {'composer', 'body', 'editor'}}
+        # Old local catalogs can carry opaque selector metadata. They never supply code.
         controls = package['simulation']
-        if (not isinstance(controls, dict) or controls.keys() != keys.get(kind)
+        if ('observation' not in package or not isinstance(controls, dict) or not controls
                 or not all(isinstance(s, str) and s.strip() for s in controls.values())
                 or any(urlsplit(o).hostname != '127.0.0.1' for o in origins)):
             raise ValueError('Expected local simulation controls for the declared operation')
@@ -118,7 +119,6 @@ def _check_selectors(js, package):
         selectors = selectors[::2]
     if 'observation' in package:
         selectors.extend(package['observation'][key] for key in ('next', 'end'))
-    selectors.extend(v for k, v in package.get('simulation', {}).items() if k not in ('request', 'reply_to'))
     valid = js("""(() => {
         const root = document.createDocumentFragment();
         try {
@@ -283,6 +283,30 @@ def _installed_files(root, index, name, version):
     return package, module
 
 
+def _job_files(root, index, binding):
+    name = binding['package']
+    for package, version in _bindings(index['origins'], binding['origin']):
+        if package != name:
+            continue
+        manifest, source = _installed_files(root, index, name, version)
+        if (binding['origin'] in map(_origin, manifest['origins'])
+                and ('paths' not in manifest or binding['route'] in manifest['paths'])
+                and binding['job'] in manifest.get('automations', ())):
+            return version, source
+
+
+def _step_active(root, identity):
+    """Recheck an invocation across the native interpreter and the Hermes host."""
+    try:
+        index = _index(root)
+        if index['installations'].get(identity['package']) != identity['installation']:
+            return False
+        files = _job_files(root, index, identity)
+        return bool(files and files[0] == identity['version'])
+    except (KeyError, OSError, TypeError, ValueError):
+        return False
+
+
 def _installed(root, index, name, version):
     return _installed_files(root, index, name, version)[0]
 
@@ -428,11 +452,14 @@ def site_manifests(origin):
 
 
 def packages(origin):
-    """Keep the format 1 reader and simulation API independent of named controls."""
+    """Read format 1 catalogs independently of named controls."""
     for package in site_manifests(origin):
         if package['format'] != 1:
             continue
         spec = package.get('observation')
+        # Older format 1 lists used this name for standalone IDs. Preserve their ledger keys.
+        if spec and 'standalone' not in spec and spec['kind'] == 'request':
+            spec = dict(spec, standalone=True)
         if 'simulation' in package:
             spec = dict(spec, simulation=package['simulation'])
         yield package['id'], package['version'], _validate(package), package.get('paths'), spec

@@ -1,4 +1,4 @@
-"""F2, F5 and F6. Real cron and browser_exec against disposable loopback pages."""
+"""F2 and F5–F7. Real cron and browser_exec against disposable loopback pages."""
 import json
 import sqlite3
 import shutil
@@ -117,13 +117,86 @@ class LiveNoAgent(ActionFixture):
             scripts.mkdir()
             shutil.copy2(host, scripts)
 
-    def extension(self, name):
+    def prepare_extension(self, name):
         source = self.home / name
         shutil.copytree(Path(__file__).parent / 'fixtures/sites' / name, source)
         manifest = source / 'manifest.json'
         manifest.write_text(json.dumps(dict(json.loads(manifest.read_text()),
                                             origins=[(self.home / 'origin').read_text()])))
+
+    def extension(self, name):
+        self.prepare_extension(name)
         return self.model(lambda _: Text('Unexpected model call.'))
+
+    def test_remove_social_restart_two_other_packages_then_empty_profile(self):
+        self.confirm = True
+        model = self.extension('riset')
+        self.prepare_extension('formulir')
+        self.driver(SETUP + RECEIPT + RESEARCH + """
+from site_packages import disable_site, remove_site
+origin = (home / 'origin').read_text()
+for name in ('formulir', 'sosial'):
+    install_site(lambda _: True, home / name)
+def schedule(name, job, route, inputs):
+    script = bind_automation(name, job, url=origin + route, account='shop',
+                             device='local', profile='Default', inputs=inputs)
+    return create(script)
+social = schedule('sosial', 'reply', '/dm', dict(package='dm', account='shop', target='one'))
+research = create(bind('hitung_baru'))
+form = schedule('formulir', 'tandai', '/formulir', dict(row='A17', event='e1'))
+(home / 'job-ids').write_text(json.dumps([job['id'] for job in (social, research, form)]))
+check(social, dict(status='no_run'))
+disable_site('sosial')
+check(social, dict(status='inactive'))
+remove_site('sosial')
+""")
+        self.assertEqual((self.visits, self.effects), (0, []))
+        shutil.rmtree(self.home / 'sosial')
+        restart = SETUP + RECEIPT + """
+from site_packages import list_sites, remove_site
+from tools.registry import registry
+from agent.browser_registry import get_provider
+assert get_provider(plugin.name)
+assert registry.get_entry('site_draft') is None
+assert registry.get_entry('browser_exec') and registry.get_entry('chrome_profiles')
+social, research, form = map(get_job, json.loads((home / 'job-ids').read_text()))
+check(social, dict(status='inactive'))
+"""
+        self.driver(restart + """
+assert {p['package'] for p in list_sites()} == {'riset', 'formulir'}
+check(research, dict(status='ok', new=1))
+check(form, dict(status='held'))
+check(form, dict(status='verified'))
+remove_site('formulir')
+remove_site('riset')
+""")
+        self.assertEqual((self.visits, self.effects), (3, ['mark']))
+        self.driver(restart + """
+assert list_sites() == []
+for job in (research, form):
+    check(job, dict(status='inactive'))
+from native_host import Task
+task = Task(home)
+try:
+    task.select('Default')
+    task.run('''import os, sys
+from pathlib import Path
+home = Path(os.environ['HERMES_HOME'])
+sys.path.insert(0, str(home / 'plugins' / 'original-chrome-default'))
+from site_reader import list_controls
+from site_runner import run_site_step
+for route in ('/riset', '/formulir'):
+    goto_url((home / 'origin').read_text() + route)
+    assert wait_for_element('button')
+    assert list_controls(js) == []
+    assert run_site_step(js, 'sosial', 'reply', {}) == {'status': 'inactive'}
+    assert js('location.pathname') == route
+''')
+finally:
+    task.end()
+""")
+        self.assertEqual((self.visits, self.effects), (5, ['mark']))
+        self.assertFalse(model.requests)
 
     def test_automation_counts_once_after_restart_and_without_model(self):
         model = self.extension('riset')

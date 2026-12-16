@@ -127,9 +127,9 @@ def _collect(js, advance, site, account, result):
             reasons[page['reason']] += 1
             break
         for parent, item, author in page['rows']:
-            if spec['kind'] == 'request':
+            if spec.get('standalone', False):
                 parent = ''
-            if not item or not item.strip() or (spec['kind'] != 'request' and not (parent or '').strip()):
+            if not item or not item.strip() or (not spec.get('standalone', False) and not (parent or '').strip()):
                 reasons['missing_id'] += 1
                 continue
             key = _key(parent, item)
@@ -173,7 +173,7 @@ def _collect(js, advance, site, account, result):
     return rows
 
 
-def _commit(db, stream, rows, account, result, start, kind):
+def _commit(db, stream, rows, account, result, start, standalone):
     previous = db.execute('SELECT boundary FROM checkpoints WHERE stream=?', (stream,)).fetchone()
     if not previous and not start:
         result['status'] = 'missing_state'
@@ -186,8 +186,8 @@ def _commit(db, stream, rows, account, result, start, kind):
         if not known.keys() >= set(boundary):
             result['status'] = 'missing_state'
             return
-        if kind == 'request' and boundary and boundary[0] not in rows:
-            # Acceptance removes a request from the list. Keep the next unexplained boundary.
+        if standalone and boundary and boundary[0] not in rows:
+            # A verified standalone item can leave the list. Keep the next unexplained boundary.
             accepted = {key for key, in db.execute(
                 "SELECT identity FROM events WHERE stream=? AND state='verified'", (stream,))}
             boundary = [key for key in boundary if key in rows or key not in accepted]
@@ -260,7 +260,7 @@ def observe_site(js, advance, package, account, *, start=False):
                 if not db.execute('SELECT 1 FROM bindings WHERE job=? AND package=? AND environment=? AND stream=?',
                                   (job, package, environment, stream)).fetchone():
                     return dict(result, status='binding_changed')
-                _commit(db, stream, rows, account, result, start, spec['kind'])
+                _commit(db, stream, rows, account, result, start, spec.get('standalone', False))
             else:
                 result['status'] = 'partial'
             db.execute('INSERT INTO reports VALUES (?,?,?,?,?)',

@@ -1,0 +1,8 @@
+{
+  "format": 2,
+  "id": "sosial",
+  "version": "1",
+  "origins": ["http://127.0.0.1:8190"],
+  "paths": ["/requests", "/dm", "/comment", "/post", "/other"],
+  "automations": ["accept", "reply", "comment", "publish"]
+}

@@ -11,7 +11,7 @@ provides_browser_providers:
   - original-chrome-default
 provides_tools:
   - chrome_profiles
-  - site_draft
+  - site_model
 provides_hooks:
   - pre_tool_call
   - agent_loop_stopped

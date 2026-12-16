@@ -1,4 +1,4 @@
-"""Run one bound monitor or trusted extension in a Hermes no_agent script."""
+"""Run trusted site jobs in Hermes scripts or a native browser session."""
 import fcntl
 import json
 import os
@@ -8,11 +8,12 @@ import textwrap
 import uuid
 from contextlib import closing, contextmanager
 from pathlib import Path
+from types import SimpleNamespace
 from urllib.parse import urlsplit
 
 from package_lifecycle import PLUGIN_ID
 from site_observer import _HISTORY_SQL, _collect, _commit, _key
-from site_packages import (_bindings, _change, _digest, _identifier, _index, _installed_files,
+from site_packages import (_change, _digest, _identifier, _index, _job_files, _step_active,
                            _origin, _publish, _sites, packages, site_manifests)
 from site_reader import resolve_site
 
@@ -109,7 +110,7 @@ def scan_monitor(js, visit, package, monitor_id, attempt):
             CREATE TABLE IF NOT EXISTS scans (attempt TEXT PRIMARY KEY, stream TEXT, summary TEXT);
         """)
         db.execute('BEGIN IMMEDIATE')
-        _commit(db, stream, rows, binding['account'], result, True, binding['kind'])
+        _commit(db, stream, rows, binding['account'], result, True, site[-1].get('standalone', False))
         db.execute('INSERT INTO scans VALUES (?,?,?)', (attempt, stream, json.dumps(result)))
     return result
 
@@ -202,18 +203,6 @@ def run_monitor(package, monitor_id, open_task):
         code = _SCAN.format(plugin=PLUGIN_ID, package=package, monitor_id=monitor_id, attempt=attempt)
         output = call('browser_exec', code=code, timeout_s=60)['output']
         return json.loads(output.split('MONITOR ', 1)[1])
-
-
-def _job_files(root, index, binding):
-    name = binding['package']
-    for package, version in _bindings(index['origins'], binding['origin']):
-        if package != name:
-            continue
-        manifest, source = _installed_files(root, index, name, version)
-        if (binding['origin'] in map(_origin, manifest['origins'])
-                and ('paths' not in manifest or binding['route'] in manifest['paths'])
-                and binding['job'] in manifest.get('automations', ())):
-            return version, source
 
 
 def _job_file(root, package, key):
@@ -415,6 +404,29 @@ class _Context:
         return text
 
 
+def _invoke(source, package, version, job, context, inputs):
+    namespace = {'__name__': 'site_automation'}
+    exec(compile(source, f'{package}/{version}/automation.py', 'exec'), namespace)
+    return namespace[job](context, inputs)
+
+
+def run_site_step(js, package, job, inputs):
+    """Explicitly invoke a declared step in the current native browser_exec session."""
+    root = _sites()
+    identity = dict(package=package, job=job, origin=js('location.origin'), route=js('location.pathname'))
+    index = _index(root)
+    files = _job_files(root, index, identity)
+    if not files:
+        return {'status': 'inactive'}
+    version, source = files
+    if not any(m['id'] == package and m['version'] == version for m in site_manifests(identity['origin'])):
+        return {'status': 'inactive'}
+    identity.update(version=version, installation=index['installations'][package])
+    context = SimpleNamespace(js=js, session=_key(os.environ.get('BU_NAME', '')), identity=identity,
+                              active=lambda: _step_active(root, identity))
+    return _invoke(source, package, version, job, context, inputs)
+
+
 def run_automation(package, key, open_task):
     """Load the verified bytes only in the job process, after selecting its owned Chrome task."""
     active = _automation(package, key)
@@ -425,9 +437,7 @@ def run_automation(package, key, open_task):
         with _browser_task(binding, open_task) as (call, _, complete):
             context = _Context(call, package, key, version, complete)
             context.check()
-            namespace = {'__name__': 'site_automation'}
-            exec(compile(source, f'{package}/{version}/automation.py', 'exec'), namespace)
-            result = namespace[binding['job']](context, binding['inputs'])
+            result = _invoke(source, package, version, binding['job'], context, binding['inputs'])
             context.check()
             return result
     except _Inactive:

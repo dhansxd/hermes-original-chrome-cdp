@@ -1,4 +1,4 @@
-"""Original Chrome as a native Hermes browser provider, with one browser tool."""
+"""Original Chrome as a native Hermes browser provider, with task-owned sessions."""
 import atexit
 from contextvars import copy_context
 import hashlib
@@ -745,7 +745,7 @@ class ChromeProvider(BrowserProvider):
                                     ticket.unlink(missing_ok=True)
                                 choice.draft_directory.rmdir()
                             except OSError:
-                                logging.warning('Could not clean up temporary simulation drafts.')
+                                logging.warning('Could not clean up temporary model tickets.')
             names = [name for name, owner in self.owners.items()
                      if (task_id is None or owner[0] == task_id) and (session_id is None or owner[1] == session_id)
                      and (session_name is None or name == session_name)]
@@ -899,18 +899,18 @@ def register(ctx):
     def profile_control(args, **context):
         return json.dumps(provider.profiles(args, **context), ensure_ascii=False)
 
-    def draft_control(args, **context):
+    def model_control(args, **context):
         if __package__:
-            from .site_actions import draft_reply
+            from .site_model import complete_ticket
         else:
-            from site_actions import draft_reply
-        return json.dumps(draft_reply(ctx, args.get('ticket')))
+            from site_model import complete_ticket
+        return json.dumps(complete_ticket(ctx, args.get('ticket')))
 
-    ctx.register_tool(name='site_draft', toolset='browser', handler=draft_control,
+    ctx.register_tool(name='site_model', toolset='browser', handler=model_control,
                       check_fn=provider.is_available, schema={
-        'name': 'site_draft',
-        'description': 'Draft one DM or comment reply in the current local cron simulation. '
-                       'Use only its opaque ticket. Does not control Chrome or send a message.',
+        'name': 'site_model',
+        'description': 'Run one scheduled extension model step using only its one-use ticket. '
+                       'Return a reference without exposing text or controlling Chrome.',
         'parameters': {'type': 'object', 'properties': {'ticket': {'type': 'string'}},
                        'required': ['ticket'], 'additionalProperties': False},
     })

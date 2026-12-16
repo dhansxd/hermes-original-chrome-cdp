@@ -7,7 +7,7 @@ from contextlib import closing
 from http.server import ThreadingHTTPServer
 
 from tests.fakes.fake_llm_provider import Text, ToolCall
-from live_site_actions import ActionFixture, Inbox, PRELUDE
+from live_site_actions import ActionFixture, Inbox, PRELUDE, prepare_social
 from live_site_observer import DRIVER_SETUP
 from package_lifecycle import STATE_DIRECTORY
 
@@ -136,7 +136,9 @@ class LivePublishing(ActionFixture):
         other.effects = []
         threading.Thread(target=other.serve_forever, daemon=True).start()
         self.addCleanup(other.shutdown)
-        (self.home / 'origin-b').write_text(f'http://127.0.0.1:{other.server_port}')
+        origin_b = f'http://127.0.0.1:{other.server_port}'
+        (self.home / 'origin-b').write_text(origin_b)
+        prepare_social(self.home, (self.home / 'origin').read_text(), origin_b)
         model = self.model(lambda request: Text('Unexpected controller call.'))
         output = self.driver('from hermes_agent.compat import install\ninstall()\n'
                              'from site_publishing_trials import history_trials\nhistory_trials()')

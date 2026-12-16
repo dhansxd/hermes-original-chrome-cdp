@@ -17,6 +17,7 @@ from pm.environments import project_python
 from pm.paths import repo_root
 from tests.fakes.fake_llm_provider import FakeLLMServer, Text, ToolCall, write_hermes_home
 from live_site_observer import DRIVER
+from social_fixture import prepare_social
 from live_site_reader import stop_test_gateway
 from native_windows import window_keys, verify_cleanup
 from package_lifecycle import PLUGIN_ID, STATE_DIRECTORY
@@ -113,7 +114,11 @@ home = Path(os.environ['HERMES_HOME'])
 assert (home / '.observation-test').is_file() and os.environ['BU_NAME'].startswith('hc-')
 sys.path.insert(0, str(home / 'plugins' / 'original-chrome-default'))
 from site_packages import install_site
-from site_actions import act_site
+from site_runner import run_site_step
+
+def act_site(execute, package, account, target, *, action, **options):
+    return run_site_step(execute, 'sosial', action, dict(package=package, account=account, target=target, **options))
+
 from site_observer import observe_site
 origin = (home / 'origin').read_text()
 def visit_list(name):
@@ -127,6 +132,7 @@ def visit_list(name):
 def open_list(name, install=True):
     visit_list(name)
     if install:
+        install_site(js, home / 'sosial')
         install_site(js, home / (name + '.json'))
     return observe_site(js, None, name, 'shop', start=True)
 
@@ -157,6 +163,7 @@ class ActionFixture(unittest.TestCase):
         self.addCleanup(site.shutdown)
         origin = f'http://127.0.0.1:{site.server_port}'
         (home / 'origin').write_text(origin)
+        prepare_social(home, origin)
         for name in ('requests', 'dm'):
             sim = {'conversation': 'section'}
             if name == 'requests':
@@ -230,7 +237,7 @@ print(json.dumps({action}(draft=None)))
             receipts.append(receipt)
             match = re.search('[0-9a-f]{96}', receipt)
             if match and len(receipts) == 1:
-                return call('site_draft', {'ticket': match.group()})
+                return call('site_model', {'ticket': match.group()})
             if match and len(receipts) == 2:
                 return browser(f"print(json.dumps({action}(draft={match.group()!r})))")
             return Text('Observed.')
@@ -255,6 +262,41 @@ print(json.dumps({action}(draft=None)))
 
 
 class LiveActions(ActionFixture):
+    def test_native_step_revocation_with_an_active_catalog(self):
+        model = self.model(lambda _: Text('Unexpected model call.'))
+        self.driver("""from hermes_agent.compat import install
+install()
+from site_action_trials import browser, discover_builtin_tools, get_plugin_manager, Task, Path, os
+discover_builtin_tools()
+get_plugin_manager().discover_and_load()
+task = Task(Path(os.environ['HERMES_HOME']))
+try:
+    browser(task, '''
+from site_packages import disable_site, remove_site, restore_site
+assert open_list('requests')['status'] == 'baseline'
+js("addCases('revoke', 3)")
+assert observe_site(js, None, 'requests', 'shop')['new'] == 3
+focus('revoke0')
+assert act('requests', 'revoke0')['status'] == 'verified'
+focus('revoke1')
+disable_site('sosial')
+assert act('requests', 'revoke1')['status'] == 'inactive'
+restore_site(js, 'sosial', '1')
+assert act('requests', 'revoke1')['status'] == 'verified'
+focus('revoke2')
+remove_site('sosial')
+assert act('requests', 'revoke2')['status'] == 'inactive'
+install_site(js, home / 'sosial')
+assert act('requests', 'revoke2')['status'] == 'inactive'
+assert observe_site(js, None, 'requests', 'shop')['status'] == 'ok'
+print('TRIAL', 'true')
+''')
+finally:
+    task.end()
+""")
+        self.assertCountEqual(self.effects, [(f'revoke{i}', 'shop', 'accepted') for i in (0, 1)])
+        self.assertFalse(model.requests)
+
     def test_scheduler_draft_isolated(self):
         self.check_scheduled_draft('dm', "partial(act, 'dm', 'scheduled0')", ('scheduled0', 'shop', 'model'))
 

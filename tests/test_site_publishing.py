@@ -15,7 +15,8 @@ from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from package_lifecycle import STATE_DIRECTORY
-from site_actions import act_site, draft_reply
+from social_fixture import act_site, prepare_social
+from site_model import complete_ticket
 from site_observer import _key, observe_site, record_run
 from site_packages import disable_site, install_site, restore_site
 
@@ -29,12 +30,13 @@ class PublishingTests(unittest.TestCase):
         self.home = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.enterContext(patch.dict(os.environ, HERMES_HOME=str(self.home), BU_NAME='session'))
         self.data = self.home / 'plugin-data' / STATE_DIRECTORY
+        install_site(lambda expr: True, prepare_social(self.home, self.origin, 'http://127.0.0.1:8282'))
         self.run_info = SimpleNamespace(job_id='one', execution_id='run', profile='home',
                                         scheduled_instant=self.instant)
         self.ctx = SimpleNamespace(state=SimpleNamespace(data_dir=self.data),
                                    current_cron_execution=lambda: self.run_info, llm=Mock())
         self.ctx.llm.complete.return_value.text = json.dumps({'text': self.content})
-        self.clock = self.enterContext(patch('site_actions.time.time'))
+        self.clock = self.enterContext(patch('time.time'))
         self.bind(self.instant)
         self.rows = []
         self.clicks = 0
@@ -111,7 +113,7 @@ class PublishingTests(unittest.TestCase):
 
     def test_comment_draft_cannot_move_to_the_same_id_on_another_post(self):
         self.parent()
-        prepared = draft_reply(self.ctx, self.comment()['ticket'])
+        prepared = complete_ticket(self.ctx, self.comment()['ticket'])
         self.assertEqual(self.comment('two', draft=prepared['ticket'])['status'], 'stale_draft')
         self.assertEqual(self.clicks, 0)
 
@@ -195,7 +197,7 @@ class PublishingTests(unittest.TestCase):
 
             return act_site(page, package, 'shop', 'daily', action='publish', text=self.content)['status']
 
-        with patch('site_actions.os', sessions), ThreadPoolExecutor(max_workers=2) as pool:
+        with patch('site_runner.os', sessions), ThreadPoolExecutor(max_workers=2) as pool:
             first = pool.submit(run, 'post', '/post', 'session')
             second = pool.submit(run, 'copy', '/other', 'peer')
             self.assertCountEqual([first.result(), second.result()], ['verified', 'held'])

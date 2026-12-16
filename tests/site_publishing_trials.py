@@ -40,8 +40,8 @@ for target in ids:
 print('TRIAL',json.dumps(pending))
 """)
         for target, ticket in zip(ids, tickets):
-            result = call(task, 'site_draft', ticket=ticket)
-            assert result['status'] == 'drafted', result['status']
+            result = call(task, 'site_model', ticket=ticket)
+            assert result['status'] == 'completed', result['status']
             drafts[target] = result['ticket']
     if barrier:
         barrier.wait(timeout=30)
@@ -111,6 +111,7 @@ def run():
         for task, profile in zip((first, second), profiles[:2]):
             call(task, 'chrome_profiles', action='select', profile=profile['id'])
         browser(first, """
+install_site(js, home / 'sosial')
 for name in ('requests','dm','post','comment'):
     install_site(js, home / (name+'.json'))
 print('TRIAL','true')
@@ -185,6 +186,7 @@ def publish(package='post'):
             task.end()
 
     session("""
+install_site(js, home / 'sosial')
 for name in ('post','comment'):
     install_site(js, home / (name+'.json'))
 assert open_list('post', False)['status']=='baseline'
@@ -233,6 +235,7 @@ def disable_trials():
         browser(task, """
 from site_packages import disable_site, restore_site
 names = ('requests','dm','post','comment')
+install_site(js, home / 'sosial')
 for name in names:
     install_site(js, home / (name+'.json'))
 for name in names:

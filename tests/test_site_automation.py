@@ -42,6 +42,14 @@ class AutomationTests(unittest.TestCase):
         self.assertEqual(result, {'status': 'inactive'})
         self.assertFalse(self.marker.exists())
 
+    def test_native_step_cannot_load_undeclared_code_or_the_wrong_page(self):
+        for name, origin, route in [('hidden', 'https://riset.example', '/riset'),
+                                    ('hitung_baru', 'https://other.example', '/riset'),
+                                    ('hitung_baru', 'https://riset.example', '/other')]:
+            page = {'location.origin': origin, 'location.pathname': route}
+            self.assertEqual(runner.run_site_step(page.__getitem__, 'riset', name, {}), {'status': 'inactive'})
+            self.assertFalse(self.marker.exists())
+
     def test_install_lookup_bind_and_wrong_scope_never_import(self):
         self.assertEqual(len(list(site_manifests('https://riset.example'))), 1)
         self.assertFalse((self.home / 'scripts').exists())
