@@ -2,7 +2,7 @@
 
 **Keputusan produk** — Pengguna bisa meminta Hermes menambahkan kemampuan untuk satu situs, menggunakannya, lalu mencabutnya tanpa mengganti plugin browser. Plugin tetap berfungsi saat tidak ada ekstensi terpasang.
 
-**Status 16 Desember 2026** — Format 1 sudah bisa dipakai untuk pencocokan kontrol. F2 membuktikan pemantauan daftar format 1 dengan riwayat per pekerjaan tanpa model pada halaman lokal. F3 mengelola versi format 2, termasuk modul Python opsional. F4 membuktikan pemakaian kontrol bernama di dua situs lokal. F5 menjalankan fungsi dari paket tepercaya lewat Hermes tanpa panggilan model. F6 menambahkan ringkasan untuk entri baru memakai model pilihan Hermes. Instalasi default belum memakai eksperimen ini.
+**Status 16 Desember 2026** — Format 1 sudah bisa dipakai untuk pencocokan kontrol. F2 membuktikan pemantauan daftar format 1 dengan riwayat per pekerjaan tanpa model pada halaman lokal. F3 mengelola versi format 2, termasuk modul Python opsional. F4 membuktikan pemakaian kontrol bernama di dua situs lokal. F5 menjalankan fungsi dari paket tepercaya lewat Hermes tanpa panggilan model. F6 menambahkan ringkasan untuk entri baru memakai model pilihan Hermes. F7 memisahkan empat aksi sosial ke ekstensi uji yang bisa dilepas. Instalasi default belum memakai eksperimen ini.
 
 **Mulai di sini** — [Rencana implementasi F1–F7](../plans/2026-12-16-site-extension-host.md) · [Bukti dan keterbatasan](#kondisi-saat-ini-dan-tujuan-pengembangan) · [Catatan eksperimen 0–6](#riwayat-eksperimen-0-6)
 
@@ -80,11 +80,11 @@ Tidak perlu menambahkan Chrome kedua, menyalin cookie, mengganti Browser Harness
 
 ### Kondisi saat ini dan tujuan pengembangan
 
-[Format 1](../../../site_packages.py) mendukung satu pola pencarian akun, item dan kontrol di dalam item. Pola itu dapat cocok dengan banyak item. Format 2 mendukung beberapa nama kontrol pada satu halaman, baik tombol mandiri maupun tombol di baris tertentu. Pekerjaan kode ditentukan oleh ekstensi dan dipicu lewat job Hermes tersendiri. [Empat jenis tindakan](../../../site_actions.py) saat ini khusus simulasi lokal.
+[Format 1](../../../site_packages.py) mendukung satu pola pencarian akun, item dan kontrol di dalam item. Pola itu dapat cocok dengan banyak item. Format 2 mendukung beberapa nama kontrol pada satu halaman, baik tombol mandiri maupun tombol di baris tertentu. Pekerjaan kode ditentukan oleh ekstensi dan dipicu lewat job Hermes tersendiri. [Ekstensi sosial uji](../../../tests/fixtures/sites/sosial/automation.py) menyediakan empat tindakan untuk simulasi lokal. [Contoh siklus paket](../../TUTORIAL.md#try-a-complete-package-lifecycle) menunjukkan pemasangan sampai penghapusan.
 
 `disable_site` menonaktifkan pemilihan paket sambil menyimpan versinya. `remove_site` mencabut akses tugas dan peluncur lama sebelum menghapus satu paket. Jeda atau hapus jadwal masing-masing di Hermes.
 
-[Uji sesudah tahap 6](../../SITE-PACKAGES-REVIEW.md) menemukan riwayat tindakan bisa tertukar ketika satu ID paket berpindah situs dan tindakan bisa terulang ketika ID paket diganti. F1 memperbaiki kedua kasus itu pada simulasi lokal. Simulasi masih memuat empat pekerjaan sosial di Python bersama. Tool `site_draft` terdaftar walaupun profil kosong. Ini menjadi pekerjaan migrasi.
+[Uji sesudah tahap 6](../../SITE-PACKAGES-REVIEW.md) menemukan riwayat tindakan bisa tertukar ketika satu ID paket berpindah situs dan tindakan bisa terulang ketika ID paket diganti. F1 memperbaiki kedua kasus itu pada simulasi lokal. F7 memindahkan aturan UI, pemilihan tindakan, instruksi draf dan bukti hasil ke paket uji. Registrasi `site_draft` sudah dilepas. Katalog format 1 tetap dapat dibaca terpisah dari paket kode.
 
 **Uji awal sebelum F2.** Pada `1d97dbe` dengan Hermes 1.0.2 dan Chrome 159 di macOS 27.2.1, skrip `no_agent` berhasil membaca kontrol lokal lewat `browser_exec` tanpa panggilan model. Percobaan ini memakai interpreter Python Hermes yang dipilih eksplisit dan pembantu tugas dari tes repo. Pencocokan menghasilkan `matched`, tetapi proses skrip tidak menerima identitas eksekusi cron sehingga pengamatan menghasilkan `missing_state`. Jalur agent simulasi pada halaman yang sama menghasilkan `matched` dan `baseline`. Pembersihan jendela lulus pada keduanya. [Audit dispatch](../../SITE-EXTENSIONS-AUDIT.md) mencatat perbedaan pemanggilan hook.
 
@@ -234,11 +234,11 @@ Jangan menjanjikan pengiriman tepat satu kali melalui DOM. Masih ada sela antara
 
 **Isi pesan adalah data pelanggan.** Pisahkan penyusunan teks dari pemilihan aksi. Untuk balasan yang memakai LLM, kirim konteks minimum ke model pilihan tanpa tool atau riwayat pribadi. Untuk model Hermes, uji jalur [`ctx.llm`](https://hermesagent.com/docs/developer-guide/plugin-llm-access). Keluaran hanya boleh berupa draf teks atau keputusan melewati pesan. Model penyusun draf tidak memilih akun, tujuan, URL, tool atau jadwal. Aturan produk dan fakta jualan berasal dari pengguna. Jangan mengarang harga atau janji.
 
-**Pemisahan saat menyusun draf.** Simulasi saat ini memakai `site_draft`. Saat memindahkan alur ke paket, pertahankan pemisahan teks dan kendali. Jika akses host masih diperlukan, gunakan fungsi pasif yang sama untuk semua situs. Pembaca di `browser_exec` mengeluarkan ID sementara untuk kejadian. Sisi host membaca data minimum melalui ID yang terikat tugas, menyusun draf dan mengembalikan ID draf. Periksa ulang ikatan sebelum mengisi. Hapus data sementara saat selesai, kedaluwarsa atau interupsi. Jangan mengirim isi mentah ke agent pengendali, argumen job atau log. Uji pengiriman data antarproses dengan data sintetis. Jika isolasi belum terbukti, pertahankan mode simulasi untuk balasan AI.
+**Pemisahan saat menyusun draf.** Untuk simulasi yang membutuhkan identitas kejadian cron, `run_site_step` menjalankan fungsi terpilih dalam sesi native. Paket mengatur isi permintaan model. Tool pasif `site_model` memeriksa tiket sekali pakai, identitas kejadian dan status instalasi. Hanya teks yang valid dapat diteruskan melalui tiket hasil. Pembaca di `browser_exec` mengeluarkan ID sementara untuk kejadian. Sisi host membaca data minimum melalui ID yang terikat tugas, menyusun draf dan mengembalikan ID draf. Periksa ulang ikatan sebelum mengisi. Hapus data sementara saat selesai, kedaluwarsa atau interupsi. Jangan mengirim isi mentah ke agent pengendali, argumen job atau log. Uji pengiriman data antarproses dengan data sintetis. Jika isolasi belum terbukti, pertahankan mode simulasi untuk balasan AI.
 
 ## 7. Urutan implementasi dan syarat lulus
 
-**Rencana aktif.** F1–F6 diuji pada simulasi lokal. Lanjutkan [F7, pelepasan dan regresi](../plans/2026-12-16-site-extension-host.md#f7-pelepasan-dan-regresi). Huruf F menandai tahap fondasi. Nomor 0–6 pada akhir dokumen merujuk ke eksperimen lama.
+**Rencana aktif.** [F1–F7 sudah diuji pada simulasi lokal](../plans/2026-12-16-site-extension-host.md#hasil-uji-f7). Empat tindakan sosial memerlukan sesi cron dengan identitas kejadian. Batas F2 pada skrip `no_agent` masih berlaku. Huruf F menandai tahap fondasi. Nomor 0–6 pada akhir dokumen merujuk ke eksperimen lama.
 
 | Tahap | Hasil yang harus bisa ditunjukkan |
 |---|---|

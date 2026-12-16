@@ -283,6 +283,41 @@ Old tasks and job launchers stay disconnected after reinstallation.
 Other packages, external source files and history remain in place.
 Hermes still owns the schedule. An old launcher returns `inactive`.
 
+### Try a complete package lifecycle
+
+Use a disposable Hermes profile for this example. In native `browser_exec`,
+load the plugin helpers as above. The code creates a controls-only package,
+adds a second control in version 2, disables it, restores version 1 and
+removes both versions. It needs no model, navigation or plugin update.
+
+```python
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from site_packages import install_site, list_sites, disable_site, restore_site, remove_site
+
+with TemporaryDirectory() as folder:
+    source = Path(folder) / "manifest.json"
+    package = {"format": 2, "id": "demo-search", "version": "1",
+               "origins": ["https://search.example"],
+               "controls": {"query": {"selectors": ["input[type=search]"]}}}
+    source.write_text(json.dumps(package))
+    install_site(js, folder)
+    package["version"] = "2"
+    package["controls"]["submit"] = {"selectors": ["button[type=submit]"]}
+    source.write_text(json.dumps(package))
+    install_site(js, folder)
+    print(list_sites())
+    disable_site("demo-search")
+    restore_site(js, "demo-search", "1")
+    remove_site("demo-search")
+    print(list_sites())
+```
+
+The first listing shows version 2 enabled. The second has no `demo-search`
+entry. To keep a package, keep its source directory and omit the removal.
+Check its controls in a new task on the configured origin.
+
 ### Use named controls
 
 In a normal request, give Hermes the site and the goal, for example
@@ -510,8 +545,11 @@ catalog's existing item attribute supplies the event ID.
 }
 ```
 
-For `comment`, use the post ID as the parent. For `request`, the request ID
-alone identifies the event and the parent attribute is ignored. Use stable
+Choose a stable `kind` for each event type. By default, the parent and
+item ID together identify the event. For a list with unique item IDs,
+add `"standalone": true` inside `observation`. Legacy `request` catalogs
+default to this setting to preserve their history. The parent attribute
+remains available to the extension for verifying the result. Use stable
 author IDs in the same namespace as the visible account ID. List incoming
 items newest first. Each page needs exactly one visible next link or end
 marker. Pagination can change the query on the same origin and pathname.
@@ -607,15 +645,18 @@ skips markers locked by live monitors.
 
 ## Simulate request acceptance and DM replies
 
-Stage 4 is for synthetic fixtures served on `127.0.0.1` only. The
-[simulation test](../tests/live_site_actions.py) supplies two routes,
-a disposable Hermes profile and a local scripted model. Use test text
-throughout. The default provider and public sites do not run these actions.
+The four social operations belong to the removable [sosial test extension](../tests/fixtures/sites/sosial/automation.py).
+It works only on synthetic pages at `127.0.0.1`. The [simulation test](../tests/live_site_actions.py)
+supplies the local pages, a disposable Hermes profile and a scripted model.
+Use test text throughout. The provider does not install any example.
 
-A simulation extends an observation catalog. Set the origin to the fixture
-origin including its port. Use one package per route and install both before
-the first observation. For `observation.kind` equal to `request`, add this
-top-level field.
+Use a copy of the [format 2 package](../tests/fixtures/sites/sosial/manifest.json).
+Set its origin to the fixture origin including the port. Install it with
+`install_site(js, folder)` and install one format 1 observation catalog per
+route before the first lookup. The catalogs supply the account, row,
+button and local selector data. Only the installed extension knows how
+to act. For the `requests` catalog, set `observation.kind` to `request`
+and `observation.standalone` to `true`. Add this top-level field.
 
 ```json
 {
@@ -642,22 +683,26 @@ conversation. The fixture uses a plain textarea.
 
 ### One scheduled simulation
 
-Use the existing observation session after establishing the baseline and
-observing new events. In native `browser_exec`, import `act_site` from
-`site_actions` in the installed plugin. Choose only the requested operation.
+Use the same scheduled `site-observe` session after establishing the baseline
+and observing new events. Import `run_site_step` from `site_runner` inside
+native `browser_exec`. This helper invokes a declared operation in the
+current tab. The host checks the package, version, installation, origin
+and path. Only invoke trusted code intended for this context.
 
 | Operation | Call |
 |---|---|
-| Accept a request without sending a reply | `act_site(js, "requests", account_id, request_id, action="accept")` |
-| Reply with supplied test text | `act_site(js, "dm", account_id, thread_id, action="reply", text="fixed")` |
-| Prepare context for the host model | `act_site(js, "dm", account_id, thread_id, action="reply")` |
-| Apply the resulting draft | `act_site(js, "dm", account_id, thread_id, action="reply", draft=draft_ticket)` |
+| Accept a request | `run_site_step(js, "sosial", "accept", dict(package="requests", account=account_id, target=request_id))` |
+| Reply with supplied test text | `run_site_step(js, "sosial", "reply", dict(package="dm", account=account_id, target=thread_id, text="fixed"))` |
+| Prepare a model request | `run_site_step(js, "sosial", "reply", dict(package="dm", account=account_id, target=thread_id))` |
+| Apply the resulting draft | `run_site_step(js, "sosial", "reply", dict(package="dm", account=account_id, target=thread_id, draft=draft_ticket))` |
 
-For `needs_draft`, pass the returned ticket to the plugin's `site_draft`
-tool in the same cron execution. The tool invokes `ctx.llm` without tools
-or conversation history. It accepts a text result or skips the reply.
-Return only the new ticket to the native helper. This step uses the model
-configured in that Hermes profile. The test routes it to a local fake server.
+For `needs_draft`, pass just the returned ticket to `site_model` in the
+same cron execution. This generic helper calls the [Hermes model route](#use-a-model-for-one-step)
+without tools or chat history. The extension supplies the instructions
+and minimum input. Only JSON with one nonempty `text` field yields a
+`completed` result and a fresh ticket. Pass that ticket back to the same
+operation. Keep the model's text out of the controller. The test uses a
+local fake server. The earlier `site_draft` tool has been removed.
 
 A reply covers consecutive new incoming messages in the target thread.
 New input requires another observation and a new draft. A human reply or
@@ -676,9 +721,9 @@ expired tickets. The test deletes its entire disposable profile on exit.
 
 ## Simulate comment replies and scheduled posts
 
-Stage 5 uses the same native `site-observe` session, observation database
-and local-only simulation controls. The [test pages](../tests/live_site_publishing.py)
-use one package per route. Use the fixture origin including its port,
+Use the same [sosial extension](#simulate-request-acceptance-and-dm-replies),
+native `site-observe` session and observation database. The [test pages](../tests/live_site_publishing.py)
+use one observation catalog per route. Use the fixture origin including its port,
 `header[data-id]` for the account, `article[data-id]` for each item and
 `button` for the scoped control. Install the packages before the first
 lookup. Establish the baseline with `observe_site` as above.
@@ -699,7 +744,7 @@ For the comment route, add these fields to the catalog.
 ```
 
 After observing a new comment, call
-`act_site(js, "comment", account_id, comment_id, action="comment", post_id=post_id, text="fixed")`.
+`run_site_step(js, "sosial", "comment", dict(package="comment", account=account_id, target=comment_id, post_id=post_id, text="fixed"))`.
 Omit `text` to use the same two-ticket draft procedure as for DMs. Keep
 both IDs unchanged. The parent must still exist. A matching new reply
 must appear inside it with the expected post, parent, author and body.
@@ -720,7 +765,7 @@ For the publishing route, use the feed ID as the parent on each post.
 ```
 
 In a one-time or recurring Hermes job, call
-`act_site(js, "post", account_id, plan_id, action="publish", text="fixed")`.
+`run_site_step(js, "sosial", "publish", dict(package="post", account=account_id, target=plan_id, text="fixed"))`.
 Use a stable plan ID and supplied test text. A successful publication
 requires one new post ID with the expected author and text. An existing
 post cannot verify another publication. A repeat of the same plan and
@@ -733,7 +778,15 @@ a scheduled instant returns `no_schedule`. Expired slots are recorded
 as `missed` and skipped. An unresolved attempt holds later posts for
 that plan. Only a check of the original slot can reconcile its evidence.
 Disable a single route with `disable_site(package_id)` or pause the
-corresponding job in Hermes. The plugin installs no jobs.
+corresponding job in Hermes. Disable the entire example with
+`disable_site("sosial")` or detach its code with `remove_site("sosial")`.
+The read-only catalogs keep working until separately removed. Delete or
+pause their schedules in Hermes as needed.
+
+These four simulations need a host-recorded cron occurrence. The
+`no_agent` launcher has no such occurrence and returns `no_run` for this
+example. The research and form examples use the independent
+[script interface](#run-an-extension-without-a-model).
 
 ## Update
 

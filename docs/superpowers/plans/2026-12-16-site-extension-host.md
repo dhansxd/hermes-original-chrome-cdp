@@ -19,7 +19,7 @@
 
 ## Perbaikan dari pemakaian harian
 
-Kerjakan temuan dari penggunaan Hermes sehari-hari di `codex/chrome-site-extensions` sambil melanjutkan F3–F7 sesuai PRD. Perbaikan login berlaku untuk semua situs dan tidak menjadi prasyarat F3.
+Temuan dari penggunaan Hermes sehari-hari dicatat di `codex/chrome-site-extensions` bersama pekerjaan F3–F7. Perbaikan login berlaku untuk semua situs dan tidak menjadi prasyarat F3.
 
 ### Login ChatGPT lewat Google pada 16 Desember 2026
 
@@ -51,15 +51,15 @@ Pada lingkungan uji F3, validasi dan 392 tes provider `6b9b106` lulus. Kandidat 
 
 | Tahap | Hasil mandiri | Lokasi utama |
 |---|---|---|
-| [F1](#f1-riwayat-terpisah) | Identitas situs dan efek stabil | `site_observer.py`, `site_actions.py` |
+| [F1](#f1-riwayat-terpisah) | Identitas situs dan efek stabil | `site_observer.py`, `tests/fixtures/sites/sosial/automation.py` |
 | [F2](#f2-pembacaan-terjadwal-tanpa-agent) | Pemeriksaan terjadwal tanpa model yang bisa melanjutkan riwayat | `site_runner.py`, `scripts/site_monitor_host.py`, `site_observer.py` |
 | [F3](#f3-siklus-hidup-paket) | Pengelolaan paket per profil | `site_packages.py` |
 | [F4](#f4-kontrol-siap-pakai) | Akses langsung dari permintaan biasa | `site_reader.py`, `skills/chrome-profiles/SKILL.md`, `plugin.py` |
 | [F5](#f5-otomasi-kode) | Kode berjalan dengan nol panggilan model | `site_runner.py`, ekstensi uji |
 | [F6](#f6-model-opsional) | Model dipakai hanya pada langkah yang relevan | `site_runner.py`, akses model Hermes |
-| [F7](#f7-pelepasan-dan-regresi) | Provider bebas logika sosial permanen | `site_actions.py`, `site_observer.py`, `site_packages.py`, `plugin.py`, `plugin.yaml` |
+| [F7](#f7-pelepasan-dan-regresi) | Provider bebas logika sosial permanen | `site_model.py`, `site_runner.py`, `tests/fixtures/sites/sosial/` |
 
-F1–F6 sudah diuji pada simulasi lokal. Lanjutkan dari F7 dengan pembanding empat simulasi sosial. Pertahankan batas pemicu F2 dan catatan percobaan ulang model F6. Tahap 0–6 dalam catatan lama adalah pembanding historis.
+F1–F7 sudah diuji pada simulasi lokal. Lihat [hasil pelepasan paket](#hasil-uji-f7). Pertahankan batas pemicu F2 dan catatan percobaan ulang model F6. Tahap 0–6 dalam catatan lama adalah pembanding historis.
 
 ## F1 Riwayat terpisah
 
@@ -67,7 +67,7 @@ F1–F6 sudah diuji pada simulasi lokal. Lanjutkan dari F7 dengan pembanding emp
 
 - [x] Simpan [kasus publikasi dan komentar](../../../tests/test_site_publishing.py) serta [kasus sebagian grup DM](../../../tests/test_site_actions.py) sebagai regresi. Uji perubahan versi, paket, rute, origin, pekerjaan bersamaan dan koneksi putus setelah klik.
 - [x] Jalankan kasus baru di salinan sementara `1d97dbe` sebelum perbaikan. Dua contoh awal menghasilkan `verified` ketika yang diharapkan `unbound` dan `already_handled`. Versi lengkap dari 13 tes regresi baru juga gagal pada pembanding.
-- [x] Gunakan [satu definisi identitas](../../../site_observer.py#L16) untuk pengamatan, pemeriksaan sebelum klik, pencatatan niat dan rekonsiliasi di [pelaksana](../../../site_actions.py#L231).
+- [x] Gunakan [satu definisi identitas](../../../site_observer.py#L16) untuk pengamatan, pemeriksaan sebelum klik, pencatatan niat dan rekonsiliasi di [pelaksana](../../../tests/fixtures/sites/sosial/automation.py#L177).
 - [x] Pisahkan posisi baca tiap daftar dari bukti tindakan. Format 1 menggunakan origin lengkap dari halaman yang cocok, akun dan jenis operasi. Sasaran dan kejadian membedakan efek. Hanya posisi baca yang juga bergantung pada ID katalog dan rute. Versi, ID job dan nama berkas tidak memecah bukti tindakan.
 - [x] Uji [migrasi riwayat lama](../../../tests/test_site_observer.py) dengan bukti lengkap, riwayat meragukan, laporan milik pekerjaan lain dan konflik transaksi.
 - [x] Jalankan ulang [skenario audit](../../SITE-PACKAGES-REVIEW.md#riwayat-tindakan-dapat-tertukar) melalui [Chrome asli](../../../tests/live_site_publishing.py#L134) dengan sesi terpisah dan penghitung di dua server lokal.
@@ -315,15 +315,41 @@ Target satu percobaan HTTP saat gagal berlaku pada kondisi yang diuji di atas. J
 
 ## F7 Pelepasan dan regresi
 
-**Lokasi** — Periksa `site_actions.py`, `site_observer.py`, `site_packages.py`, `plugin.py`, `plugin.yaml`, `tests/test_provider.py`, `tests/test_site_actions.py`, `tests/test_site_publishing.py`, `tests/live_site_actions.py`, `tests/live_site_publishing.py` dan `tests/fixtures/sites/`.
+**Lokasi** — [Paket sosial](../../../tests/fixtures/sites/sosial/manifest.json), `site_model.py`, `site_runner.py`, `site_observer.py`, `site_packages.py`, `plugin.py`, `plugin.yaml`, `tests/test_provider.py`, `tests/test_site_actions.py`, `tests/test_site_publishing.py`, `tests/live_site_actions.py`, `tests/live_site_publishing.py` dan `tests/fixtures/sites/`.
 
-- [ ] Simpan keluaran pembanding untuk penerimaan permintaan, balasan DM, komentar dan posting pada simulasi. Gunakan skenario gangguan dan kriteria pengulangan dalam [catatan 4](2026-12-16-site-actions.md) dan [catatan 5](2026-12-16-site-publishing.md).
-- [ ] Pindahkan aturan UI, jenis pekerjaan, bukti khusus situs dan penyusunan draf sosial ke ekstensi uji. Pertahankan fungsi umum untuk pemeriksaan versi, kepemilikan, status dan pemanggilan model. Uji kesetaraan di simulasi sebelum melepas cabang khusus dari runtime. Jangan mengangkat batas loopback pada kode simulasi lama.
-- [ ] Lepas registrasi permanen `site_draft` dari kode dan manifest bila penggantinya lulus. Periksa helper, deskripsi skill, daftar tool, dan perilaku profil kosong. Pastikan skill menjelaskan standar umum, tanpa mewajibkan pengetahuan situs tertentu.
-- [ ] Hapus paket sosial, mulai ulang host, jalankan katalog riset dan formulir. Ulangi dengan semua paket dilepas. Pastikan penonaktifan dan penghapusan tidak meninggalkan job yang menjalankan efek.
-- [ ] Perbarui `README.md`, `docs/TUTORIAL.md`, `skills/chrome-profiles/SKILL.md`, `PLAN.md` dan `HANDOFF.md` berdasarkan fitur yang benar-benar lulus. Sertakan satu contoh minimal pembuatan paket, pemasangan, pembaruan, dan pelepasan.
+- [x] Simpan keluaran pembanding untuk penerimaan permintaan, balasan DM, komentar dan posting pada simulasi. Gunakan skenario gangguan dan kriteria pengulangan dalam [catatan 4](2026-12-16-site-actions.md) dan [catatan 5](2026-12-16-site-publishing.md).
+- [x] Pindahkan aturan UI, jenis pekerjaan, bukti khusus situs dan penyusunan draf sosial ke ekstensi uji. Pertahankan fungsi umum untuk pemeriksaan versi, kepemilikan, status dan pemanggilan model. Uji kesetaraan di simulasi sebelum melepas cabang khusus dari runtime. Jangan mengangkat batas loopback pada kode simulasi lama.
+- [x] Lepas registrasi permanen `site_draft` dari kode dan manifest bila penggantinya lulus. Periksa helper, deskripsi skill, daftar tool, dan perilaku profil kosong. Pastikan skill menjelaskan standar umum, tanpa mewajibkan pengetahuan situs tertentu.
+- [x] Hapus paket sosial, mulai ulang host, jalankan katalog riset dan formulir. Ulangi dengan semua paket dilepas. Pastikan penonaktifan dan penghapusan tidak meninggalkan job yang menjalankan efek.
+- [x] Perbarui `README.md`, `docs/TUTORIAL.md`, `skills/chrome-profiles/SKILL.md`, `PLAN.md` dan `HANDOFF.md` berdasarkan fitur yang benar-benar lulus. Sertakan satu contoh minimal pembuatan paket, pemasangan, pembaruan, dan pelepasan.
 
 **Lulus** — Provider dapat dimuat saat direktori ekstensi kosong. Uji browser biasa, login, formulir, privasi sesi dan pembersihan tetap setara dengan pembanding. Tidak ada modul atau tool sosial yang wajib ada untuk situs lain.
+
+### Hasil uji F7
+
+16 Desember 2026 · macOS 27.2.1 arm64 · Chrome 159.0.8154.107 · Hermes 1.0.2 (`750c82d8c6ea`) · Python 3.14.9 · profil Hermes sementara, halaman loopback dan model terprogram. Pembanding F6 berasal dari arsip Git `9673370`. Kode F7 ada di `4078cb4`.
+
+**Paket yang dilepas.** [Kode sosial](../../../tests/fixtures/sites/sosial/automation.py) memasok empat fungsi, aturan UI, instruksi model dan pemeriksaan hasil. Pengguna dapat menonaktifkan katalog format 1 per rute atau melepas seluruh paket kode `sosial` format 2. Provider tidak memasang contoh. Membaca katalog tidak mengeksekusi kode. [Contoh siklus paket](../../TUTORIAL.md#try-a-complete-package-lifecycle) memperlihatkan pembuatan, pemasangan, pembaruan, penonaktifan, pemulihan dan penghapusan.
+
+**Batas jalur eksekusi.** [Pemanggilan native](../../../site_runner.py#L413) memeriksa operasi yang dideklarasikan, asal halaman, rute, versi dan instalasi. Sesi `site-observe` memperoleh identitas kejadian cron dari Hermes. [Tool pasif](../../../site_model.py) `site_model` menerima tiket sekali pakai dan mengembalikan referensi hasil. Tool ini terdaftar untuk semua situs, termasuk profil kosong. Ia tidak mengendalikan Chrome. Aturan model F6 tetap berlaku. Pada contoh sosial, skrip `no_agent` tanpa identitas kejadian menghasilkan `no_run`. Uji ini tidak membuktikan bot mandiri atau publikasi di situs nyata.
+
+**Regresi yang diperbaiki.** Pada F6, tes awal menemukan `site_draft` di profil kosong dan pembaca menolak jenis daftar baru. Kandidat pertama menghapus atribut induk untuk ID mandiri. Chrome menghasilkan `uncertain` pada penerimaan normal karena atribut itu diperlukan untuk mengenali percakapan aktif. [Uji pembaca](../../../tests/test_site_observer.py) kini memisahkan `standalone` dari nama atribut. Format 1 lama tetap mengenali identitas `request`. Pada uji pencabutan saat pengecekan katalog terakhir, kandidat sempat menghasilkan `verified` setelah paket dihapus. [Pemeriksaan sesaat sebelum klik](../../../tests/test_site_actions.py) kini menghasilkan `inactive` dan nol klik. Ketika halaman berpindah di antara pemilihan operasi dan pembacaan katalog, kandidat awal juga sempat menjalankan satu klik sintetis. Pemeriksaan origin dan rute kini menghasilkan `site_changed` dan nol klik. Mencabut paket tidak membatalkan klik yang sudah dikirim.
+
+**Perbandingan simulasi.** Angka di bawah hanya menghitung percobaan berulang, 20 untuk setiap kombinasi alur dan gangguan. Dua uji cron terpisah untuk DM dan komentar masing-masing memakai satu panggilan model tambahan tanpa tool dan tanpa riwayat percakapan. Teks sintetis tidak ditemukan di riwayat pengendali, log dan basis data tindakan yang diperiksa.
+
+| Skenario | F6 `9673370` | F7 `4078cb4` |
+|---|---|---|
+| Validasi dan unit | Lulus, 513 termasuk 114 tes situs | Lulus, 522 termasuk 122 tes situs |
+| [Permintaan dan DM](../../../tests/live_site_actions.py) | 580 percobaan, 240 klik, 180 bukti, 120 tertahan, 240 panggilan model | Hasil sama. Uji tambahan mencabut dan memasang ulang paket saat tugas berjalan. |
+| [Komentar dan posting](../../../tests/live_site_publishing.py) | 900 percobaan, 380 klik, 220 bukti, 220 tertahan, 300 panggilan model | Hasil sama. Tiga kejadian jadwal menghasilkan tiga publikasi lokal. Pengulangan tiap kejadian dikenali. |
+
+[Pengamatan terjadwal](../../../tests/live_site_observer.py) lulus pada kedua revisi. Satu job melewati 21 kejadian, 42 laporan, 20 entri baru dan nol efek. Median durasi siklus kosong dan berisi pada F6 masing-masing 5,341 dan 5,345 detik. Pada F7 masing-masing 5,370 dan 5,390 detik. Ini hasil sepuluh sampel per kondisi dengan model terprogram.
+
+**Pelepasan dan restart.** [Tes lintas paket](../../../tests/live_site_no_agent.py) menonaktifkan dan menghapus paket sosial, menghapus salinan sumber uji, lalu memuat ulang host. Job sosial yang tertinggal menghasilkan `inactive`. Riset menemukan satu entri baru. Formulir menghasilkan satu perubahan lokal dan mengonfirmasinya saat diperiksa ulang. Setelah dua paket terakhir dilepas dan host dimulai ulang, ketiga peluncur menghasilkan `inactive`. Kedua halaman dapat dibuka tanpa kontrol katalog. Nol panggilan model dalam skenario pelepasan.
+
+**Regresi paket.** Pengujian akhir mencakup 29 tes integrasi di enam kelompok situs. Tiga tes permintaan dan DM lulus dalam 42,723 detik. Lima tes komentar dan posting lulus dalam 190,369 detik. Sebanyak 17 uji cron lulus dalam 296,213 detik. [Dua uji paket](../../../tests/live_site_packages.py) dan [satu uji kontrol untuk dua permintaan](../../../tests/live_site_controls.py) lulus. Pemeriksaan dokumentasi meliputi tautan lokal pada 16 berkas, sintaks Python dan JSON serta contoh siklus paket dengan pemeriksa selector tiruan. Pemeriksaan selector di Chrome memakai halaman lokal.
+
+**Provider dan batas pengujian.** Provider stabil `6b9b106` lulus validasi dan 392 unit. [Uji native](../../../tests/live_native.py) di kedua versi memeriksa 14 berkas Harness, handler, skema, empat jendela, input formulir, popup, penghentian, perlindungan tab manual, pemuatan ulang dan pembersihan. Nol sesi dan jendela uji tersisa. [Skill login](../../../tests/live_native_auth.py) lulus lewat registrasi langsung dan tertunda. Seluruh 57 berkas plugin profil default tetap sama dengan `6b9b106`. Validator eksperimen memperingatkan akses variabel lingkungan di skill dan impor internal Hermes pada host skrip. Peringatan manifest WhatsApp juga muncul pada pembanding F6. Uji login terbatas pada panduan dan regresi lokal. Tidak ada pengujian Windows fisik, dialog autentikasi nyata atau pengiriman ke situs publik.
 
 ## Verifikasi setiap tahap
 
@@ -339,9 +365,9 @@ git diff --check
 | Tahap | Perintah tambahan pada profil sementara |
 |---|---|
 | F1 dan F7 | `hermes --run-module unittest discover -s tests -p live_site_publishing.py` |
-| F2, F5 dan F6 | `hermes --run-module unittest discover -s tests -p live_site_no_agent.py` setelah berkas uji dibuat di F2 |
-| F3 dan F4 | `hermes --run-module unittest discover -s tests -p live_site_packages.py` |
+| F2, F5, F6 dan F7 | `hermes --run-module unittest discover -s tests -p live_site_no_agent.py` setelah berkas uji dibuat di F2 |
+| F3, F4 dan F7 | `hermes --run-module unittest discover -s tests -p live_site_packages.py` |
 | F4 | `hermes --run-module unittest discover -s tests -p live_site_controls.py`, `hermes --run-module unittest discover -s tests -p live_site_reader.py` dan `hermes --run-module unittest discover -s tests -p live_native_auth.py -k SignInSkill` |
-| F7 | `hermes --run-module unittest discover -s tests -p live_site_actions.py` dan uji native lintas tahap dalam [PRD](../specs/2026-12-16-site-extensions-design.md#pengujian-lintas-tahap) |
+| F7 | `hermes --run-module unittest discover -s tests -p live_site_actions.py`, `hermes --run-module unittest discover -s tests -p live_site_observer.py`, uji kontrol dan skill F4 serta uji native lintas tahap dalam [PRD](../specs/2026-12-16-site-extensions-design.md#pengujian-lintas-tahap) |
 
 Untuk setiap hasil, tulis commit, lingkungan, kasus, hasil aktual, jumlah panggilan model, efek lokal dan sisa jendela. Jangan menghitung nol tes sebagai kelulusan. Ulangi pemeriksaan privasi pada perubahan yang akan di-commit. Buat commit lokal per hasil yang telah diverifikasi. Tidak ada tahap yang otomatis melakukan deploy, push atau merge.
