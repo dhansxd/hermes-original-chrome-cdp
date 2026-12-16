@@ -1,4 +1,4 @@
-"""F2. Real cron and browser_exec, two disposable jobs, one synthetic list."""
+"""F2 and F5. Real cron and browser_exec against disposable loopback pages."""
 import json
 import sqlite3
 import shutil
@@ -65,8 +65,16 @@ class LiveNoAgent(ActionFixture):
             def log_message(self, *args):
                 pass
 
+            def do_POST(self):
+                if self.path != '/mark':
+                    return self.send_error(404)
+                fixture.effects.append('mark')
+                self.send_response(204)
+                self.end_headers()
+
             def do_GET(self):
                 if self.path == '/wait':
+                    (fixture.home / 'waiting').touch()
                     for _ in range(300):
                         if not (fixture.home / 'hold').exists():
                             break
@@ -74,7 +82,7 @@ class LiveNoAgent(ActionFixture):
                     self.send_response(204)
                     self.end_headers()
                     return
-                if self.path != '/dm':
+                if self.path not in ('/dm', '/riset', '/formulir'):
                     return self.send_error(404)
                 fixture.visits += 1
                 if fixture.redirect:
@@ -88,6 +96,13 @@ class LiveNoAgent(ActionFixture):
                 self.send_header('Content-Type', 'text/html')
                 self.end_headers()
                 hold = '<img src="/wait">' if (fixture.home / 'hold').exists() else ''
+                if self.path == '/riset':
+                    rows = f"""<button data-view="latest" onclick="document.querySelector('main').dataset.current='latest'">
+                        Latest</button><main>{rows}</main>"""
+                if self.path == '/formulir':
+                    state = 'verified' if fixture.effects and fixture.confirm else 'ready'
+                    rows = f"""<article data-id="A17"><button data-event="e1" data-state="{state}"
+                        onclick="fetch('/mark', {{method:'POST'}})">Mark</button></article>"""
                 page = f'<header data-id="{fixture.owner}">Shop</header>{rows}<footer>End</footer>{hold}'
                 self.wfile.write(page.encode())
 
@@ -98,6 +113,160 @@ class LiveNoAgent(ActionFixture):
             scripts = self.home / 'plugins' / PLUGIN_ID / 'scripts'
             scripts.mkdir()
             shutil.copy2(host, scripts)
+
+    def extension(self, name):
+        source = self.home / name
+        shutil.copytree(Path(__file__).parent / 'fixtures/sites' / name, source)
+        manifest = source / 'manifest.json'
+        manifest.write_text(json.dumps(dict(json.loads(manifest.read_text()),
+                                            origins=[(self.home / 'origin').read_text()])))
+        return self.model(lambda _: Text('Unexpected model call.'))
+
+    def test_automation_counts_once_after_restart_and_without_model(self):
+        model = self.extension('riset')
+        self.rows = []
+        self.driver(SETUP + RESEARCH + """
+assert not list_jobs()
+assert not list(scripts.glob('site-*.py'))
+job = create(bind('hitung_baru'))
+assert not get_job(job['id']).get('last_status')
+""")
+        self.assertEqual(self.visits, 0)
+        check = SETUP + RECEIPT + "job, = list_jobs()\n"
+        self.driver(check + "check(job, dict(status='ok', new=0))")
+        self.rows = ['A17']
+        self.driver(check + "check(job, dict(status='ok', new=1))")
+        self.rows.append('A17')
+        model.stop()
+        self.driver(check + "check(job, dict(status='ok', new=0))")
+        self.assertEqual(self.visits, 3)
+        self.assertFalse(model.main_requests() or model.aux_requests())
+
+    def test_automation_package_update_adds_and_retires_a_job(self):
+        model = self.extension('riset')
+        self.rows = ['A17', 'A17']
+        self.driver(SETUP + RESEARCH + RECEIPT + """
+primary = create(bind('hitung_baru'))
+check(primary, dict(status='ok', new=1))
+manifest = home / 'riset' / 'manifest.json'
+module = manifest.with_name('automation.py')
+source = module.read_text()
+def update(version, names, code):
+    manifest.write_text(json.dumps(dict(json.loads(manifest.read_text()), version=version, automations=names)))
+    module.write_text(code)
+    install_site(lambda _: True, manifest.parent)
+update('2', ['hitung_baru','lain'], source + '\\ndef lain(context, inputs): return hitung_baru(context, inputs)\\n')
+secondary = create(bind('lain'))
+check(secondary, dict(status='ok', new=1))
+update('3', ['hitung_baru'], source)
+check(secondary, dict(status='inactive'))
+check(primary, dict(status='ok', new=0))
+""")
+        self.assertEqual(self.visits, 3)
+        self.assertFalse(model.main_requests() or model.aux_requests())
+
+    def test_automation_concurrent_scripts_share_progress(self):
+        model = self.extension('riset')
+        self.rows = ['A17']
+        self.driver(SETUP + RESEARCH + """
+from concurrent.futures import ThreadPoolExecutor
+from cron.scheduler_script import _run_job_script
+script = bind('hitung_baru')
+def run():
+    ok, output = _run_job_script(script, interpreter=sys.executable)
+    assert ok, output[-350:]
+    return json.loads(output.strip().splitlines()[-1])['new']
+with ThreadPoolExecutor() as pool:
+    futures = [pool.submit(run) for _ in range(2)]
+    assert sorted(f.result() for f in futures) == [0, 1]
+""")
+        self.assertEqual(self.visits, 2)
+        self.assertFalse(model.main_requests() or model.aux_requests())
+
+    def test_automation_interrupted_while_waiting_preserves_peer(self):
+        model = self.extension('riset')
+        self.driver(SETUP + RESEARCH + """
+script = bind('hitung_baru')
+url = (home / 'origin').read_text() + '/riset'
+""" + INTERRUPT)
+        self.assertFalse(model.main_requests() or model.aux_requests())
+        self.assertFalse(list(self.home.glob('plugin-data/*/monitor-windows/*/*')))
+
+    def test_automation_leftover_schedule_cannot_run_without_plugin(self):
+        model = self.extension('riset')
+        self.driver(SETUP + RESEARCH + RECEIPT + """
+import yaml
+from site_packages import disable_site, restore_site
+job = create(bind('hitung_baru'))
+disable_site('riset')
+check(job, dict(status='inactive'))
+restore_site(lambda _: True, 'riset', '1')
+config = home / 'config.yaml'
+settings = yaml.safe_load(config.read_text())
+settings['plugins'].update(enabled=[], disabled=[plugin.name])
+config.write_text(yaml.safe_dump(settings))
+for installed in (True, False):
+    if not installed:
+        plugin.rename(home / 'detached')
+    trigger_job(job['id'])
+    assert tick(verbose=False, sync=True) == 1
+    assert get_job(job['id'])['last_status'] == 'error'
+""")
+        self.assertEqual(self.visits, 0)
+        self.assertFalse(model.main_requests() or model.aux_requests())
+
+    def test_automation_lost_confirmation_rechecks_without_repeat(self):
+        model = self.extension('formulir')
+        self.confirm = False
+        self.owner = 'peer'
+        self.driver(SETUP + RECEIPT + """
+from site_packages import install_site
+from site_runner import bind_automation
+install_site(lambda _: True, home / 'formulir')
+script = bind_automation('formulir', 'tandai', url=(home / 'origin').read_text() + '/formulir',
+                         device='local', profile='Default', account='shop', inputs={'row':'A17','event':'e1'})
+check(create(script), dict(status='account_mismatch'))
+""")
+        self.assertFalse(self.effects)
+        self.owner = 'shop'
+        check = SETUP + RECEIPT + "job, = list_jobs()\n"
+        self.driver(check + "check(job, dict(status='held'))\ncheck(job, dict(status='held'))")
+        self.assertEqual(self.effects, ['mark'])
+        self.confirm = True
+        self.driver(check + "check(job, dict(status='verified'))")
+        self.driver(SETUP + RECEIPT + """
+from site_runner import bind_automation
+script = bind_automation('formulir', 'tandai', url=(home / 'origin').read_text() + '/formulir',
+                         device='local', profile='Default', account='shop', inputs={'row':'A17','event':'e2'})
+check(create(script), dict(status='event_changed'))
+""")
+        self.assertEqual(self.effects, ['mark'])
+        self.assertFalse(model.main_requests() or model.aux_requests())
+
+    def test_automation_removed_while_page_is_loading(self):
+        model = self.extension('riset')
+        self.driver(SETUP + RESEARCH + RECEIPT + """
+from concurrent.futures import ThreadPoolExecutor
+from site_packages import remove_site
+hold = home / 'hold'
+hold.touch()
+job = create(bind('hitung_baru'))
+with ThreadPoolExecutor() as pool:
+    future = pool.submit(check, job, dict(status='inactive'))
+    try:
+        for _ in range(400):
+            if (home / 'waiting').exists():
+                break
+            time.sleep(.05)
+        assert (home / 'waiting').exists(), 'Did not reach the page'
+        remove_site('riset')
+    finally:
+        hold.unlink()
+    future.result()
+assert not list(home.rglob('automations.sqlite3'))
+""")
+        self.assertEqual(self.visits, 1)
+        self.assertFalse(model.main_requests() or model.aux_requests())
 
     def test_host_and_bare_script(self):
         receipts = []
@@ -231,12 +400,30 @@ assert (scripts / 'runs').read_text().splitlines() == ['no occurrence'] * 3
         self.assertFalse(model.main_requests() or model.aux_requests())
 
 
+RECEIPT = """
+from cron.jobs import get_cron_output_dir
+def check(job, expected):
+    fire(job)
+    output = sorted((get_cron_output_dir() / job['id']).glob('*.md'))[-1].read_text()
+    assert 'no_agent (script)' in output
+    assert json.loads(output.strip().splitlines()[-1]) == expected, output[-250:]
+"""
+
+RESEARCH = """
+from site_packages import install_site
+from site_runner import bind_automation
+install_site(lambda _: True, home / 'riset')
+def bind(job):
+    return bind_automation('riset', job, url=(home / 'origin').read_text() + '/riset',
+                           device='local', profile='Default')
+"""
+
 BIND = """
 from site_packages import install_site
 from site_runner import bind_monitor
 install_site(lambda selector: True, home / 'dm.json')
-script = bind_monitor('dm', 'count', url=(home / 'origin').read_text()+'/dm',
-                      account='shop', device='local', profile='Default')
+url = (home / 'origin').read_text() + '/dm'
+script = bind_monitor('dm', 'count', url=url, account='shop', device='local', profile='Default')
 """
 
 
@@ -249,7 +436,8 @@ from native_host import Task
 from native_windows import window_keys, verify_cleanup
 peer = Task(home)
 hold = home / 'hold'
-url = (home / 'origin').read_text() + '/dm'
+def progress():
+    return any(list(home.rglob(name)) for name in ('monitors.sqlite3', 'automations.sqlite3'))
 try:
     peer.select('Default')
     peer.run("js('window.sentinel=42')")
@@ -279,7 +467,7 @@ try:
             hold.unlink(missing_ok=True)
         verify_cleanup(before, 8)
         assert not owned()
-        assert not list(home.rglob('monitors.sqlite3')), 'progress after terminate'
+        assert not progress(), 'progress after terminate'
         hold.touch()
         cancel = threading.Event()
         with ThreadPoolExecutor() as pool:
@@ -291,7 +479,7 @@ try:
             ok, reason = future.result(timeout=30)
             assert not ok and 'cancel' in reason.lower(), reason[-120:]
         hold.unlink()
-        assert not list(home.rglob('monitors.sqlite3'))
+        assert not progress(), 'progress after cancel'
         fire(create(script))
         verify_cleanup(before, 8)
         assert not owned()

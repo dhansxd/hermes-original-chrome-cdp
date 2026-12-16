@@ -181,6 +181,11 @@ def _load(path):
 
 def _bind(index, package, digest):
     name, version = package['id'], package['version']
+    # Retiring a function also retires its launchers, even after a rollback.
+    jobs = index.get('jobs', {}).get(name, {})
+    for key, binding in list(jobs.items()):
+        if binding['job'] not in package.get('automations', ()):
+            del jobs[key]
     index['versions'].setdefault(name, {})[version] = digest
     for origin in set(map(_origin, package['origins'])):
         index['origins'].setdefault(origin, []).append([name, version])
@@ -266,15 +271,20 @@ def _unbind(index, name):
             del index['origins'][origin]
 
 
-def _installed(root, index, name, version):
+def _installed_files(root, index, name, version):
     path = _manifest(root, name, version)
     expected = index['versions'].get(name, {}).get(version)
     if not expected:
         raise ValueError('Unknown package version')
     package = _load(path)
-    if _digest(package, _module(path, package)) != expected:
+    module = _module(path, package)
+    if _digest(package, module) != expected:
         raise ValueError('Installed package changed')
-    return package
+    return package, module
+
+
+def _installed(root, index, name, version):
+    return _installed_files(root, index, name, version)[0]
 
 
 def _check_directory(root, index, name):
@@ -353,6 +363,7 @@ def remove_site(name):
             _unbind(index, name)
             del index['versions'][name]
             index.get('installations', {}).pop(name, None)
+            index.get('jobs', {}).pop(name, None)
             index.setdefault('removing', []).append(name)
             # A failed cleanup must leave the installation revoked, including on retry.
             _publish(root / 'index.json', index)

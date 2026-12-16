@@ -1,0 +1,11 @@
+{
+  "format": 2,
+  "id": "riset",
+  "version": "1",
+  "origins": ["https://riset.example"],
+  "paths": ["/riset"],
+  "controls": {
+    "terbaru": {"selectors": ["[data-view='latest']"]}
+  },
+  "automations": ["hitung_baru"]
+}

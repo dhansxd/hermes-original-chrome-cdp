@@ -1,9 +1,10 @@
-"""Read one explicitly bound format-1 list from an isolated Hermes no_agent script."""
+"""Run one bound monitor or trusted extension in a Hermes no_agent script."""
 import fcntl
 import json
 import os
 import sqlite3
 import tempfile
+import textwrap
 import uuid
 from contextlib import closing, contextmanager
 from pathlib import Path
@@ -11,7 +12,8 @@ from urllib.parse import urlsplit
 
 from package_lifecycle import PLUGIN_ID
 from site_observer import _HISTORY_SQL, _collect, _commit, _key
-from site_packages import _change, _identifier, _origin, _publish, _sites, packages
+from site_packages import (_bindings, _change, _digest, _identifier, _index, _installed_files,
+                           _origin, _publish, _sites, packages, site_manifests)
 from site_reader import resolve_site
 
 
@@ -25,24 +27,37 @@ def _binding_file(package, monitor_id):
     return _sites() / _identifier(package) / 'monitors' / (_identifier(monitor_id) + '.json')
 
 
-def bind_monitor(package, job, *, url, account, device, profile):
-    """Create a launcher for Hermes scripts. Only Hermes schedules or pauses it."""
-    if not all(isinstance(v, str) and v.strip() for v in (job, account, device, profile)):
-        raise ValueError('Expected a named job, site account, Chrome device and profile')
+def _binding(package, job, url, account, device, profile):
+    if not all(isinstance(v, str) and v.strip() for v in (job, device, profile)):
+        raise ValueError('Expected a named job, Chrome device and profile')
+    if account is not None and (not isinstance(account, str) or not account.strip()):
+        raise ValueError('Invalid site account')
     parsed = urlsplit(url)
     origin = _origin(f'{parsed.scheme}://{parsed.netloc}')
-    route = parsed.path or '/'
     home = Path(os.environ['HERMES_HOME']).resolve()
+    return dict(home=_key(str(home)), package=_identifier(package), job=job, url=url, origin=origin,
+                route=parsed.path or '/', account=account, device=device, profile=profile)
+
+
+def bind_monitor(package, job, *, url, account, device, profile):
+    """Create a launcher for Hermes scripts. Only Hermes schedules or pauses it."""
+    binding = _binding(package, job, url, account, device, profile)
+    if account is None:
+        raise ValueError('Expected a site account')
     monitor_id = uuid.uuid4().hex
     file = _binding_file(package, monitor_id)
     with _change():
-        spec = _catalog(origin, route, package)
+        spec = _catalog(binding['origin'], binding['route'], package)
         if not spec:
             raise ValueError('Expected one active observation catalog for the requested list')
         file.parent.mkdir(mode=0o700, exist_ok=True)
-        _publish(file, dict(home=_key(str(home)), package=package, job=job, url=url, origin=origin,
-                            route=route, account=account, device=device, profile=profile, kind=spec['kind']))
-    launcher = home / 'scripts' / f'site-monitor-{monitor_id}.py'
+        _publish(file, dict(binding, kind=spec['kind']))
+    return _launcher('monitor', package, file)
+
+
+def _launcher(kind, package, file):
+    home = Path(os.environ['HERMES_HOME']).resolve()
+    launcher = home / 'scripts' / f'site-{kind}-{file.stem}.py'
     launcher.parent.mkdir(parents=True, exist_ok=True)
     try:
         with launcher.open('x', encoding='utf-8') as script:
@@ -54,8 +69,8 @@ if Path(os.environ['HERMES_HOME']).resolve() != home:
 plugin = home / 'plugins' / {PLUGIN_ID!r}
 sys.path[:0] = [str(plugin), str(plugin / 'scripts')]
 from site_monitor_host import open_task
-from site_runner import run_monitor
-print(json.dumps(run_monitor({package!r}, {monitor_id!r}, open_task)))
+from site_runner import run_{kind}
+print(json.dumps(run_{kind}({package!r}, {file.stem!r}, open_task)))
 """)
     except OSError:
         file.unlink(missing_ok=True)
@@ -99,11 +114,10 @@ def scan_monitor(js, visit, package, monitor_id, attempt):
     return result
 
 
-_SCAN = """
+_PRELUDE = """
 import json, os, sys, time
 from pathlib import Path
 sys.path.insert(0, str(Path(os.environ['HERMES_HOME']) / 'plugins' / {plugin!r}))
-from site_runner import scan_monitor
 
 def visit(url):
     goto_url(url)
@@ -111,8 +125,11 @@ def visit(url):
         if js('location.href') == url and js('document.readyState') == 'complete':
             return
         time.sleep(.05)
-    raise RuntimeError('Scheduled list did not load at the requested URL')
+    raise RuntimeError('Scheduled page did not load at the requested URL')
+"""
 
+_SCAN = _PRELUDE + """
+from site_runner import scan_monitor
 result = scan_monitor(js, visit, {package!r}, {monitor_id!r}, {attempt!r})
 print('MONITOR', json.dumps(result))
 """
@@ -160,11 +177,8 @@ def _monitor_window(session):
                 marker.unlink(missing_ok=True)
 
 
-def run_monitor(package, monitor_id, open_task):
-    """One read-only job per task. The standalone launcher supplies the Hermes host."""
-    binding = _active(package, monitor_id)
-    if not binding:
-        return {'status': 'inactive'}
+@contextmanager
+def _browser_task(binding, open_task):
     attempt = uuid.uuid4().hex
     with open_task(attempt) as (call, provider, cleanup):
         selected = call('chrome_profiles', action='select', chrome_device=binding['device'], profile=binding['profile'])
@@ -176,6 +190,191 @@ def run_monitor(package, monitor_id, open_task):
             raise RuntimeError('Unexpected browser session owner')
         (_, window), = provider._browser_sessions(name)
         cleanup.enter_context(_monitor_window(window))
+        yield call, attempt
+
+
+def run_monitor(package, monitor_id, open_task):
+    """One read-only job per task. The standalone launcher supplies the Hermes host."""
+    binding = _active(package, monitor_id)
+    if not binding:
+        return {'status': 'inactive'}
+    with _browser_task(binding, open_task) as (call, attempt):
         code = _SCAN.format(plugin=PLUGIN_ID, package=package, monitor_id=monitor_id, attempt=attempt)
         output = call('browser_exec', code=code, timeout_s=60)['output']
         return json.loads(output.split('MONITOR ', 1)[1])
+
+
+def _job_files(root, index, binding):
+    name = binding['package']
+    for package, version in _bindings(index['origins'], binding['origin']):
+        if package != name:
+            continue
+        manifest, source = _installed_files(root, index, name, version)
+        if (binding['origin'] in map(_origin, manifest['origins'])
+                and ('paths' not in manifest or binding['route'] in manifest['paths'])
+                and binding['job'] in manifest.get('automations', ())):
+            return version, source
+
+
+def bind_automation(package, job, *, url, device, profile, account=None, inputs=None):
+    """Bind a declared job without importing it, opening Chrome or scheduling anything."""
+    binding = _binding(package, job, url, account, device, profile)
+    binding['inputs'] = {} if inputs is None else inputs
+    key = uuid.uuid4().hex
+    with _change() as (root, index):
+        if not _job_files(root, index, binding):
+            raise ValueError('No active automation for this page')
+        file = root / package / '.jobs' / (key + '.json')
+        file.parent.mkdir(mode=0o700, exist_ok=True)
+        _publish(file, binding)
+        index.setdefault('jobs', {}).setdefault(package, {})[key] = dict(job=job, digest=_digest(binding))
+        return _launcher('automation', package, file)
+
+
+def _automation(package, key, version=None):
+    root = _sites()
+    index = _index(root)
+    expected = index.get('jobs', {}).get(package, {}).get(key)
+    if not expected:
+        return
+    file = root / _identifier(package) / '.jobs' / (_identifier(key) + '.json')
+    try:
+        binding = json.loads(file.read_text(encoding='utf-8'))
+        if (_digest(binding) != expected['digest'] or binding['package'] != package or binding['job'] != expected['job']
+                or binding['home'] != _key(str(Path(os.environ['HERMES_HOME']).resolve()))):
+            return
+        files = _job_files(root, index, binding)
+    except FileNotFoundError:
+        return  # Removed while reading the installed files.
+    if files and (version is None or version == files[0]):
+        return binding, *files
+
+
+def _record_new(key, ids):
+    """Count stable event IDs once per binding, including across concurrent runs."""
+    with closing(sqlite3.connect(_sites().parent / 'automations.sqlite3')) as db, db:
+        db.execute('CREATE TABLE IF NOT EXISTS seen (event TEXT PRIMARY KEY)')
+        for event in ids:
+            if not isinstance(event, str) or not event.strip():
+                raise ValueError('Missing event id')
+            db.execute('INSERT OR IGNORE INTO seen VALUES (?)', (_key(key, event),))
+        return db.total_changes
+
+
+def _effect(package, key, version, kind, target, event, inspect, act):
+    """Inside browser_exec. Persist intent before one action. Only site evidence releases it."""
+    active = _automation(package, key, version)
+    if not active:
+        return {'status': 'inactive'}
+    if not all(isinstance(v, str) and v.strip() for v in (kind, target, event)):
+        raise ValueError('Expected an effect, target and event id')
+    binding = active[0]
+    scope = _key(binding['origin'], binding['account'], kind, target)
+    identity = _key(scope, event)
+    state = inspect()
+    if not _automation(package, key, version):
+        return {'status': 'inactive'}
+    if state not in ('ready', 'verified'):
+        return {'status': state}
+    with closing(sqlite3.connect(_sites().parent / 'automations.sqlite3')) as db:
+        db.execute('CREATE TABLE IF NOT EXISTS effects (id TEXT PRIMARY KEY, scope TEXT, verified INTEGER)')
+        with db:
+            db.execute('BEGIN IMMEDIATE')
+            if state == 'verified':
+                db.execute('INSERT OR REPLACE INTO effects VALUES (?,?,1)', (identity, scope))
+                return {'status': 'verified'}
+            if db.execute('SELECT 1 FROM effects WHERE id=? AND verified=1', (identity,)).fetchone():
+                return {'status': 'verified'}
+            if db.execute('SELECT 1 FROM effects WHERE scope=? AND verified=0', (scope,)).fetchone():
+                return {'status': 'held'}
+            db.execute('INSERT INTO effects VALUES (?,?,0)', (identity, scope))
+        if not _automation(package, key, version):
+            return {'status': 'inactive'}
+        act()
+        if inspect() != 'verified':
+            return {'status': 'held'}
+        with db:
+            db.execute('UPDATE effects SET verified=1 WHERE id=?', (identity,))
+        return {'status': 'verified'}
+
+
+def _page_binding(js, visit, package, key, version):
+    active = _automation(package, key, version)
+    if not active:
+        return
+    binding = active[0]
+    if visit:
+        visit(binding['url'])
+    if js('[location.origin, location.pathname]') != [binding['origin'], binding['route']]:
+        return
+    # Pin the same control version in the native task's own workspace.
+    if any(m['id'] == package and m['version'] == version for m in site_manifests(binding['origin'])):
+        if _automation(package, key, version):
+            return binding
+
+
+_JOB = _PRELUDE + """
+from functools import partial
+from site_reader import list_controls, resolve_control
+from site_runner import _effect, _page_binding
+package, key, version = {identity!r}
+binding = _page_binding(js, {visit}, package, key, version)
+if binding is None:
+    result = dict(status='inactive')
+else:
+    account, inputs = binding['account'], binding['inputs']
+    effect = partial(_effect, package, key, version)
+{code}
+print('AUTOMATION', json.dumps(result))
+"""
+
+
+class _Inactive(Exception):
+    pass
+
+
+class _Context:
+    def __init__(self, call, package, key, version):
+        self.call = call
+        self.identity = package, key, version
+        self.first = True
+
+    def check(self):
+        if not _automation(*self.identity):
+            raise _Inactive()
+
+    def browser(self, code):
+        """Run trusted package code in this task's native browser and return its JSON result."""
+        self.check()
+        script = _JOB.format(plugin=PLUGIN_ID, identity=self.identity, visit='visit' if self.first else 'None',
+                             code=textwrap.indent(code, '    '))
+        output = self.call('browser_exec', code=script, timeout_s=60)['output']
+        self.first = False
+        self.check()
+        result = json.loads(output.rstrip().splitlines()[-1].removeprefix('AUTOMATION '))
+        if result == {'status': 'inactive'}:
+            raise _Inactive()
+        return result
+
+    def record_new(self, ids):
+        self.check()
+        return _record_new(self.identity[1], ids)
+
+
+def run_automation(package, key, open_task):
+    """Load the verified bytes only in the job process, after selecting its owned Chrome task."""
+    active = _automation(package, key)
+    if not active:
+        return {'status': 'inactive'}
+    binding, version, source = active
+    try:
+        with _browser_task(binding, open_task) as (call, _):
+            context = _Context(call, package, key, version)
+            context.check()
+            namespace = {'__name__': 'site_automation'}
+            exec(compile(source, f'{package}/{version}/automation.py', 'exec'), namespace)
+            result = namespace[binding['job']](context, binding['inputs'])
+            context.check()
+            return result
+    except _Inactive:
+        return {'status': 'inactive'}

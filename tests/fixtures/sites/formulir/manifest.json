@@ -1,0 +1,15 @@
+{
+  "format": 2,
+  "id": "formulir",
+  "version": "1",
+  "origins": ["https://formulir.example"],
+  "paths": ["/formulir"],
+  "controls": {
+    "tandai": {
+      "account": {"selector": "header", "attribute": "data-id"},
+      "target": {"selector": "article", "attribute": "data-id"},
+      "selectors": ["button"]
+    }
+  },
+  "automations": ["tandai"]
+}
