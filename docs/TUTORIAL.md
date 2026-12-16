@@ -235,6 +235,60 @@ CSS syntax. Verify the actual selectors on the page with `read_site`.
 Keep a separate copy of your source files outside the plugin data directory
 if you plan a full uninstall.
 
+## Observe simulated lists on a schedule
+
+The experimental branch can count incoming requests, DMs and comments on
+controlled test pages. This stage makes no changes to an inbox. It creates
+no schedule at installation. The [scheduled test](../tests/live_site_observer.py)
+creates one Hermes job in a temporary profile with local delivery.
+
+Add an optional top-level `observation` field to the catalog above. This
+example expects a conversation ID and an author ID on each item. The
+catalog's existing item attribute supplies the event ID.
+
+```json
+{
+  "observation": {
+    "kind": "dm",
+    "parent": "data-thread",
+    "author": "data-author",
+    "next": "a[rel=next]",
+    "end": "footer[data-end]"
+  }
+}
+```
+
+For `comment`, use the post ID as the parent. For `request`, the request ID
+alone identifies the event and the parent attribute is ignored. Use stable
+author IDs in the same namespace as the visible account ID. List incoming
+items newest first. Each page needs exactly one visible next link or end
+marker. Pagination can change the query on the same origin and pathname.
+
+In the scheduled task use native `browser_exec` with session `site-observe`.
+Hermes supplies the occurrence and profile on the host. Load the first page
+and import `observe_site` from `site_observer` in the installed plugin, as
+for the catalog helpers. The caller supplies `visit(url)` using native
+`goto_url` and waits for the requested list to load.
+
+| When | Call |
+|---|---|
+| Initial activation on a complete list | `observe_site(js, visit, "demo-inbox", "shop", start=True)` |
+| Later runs of the same job | `observe_site(js, visit, "demo-inbox", "shop")` |
+
+The first scan records old history. Later scans return counts and reasons.
+A `partial` result keeps the previous checkpoint. Valid rows next to an
+ambiguous item can still be counted once. A missing page, lost boundary or
+reordered list prevents new counts for that scan. Investigate `missing_state`
+before establishing a new baseline. Use Hermes cron to pause or stop the job.
+
+The active Hermes profile's plugin data directory keeps
+`observations.sqlite3` separate from the site packages. The ledger contains
+hashed identifiers, timestamps, versions and counts. Page text and message
+bodies are excluded. Two Chrome profiles using the same site account share
+deduplication inside that Hermes profile. Separate Hermes data directories
+cannot coordinate. This test covers simulated lists with explicit page
+boundaries. It does not establish the read behavior of any live inbox.
+
 ## Update
 
 Use the official update command for a tracked Git installation.

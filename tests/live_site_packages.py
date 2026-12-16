@@ -28,7 +28,8 @@ class Routes(Page):
 class LiveSitePackages(unittest.TestCase):
     def test_two_tasks_and_two_packages(self):
         self.addCleanup(verify_cleanup, window_keys(), 10)
-        source = Path(__file__).resolve().parents[1]
+        root = Path(__file__).resolve().parents[1]
+        source = Path(os.environ.get('ORIGINAL_CHROME_TEST_SOURCE', root))
         home = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve() / 'profile'
         self.enterContext(test_host(home, source))
         self.enterContext(patch.dict(os.environ, HERMES_HOME=str(home)))
@@ -145,6 +146,35 @@ for name in origins:
 for name in origins:
     check(name, '1')
 """)
+        # Compare the same scoped lookup against a known native selector on each fixture.
+        # Time only the lookup on an already loaded page, without a model or navigation.
+        metrics = third.run(setup + """
+from statistics import median
+queries = {
+    'inbox': '''document.querySelectorAll('header[data-account="shop"] ~ article[data-request="new"] button').length''',
+    'comments': '''document.querySelectorAll('aside#author ~ section div[data-comment="chosen"] a').length''',
+}
+for enabled in (True, False):
+    durations = []
+    hits = 0
+    for name in origins:
+        if not enabled:
+            disable_site(name)
+        visit(origins[name] + '/' + name)
+        for _ in range(5):
+            started = time.perf_counter()
+            result = read_site(js, *ids[name])
+            if result['status'] == 'matched':
+                assert result['package'] == name
+                hits += 1
+            else:
+                assert result['status'] == 'no_package' and js(queries[name]) == 1
+            durations.append((time.perf_counter() - started) * 1000)
+    assert hits == (10 if enabled else 0)
+    print('LOOKUP_MS', enabled, hits, round(median(durations), 2), round(max(durations), 2))
+""")
+        self.assertEqual(metrics.count('LOOKUP_MS'), 2)
+        print(metrics.strip(), flush=True)
         for server in servers:
             self.assertGreater(server.visits, 0)
             self.assertEqual(server.effects, [])

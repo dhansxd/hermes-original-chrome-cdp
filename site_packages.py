@@ -39,7 +39,7 @@ def _origin(value):
 def _validate(package):
     required = {'format', 'id', 'version', 'origins', 'catalog'}
     if (not isinstance(package, dict) or not required <= package.keys()
-            or package.keys() - required - {'paths', 'notes'}
+            or package.keys() - required - {'paths', 'notes', 'observation'}
             or type(package['format']) is not int or package['format'] != 1):
         raise ValueError('Expected a format 1 read-only catalog')
     _identifier(package['id'])
@@ -65,11 +65,19 @@ def _validate(package):
     fields.append(catalog['control'])
     if not all(isinstance(value, str) and value.strip() for value in fields):
         raise ValueError('Expected nonempty selectors and attributes')
+    if 'observation' in package:
+        spec = package['observation']
+        if (not isinstance(spec, dict) or spec.keys() != {'kind', 'parent', 'author', 'next', 'end'}
+                or spec['kind'] not in ('dm', 'request', 'comment')
+                or not all(isinstance(s, str) and s.strip() for s in spec.values())):
+            raise ValueError('Expected observation kind, ID attributes and pagination selectors')
     return fields
 
 
 def _check_selectors(js, package):
     selectors = _validate(package)[::2]
+    if 'observation' in package:
+        selectors.extend(package['observation'][key] for key in ('next', 'end'))
     valid = js("""(() => {
         const root = document.createDocumentFragment();
         try {
@@ -267,4 +275,4 @@ def packages(origin):
                 continue
         except (OSError, ValueError, TypeError, AttributeError):
             continue
-        yield name, version, _validate(package), package.get('paths')
+        yield name, version, _validate(package), package.get('paths'), package.get('observation')

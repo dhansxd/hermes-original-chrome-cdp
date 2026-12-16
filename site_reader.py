@@ -26,21 +26,30 @@ _LOOKUP = """(origin, account, target, [accountSelector, accountKey, items, item
 }"""
 
 
+def resolve_site(js, *, check_path=False):
+    """Resolve one catalog against the current tab and task snapshot."""
+    origin = js('location.origin')
+    if not isinstance(origin, str) or not origin.startswith(('https://', 'http://')):
+        return 'no_package'
+    matches = list(packages(origin))
+    pathname = None
+    if check_path or any(entry[3] for entry in matches):
+        pathname = js('location.pathname')
+        matches = [entry for entry in matches if not entry[3] or pathname in entry[3]]
+    if len(matches) != 1:
+        return 'conflict' if matches else 'no_package'
+    name, version, fields, _, observation = matches[0]
+    return origin, pathname, name, version, fields, observation
+
+
 def read_site(js, account, target):
     """Match one current account, item and visible control, without returning page content."""
     if not all(isinstance(value, str) and value.strip() for value in (account, target)):
         raise ValueError('Both account and target IDs are required')
-    origin = js('location.origin')
-    if not isinstance(origin, str) or not origin.startswith(('https://', 'http://')):
-        return {'status': 'no_package'}
-    matches = list(packages(origin))
-    pathname = None
-    if any(paths for _, _, _, paths in matches):
-        pathname = js('location.pathname')
-        matches = [entry for entry in matches if not entry[3] or pathname in entry[3]]
-    if len(matches) != 1:
-        return {'status': 'conflict' if matches else 'no_package'}
-    name, version, fields, _ = matches[0]
+    site = resolve_site(js)
+    if isinstance(site, str):
+        return {'status': site}
+    origin, pathname, name, version, fields, _ = site
     args = json.dumps([origin, account, target, fields, pathname])
     status = js(f'({_LOOKUP})(...{args})')
     if status != 'matched':

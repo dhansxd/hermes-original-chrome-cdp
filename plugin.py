@@ -63,6 +63,7 @@ class SessionProfile:
 class ChromeProvider(BrowserProvider):
     name = NAME
     display_name = 'Original Chrome · CDP'
+    observation_context = None
 
     def __init__(self, get_setting=lambda key: None, *, data=PERSONAL, set_setting=None, cleanup_directory=None):
         self.get_setting, self.data = get_setting, data
@@ -445,6 +446,8 @@ class ChromeProvider(BrowserProvider):
                 if not any(session.disconnected for _, session in self._browser_sessions(name)):
                     self.owners[name] = owner
                     result['args']['session'] = name
+                    if alias == 'site-observe' and self.observation_context:
+                        self.observation_context(name, choice)
                     return result
                 choice.switching = True
             else:
@@ -848,6 +851,22 @@ def prepare_call(tool_name, args, task_id, *, session_id='', turn_id='', provide
 def register(ctx):
     provider = ChromeProvider(ctx.get_config, set_setting=ctx.set_config,
                               cleanup_directory=lambda: ctx.state.data_dir / 'windows-cleanup')
+
+    def observation_context(session, choice):
+        # Cron identity lives in the host, outside the browser_exec interpreter.
+        import sqlite3
+        if __package__:
+            from .site_observer import record_run
+        else:
+            from site_observer import record_run
+        execution = ctx.current_cron_execution()
+        if execution is not None:
+            try:
+                record_run(ctx.state.data_dir, execution, session, choice.device, choice.profile.id)
+            except (OSError, sqlite3.Error):
+                logging.warning('Site observation context unavailable for this browser session.')
+
+    provider.observation_context = observation_context
     ctx.register_browser_provider(provider)
     root = Path(__file__).parent
     if hasattr(ctx, 'register_skill'):

@@ -1,6 +1,7 @@
 import json
 import os
 import sys
+import tempfile
 import threading
 import unittest
 from pathlib import Path
@@ -526,6 +527,45 @@ class ProviderTests(unittest.TestCase):
         self.assertEqual(self.call('')['action'], 'block')
         with patch.dict(os.environ, {'BROWSER_CDP_URL': 'ws://other'}):
             self.assertEqual(plugin.prepare_call('browser_exec', {}, 'a', config=self.config())['action'], 'block')
+
+    def test_only_explicit_observation_session_records_active_cron(self):
+        ctx = Mock()
+        ctx.get_config.return_value = None
+        data = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        ctx.state.data_dir = data
+        ctx.current_cron_execution.return_value = None
+        plugin.register(ctx)
+        provider = ctx.register_browser_provider.call_args.args[0]
+        self.addCleanup(provider.unload)
+
+        def prepare(alias):
+            result = provider.prepare_call('browser_exec', {'session': alias}, 'task',
+                                           session_id='chat', config=self.config())
+            self.assertEqual(set(result['args']), {'session'})
+
+        prepare('site-observe')
+        self.assertEqual(list(data.iterdir()), [])
+        ctx.current_cron_execution.return_value = Mock(job_id='job', execution_id='run',
+                                                       profile='default', scheduled_instant=None)
+        prepare('other')
+        self.assertEqual(list(data.iterdir()), [])
+        prepare('site-observe')
+        self.assertTrue((data / 'observations.sqlite3').is_file())
+
+    def test_observation_storage_failure_preserves_native_routing(self):
+        ctx = Mock()
+        ctx.get_config.return_value = None
+        data = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        ctx.state.data_dir = data
+        (data / 'observations.sqlite3').mkdir()
+        ctx.current_cron_execution.return_value = Mock(job_id='job', execution_id='run',
+                                                       profile='default', scheduled_instant=None)
+        plugin.register(ctx)
+        provider = ctx.register_browser_provider.call_args.args[0]
+        self.addCleanup(provider.unload)
+        result = provider.prepare_call('browser_exec', {'session': 'site-observe'}, 'task',
+                                       session_id='chat', config=self.config())
+        self.assertIn(result['args']['session'], provider.owners)
 
     def test_provider_profile_control_and_namespace_hook_are_registered(self):
         ctx = Mock()
