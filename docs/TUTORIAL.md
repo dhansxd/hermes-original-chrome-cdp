@@ -235,6 +235,27 @@ CSS syntax. Verify the actual selectors on the page with `read_site`.
 Keep a separate copy of your source files outside the plugin data directory
 if you plan a full uninstall.
 
+### Check a Threads link
+
+The optional [Threads navigation catalog](examples/threads-navigation.json)
+was tested on the desktop site in a temporary Hermes profile. It has no
+active jobs or actions. It covers the entire listed origin, so another
+catalog on that origin can cause a conflict. Install the file only in the
+profile where you want it available.
+
+Use the expected account's relative profile link as `account_href`.
+Verify it against the requested account independently. In native
+`browser_exec`, call `read_site(js, account_href, "/messages/")` for the
+inbox icon, or use `"/messages/requests"` for the requests tab when it is
+present. For a post, use the exact relative link on its timestamp.
+Keep account and post links outside the shared catalog.
+
+A match identifies the icon, label or timestamp inside the requested link.
+It does not check pointer access. In the [live check](superpowers/plans/2026-12-16-site-compatibility.md)
+the requests tab matched while clipped. Check for overlays, bring the
+requested link into view and check its destination before navigating.
+The example cannot identify a message, a request row or a parent comment.
+
 ## Observe simulated lists on a schedule
 
 The experimental branch can count incoming requests, DMs and comments on

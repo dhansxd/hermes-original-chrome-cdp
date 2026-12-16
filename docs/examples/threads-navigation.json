@@ -1,0 +1,19 @@
+{
+  "format": 1,
+  "id": "threads-navigation",
+  "version": "2",
+  "origins": [
+    "https://www.threads.com"
+  ],
+  "catalog": {
+    "account": {
+      "selector": "[role=\"navigation\"] a[role=\"link\"][href^=\"/@\"]:has(svg)",
+      "attribute": "href"
+    },
+    "item": {
+      "selector": "[role=\"navigation\"] a[role=\"link\"]:is([href^=\"/@\"], [href=\"/messages/\"]), a[role=\"link\"][href=\"/messages/requests\"], [data-pressable-container] a[role=\"link\"][href^=\"/@\"][href*=\"/post/\"]:has(time[datetime])",
+      "attribute": "href"
+    },
+    "control": "svg[role=\"img\"], :scope[href=\"/messages/requests\"] > div, time[datetime]"
+  }
+}

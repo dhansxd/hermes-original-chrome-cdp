@@ -25,6 +25,8 @@ See the [research and baseline audit](docs/SITE-EXTENSIONS-AUDIT.md), [product r
 
 [Stage 5](docs/superpowers/plans/2026-12-16-site-publishing.md) tests [comment replies and scheduled posts](docs/TUTORIAL.md#simulate-comment-replies-and-scheduled-posts) on those local fixtures. Match the post and parent comment together. Use the plan ID and the scheduled UTC instant supplied by Hermes to recognize retries. The simulation skips missed slots. Page operations stay in native `browser_exec`. Installation creates no jobs and the default provider remains unchanged.
 
+[Stage 6](docs/superpowers/plans/2026-12-16-site-compatibility.md) checks the signed-in Threads UI. The [read-only example](docs/examples/threads-navigation.json) identifies navigation links and post permalinks. A match can still be clipped or covered. No real sending, acceptance, publishing or scheduled automation was enabled.
+
 ## Native authentication prompts
 
 On the Mac feature branch, extend only `chrome_profiles`. Leave Hermes, Browser Harness, the remote debugging consent handler and ordinary page actions unchanged.
