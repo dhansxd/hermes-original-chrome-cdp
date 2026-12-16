@@ -69,18 +69,22 @@ def _migrate_history(db, account, kind):
             continue
 
 
+_HISTORY_SQL = """
+    CREATE TABLE IF NOT EXISTS checkpoints (stream TEXT PRIMARY KEY, boundary TEXT);
+    CREATE TABLE IF NOT EXISTS events (
+        stream TEXT, identity TEXT, author TEXT, state TEXT, PRIMARY KEY(stream, identity));
+"""
+
+
 def record_run(data, execution, session, device, profile):
     """Called by the host for the observation session of an actual Hermes cron run."""
     data.mkdir(parents=True, exist_ok=True)
     with closing(sqlite3.connect(data / 'observations.sqlite3')) as db, db:
-        db.executescript("""
+        db.executescript(_HISTORY_SQL + """
             CREATE TABLE IF NOT EXISTS runs (
                 session TEXT PRIMARY KEY, job TEXT, occurrence TEXT, environment TEXT, scheduled TEXT);
             CREATE TABLE IF NOT EXISTS bindings (
                 job TEXT, package TEXT, environment TEXT, stream TEXT, PRIMARY KEY(job, package));
-            CREATE TABLE IF NOT EXISTS checkpoints (stream TEXT PRIMARY KEY, boundary TEXT);
-            CREATE TABLE IF NOT EXISTS events (
-                stream TEXT, identity TEXT, author TEXT, state TEXT, PRIMARY KEY(stream, identity));
             CREATE TABLE IF NOT EXISTS reports (
                 observed REAL, occurrence TEXT, package TEXT, version TEXT, summary TEXT);
         """)
