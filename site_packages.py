@@ -39,7 +39,7 @@ def _origin(value):
 def _validate(package):
     required = {'format', 'id', 'version', 'origins', 'catalog'}
     if (not isinstance(package, dict) or not required <= package.keys()
-            or package.keys() - required - {'paths', 'notes', 'observation'}
+            or package.keys() - required - {'paths', 'notes', 'observation', 'simulation'}
             or type(package['format']) is not int or package['format'] != 1):
         raise ValueError('Expected a format 1 read-only catalog')
     _identifier(package['id'])
@@ -71,6 +71,14 @@ def _validate(package):
                 or spec['kind'] not in ('dm', 'request', 'comment')
                 or not all(isinstance(s, str) and s.strip() for s in spec.values())):
             raise ValueError('Expected observation kind, ID attributes and pagination selectors')
+    if 'simulation' in package:
+        kind = package.get('observation', {}).get('kind')
+        keys = {'request': {'conversation', 'request'}, 'dm': {'conversation', 'body', 'editor'}}
+        controls = package['simulation']
+        if (not isinstance(controls, dict) or controls.keys() != keys.get(kind)
+                or not all(isinstance(s, str) and s.strip() for s in controls.values())
+                or any(urlsplit(o).hostname != '127.0.0.1' for o in origins)):
+            raise ValueError('Expected local request or DM simulation controls')
     return fields
 
 
@@ -78,6 +86,7 @@ def _check_selectors(js, package):
     selectors = _validate(package)[::2]
     if 'observation' in package:
         selectors.extend(package['observation'][key] for key in ('next', 'end'))
+    selectors.extend(v for k, v in package.get('simulation', {}).items() if k != 'request')
     valid = js("""(() => {
         const root = document.createDocumentFragment();
         try {
@@ -275,4 +284,7 @@ def packages(origin):
                 continue
         except (OSError, ValueError, TypeError, AttributeError):
             continue
-        yield name, version, _validate(package), package.get('paths'), package.get('observation')
+        spec = package.get('observation')
+        if 'simulation' in package:
+            spec = dict(spec, simulation=package['simulation'])
+        yield name, version, _validate(package), package.get('paths'), spec

@@ -51,6 +51,7 @@ class SessionProfile:
     parked: bool = False
     device: str = 'local'
     requested_target: str | None = None
+    draft_directory: Path | None = None
 
     def kept_window_info(self):
         info = {'session': self.browser_name, 'title': self.kept_title}
@@ -738,6 +739,13 @@ class ChromeProvider(BrowserProvider):
                             and (session_id is None or choice.owner[1] == session_id)
                             and (session_name is None or session_name in {base, choice.browser_name})):
                         choice.finished = True
+                        if choice.draft_directory and choice.draft_directory.is_dir():
+                            try:
+                                for ticket in choice.draft_directory.glob('*.draft'):
+                                    ticket.unlink(missing_ok=True)
+                                choice.draft_directory.rmdir()
+                            except OSError:
+                                logging.warning('Could not clean up temporary simulation drafts.')
             names = [name for name, owner in self.owners.items()
                      if (task_id is None or owner[0] == task_id) and (session_id is None or owner[1] == session_id)
                      and (session_name is None or name == session_name)]
@@ -856,13 +864,14 @@ def register(ctx):
         # Cron identity lives in the host, outside the browser_exec interpreter.
         import sqlite3
         if __package__:
-            from .site_observer import record_run
+            from .site_observer import _key, record_run
         else:
-            from site_observer import record_run
+            from site_observer import _key, record_run
         execution = ctx.current_cron_execution()
         if execution is not None:
             try:
                 record_run(ctx.state.data_dir, execution, session, choice.device, choice.profile.id)
+                choice.draft_directory = ctx.state.data_dir / 'site-drafts' / _key(session)
             except (OSError, sqlite3.Error):
                 logging.warning('Site observation context unavailable for this browser session.')
 
@@ -878,6 +887,22 @@ def register(ctx):
 
     def profile_control(args, **context):
         return json.dumps(provider.profiles(args, **context), ensure_ascii=False)
+
+    def draft_control(args, **context):
+        if __package__:
+            from .site_actions import draft_reply
+        else:
+            from site_actions import draft_reply
+        return json.dumps(draft_reply(ctx, args.get('ticket')))
+
+    ctx.register_tool(name='site_draft', toolset='browser', handler=draft_control,
+                      check_fn=provider.is_available, schema={
+        'name': 'site_draft',
+        'description': 'Prepare text for one local simulated DM from the current cron task. '
+                       'Use only its opaque ticket. Does not control Chrome or send a message.',
+        'parameters': {'type': 'object', 'properties': {'ticket': {'type': 'string'}},
+                       'required': ['ticket'], 'additionalProperties': False},
+    })
 
     ctx.register_tool(name=PROFILE_TOOL, toolset='browser', handler=profile_control,
                       check_fn=provider.is_available, schema={

@@ -289,6 +289,75 @@ deduplication inside that Hermes profile. Separate Hermes data directories
 cannot coordinate. This test covers simulated lists with explicit page
 boundaries. It does not establish the read behavior of any live inbox.
 
+## Simulate request acceptance and DM replies
+
+Stage 4 is for synthetic fixtures served on `127.0.0.1` only. The
+[simulation test](../tests/live_site_actions.py) supplies two routes,
+a disposable Hermes profile and a local scripted model. Use test text
+throughout. The default provider and public sites do not run these actions.
+
+A simulation extends an observation catalog. Set the origin to the fixture
+origin including its port. Use one package per route and install both before
+the first observation. For `observation.kind` equal to `request`, add this
+top-level field.
+
+```json
+{
+  "simulation": {"conversation": "section", "request": "data-request"}
+}
+```
+
+The request row contains the accept control. Its replacement must be a
+unique active conversation with the same request ID and a conversation ID
+in the attribute named by `observation.parent`.
+
+For `observation.kind` equal to `dm`, use this field instead.
+
+```json
+{
+  "simulation": {"conversation": "section", "body": "span", "editor": "textarea"}
+}
+```
+
+The conversation and its message rows carry the same parent ID. Within the
+conversation, message rows appear newest first, each with a unique ID,
+author and body. The catalog control selects the send button in this
+conversation. The fixture uses a plain textarea.
+
+### One scheduled simulation
+
+Use the existing observation session after establishing the baseline and
+observing new events. In native `browser_exec`, import `act_site` from
+`site_actions` in the installed plugin. Choose only the requested operation.
+
+| Operation | Call |
+|---|---|
+| Accept a request without sending a reply | `act_site(js, "requests", account_id, request_id, action="accept")` |
+| Reply with supplied test text | `act_site(js, "dm", account_id, thread_id, action="reply", text="fixed")` |
+| Prepare context for the host model | `act_site(js, "dm", account_id, thread_id, action="reply")` |
+| Apply the resulting draft | `act_site(js, "dm", account_id, thread_id, action="reply", draft=draft_ticket)` |
+
+For `needs_draft`, pass the returned ticket to the plugin's `site_draft`
+tool in the same cron execution. The tool invokes `ctx.llm` without tools
+or conversation history. It accepts a text result or skips the reply.
+Return only the new ticket to the native helper. This step uses the model
+configured in that Hermes profile. The test routes it to a local fake server.
+
+A reply covers consecutive new incoming messages in the target thread.
+New input requires another observation and a new draft. A human reply or
+nonempty editor takes precedence. The helper records intent in the local
+observation database before clicking and checks the page for a new outgoing
+message with the expected author, order and text. Only `verified` counts
+as success. On `uncertain` or `held`, the helper checks existing evidence
+on the next attempt. Keep the same target and avoid a manual retry.
+
+One-use tickets refer to temporary local files containing synthetic messages
+or draft text. They are valid for 120 seconds and consumed on use. Normal end
+or interruption of the task cleans up unused tickets. The durable effect
+records contain hashes and status. A process killed without cleanup may
+leave temporary files. The next draft request in the same profile removes
+expired tickets. The test deletes its entire disposable profile on exit.
+
 ## Update
 
 Use the official update command for a tracked Git installation.

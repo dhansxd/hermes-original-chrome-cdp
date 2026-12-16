@@ -552,6 +552,26 @@ class ProviderTests(unittest.TestCase):
         prepare('site-observe')
         self.assertTrue((data / 'observations.sqlite3').is_file())
 
+    def test_interruption_removes_only_the_owned_sessions_temporary_draft(self):
+        from site_actions import _ticket, _key
+        ctx = Mock()
+        ctx.get_config.return_value = None
+        data = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        ctx.state.data_dir = data
+        ctx.current_cron_execution.return_value = Mock(job_id='job', execution_id='run',
+                                                       profile='default', scheduled_instant=None)
+        plugin.register(ctx)
+        provider = ctx.register_browser_provider.call_args.args[0]
+        self.addCleanup(provider.unload)
+        for task in ('one', 'two'):
+            result = provider.prepare_call('browser_exec', {'session': 'site-observe'}, task,
+                                           session_id=task, config=self.config())
+            _ticket(data, _key(result['args']['session']), {'task': task})
+        provider.finish(task_id='one', interrupted=True)
+        self.assertEqual([json.loads(p.read_text()) for p in data.rglob('*.draft')], [{'task': 'two'}])
+        provider.finish(task_id='two', completed=True)
+        self.assertFalse(list(data.rglob('*.draft')))
+
     def test_observation_storage_failure_preserves_native_routing(self):
         ctx = Mock()
         ctx.get_config.return_value = None
@@ -572,7 +592,9 @@ class ProviderTests(unittest.TestCase):
         plugin.register(ctx)
         ctx.register_browser_provider.assert_called_once()
         registered = {call.kwargs['name']: call.kwargs for call in ctx.register_tool.call_args_list}
-        self.assertEqual(set(registered), {'chrome_profiles'})
+        self.assertEqual(set(registered), {'chrome_profiles', 'site_draft'})
+        self.assertEqual(set(registered['site_draft']['schema']['parameters']['properties']), {'ticket'})
+        self.assertNotIn('override', registered['site_draft'])
         self.assertNotIn('override', registered['chrome_profiles'])
         properties = registered['chrome_profiles']['schema']['parameters']['properties']
         self.assertEqual(properties['wait_for_verification']['type'], 'boolean')
