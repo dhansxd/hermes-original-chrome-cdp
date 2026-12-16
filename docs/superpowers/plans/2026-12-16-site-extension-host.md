@@ -59,7 +59,7 @@ Pada lingkungan uji F3, validasi dan 392 tes provider `6b9b106` lulus. Kandidat 
 | [F6](#f6-model-opsional) | Model dipakai hanya pada langkah yang relevan | `site_runner.py`, akses model Hermes |
 | [F7](#f7-pelepasan-dan-regresi) | Provider bebas logika sosial permanen | `site_actions.py`, `site_observer.py`, `site_packages.py`, `plugin.py`, `plugin.yaml` |
 
-F1, pemantauan F2 dan pengelolaan paket F3 lulus pada simulasi lokal. Lanjutkan dari F4 dengan jalur interaktif. Uji F5 dan F6 hanya untuk pemicu yang sudah terbukti. Tahap 0–6 dalam catatan lama adalah pembanding historis.
+F1, pemantauan F2, pengelolaan paket F3 dan kontrol F4 lulus pada simulasi lokal. Lanjutkan dari F5 dengan otomasi kode tanpa model. Uji F5 dan F6 hanya untuk pemicu yang sudah terbukti. Tahap 0–6 dalam catatan lama adalah pembanding historis.
 
 ## F1 Riwayat terpisah
 
@@ -164,12 +164,57 @@ Pada uji akhir dengan panduan paket baru, `skill_view` menampilkan keenam fungsi
 
 **Lokasi** — `site_reader.py`, `site_packages.py`, `plugin.py` untuk deskripsi skill, `skills/chrome-profiles/SKILL.md`, `tests/test_site_reader.py` dan `tests/live_site_packages.py`.
 
-- [ ] Uji kontrol mandiri tanpa akun, beberapa kontrol pada halaman yang sama, dan dua tombol serupa di baris formulir berbeda. Pada pembanding, `read_site(js, account, target)` memerlukan akun dan objek serta hanya memberi status.
-- [ ] Pertahankan `read_site` untuk format 1. Untuk format 2, usulkan `list_controls(js)` yang mengembalikan nama paket dan kontrol relevan, serta `resolve_control(js, package, name, *, account=None, target=None)` yang mengembalikan status dan acuan untuk operasi native pada halaman saat itu. Tolak kecocokan ganda yang belum terpilih. Jangan menyimpan koordinat atau ID node dalam paket.
-- [ ] Hubungkan hasil resolusi ke operasi native di `browser_exec`. Gunakan tombol dan periksa perubahan halaman setelah `matched`. Uji penggantian node, label berubah, target tertutup, dua selector untuk satu node, tab berbeda, pergantian akun dan redirect. Cari ulang saat keadaan berubah.
-- [ ] Sebutkan katalog di deskripsi dan isi skill yang sudah ada. Jalankan permintaan biasa “Buka hasil paling baru” lalu “Buka rincian pesanan contoh A17” dalam tugas terpisah pada dua situs uji. Periksa jejak kontrol sebelum penelusuran DOM umum. Catat terpisah hasil agent asli dan respons model terprogram.
+- [x] Uji kontrol mandiri tanpa akun, beberapa kontrol pada halaman yang sama, dan dua tombol serupa di baris formulir berbeda. Pada pembanding, `read_site(js, account, target)` memerlukan akun dan objek serta hanya memberi status.
+- [x] Pertahankan `read_site` untuk format 1. Untuk format 2, gunakan `list_controls(js)` yang mengembalikan nama paket dan kontrol relevan, serta `resolve_control(js, package, name, *, account=None, target=None)` yang mengembalikan status dan acuan untuk operasi native pada halaman saat itu. Tolak kecocokan ganda yang belum terpilih. Jangan menyimpan koordinat atau ID node dalam paket.
+- [x] Hubungkan hasil resolusi ke operasi native di `browser_exec`. Gunakan tombol dan periksa perubahan halaman setelah `matched`. Uji penggantian node, label berubah, target tertutup, dua selector untuk satu node, tab berbeda, pergantian akun dan redirect. Cari ulang saat keadaan berubah.
+- [x] Sebutkan katalog di deskripsi dan isi skill yang sudah ada. Jalankan permintaan biasa “Buka hasil paling baru” lalu “Buka rincian pesanan contoh A17” dalam tugas terpisah pada dua situs uji. Periksa jejak kontrol sebelum penelusuran DOM umum. Catat terpisah hasil agent asli dan respons model terprogram.
 
 **Lulus** — Tanpa instruksi nama file atau helper, Hermes menemukan dan memakai kontrol, lalu memverifikasi hasil. Situs tanpa ekstensi tetap dapat dijelajahi secara native.
+
+### Hasil uji F4
+
+16 Desember 2026 · macOS 27.2.1 arm64 · Chrome 159.0.8154.107 · Hermes 1.0.2 (`750c82d8c6ea`) · Browser Harness 0.1.13 · Python 3.14.9 · profil Hermes sementara dan dua origin loopback. Pembanding F3 `d202d5a`. Kandidat `e4f68e0`.
+
+**Cara pakai.** [Daftar kontrol](../../../site_reader.py#L73) memuat nama, paket dan masukan yang diperlukan berdasarkan origin dan rute. [Resolusi](../../../site_reader.py#L128) mencocokkan ulang dokumen, lingkup akun dan baris serta elemen yang dapat digunakan saat itu. Selector alternatif untuk satu node dihitung sekali. Tanpa paket terpilih, nama sama dari beberapa paket menghasilkan `conflict`. Bila paket dinonaktifkan saat pemeriksaan DOM berlangsung, pembaca tidak mengembalikan acuan. Hermes menggunakan `click_at_xy` dengan titik sementara atau `fill_input` dengan selector yang unik pada dokumen, lalu memeriksa hasil. Lihat [contoh manifes dan pemanggilan](../../TUTORIAL.md#use-named-controls).
+
+| Pengujian | Pembanding | Hasil |
+|---|---|---|
+| Validasi dan unit | 492 lulus termasuk 94 tes situs | 498 lulus termasuk 100 tes situs. Validator tetap memberi peringatan impor skrip F2. |
+| [Pembaca](../../../tests/test_site_reader.py) | Lima kasus baru gagal karena belum ada resolusi dan format 2 belum menerima konteks. | Lulus. Kasus keenam gagal pada kandidat awal saat paket dicabut di tengah pembacaan, lalu lulus sesudah pemeriksaan ulang. |
+| [Paket dan kontrol](../../../tests/live_site_packages.py) | Satu tes pengelolaan paket lulus | Dua tes lulus. Satu klik ke hasil terbaru dan satu ke A17, tanpa klik ke hasil lama atau B18. Kolom pencarian terisi melalui helper native. |
+| [Chat dan cron format 1](../../../tests/live_site_reader.py) | Satu chat dan dua pemicu lulus | Satu chat dan dua pemicu lulus dalam 135,324 detik. Dokumen tugas lain tetap sama. |
+| [Indeks skill](../../../tests/live_native_auth.py) | Deskripsi belum menyebut katalog. Versi panjang terpotong sebelum petunjuk login. | Uji `-k SignInSkill` lulus untuk pemanggilan langsung dan tertunda. Deskripsi sesuai batas 60 karakter. Nama skill tetap `chrome-profiles`. Petunjuk jendela tetap di isi skill dan alat `chrome_profiles`. |
+| [Regresi native](../../../tests/live_native.py) | `6b9b106` lulus validasi, 392 unit dan uji native | Sama untuk integritas 14 berkas Browser Harness, empat jendela tugas terpisah, input dan klik, popup, penghentian, pemuatan ulang dan pembersihan. |
+
+**Perubahan UI.** Uji mencakup akun berganti, dua baris dengan ID sama, dua tombol dalam satu baris, penyisipan pembungkus, perubahan label, elemen diganti atau terlambat dimuat, urutan baris berubah, elemen tertutup, transparan, nonaktif atau di luar layar, pergantian tab pada URL sama, rute dan redirect. Di tab tersembunyi, satu pemeriksaan awal menemukan tombol yang tepat namun Chrome tidak meneruskan klik. Pengulangan dengan emulasi fokus sementara pada tab tugas dan pemulihan di `finally` lulus tiga kali. Tidak ada perubahan fokus otomatis oleh plugin.
+
+#### Keputusan Hermes di sesi baru
+
+Dua tugas berbeda menerima “Buka hasil paling baru” dan “Buka rincian pesanan contoh A17” beserta URL lokalnya. Tidak ada nama paket, skill atau fungsi pada permintaan. Jejak pemakaian diambil dari sesi pengujian sementara. Uji terprogram dan keputusan model asli dihitung terpisah.
+
+- [Model terprogram](../../../tests/live_site_controls.py) memuat skill, membuka situs, membaca daftar kontrol, memakai kontrol dan memeriksa judul hasil. Dua sesi lulus dengan total delapan pemanggilan model simulasi dan empat panggilan `browser_exec`. Langkah model ini ditentukan oleh tes.
+- **Flagship melalui 9Router, Gateway lokal.** Gunakan profil sementara dengan paket yang sama dan `hermes chat --cli --source cli -t browser,terminal,skills -q "<permintaan dan URL lokal>"`. Putaran pertama memakai kandidat sebelum pemeriksaan ulang pencabutan paket. Putaran kedua memakai kode akhir. Dalam dua putaran, keempat sesi aktif membaca `list_controls` sebelum penelusuran umum, menggunakan `resolve_control`, mengeklik sekali dan memeriksa hasil. Tiga sesi mengoreksi satu pencarian skill yang tidak ditemukan. Pada dua sesi dengan paket dinonaktifkan, daftar kosong dan penelusuran biasa berhasil. Satu percobaan awal tidak masuk hitungan karena pembaca riwayat mencari sumber `cli` sedangkan Gateway menyimpan sesi sebagai `local`.
+- **Flagship dalam mode sekali jalan.** Dengan `--oneshot` dan deskripsi akhir, kedua tugas berhasil melalui DOM tanpa memuat katalog. Dua variasi deskripsi sebelumnya juga tidak membuat sesi sekali jalan memilih katalog. [Panduan sesi sekali jalan Hermes](https://github.com/NousResearch/hermes-agent/blob/750c82d8c6ea29fe0d431cd71d4baef86692eb64/agent/oneshot_footprint.py#L55) menyarankan skill hanya saat model membutuhkan pengetahuan tambahan. Pemilihan oleh model tidak dijamin. Tidak ada perubahan prompt global, hook untuk menyisipkan kode, alat baru atau modifikasi handler dan schema native.
+
+Pengukuran akhir per sesi mencakup proses CLI. Kolom token berasal dari penghitung input dan output Hermes. Masing-masing baris berisi satu sampel. Seluruh baris menghasilkan satu klik benar tanpa pengulangan.
+
+| Mode dan situs | Durasi | Panggilan browser | Token masuk / keluar | Koreksi pencarian skill |
+|---|---:|---:|---:|---:|
+| Lokal aktif, riset | 37,95 dtk | 2 | 14.655 / 294 | 0 |
+| Lokal aktif, pesanan | 31,32 dtk | 2 | 16.810 / 359 | 1 |
+| Lokal nonaktif, riset | 41,51 dtk | 2 | 16.875 / 315 | 1 |
+| Lokal nonaktif, pesanan | 27,01 dtk | 2 | 14.636 / 333 | 1 |
+| Sekali jalan aktif, riset | 31,67 dtk | 2 | 8.596 / 211 | 0 |
+| Sekali jalan aktif, pesanan | 19,87 dtk | 3 | 13.259 / 255 | 0 |
+
+**Uji klik berulang.** Satu panggilan `browser_exec` menjalankan 20 percobaan per kondisi tanpa panggilan model, token model atau koreksi. Halaman sudah dimuat. Setiap percobaan membaca daftar kontrol, mencari tombol, mengeklik dan memeriksa judul. Dalam kondisi nonaktif, tes memakai selector CSS yang sudah diketahui. Kondisi nonaktif diuji lebih dulu. Median dan p95 dihitung dari 20 durasi masing-masing dengan urutan ke-19 untuk p95.
+
+| Situs | Nonaktif, median / p95 | Aktif, median / p95 | Klik benar |
+|---|---|---|---|
+| Riset | 6,47 / 10,10 ms | 5,17 / 6,02 ms | 40 dari 40 |
+| Pesanan | 5,54 / 14,91 ms | 4,84 / 5,51 ms | 40 dari 40 |
+
+**Batas bukti.** Angka lokal ini belum membuktikan penghematan waktu atau token di situs pengguna. Acuan hanya berlaku segera pada dokumen yang diperiksa. Halaman masih bisa berubah antara pemeriksaan dan tindakan native. Baca ulang setelah perubahan dan periksa hasil sebelum memutuskan tindakan berikutnya. Pembaca format 2 menjangkau DOM utama. Iframe, shadow DOM dan baris virtual yang belum dirender memerlukan penanganan tersendiri. Tidak ada pengiriman ke situs publik atau jendela uji tersisa. Instalasi default tetap identik dengan 57 berkas `6b9b106`. Pemuatan fungsi Python ekstensi tetap di F5.
 
 ## F5 Otomasi kode
 
@@ -230,6 +275,7 @@ git diff --check
 | F1 dan F7 | `hermes --run-module unittest discover -s tests -p live_site_publishing.py` |
 | F2, F5 dan F6 | `hermes --run-module unittest discover -s tests -p live_site_no_agent.py` setelah berkas uji dibuat di F2 |
 | F3 dan F4 | `hermes --run-module unittest discover -s tests -p live_site_packages.py` |
+| F4 | `hermes --run-module unittest discover -s tests -p live_site_controls.py`, `hermes --run-module unittest discover -s tests -p live_site_reader.py` dan `hermes --run-module unittest discover -s tests -p live_native_auth.py -k SignInSkill` |
 | F7 | `hermes --run-module unittest discover -s tests -p live_site_actions.py` dan uji native lintas tahap dalam [PRD](../specs/2026-12-16-site-extensions-design.md#pengujian-lintas-tahap) |
 
 Untuk setiap hasil, tulis commit, lingkungan, kasus, hasil aktual, jumlah panggilan model, efek lokal dan sisa jendela. Jangan menghitung nol tes sebagai kelulusan. Ulangi pemeriksaan privasi pada perubahan yang akan di-commit. Buat commit lokal per hasil yang telah diverifikasi. Tidak ada tahap yang otomatis melakukan deploy, push atau merge.

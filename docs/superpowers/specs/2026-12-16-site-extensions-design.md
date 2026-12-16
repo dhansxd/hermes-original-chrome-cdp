@@ -2,7 +2,7 @@
 
 **Keputusan produk** — Pengguna bisa meminta Hermes menambahkan kemampuan untuk satu situs, menggunakannya, lalu mencabutnya tanpa mengganti plugin browser. Plugin tetap berfungsi saat tidak ada ekstensi terpasang.
 
-**Status 16 Desember 2026** — Format 1 sudah bisa dipakai untuk pencocokan kontrol. F2 membuktikan pemantauan daftar format 1 dengan riwayat per pekerjaan tanpa model pada halaman lokal. F3 mengelola versi format 2, termasuk modul Python opsional. Pemakaian kontrol bernama dan eksekusi modul masih menunggu F4 dan F5. Instalasi default belum memakai eksperimen ini.
+**Status 16 Desember 2026** — Format 1 sudah bisa dipakai untuk pencocokan kontrol. F2 membuktikan pemantauan daftar format 1 dengan riwayat per pekerjaan tanpa model pada halaman lokal. F3 mengelola versi format 2, termasuk modul Python opsional. F4 membuktikan pemakaian kontrol bernama di dua situs lokal. Eksekusi modul menunggu F5. Instalasi default belum memakai eksperimen ini.
 
 **Mulai di sini** — [Rencana implementasi F1–F7](../plans/2026-12-16-site-extension-host.md) · [Bukti dan keterbatasan](#kondisi-saat-ini-dan-tujuan-pengembangan) · [Catatan eksperimen 0–6](#riwayat-eksperimen-0-6)
 
@@ -80,7 +80,7 @@ Tidak perlu menambahkan Chrome kedua, menyalin cookie, mengganti Browser Harness
 
 ### Kondisi saat ini dan tujuan pengembangan
 
-[Format 1](../../../site_packages.py) mendukung satu pola pencarian akun, item dan kontrol di dalam item. Pola itu dapat cocok dengan banyak item. Belum ada daftar kontrol bernama yang bisa dipilih pada halaman yang sama, pencarian tombol mandiri tanpa akun dan item, atau definisi alur kerja bebas per situs. [Empat jenis tindakan](../../../site_actions.py) saat ini khusus simulasi lokal.
+[Format 1](../../../site_packages.py) mendukung satu pola pencarian akun, item dan kontrol di dalam item. Pola itu dapat cocok dengan banyak item. Format 2 mendukung beberapa nama kontrol pada satu halaman, baik tombol mandiri maupun tombol di baris tertentu. Definisi alur kerja per situs belum dijalankan. [Empat jenis tindakan](../../../site_actions.py) saat ini khusus simulasi lokal.
 
 `disable_site` menonaktifkan pemilihan paket sambil menyimpan versinya. `remove_site` mencabut akses tugas dan pemantau lama sebelum menghapus satu paket. Pengelolaan otomasi per situs secara terpisah masih perlu dikembangkan.
 
@@ -88,7 +88,7 @@ Tidak perlu menambahkan Chrome kedua, menyalin cookie, mengganti Browser Harness
 
 **Uji awal sebelum F2.** Pada `1d97dbe` dengan Hermes 1.0.2 dan Chrome 159 di macOS 27.2.1, skrip `no_agent` berhasil membaca kontrol lokal lewat `browser_exec` tanpa panggilan model. Percobaan ini memakai interpreter Python Hermes yang dipilih eksplisit dan pembantu tugas dari tes repo. Pencocokan menghasilkan `matched`, tetapi proses skrip tidak menerima identitas eksekusi cron sehingga pengamatan menghasilkan `missing_state`. Jalur agent simulasi pada halaman yang sama menghasilkan `matched` dan `baseline`. Pembersihan jendela lulus pada keduanya. [Audit dispatch](../../SITE-EXTENSIONS-AUDIT.md) mencatat perbedaan pemanggilan hook.
 
-Untuk mencocokkan kontrol dengan pembaca yang ada, agent mengikuti [format 1 di tutorial](../../TUTORIAL.md#manage-experimental-site-catalogs). Lihat [contoh navigasi Threads](../../examples/threads-navigation.json). Simpan selector dan nama atribut untuk mengenali akun serta sasaran. Nilai formulir, isi pesan dan identitas pribadi tidak masuk ke katalog.
+Untuk katalog lama, agent mengikuti [format 1 di tutorial](../../TUTORIAL.md#manage-experimental-site-catalogs). Lihat [contoh navigasi Threads](../../examples/threads-navigation.json). Simpan selector dan nama atribut untuk mengenali akun serta sasaran. Nilai formulir, isi pesan dan identitas pribadi tidak masuk ke katalog.
 
 ### Rancangan paket situs
 
@@ -104,6 +104,8 @@ sites/
     1/
       manifest.json
 ```
+
+[Kontrol bernama di F4](../../TUTORIAL.md#use-named-controls) mendukung `account` dan `target` opsional pada tiap kontrol. Masing-masing menyimpan `selector` dan `attribute`. ID berasal dari tugas. Daftar nama mengikuti origin dan rute. Resolusi memeriksa DOM saat itu. Beberapa selector yang menunjuk elemen sama dihitung sekali. Hermes memakai titik klik sementara atau selector unik dalam panggilan native yang sama, lalu memeriksa hasil. Tidak ada perekaman klik.
 
 Contoh manifest untuk halaman riset sintetis tanpa akun. Nama tindakan berasal dari ekstensi.
 
@@ -229,7 +231,7 @@ Jangan menjanjikan pengiriman tepat satu kali melalui DOM. Masih ada sela antara
 
 ## 7. Urutan implementasi dan syarat lulus
 
-**Rencana aktif.** F1, pemantauan F2 dan pengelolaan paket F3 lulus pada simulasi lokal. Lanjutkan [F4, kontrol siap pakai](../plans/2026-12-16-site-extension-host.md#f4-kontrol-siap-pakai). Huruf F menandai tahap fondasi. Nomor 0–6 pada akhir dokumen merujuk ke eksperimen lama.
+**Rencana aktif.** F1, pemantauan F2, paket F3 dan kontrol F4 lulus pada simulasi lokal. Lanjutkan [F5, otomasi kode](../plans/2026-12-16-site-extension-host.md#f5-otomasi-kode). Huruf F menandai tahap fondasi. Nomor 0–6 pada akhir dokumen merujuk ke eksperimen lama.
 
 | Tahap | Hasil yang harus bisa ditunjukkan |
 |---|---|

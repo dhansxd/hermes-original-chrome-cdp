@@ -237,7 +237,7 @@ The first lookup on an indexed origin fixes the catalog versions for that
 task. Check an update or rollback in a new task. If more than one catalog
 covers a route, the reader reports `conflict`. A site without a matching
 catalog returns `no_package`. Native browsing remains available in both cases.
-No catalog clicks, types, posts or schedules work.
+The lookup itself leaves the page unchanged and creates no schedules.
 
 The profile keeps manifests and the active index in
 `plugin-data/agent-plugin-original-chrome-default-31c84a78/sites/`.
@@ -273,8 +273,8 @@ disable, restore and removal calls as for format 1.
 
 In a new task, import `site_manifests` from `site_packages` and use
 `list(site_manifests(js('location.origin')))` to inspect the active manifests
-for that origin. This checks package integrity. It does not check the route
-or resolve a named control. Format 2 currently stores the definitions only.
+for that origin. This checks package integrity. For a specific page, use
+[named controls](#use-named-controls) to check the route and live DOM.
 No jobs are created and no extension code runs.
 
 Removal revokes the installation before deleting its directory. If cleanup
@@ -282,6 +282,75 @@ was interrupted, repeat the removal or reinstall that ID to finish cleanup.
 Old tasks and monitor launchers stay disconnected after reinstallation.
 Other packages, external source files and history remain in place.
 Hermes still owns the schedule. An old launcher returns `inactive`.
+
+### Use named controls
+
+In a normal request, give Hermes the site and the goal, for example
+“Buka rincian pesanan contoh A17”. The Chrome skill tells Hermes to look
+for installed controls before searching the full page. The agent chooses
+whether to load that skill. A site with no catalog remains usable.
+
+For a list of orders, this manifest identifies the correct row by its
+current attribute. The requested order ID stays in the task.
+
+```json
+{
+  "format": 2,
+  "id": "pesanan",
+  "version": "1",
+  "origins": ["https://pesanan.example"],
+  "paths": ["/"],
+  "controls": {
+    "rincian_pesanan": {
+      "target": {"selector": "article", "attribute": "data-order"},
+      "selectors": ["button[data-action='detail']"]
+    }
+  }
+}
+```
+
+In native `browser_exec`, after the requested page loads, import the
+helpers from the active profile. A new call needs fresh imports.
+
+```python
+import os, sys
+sys.path.insert(0, os.path.join(os.environ["HERMES_HOME"], "plugins", "original-chrome-default"))
+from site_reader import list_controls, resolve_control
+print(list_controls(js))
+```
+
+The list gives the package ID, name and required inputs for each control
+declared on this origin and route. It does not scan the page. Once the
+user's request identifies the control, resolve it immediately before
+the native action. This example includes the expected page check for
+the [local test site](../tests/live_site_packages.py).
+
+```python
+hit = resolve_control(js, "pesanan", "rincian_pesanan", target="A17")
+if hit["status"] == "matched":
+    click_at_xy(*hit["point"])
+    print(js('document.querySelector("h1").textContent') == "Rincian pesanan A17")
+else:
+    print(hit["status"])
+```
+
+Omit `target` for a standalone control. If an account matters, define
+`account` on that control using the same selector and attribute shape.
+Pass `account=` with the exact expected ID. An account marker must be
+unique on the page. Use `None` for an unselected package. Two packages
+offering the same name then produce `conflict`.
+
+Selectors are alternatives. Several matches on the same node count
+once. Multiple visible rows or distinct controls return no point. A
+disabled, offscreen or covered control also returns no point. After a
+scroll, navigation, tab change, account switch or DOM update, resolve
+again. Use `fill_input(hit["selector"], value)` for an ordinary input only
+when a unique document selector is returned. Never save the coordinates.
+
+The resolver checks the current document and the visible part of the
+control in the top-level DOM. It does not enter frames or shadow roots.
+Virtual rows must be rendered first. Native actions are separate calls.
+A page can change after resolution, so verify the result before any retry.
 
 ### Check a Threads link
 
