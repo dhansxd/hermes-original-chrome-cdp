@@ -10,9 +10,17 @@
 
 ## 1. Keputusan produk
 
+**Tujuan akhir** — Hermes dapat menambahkan, mengubah, memakai dan menghapus katalog serta otomasi setiap situs secara bertahap. Selama operasi yang dibutuhkan sudah tersedia, perubahan itu cukup dilakukan pada paket situs tanpa mengubah versi plugin. Threads mengikuti aturan yang sama meskipun contoh katalognya disertakan di repo.
+
 **Hermes menyusun dan menyimpan katalog situs.** Pengguna cukup menyebutkan situs dan kontrol yang ingin dipakai kembali. Agent memeriksa DOM, memilih atribut yang stabil, menguji sasaran dan menyimpan hasilnya di profil Hermes yang aktif. Jika tata letak berubah, agent memperbarui paket situs tersebut.
 
-Contoh pengalaman yang dituju, dalam dua permintaan yang bisa juga digabungkan.
+Katalog memberi nama pada kontrol yang bisa dipakai langsung, misalnya tombol pencarian atau pemilih proyek. Otomasi menjelaskan urutan kerja, masukan dan cara memeriksa hasil. Beberapa otomasi dapat memakai kontrol yang sama. Hermes menjalankan langkah melalui `browser_exec` sesuai permintaan, termasuk bila pengguna meminta jadwal.
+
+Contoh kebutuhan pengguna mencakup riset, publikasi lintas media sosial, pembuatan video di Google Flow, penggunaan Mini Web dan ChatGPT Web serta pengelolaan akun dan kunci API di dasbor 9Router. Setiap situs memiliki kontrol dan bukti hasil sendiri. Contoh ini belum menyatakan dukungan atau memberikan instruksi untuk menjalankan pekerjaan tersebut. Nilai kunci API tidak masuk katalog.
+
+### Contoh media sosial
+
+Dua permintaan ini bisa digabungkan.
 
 > Pelajari cara membuka permintaan pesan dan membalas DM di Threads untuk akun tokoku. Simpan supaya bisa dipakai lagi.
 
@@ -20,7 +28,7 @@ Contoh pengalaman yang dituju, dalam dua permintaan yang bisa juga digabungkan.
 
 Permintaan pertama menghasilkan pengetahuan yang dapat dipakai ulang. Permintaan kedua menentukan akun, tindakan dan jadwal yang aktif. Pengguna tidak perlu menulis selector, memasang kode per situs ke provider, atau mengonfirmasi setiap pesan. Lima menit hanya contoh jadwal. Balasan komentar dan publikasi tetap mengikuti instruksi masing-masing.
 
-**Target keberhasilan pertama** ialah memasang paket untuk dua situs berbeda, menutup sesi, memakainya kembali dari tugas baru, lalu memperbaiki satu paket tanpa mengubah plugin, profil, atau paket lain. **Target akhir** ialah empat jenis pekerjaan yang dapat berjalan terpisah atau digabungkan, dengan hasil yang dapat dibuktikan.
+**Target keberhasilan pertama** ialah memasang paket untuk dua situs berbeda, menutup sesi, memakainya kembali dari tugas baru, lalu memperbaiki satu paket tanpa mengubah plugin, profil, atau paket lain. Empat pekerjaan di bawah menjadi contoh pengujian media sosial. Situs lain dapat memiliki jenis pekerjaan yang berbeda.
 
 | Pekerjaan | Pemicu dan target | Bukti selesai |
 |---|---|---|
@@ -68,7 +76,13 @@ Tidak perlu menambahkan Chrome kedua, menyalin cookie, mengganti Browser Harness
 
 ## 3. Bagaimana situs baru masuk
 
-### Satu paket, kemampuan opsional
+### Kondisi saat ini dan tujuan pengembangan
+
+[Format 1](../../../site_packages.py) mendukung satu pola pencarian akun, item dan kontrol di dalam item. Pola itu dapat cocok dengan banyak item. Belum ada daftar kontrol bernama yang bisa dipilih pada halaman yang sama, pencarian tombol mandiri tanpa akun dan item, atau definisi alur kerja bebas per situs. [Empat jenis tindakan](../../../site_actions.py) saat ini khusus simulasi lokal.
+
+`disable_site` menonaktifkan pemilihan paket sambil menyimpan versinya. Penghapusan satu katalog dari profil dan pengelolaan otomasi per situs secara terpisah masih perlu dikembangkan.
+
+### Rancangan paket situs
 
 Mulai dengan satu berkas JSON per versi. Simpan di direktori data plugin per profil Hermes, misalnya `ctx.state.data_dir/sites/<id>/<versi>/manifest.json`. Pisahkan setelan pengguna dan catatan eksekusi dari paket. Paket boleh hanya berisi katalog. Tidak perlu membuat berkas kosong untuk fitur lain.
 
@@ -85,7 +99,7 @@ Untuk katalog yang bisa dipasang sekarang, agent mengikuti [format 1 di tutorial
 
 **Pemasangan.** Hermes memanggil `install_site(js, path)` untuk memasang paket baru atau versi perbaikan. Periksa format, referensi kontrol, origin dan operasi yang dapat dijalankan. Paket rusak tidak ikut aktif. Pergantian versi dilakukan sekaligus setelah uji, berlaku untuk tugas berikutnya. Selama satu tugas gunakan versi yang sama. Jika versi dicabut atau tugas dinonaktifkan, batalkan sebelum tindakan eksternal berikutnya. Pemulihan versi lama tetap mempertahankan catatan kirim. Perubahan cakupan akun, situs atau tindakan memerlukan instruksi pengguna yang mencakup perubahan itu.
 
-**Logika khusus.** Versi pertama memakai operasi terbatas seperti membaca, mencari dalam satu objek, menunggu kondisi, mengisi, mengeklik dan membuktikan hasil. Gunakan parameter sebagai data. Hindari menjalankan skrip Python atau JavaScript dari paket impor. Jika dua situs uji membutuhkan operasi yang belum terwakili, dokumentasikan kasusnya dan evaluasi operasi umum atau modul tepercaya terpisah. Jangan membuat bahasa pemrograman baru di dalam JSON.
+**Logika khusus.** Rancangan otomasi memakai operasi terbatas seperti membaca, mencari dalam satu objek, menunggu kondisi, mengisi, mengeklik dan membuktikan hasil. Gunakan parameter sebagai data. Hindari menjalankan skrip Python atau JavaScript dari paket impor. Jika dua situs uji membutuhkan operasi yang belum terwakili, dokumentasikan kasusnya dan evaluasi operasi umum atau modul tepercaya terpisah. Jangan membuat bahasa pemrograman baru di dalam JSON.
 
 **Contoh paket yang berkembang.** Paket Threads dapat bermula dari kontrol untuk membuka daftar permintaan. Tindakan berikutnya membaca baris dan mengembalikan ID permintaan, ID akun dan statusnya. Aturan penerimaan memakai hasil itu sebagai masukan, memeriksa ulang status, lalu harus menghasilkan ID percakapan. Aturan balasan hanya memakai ID percakapan yang sudah terverifikasi. Bila versi baru Threads memindahkan tombol Terima, cukup ganti pemetaan kontrol dan uji ulang hasilnya. Jika urutan halaman berubah, perbarui juga langkah dan bukti dalam paket itu.
 
@@ -101,7 +115,9 @@ Untuk katalog yang bisa dipasang sekarang, agent mengikuti [format 1 di tutorial
 
 ### Otomasi saat pengguna tidak sedang mengobrol
 
-Gunakan satu job Hermes sesuai permintaan untuk sebuah akun dan cakupan pekerjaan. Satu pemeriksaan dapat menangani permintaan pesan dan DM bila keduanya aktif. Jangan membuat job per tombol atau per pelanggan.
+Jadwalkan lewat Hermes hanya bila diminta. Untuk alur seperti riset, periksa hasil pencarian dan halaman sumber yang dipilih. Untuk alur yang mengubah situs, tentukan sasaran dan bukti perubahan yang sesuai dengan pekerjaan itu.
+
+Contoh berikut berlaku untuk pemantauan kotak masuk. Gunakan satu job Hermes sesuai permintaan untuk sebuah akun dan cakupan pekerjaan. Satu pemeriksaan dapat menangani permintaan pesan dan DM bila keduanya aktif. Jangan membuat job per tombol atau per pelanggan.
 
 1. Saat diaktifkan, ikat job dengan profil Hermes, perangkat yang dipilih, profil Chrome, ID akun yang dibuktikan dari UI, paket, tindakan, cakupan dan zona waktu. Buat titik awal sebelum mengirim apa pun agar pesan lama tidak dibalas massal. Jika pengguna meminta memproses backlog, ikuti rentang yang disebutkan.
 2. Pada setiap jadwal, Gateway memulai sesi sendiri. Gunakan `ctx.current_cron_execution()` dari sisi host untuk memeriksa job dan kejadian jadwal. Pastikan plugin, paket, tindakan dan profil masih aktif. Instruksi job tidak boleh berisi perintah bebas untuk mengirim bila paket gagal dimuat. Simpan ringkasan teknis secara lokal tanpa meneruskan isi pesan ke kanal lain.
@@ -117,7 +133,7 @@ Gunakan satu job Hermes sesuai permintaan untuk sebuah akun dan cakupan pekerjaa
 
 ### Identitas dan status
 
-Simpan satu catatan per efek di penyimpanan lokal yang mendukung transaksi, misalnya SQLite bawaan Python. Penjadwal Hermes mengelola jadwal. Catatan ini khusus untuk membuktikan apa yang terjadi di situs. Pakai ID situs dan akun yang stabil serta kunci berikut.
+Simpan satu catatan per efek di penyimpanan lokal yang mendukung transaksi, misalnya SQLite bawaan Python. Penjadwal Hermes mengelola jadwal. Catatan ini khusus untuk membuktikan apa yang terjadi di situs. Gunakan identitas yang stabil sesuai tindakan dan konteks situs. Tabel berikut memberi contoh untuk akun media sosial.
 
 | Tindakan | Kunci di dalam satu situs dan akun |
 |---|---|
@@ -172,6 +188,15 @@ Angka di kolom syarat lulus adalah target uji. Lihat catatan pelaksanaan [tahap 
 | **4 · Tindakan terkontrol di simulasi** | Tambah penerimaan, lalu balasan DM dengan teks uji, lalu balasan berbasis model. Uji koneksi putus sebelum dan sesudah klik, draf manusia, prompt injection, pesan baru saat menyusun draf dan akun yang sama di dua profil. | Untuk setiap tindakan, ulangi minimal 20 skenario normal dan tiap skenario gangguan. Semua kasus normal memiliki bukti akhir. Nol salah akun, salah sasaran, tindakan ganda atau kebocoran data uji. Semua hasil tidak pasti direkonsiliasi atau tetap tertahan. |
 | **5 · Komentar dan posting di simulasi** | Tambah balasan komentar sebagai anak yang benar, kemudian publikasi sekali dan berulang. Uji komentar terhapus, zona waktu, kejadian jadwal ganda, jadwal terlewat dan konten yang sama pada dua waktu berbeda. | Kriteria tahap 4 berlaku juga di sini. Dua jadwal sah tetap berbeda. Satu jadwal yang diulang tidak memicu duplikasi. Matikan setiap jenis aksi dan buktikan aksi lain tidak ikut berubah. |
 | **6 · Uji kompatibilitas situs nyata** | Observasi terbatas pada UI akun yang dituju lewat Chrome asli. Catat kemampuan setiap halaman dan efek samping pembacaan. Bandingkan hasil pengamatan dengan ekspektasi tanpa memicu keluaran publik. | Hanya kemampuan dengan identitas target dan bukti hasil memadai yang layak dipertimbangkan untuk penggunaan nyata. Interaksi keluar pada akun nyata adalah operasi pengguna yang terpisah dari pengujian repo. |
+
+### Uji paket lintas situs
+
+Kriteria berikut berlaku untuk pengembangan selanjutnya. Tahap 1–6 di atas mencatat pengujian yang sudah dijalankan.
+
+- Pasang katalog riset dan katalog media sosial secara terpisah. Buktikan pencarian kontrol bernama pada halaman publik tanpa akun dan pada halaman dengan beberapa tombol berbeda. Setiap kontrol harus ditemukan kembali di tugas baru.
+- Susun dua otomasi pada satu situs yang memakai satu kontrol bersama. Jalankan satu kontrol secara langsung, lalu gunakan lagi dalam kedua alur. Periksa hasil sesuai tujuan masing-masing.
+- Hapus satu otomasi dan pastikan kontrol bersama serta otomasi lain tetap tersedia. Hapus satu katalog dan pastikan alur yang bergantung padanya tidak memakai pemetaan lama. Katalog situs lain dan penjelajahan native tetap berfungsi.
+- Ulangi pemasangan dan penghapusan dengan contoh Threads. Pastikan contoh itu tidak aktif kembali sendiri saat plugin dimuat ulang. Seluruh skenario memakai versi plugin yang sama.
 
 ### Pengujian lintas tahap
 

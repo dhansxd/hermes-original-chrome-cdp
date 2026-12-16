@@ -189,6 +189,12 @@ it for my next visit.” Hermes inspects the page, chooses stable selectors,
 writes the JSON and calls `install_site` to save it in the active Hermes
 profile. Ordinary browsing leaves the catalog unchanged.
 
+Format 1 supports one control selector inside an identified item for an
+account. It cannot yet describe several named controls on one page or
+a custom workflow. The optional Threads example uses the same format
+as any other site. Disabling a catalog keeps its versions available for
+restoration. The plugin has no command to delete one catalog yet.
+
 The following example shows the format Hermes writes for a test inbox.
 The account and item IDs are supplied at lookup time.
 
