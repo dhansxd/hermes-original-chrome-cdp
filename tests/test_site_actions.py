@@ -227,3 +227,34 @@ class ActionTests(unittest.TestCase):
         self.act()
         self.assertFalse(old.exists())
         self.assertEqual(len(list(self.data.rglob('*.draft'))), 1)
+
+    def test_new_request_after_verified_acceptance_keeps_older_boundary(self):
+        self.package.update(id='requests', paths=['/requests'],
+                            simulation={'conversation': 'section', 'request': 'data-request'})
+        self.package['observation']['kind'] = 'request'
+        self.install()
+        self.rows = [['old', 'a', 'request']]
+        active = False
+
+        def js(expr):
+            nonlocal active
+            if expr == 'location.pathname':
+                return '/requests'
+            if 'SITE_EFFECT' not in expr:
+                return self.js(expr)
+            if expr.endswith(',true)'):
+                self.rows.pop()
+                active = True
+                return {'clicked': True}
+            return {'active': 'chat'} if active else {'author': 'b'}
+
+        observe_site(js, None, 'requests', 'shop', start=True)
+        self.rows.append(['accepted', 'b', 'request'])
+        self.assertEqual(observe_site(js, None, 'requests', 'shop')['new'], 1)
+        result = act_site(js, 'requests', 'shop', 'accepted', action='accept')
+        self.assertEqual(result['status'], 'verified')
+        self.rows.append(['next', 'c', 'request'])
+        result = observe_site(js, None, 'requests', 'shop')
+        self.assertEqual((result['status'], result['new']), ('ok', 1), result)
+        self.rows.pop()  # Unexplained loss of an unaccepted request must still stop the scan.
+        self.assertIn('missing_boundary', observe_site(js, None, 'requests', 'shop')['reasons'])

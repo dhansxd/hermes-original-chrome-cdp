@@ -1,4 +1,4 @@
-"""Controlled inbox simulations in native browser_exec. No real-site actions."""
+"""Controlled local simulations in native browser_exec. No real-site actions."""
 import json
 import os
 import re
@@ -6,6 +6,7 @@ import secrets
 import sqlite3
 import time
 from contextlib import closing
+from datetime import datetime, timezone
 from urllib.parse import urlsplit
 
 if __package__:
@@ -15,6 +16,7 @@ else:
 
 
 _TICKET_SECONDS = 120
+_SLOT_SECONDS = 60
 
 
 def _ticket(data, session, payload, *, response=False):
@@ -84,7 +86,7 @@ def draft_reply(ctx, ticket):
     return {'status': 'drafted', 'ticket': ticket}
 
 
-_DOM = """function SITE_EFFECT([origin, route, account, target, fields, spec, before, text], applyEffect) {
+_DOM = """function SITE_EFFECT([origin, route, account, target, fields, spec, before, text, postID, deadline], applyEffect) {
     const [accounts, accountID, items, itemID, control] = fields, sim = spec.simulation;
     const all = (root, sel) => Array.from(root.querySelectorAll(sel)).filter(el =>
         el.getClientRects().length && getComputedStyle(el).visibility === 'visible');
@@ -114,12 +116,26 @@ _DOM = """function SITE_EFFECT([origin, route, account, target, fields, spec, be
         accept.click();
         return {clicked: true};
     }
-    const current = () => one(threads().filter(el => el.getAttribute(spec.parent) === target));
+    const comment = spec.kind === 'comment', publish = spec.kind === 'post';
+    const current = () => {
+        if (publish) return one(all(document, sim.composer));
+        if (comment) return one(all(document, items).filter(el =>
+            el.getAttribute(spec.parent) === postID && el.getAttribute(itemID) === target));
+        return one(threads().filter(el => el.getAttribute(spec.parent) === target));
+    };
     const thread = current();
-    if (!thread) return fail('ambiguous_thread');
-    const history = () => all(thread, items).reverse().map(row => [
-        row.getAttribute(itemID), row.getAttribute(spec.author),
-        row.getAttribute(spec.parent) === target ? one(all(row, sim.body))?.innerText : null]);
+    if (!thread) return fail(comment ? 'missing_comment' : publish ? 'ambiguous_composer' : 'ambiguous_thread');
+    const history = () => {
+        const records = comment ? [thread, ...all(thread, sim.children)] :
+            all(publish ? document : thread, items).reverse();
+        return records.map(row => {
+            const scoped = comment ? row === thread || (row.closest(items) === thread &&
+                row.getAttribute(sim.reply_to) === target && row.getAttribute(spec.parent) === postID)
+                : publish || row.getAttribute(spec.parent) === target;
+            return [row.getAttribute(itemID), row.getAttribute(spec.author),
+                    scoped ? one(all(row, sim.body))?.innerText : null];
+        });
+    };
     const editor = one(all(thread, sim.editor));
     const rows = history();
     if (!applyEffect) return {rows, busy: !!editor?.value};
@@ -132,6 +148,10 @@ _DOM = """function SITE_EFFECT([origin, route, account, target, fields, spec, be
             editor.value !== text || JSON.stringify(history()) !== JSON.stringify(rows) || !ready(send)) {
         if (editor.value === text) editor.value = '';
         return fail('changed_before_click');
+    }
+    if (publish && Date.now() >= deadline) {
+        editor.value = '';
+        return fail('missed');
     }
     send.click();
     return {clicked: true};
@@ -147,6 +167,16 @@ def _proof(snapshot, target, intent):
     if 'active' in snapshot and intent['request']:
         return _key(snapshot['active'])
     rows = snapshot.get('rows', [])
+    if intent.get('kind') in ('comment', 'post'):
+        if not _readable(rows):
+            return None
+        if intent['kind'] == 'comment':
+            if rows[0][0] != target or _key(rows[0][1]) != intent['sender']:
+                return None
+            rows = rows[1:]
+        matches = [_key(mid) for mid, author, body in rows if _key(mid) not in intent['before']
+                   and _key(author) == intent['owner'] and _key(body) == intent['digest']]
+        return matches[0] if len(matches) == 1 else None
     if not intent['request'] and _readable(rows):
         for pos, (mid, author, _) in enumerate(rows[:-1]):
             if _key(target, mid) == intent['head'] and _key(author) == intent['sender']:
@@ -162,14 +192,31 @@ def _reconcile(db, stream, destination, target, intent, snapshot):
     if not proof:
         return {'status': 'uncertain'}
     with db:
-        db.execute("UPDATE effects SET proof=? WHERE stream=? AND destination=? AND head=?",
-                   (proof, stream, destination, intent['head']))
+        if intent.get('kind') == 'post':
+            # Two plans can publish the same text. Claim each new post ID only once.
+            claimed = db.execute("""UPDATE effects SET proof=?
+                WHERE stream=? AND destination=? AND head=? AND proof IS NULL
+                AND NOT EXISTS (SELECT 1 FROM effects WHERE stream=? AND proof=?)""",
+                                 (proof, stream, destination, intent['head'], stream, proof))
+            if not claimed.rowcount:
+                return {'status': 'uncertain'}
+        else:
+            db.execute("UPDATE effects SET proof=? WHERE stream=? AND destination=? AND head=?",
+                       (proof, stream, destination, intent['head']))
         db.executemany("UPDATE events SET state='verified' WHERE stream=? AND identity=?",
                        [(stream, key) for key in intent['covered']])
     return {'status': 'verified', 'covered': len(intent['covered'])}
 
 
-def act_site(js, package, account, target, *, action, text=None, draft=None):
+def _instant(value):
+    try:
+        scheduled = datetime.fromisoformat(value)
+    except (TypeError, ValueError):
+        return None
+    return scheduled.astimezone(timezone.utc) if scheduled.tzinfo else None
+
+
+def act_site(js, package, account, target, *, action, text=None, draft=None, post_id=None):
     """Apply one explicitly requested operation on a previously observed local fixture."""
     from site_packages import _sites
     from site_reader import resolve_site
@@ -183,9 +230,14 @@ def act_site(js, package, account, target, *, action, text=None, draft=None):
     origin, route, name, version, fields, spec = site
     if (urlsplit(origin).hostname != '127.0.0.1' or name != package or not spec
             or 'simulation' not in spec or not all(isinstance(v, str) and v.strip() for v in (account, target))
-            or {'request': 'accept', 'dm': 'reply'}.get(spec['kind']) != action):
+            or {'request': 'accept', 'dm': 'reply', 'comment': 'comment', 'post': 'publish'}.get(spec['kind']) != action):
         return {'status': 'out_of_scope'}
     request = action == 'accept'
+    comment, publish = action == 'comment', action == 'publish'
+    if comment and (not isinstance(post_id, str) or not post_id.strip()):
+        return {'status': 'invalid_input'}
+    if (not comment and post_id is not None) or (publish and text is None):
+        return {'status': 'invalid_input'}
     if (request and (text is not None or draft is not None)) or (
             text is not None and (draft is not None or not isinstance(text, str) or not text.strip())):
         return {'status': 'invalid_input'}
@@ -193,17 +245,31 @@ def act_site(js, package, account, target, *, action, text=None, draft=None):
     if not ledger.is_file():
         return {'status': 'missing_state'}
     stream, destination = _key(package, account, spec['kind']), _key(target)
+    if comment:
+        destination = _key(post_id, target)
+
+    deadline = None
 
     def dom(before=None, reply=None):
-        args = json.dumps([origin, route, account, target, fields, spec, before, reply])
+        args = json.dumps([origin, route, account, target, fields, spec, before, reply, post_id, deadline])
         return js(f'({_DOM})({args},{str(before is not None).lower()})')
 
+    def record_missed():
+        db.execute('INSERT INTO reports VALUES (?,?,?,?,?)', (
+            time.time(), run[0], package, version, json.dumps(dict(status='missed', slot=head))))
+
     with closing(sqlite3.connect(ledger)) as db:
-        run = db.execute("""SELECT occurrence FROM runs JOIN bindings USING(job,environment)
+        run = db.execute("""SELECT occurrence, scheduled FROM runs JOIN bindings USING(job,environment)
             JOIN checkpoints USING(stream) WHERE session=? AND package=? AND stream=?""",
                          (session, package, stream)).fetchone()
         if not run:
             return {'status': 'unbound'}
+        if publish:
+            scheduled = _instant(run[1])
+            if not scheduled:
+                return {'status': 'no_schedule'}
+            head = _key(target, scheduled.isoformat())
+            deadline = (scheduled.timestamp() + _SLOT_SECONDS) * 1000
         db.executescript("""
             CREATE TABLE IF NOT EXISTS effects (
                 stream TEXT, destination TEXT, head TEXT, intent TEXT, proof TEXT,
@@ -212,23 +278,45 @@ def act_site(js, package, account, target, *, action, text=None, draft=None):
         """)
         pending = db.execute('SELECT intent FROM effects WHERE stream=? AND destination=? AND proof IS NULL',
                              (stream, destination)).fetchone()
-        snapshot = dom()
         if pending:
-            return _reconcile(db, stream, destination, target, json.loads(pending[0]), snapshot)
+            prior = json.loads(pending[0])
+            if publish and prior['head'] != head:
+                return {'status': 'held'}
+            return _reconcile(db, stream, destination, target, prior, dom())
+        if publish:
+            if db.execute('SELECT 1 FROM effects WHERE stream=? AND destination=? AND head=?',
+                          (stream, destination, head)).fetchone():
+                return {'status': 'already_handled'}
+            delay = time.time() - scheduled.timestamp()
+            if delay < 0:
+                return {'status': 'not_due'}
+            if delay >= _SLOT_SECONDS:
+                with db:
+                    record_missed()
+                return {'status': 'missed'}
+        snapshot = dom()
         if 'reason' in snapshot:
             return {'status': snapshot['reason']}
         if snapshot.get('active'):
             return {'status': 'already_active'}
         rows = snapshot.get('rows', [])
         if not request:
-            if not _readable(rows):
+            if (rows or not publish) and not _readable(rows):
                 return {'status': 'ambiguous_history'}
-            if rows[-1][1] == account:
+            if comment and rows[0][0] != target:
+                return {'status': 'missing_comment'}
+            if (comment and any(row[1] == account for row in rows)) or (action == 'reply' and rows[-1][1] == account):
                 return {'status': 'already_replied'}
             if snapshot.get('busy'):
                 return {'status': 'manual_draft'}
-        items = [('', target, snapshot['author'], '')] if request else [
-            (target, mid, who, body) for mid, who, body in reversed(rows)]
+        if request:
+            items = [('', target, snapshot['author'], '')]
+        elif comment:
+            items = [(post_id, *rows[0])]
+        elif publish:
+            items = []
+        else:
+            items = [(target, mid, who, body) for mid, who, body in reversed(rows)]
         covered, messages = [], []
         for parent, mid, who, body in items:
             if who == account:
@@ -242,7 +330,7 @@ def act_site(js, package, account, target, *, action, text=None, draft=None):
                 break
             covered.append(key)
             messages.append(body)
-        if not covered:
+        if not publish and not covered:
             return {'status': 'already_handled'}
         binding = _key(site, stream, destination, snapshot)
         if not request and text is None:
@@ -254,11 +342,14 @@ def act_site(js, package, account, target, *, action, text=None, draft=None):
             text = reply['text']
         if resolve_site(js, check_path=True) != site:
             return {'status': 'site_changed'}
-        intent = dict(request=request, head=covered[0], covered=covered, sender=_key(items[0][2]),
+        if not publish:
+            head = covered[0]
+        intent = dict(kind=spec['kind'], request=request, head=head, covered=covered,
+                      sender=None if publish else _key(items[0][2]),
                       owner=_key(account), digest=_key(text), before=[_key(row[0]) for row in rows])
         with db:
             inserted = db.execute('INSERT OR IGNORE INTO effects VALUES (?,?,?,?,NULL)',
-                                  (stream, destination, covered[0], json.dumps(intent)))
+                                  (stream, destination, head, json.dumps(intent)))
             if not inserted.rowcount:
                 return {'status': 'held'}
         try:
@@ -266,7 +357,9 @@ def act_site(js, package, account, target, *, action, text=None, draft=None):
             if 'reason' in result:
                 with db:
                     db.execute('DELETE FROM effects WHERE stream=? AND destination=? AND head=? AND proof IS NULL',
-                               (stream, destination, covered[0]))
+                               (stream, destination, head))
+                    if result['reason'] == 'missed':
+                        record_missed()
                 return {'status': result['reason']}
             return _reconcile(db, stream, destination, target, intent, dom())
         except Exception:

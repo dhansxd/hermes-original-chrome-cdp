@@ -1,6 +1,6 @@
 # PRD · Ekstensi situs dan otomasi untuk Original Chrome
 
-**Status** — Per 16 Desember 2026, cabang eksperimen mendukung [katalog per situs](../../TUTORIAL.md#manage-experimental-site-catalogs), [pengamatan berkala](../../TUTORIAL.md#observe-simulated-lists-on-a-schedule) dan [simulasi penerimaan permintaan serta balasan DM](../../TUTORIAL.md#simulate-request-acceptance-and-dm-replies) sampai tahap 4. Tindakan hanya diuji pada halaman lokal. Profil default tetap memakai versi sebelumnya.
+**Status** — Per 16 Desember 2026, cabang eksperimen mendukung [katalog per situs](../../TUTORIAL.md#manage-experimental-site-catalogs), [pengamatan berkala](../../TUTORIAL.md#observe-simulated-lists-on-a-schedule) serta simulasi [penerimaan permintaan dan balasan DM](../../TUTORIAL.md#simulate-request-acceptance-and-dm-replies), [balasan komentar dan posting terjadwal](../../TUTORIAL.md#simulate-comment-replies-and-scheduled-posts) sampai tahap 5. Tindakan hanya diuji pada halaman lokal. Profil default tetap memakai versi sebelumnya.
 
 **Cabang** — `codex/chrome-site-extensions`, dimulai dari `codex/chrome-login-verification` versi 0.22.0 di `6b9b106`.
 
@@ -182,7 +182,7 @@ Jangan menjanjikan pengiriman tepat satu kali melalui DOM. Masih ada sela antara
 
 ## 7. Urutan implementasi dan syarat lulus
 
-Angka di kolom syarat lulus adalah target uji. Lihat catatan pelaksanaan [tahap 1](../plans/2026-12-16-site-reader.md), [tahap 2](../plans/2026-12-16-site-packages.md), [tahap 3](../plans/2026-12-16-site-observations.md) dan [tahap 4](../plans/2026-12-16-site-actions.md) untuk hasil aktual. Tahap berikutnya dikerjakan berurutan di cabang eksperimen. Pertahankan instalasi default selama pengembangan.
+Angka di kolom syarat lulus adalah target uji. Lihat catatan pelaksanaan [tahap 1](../plans/2026-12-16-site-reader.md), [tahap 2](../plans/2026-12-16-site-packages.md), [tahap 3](../plans/2026-12-16-site-observations.md), [tahap 4](../plans/2026-12-16-site-actions.md) dan [tahap 5](../plans/2026-12-16-site-publishing.md) untuk hasil aktual. Tahap berikutnya dikerjakan berurutan di cabang eksperimen. Pertahankan instalasi default selama pengembangan.
 
 | Tahap | Yang dibuat atau diuji | Syarat lulus sebelum maju |
 |---|---|---|

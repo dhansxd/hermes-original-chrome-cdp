@@ -68,17 +68,19 @@ def _validate(package):
     if 'observation' in package:
         spec = package['observation']
         if (not isinstance(spec, dict) or spec.keys() != {'kind', 'parent', 'author', 'next', 'end'}
-                or spec['kind'] not in ('dm', 'request', 'comment')
+                or spec['kind'] not in ('dm', 'request', 'comment', 'post')
                 or not all(isinstance(s, str) and s.strip() for s in spec.values())):
             raise ValueError('Expected observation kind, ID attributes and pagination selectors')
     if 'simulation' in package:
         kind = package.get('observation', {}).get('kind')
-        keys = {'request': {'conversation', 'request'}, 'dm': {'conversation', 'body', 'editor'}}
+        keys = {'request': {'conversation', 'request'}, 'dm': {'conversation', 'body', 'editor'},
+                'comment': {'children', 'reply_to', 'body', 'editor'},
+                'post': {'composer', 'body', 'editor'}}
         controls = package['simulation']
         if (not isinstance(controls, dict) or controls.keys() != keys.get(kind)
                 or not all(isinstance(s, str) and s.strip() for s in controls.values())
                 or any(urlsplit(o).hostname != '127.0.0.1' for o in origins)):
-            raise ValueError('Expected local request or DM simulation controls')
+            raise ValueError('Expected local simulation controls for the declared operation')
     return fields
 
 
@@ -86,7 +88,7 @@ def _check_selectors(js, package):
     selectors = _validate(package)[::2]
     if 'observation' in package:
         selectors.extend(package['observation'][key] for key in ('next', 'end'))
-    selectors.extend(v for k, v in package.get('simulation', {}).items() if k != 'request')
+    selectors.extend(v for k, v in package.get('simulation', {}).items() if k not in ('request', 'reply_to'))
     valid = js("""(() => {
         const root = document.createDocumentFragment();
         try {

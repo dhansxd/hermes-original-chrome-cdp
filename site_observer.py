@@ -113,7 +113,7 @@ def _collect(js, advance, site, account, result):
     return rows
 
 
-def _commit(db, stream, rows, account, result, start):
+def _commit(db, stream, rows, account, result, start, kind):
     previous = db.execute('SELECT boundary FROM checkpoints WHERE stream=?', (stream,)).fetchone()
     if not previous and not start:
         result['status'] = 'missing_state'
@@ -126,6 +126,11 @@ def _commit(db, stream, rows, account, result, start):
         if not known.keys() >= set(boundary):
             result['status'] = 'missing_state'
             return
+        if kind == 'request' and boundary and boundary[0] not in rows:
+            # Acceptance removes a request from the list. Keep the next unexplained boundary.
+            accepted = {key for key, in db.execute(
+                "SELECT identity FROM events WHERE stream=? AND state='verified'", (stream,))}
+            boundary = [key for key in boundary if key in rows or key not in accepted]
         if boundary and boundary[0] not in incoming:
             result['reasons']['missing_boundary'] = 1
         elif boundary:
@@ -194,7 +199,7 @@ def observe_site(js, advance, package, account, *, start=False):
                 if not db.execute('SELECT 1 FROM bindings WHERE job=? AND package=? AND environment=? AND stream=?',
                                   (job, package, environment, stream)).fetchone():
                     return dict(result, status='binding_changed')
-                _commit(db, stream, rows, account, result, start)
+                _commit(db, stream, rows, account, result, start, spec['kind'])
             else:
                 result['status'] = 'partial'
             db.execute('INSERT INTO reports VALUES (?,?,?,?,?)',

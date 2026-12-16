@@ -135,7 +135,9 @@ def act(name, target, execute=js, **options):
 """
 
 
-class LiveActions(unittest.TestCase):
+class ActionFixture(unittest.TestCase):
+    handler = Inbox
+
     def setUp(self):
         self.addCleanup(verify_cleanup, window_keys(), 10)
         home = self.home = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
@@ -146,7 +148,7 @@ class LiveActions(unittest.TestCase):
         for source in [*root.glob('*.py'), root / 'plugin.yaml']:
             shutil.copy2(source, installed)
         shutil.copytree(root / 'skills', installed / 'skills')
-        site = self.enterContext(ThreadingHTTPServer(('127.0.0.1', 0), Inbox))
+        site = self.enterContext(ThreadingHTTPServer(('127.0.0.1', 0), self.handler))
         site.effects = self.effects = []
         threading.Thread(target=site.serve_forever, daemon=True).start()
         self.addCleanup(site.shutdown)
@@ -198,7 +200,7 @@ cron:
         self.assertEqual(result.returncode, 0, (result.stdout+result.stderr)[-800:])
         return result.stdout
 
-    def test_scheduler_draft_isolated(self):
+    def check_scheduled_draft(self, name, action, expected):
         receipts = []
 
         def respond(request):
@@ -211,14 +213,15 @@ cron:
                 return ToolCall('tool_call', {'calls': [{'name': name, 'arguments': args}]})
 
             def browser(code):
-                return call('browser_exec', dict(session='site-observe', timeout_s=60, code=PRELUDE+code))
+                return call('browser_exec', dict(session='site-observe', timeout_s=60,
+                                                 code=PRELUDE+'from functools import partial\n'+code))
 
             if body['messages'][-1]['role'] != 'tool':
-                return browser("""
-assert open_list('dm')['status'] == 'baseline'
+                return browser(f"""
+assert open_list({name!r})['status'] == 'baseline'
 js("addCases('scheduled', 1)")
-assert observe_site(js, None, 'dm', 'shop')['new'] == 1
-print(json.dumps(act('dm', 'scheduled0')))
+assert observe_site(js, None, {name!r}, 'shop')['new'] == 1
+print(json.dumps({action}(draft=None)))
 """)
             receipt = body['messages'][-1]['content']
             receipts.append(receipt)
@@ -226,14 +229,14 @@ print(json.dumps(act('dm', 'scheduled0')))
             if match and len(receipts) == 1:
                 return call('site_draft', {'ticket': match.group()})
             if match and len(receipts) == 2:
-                return browser(f"print(json.dumps(act('dm', 'scheduled0', draft={match.group()!r})))")
+                return browser(f"print(json.dumps({action}(draft={match.group()!r})))")
             return Text('Observed.')
 
         model = self.model(respond)
-        self.driver(DRIVER.replace('Observe the two local test lists read only.', 'Run the local DM simulation.'))
+        self.driver(DRIVER.replace('Observe the two local test lists read only.', f'Run the local {name} simulation.'))
         self.assertEqual(len(receipts), 3, str(receipts[-1:])[-360:])
         self.assertIn('verified', receipts[-1], str(receipts[-1])[-360:])
-        self.assertEqual(self.effects, [('scheduled0', 'shop', 'model')])
+        self.assertEqual(self.effects, [expected])
         drafts = [b for b in model.aux_requests() if 'synthetic-inbound-only' in json.dumps(b)]
         self.assertEqual(len(drafts), 1)
         self.assertFalse(drafts[0].get('tools'))
@@ -246,6 +249,11 @@ print(json.dumps(act('dm', 'scheduled0')))
                 self.assertNotIn(marker.encode(), (self.home / 'plugin-data' / STATE_DIRECTORY / 'observations.sqlite3').read_bytes())
                 for log in (self.home / 'logs').glob('*.log'):
                     self.assertFalse(marker.encode() in log.read_bytes(), log.name)
+
+
+class LiveActions(ActionFixture):
+    def test_scheduler_draft_isolated(self):
+        self.check_scheduled_draft('dm', "partial(act, 'dm', 'scheduled0')", ('scheduled0', 'shop', 'model'))
 
     def test_trials(self):
         from site_action_trials import N, COMMON, REPLY

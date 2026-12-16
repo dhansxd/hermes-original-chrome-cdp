@@ -278,7 +278,9 @@ for the catalog helpers. The caller supplies `visit(url)` using native
 The first scan records old history. Later scans return counts and reasons.
 A `partial` result keeps the previous checkpoint. Valid rows next to an
 ambiguous item can still be counted once. A missing page, lost boundary or
-reordered list prevents new counts for that scan. Investigate `missing_state`
+reordered list prevents new counts for that scan. If a request disappears
+after verified acceptance, the next scan uses the remaining requests to
+check the previous boundary. Investigate `missing_state`
 before establishing a new baseline. Use Hermes cron to pause or stop the job.
 
 The active Hermes profile's plugin data directory keeps
@@ -357,6 +359,67 @@ or interruption of the task cleans up unused tickets. The durable effect
 records contain hashes and status. A process killed without cleanup may
 leave temporary files. The next draft request in the same profile removes
 expired tickets. The test deletes its entire disposable profile on exit.
+
+## Simulate comment replies and scheduled posts
+
+Stage 5 uses the same native `site-observe` session, observation database
+and local-only simulation controls. The [test pages](../tests/live_site_publishing.py)
+use one package per route. Use the fixture origin including its port,
+`header[data-id]` for the account, `article[data-id]` for each item and
+`button` for the scoped control. Install the packages before the first
+lookup. Establish the baseline with `observe_site` as above.
+
+For the comment route, add these fields to the catalog.
+
+```json
+{
+  "observation": {
+    "kind": "comment", "parent": "data-post", "author": "data-author",
+    "next": "a.next", "end": "footer"
+  },
+  "simulation": {
+    "children": ".child", "reply_to": "data-reply-to",
+    "body": ":scope > span", "editor": "textarea"
+  }
+}
+```
+
+After observing a new comment, call
+`act_site(js, "comment", account_id, comment_id, action="comment", post_id=post_id, text="fixed")`.
+Omit `text` to use the same two-ticket draft procedure as for DMs. Keep
+both IDs unchanged. The parent must still exist. A matching new reply
+must appear inside it with the expected post, parent, author and body.
+A top-level comment does not count as a reply.
+
+For the publishing route, use the feed ID as the parent on each post.
+
+```json
+{
+  "observation": {
+    "kind": "post", "parent": "data-post", "author": "data-author",
+    "next": "a.next", "end": "footer"
+  },
+  "simulation": {
+    "composer": "form", "body": ":scope > span", "editor": "textarea"
+  }
+}
+```
+
+In a one-time or recurring Hermes job, call
+`act_site(js, "post", account_id, plan_id, action="publish", text="fixed")`.
+Use a stable plan ID and supplied test text. A successful publication
+requires one new post ID with the expected author and text. An existing
+post cannot verify another publication. A repeat of the same plan and
+scheduled UTC instant cannot cause another click. A later instant can
+use the same text.
+
+The local test allows 60 seconds from the scheduled instant, including
+browser startup. An early call returns `not_due`. A manual run without
+a scheduled instant returns `no_schedule`. Expired slots are recorded
+as `missed` and skipped. An unresolved attempt holds later posts for
+that plan. Only a check of the original slot can reconcile its evidence.
+Disable a single route with `disable_site(package_id)` or pause the
+corresponding job in Hermes. The plugin installs no jobs.
 
 ## Update
 

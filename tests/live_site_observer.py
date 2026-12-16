@@ -47,7 +47,7 @@ class Feed(Page):
         super().do_GET()
 
 
-DRIVER = """
+DRIVER_SETUP = """
 import os, sys, time, json
 from pathlib import Path
 assert (Path(os.environ['HERMES_HOME']) / '.observation-test').exists()
@@ -58,7 +58,9 @@ from hermes_cli.plugins import get_plugin_manager
 from tools.registry import discover_builtin_tools
 discover_builtin_tools()
 get_plugin_manager().discover_and_load()
-start, stop = map(int, sys.argv[1:])
+"""
+
+DRIVER = DRIVER_SETUP + """start, stop = map(int, sys.argv[1:])
 if start == 0:
     job = create_job('Observe the two local test lists read only.', '0 0 * * *',
                      name='local observation', deliver='local', failure_deliver='local',

@@ -898,7 +898,7 @@ def register(ctx):
     ctx.register_tool(name='site_draft', toolset='browser', handler=draft_control,
                       check_fn=provider.is_available, schema={
         'name': 'site_draft',
-        'description': 'Prepare text for one local simulated DM from the current cron task. '
+        'description': 'Draft one DM or comment reply in the current local cron simulation. '
                        'Use only its opaque ticket. Does not control Chrome or send a message.',
         'parameters': {'type': 'object', 'properties': {'ticket': {'type': 'string'}},
                        'required': ['ticket'], 'additionalProperties': False},
