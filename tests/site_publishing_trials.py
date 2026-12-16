@@ -1,4 +1,5 @@
 """Repeated local comment and publishing trials in the disposable Hermes host."""
+import json
 import os
 import threading
 from concurrent.futures import ThreadPoolExecutor
@@ -154,6 +155,71 @@ print('TRIAL','true')
     finally:
         first.end()
         second.end()
+
+
+def history_trials():
+    home = Path(os.environ['HERMES_HOME'])
+    assert (home / '.observation-test').is_file()
+    discover_builtin_tools()
+    get_plugin_manager().discover_and_load()
+    slot = {'scheduled_instant': datetime.now(timezone.utc).isoformat()}
+
+    def session(code, job='one'):
+        task = Task(home)
+        task.job_id, task.schedule = job, slot
+        try:
+            results = browser(task, """
+from site_packages import disable_site
+def update(name, version, package=None):
+    source = json.loads((home / (name+'.json')).read_text())
+    source.update(version=version, id=package or name, origins=[origin])
+    file = home / 'update.json'
+    file.write_text(json.dumps(source))
+    install_site(js, file)
+def publish(package='post'):
+    focus('case')
+    return act_site(js, package, 'shop', 'plan', action='publish', text='fixed')['status']
+""" + code + "\nprint('TRIAL',json.dumps(out))")
+            print('HISTORY', json.dumps(results), flush=True)
+        finally:
+            task.end()
+
+    session("""
+for name in ('post','comment'):
+    install_site(js, home / (name+'.json'))
+assert open_list('post', False)['status']=='baseline'
+out = [publish(), publish()]
+assert open_list('comment', False)['status']=='baseline'
+js("addCases('case',1)")
+out.append(observe_site(js,None,'comment','shop')['new'])
+""")
+    session("""
+update('post', '2')
+visit_list('post')
+out = [publish()]
+""")
+    session("""
+disable_site('post')
+update('post', '2', 'copy')
+visit_list('post')
+observe_site(js,None,'copy','shop',start=True)
+out = [publish('copy')]
+disable_site('copy')
+""")
+    moved = """
+origin = (home / 'origin-b').read_text()
+for name in ('post','comment'):
+    update(name, '3')
+visit_list('post')
+out = [publish(), observe_site(js,None,'post','shop',start=True)['status'], publish()]
+visit_list('comment')
+js("addCases('case',1)")
+focus('case0')
+out.append(observe_site(js,None,'comment','shop',start=True)['status'])
+out.append(act_site(js,'comment','shop','case0',post_id='p',action='comment',text='fixed')['status'])
+"""
+    session(moved)
+    session(moved, job='two')
 
 
 def disable_trials():

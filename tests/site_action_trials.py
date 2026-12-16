@@ -19,7 +19,8 @@ N = 20
 
 
 def call(task, tool, **args):
-    context_handle = enter_cron_execution({'id': task.id, 'deliver': 'local'}, task.id, getattr(task, 'schedule', {}))
+    job = {'id': getattr(task, 'job_id', task.id), 'deliver': 'local'}
+    context_handle = enter_cron_execution(job, task.id, getattr(task, 'schedule', {}))
     try:
         if tool == 'site_draft':
             result = handle_function_call(tool, args, task_id=task.id, session_id=task.id,

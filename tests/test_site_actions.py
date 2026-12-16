@@ -97,6 +97,20 @@ class ActionTests(unittest.TestCase):
         self.assertEqual(self.act(text=self.reply)['status'], 'uncertain')
         self.assertEqual(self.sent, 0)
 
+    def test_copied_inbox_cannot_reply_to_part_of_an_already_handled_group(self):
+        self.assertEqual(self.act(text=self.reply)['covered'], 2)
+        first = self.rows[0]
+        disable_site('sample')
+        self.package['id'] = 'another'
+        self.install()
+        self.rows = []
+        observe_site(self.js, None, 'another', 'shop', start=True)
+        self.rows = [first]
+        self.assertEqual(observe_site(self.js, None, 'another', 'shop')['new'], 1)
+        result = act_site(self.js, 'another', 'shop', self.thread, action='reply', text=self.reply)
+        self.assertEqual(result['status'], 'already_handled')
+        self.assertEqual(self.sent, 1)
+
     def test_interruption_after_click_reconciles_across_new_run(self):
         self.mode = 'after'
         self.assertEqual(self.act(text=self.reply)['status'], 'uncertain')

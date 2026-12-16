@@ -13,7 +13,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from package_lifecycle import STATE_DIRECTORY
 from site_packages import disable_site, install_site
-from site_observer import observe_site, record_run
+from site_observer import _key, observe_site, record_run
 
 
 class ObservationTests(unittest.TestCase):
@@ -161,6 +161,81 @@ print(json.dumps(observe_site(js, None, 'example', 'private-shop-id')))
         self.bind()
         self.assertEqual(self.scan([self.new, self.old])['status'], 'missing_state')
         self.assertEqual(self.scan([self.new, self.old], start=True)['new'], 0)
+
+    def legacy_history(self):
+        self.scan([self.old], start=True)
+        db = self.enterContext(closing(sqlite3.connect(self.data / 'observations.sqlite3')))
+        old = _key('example', self.account, 'dm')
+        with db:
+            for table in ('bindings', 'events', 'checkpoints'):
+                db.execute(f'UPDATE {table} SET stream=?', (old,))
+            db.execute("""CREATE TABLE effects (stream TEXT, destination TEXT, head TEXT,
+                intent TEXT, proof TEXT, PRIMARY KEY(stream,destination,head))""")
+            for name, proof in [('first', _key('reply')), ('second', None)]:
+                head = _key(name, 'm')
+                intent = dict(request=False, owner=_key(self.account), head=head, covered=[head])
+                db.execute('INSERT INTO effects VALUES (?,?,?,?,?)',
+                           (old, _key(name), head, json.dumps(intent), proof))
+        return db, old
+
+    def test_upgrade_keeps_boundary_and_both_kinds_of_evidence(self):
+        db, old = self.legacy_history()
+        self.package['version'] = '2'
+        self.install()
+        result = self.scan([self.new, self.old])
+        self.assertEqual((result['status'], result['new']), ('ok', 1))
+        scope, = db.execute('SELECT stream FROM bindings').fetchone()
+        self.assertNotEqual(scope, old)
+        self.assertEqual(db.execute('SELECT DISTINCT stream FROM checkpoints').fetchall(), [(scope,)])
+        self.assertEqual(db.execute('SELECT DISTINCT stream FROM events').fetchall(), [(scope,)])
+        effects = db.execute('SELECT stream, proof FROM effects ORDER BY proof').fetchall()
+        self.assertEqual([row[1] for row in effects], [None, _key('reply')])
+        self.assertEqual(effects[0][0], effects[1][0])
+        self.assertNotIn(effects[0][0], (old, scope))
+        self.assertEqual(self.scan([self.new, self.old])['new'], 0)
+
+    def test_upgrade_cannot_guess_from_current_version(self):
+        db, old = self.legacy_history()
+        self.origin = 'https://another.example'
+        self.package.update(version='2', origins=[self.origin])
+        self.install()
+        self.assertEqual(self.scan([self.new, self.old], start=True)['status'], 'binding_changed')
+        self.bind(job='two')
+        result = self.scan([self.new, self.old], start=True)
+        self.assertEqual((result['status'], result['new']), ('baseline', 0))
+        for table, count in [('bindings', 1), ('events', 1), ('checkpoints', 1), ('effects', 2)]:
+            self.assertEqual(db.execute(f'SELECT count(*) FROM {table} WHERE stream=?', (old,)).fetchone()[0], count)
+
+    def test_missing_legacy_report_does_not_authorize_migration(self):
+        db, old = self.legacy_history()
+        with db:
+            db.execute('DELETE FROM reports')
+        self.bind(job='two', session='other')
+        with patch.dict(os.environ, BU_NAME='other'):
+            self.assertEqual(self.scan([self.old], start=True, account='other')['status'], 'baseline')
+        self.assertEqual(self.scan([self.old])['status'], 'binding_changed')
+        self.assertEqual(db.execute('SELECT stream FROM bindings WHERE job=?', (_key('one'),)).fetchone(), (old,))
+
+    def test_conflicting_proof_rolls_back_the_whole_upgrade(self):
+        db, old = self.legacy_history()
+        with db:
+            db.execute("""CREATE TRIGGER collision BEFORE UPDATE ON effects
+                BEGIN SELECT RAISE(ABORT, 'duplicate proof'); END""")
+        self.assertEqual(self.scan([self.new, self.old])['status'], 'binding_changed')
+        for table in ('bindings', 'checkpoints', 'events', 'effects'):
+            self.assertEqual(db.execute(f'SELECT DISTINCT stream FROM {table}').fetchall(), [(old,)])
+
+    def test_path_change_cannot_reuse_list_history(self):
+        self.scan([self.old], start=True)
+        self.package.update(version='2', paths=['/other'])
+        self.install()
+        def page(expr):
+            return {'location.origin': self.origin, 'location.pathname': '/other'}.get(
+                expr, {'rows': [self.new], 'next': None})
+        self.assertEqual(observe_site(page, None, 'example', self.account)['status'], 'binding_changed')
+        self.bind(job='two')
+        result = observe_site(page, None, 'example', self.account, start=True)
+        self.assertEqual((result['status'], result['new']), ('baseline', 0))
 
     def test_untrusted_pagination_and_mid_run_disable(self):
         self.scan([], start=True)

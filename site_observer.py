@@ -13,6 +13,62 @@ def _key(*parts):
     return hashlib.sha256(json.dumps(parts).encode()).hexdigest()
 
 
+def _streams(origin, route, package, account, kind):
+    # A list has its own cursor. Its effects survive changing the catalog or view.
+    effects = 'v2:' + _key(origin, account, kind)
+    return effects + ':' + _key(package, route), effects
+
+
+def _legacy_scope(db, package, account, kind):
+    """Old records omit the origin. Require a report and an unambiguous version history."""
+    from site_packages import _sites, _index, _installed, _origin
+    reports = {v for v, in db.execute("""
+        SELECT DISTINCT version FROM reports JOIN runs USING(occurrence)
+        JOIN bindings USING(job, environment, package) WHERE stream=?""", (_key(package, account, kind),))}
+    if not reports:
+        return
+    root = _sites()
+    index = _index(root)
+    versions = index['versions'].get(package, {})
+    if not reports.issubset(versions):
+        return
+    scopes = set()
+    for version in versions:
+        try:
+            catalog = _installed(root, index, package, version)
+        except (ValueError, OSError):
+            return
+        if catalog.get('observation', {}).get('kind') != kind or len(catalog.get('paths', [])) != 1:
+            return
+        for origin in catalog['origins']:
+            scopes.add((_origin(origin), catalog['paths'][0]))
+    if len(scopes) == 1:
+        origin, route = scopes.pop()
+        return _streams(origin, route, package, account, kind)
+
+
+def _migrate_history(db, account, kind):
+    # Include disabled catalogs so a renamed package cannot repeat a prior action.
+    old = db.execute("SELECT DISTINCT package,stream FROM bindings WHERE stream NOT GLOB 'v2:*'").fetchall()
+    for package, previous in old:
+        if previous != _key(package, account, kind):
+            continue
+        streams = _legacy_scope(db, package, account, kind)
+        if not streams:
+            continue
+        scope, effects = streams
+        try:
+            with db:
+                db.execute('BEGIN IMMEDIATE')
+                for table in ('bindings', 'checkpoints', 'events'):
+                    db.execute(f'UPDATE {table} SET stream=? WHERE stream=?', (scope, previous))
+                if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='effects'").fetchone():
+                    db.execute('UPDATE effects SET stream=? WHERE stream=?', (effects, previous))
+        except sqlite3.IntegrityError:
+            # Conflicting histories stay intact. Do not overwrite a pending or proven effect.
+            continue
+
+
 def record_run(data, execution, session, device, profile):
     """Called by the host for the observation session of an actual Hermes cron run."""
     data.mkdir(parents=True, exist_ok=True)
@@ -179,10 +235,11 @@ def observe_site(js, advance, package, account, *, start=False):
         site = resolve_site(js, check_path=True)
         if isinstance(site, str):
             return dict(result, status=site)
-        _, _, name, version, _, spec = site
+        origin, route, name, version, _, spec = site
         if name != package or not spec:
             return dict(result, status='wrong_package')
-        stream = _key(package, account, spec['kind'])
+        stream, _ = _streams(origin, route, package, account, spec['kind'])
+        _migrate_history(db, account, spec['kind'])
         result.update(package=package, version=version)
         binding = db.execute('SELECT environment, stream FROM bindings WHERE job=? AND package=?',
                              (job, package)).fetchone()

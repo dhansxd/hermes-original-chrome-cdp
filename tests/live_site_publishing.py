@@ -1,8 +1,10 @@
 """Stage 5. Exercise the actual scheduler, native Chrome and two local synthetic pages."""
 import json
 import sqlite3
+import threading
 from collections import Counter
 from contextlib import closing
+from http.server import ThreadingHTTPServer
 
 from tests.fakes.fake_llm_provider import Text, ToolCall
 from live_site_actions import ActionFixture, Inbox, PRELUDE
@@ -128,6 +130,27 @@ class LivePublishing(ActionFixture):
     def test_scheduled_comment(self):
         action = "partial(act_site, js, 'comment', 'shop', 'scheduled0', post_id='p', action='comment')"
         self.check_scheduled_draft('comment', action, ('scheduled0', 'shop', 'model', 'p'))
+
+    def test_site_and_package_history(self):
+        other = self.enterContext(ThreadingHTTPServer(('127.0.0.1', 0), self.handler))
+        other.effects = []
+        threading.Thread(target=other.serve_forever, daemon=True).start()
+        self.addCleanup(other.shutdown)
+        (self.home / 'origin-b').write_text(f'http://127.0.0.1:{other.server_port}')
+        model = self.model(lambda request: Text('Unexpected controller call.'))
+        output = self.driver('from hermes_agent.compat import install\ninstall()\n'
+                             'from site_publishing_trials import history_trials\nhistory_trials()')
+        results = [json.loads(line[8:]) for line in output.splitlines() if line.startswith('HISTORY ')]
+        self.assertEqual(results, [
+            ['verified', 'already_handled', 1],
+            ['already_handled'],
+            ['already_handled'],
+            ['unbound', 'binding_changed', 'unbound', 'binding_changed', 'unbound'],
+            ['unbound', 'baseline', 'verified', 'baseline', 'already_handled'],
+        ])
+        self.assertEqual(self.effects, [('case', 'shop', 'fixed', 'feed')])
+        self.assertEqual(other.effects, self.effects)
+        self.assertFalse(model.main_requests() or model.aux_requests())
 
     def test_schedule(self):
         receipts = []

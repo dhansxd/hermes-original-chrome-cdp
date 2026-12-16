@@ -4,7 +4,9 @@ import os
 import sqlite3
 import sys
 import tempfile
+import threading
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from datetime import datetime
 from pathlib import Path
@@ -14,7 +16,7 @@ from unittest.mock import Mock, patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from package_lifecycle import STATE_DIRECTORY
 from site_actions import act_site, draft_reply
-from site_observer import observe_site, record_run
+from site_observer import _key, observe_site, record_run
 from site_packages import disable_site, install_site, restore_site
 
 
@@ -128,6 +130,122 @@ class PublishingTests(unittest.TestCase):
         self.bind('2026-12-15T23:00:00Z')
         self.assertEqual(self.publish(text='changed'), 'already_handled')
         self.assertEqual(self.clicks, 1)
+
+    def test_new_origin_does_not_inherit_comment(self):
+        self.parent()
+        self.origin = 'http://127.0.0.1:8282'
+        self.install('comment', '2')
+        self.assertEqual(self.comment(text=self.content)['status'], 'unbound')
+        self.rows = [['one', 'c', 'other']]
+        self.assertEqual(observe_site(self.js, None, 'comment', 'shop', start=True)['status'], 'binding_changed')
+        self.assertEqual(self.clicks, 0)
+
+    def test_moved_publication_needs_its_own_observation(self):
+        self.assertEqual(self.publish(), 'verified')
+        self.origin = 'http://127.0.0.1:8282'
+        self.install('post', '2')
+        self.rows = []
+        self.assertEqual(self.publish(), 'unbound')
+        self.run_info.job_id = 'two'
+        self.bind(self.instant)
+        self.assertEqual(self.publish(), 'unbound')
+        self.assertEqual(observe_site(self.js, None, 'post', 'shop', start=True)['status'], 'baseline')
+        self.assertEqual(self.publish(), 'verified')
+        self.assertEqual(self.publish(), 'already_handled')
+        self.assertEqual(self.clicks, 2)
+
+    def copy_package(self, kind, route):
+        self.install(kind, '2')
+        disable_site(kind)
+        path = self.home / 'source.json'
+        package = json.loads(path.read_text())
+        package.update(id='copy', paths=['/' + route])
+        path.write_text(json.dumps(package))
+        install_site(lambda expr: True, path)
+        self.route = route
+        self.rows = []
+        self.assertEqual(observe_site(self.js, None, 'copy', 'shop', start=True)['status'], 'baseline')
+
+    def test_copy_keeps_publication_history(self):
+        self.assertEqual(self.publish(), 'verified')
+        self.copy_package('post', 'post')
+        result = act_site(self.js, 'copy', 'shop', 'daily', action='publish', text=self.content)
+        self.assertEqual(result['status'], 'already_handled')
+        self.assertEqual(self.clicks, 1)
+
+    def test_two_jobs_racing_via_different_catalogs_share_one_slot(self):
+        self.run_info.job_id = 'two'
+        record_run(self.data, self.run_info, 'peer', 'local', 'other-profile')
+        with patch.dict(os.environ, BU_NAME='peer'):
+            self.copy_package('post', 'other')
+        restore_site(lambda expr: True, 'post', '1')
+        ready = threading.Barrier(2, timeout=5)
+        sessions = threading.local()
+
+        def run(package, route, session):
+            sessions.environ = dict(os.environ, BU_NAME=session)
+
+            def page(expr):
+                if expr == 'location.pathname':
+                    return route
+                result = self.js(expr)
+                if 'SITE_EFFECT' in expr and result.get('rows') == []:
+                    ready.wait()
+                return result
+
+            return act_site(page, package, 'shop', 'daily', action='publish', text=self.content)['status']
+
+        with patch('site_actions.os', sessions), ThreadPoolExecutor(max_workers=2) as pool:
+            first = pool.submit(run, 'post', '/post', 'session')
+            second = pool.submit(run, 'copy', '/other', 'peer')
+            self.assertCountEqual([first.result(), second.result()], ['verified', 'held'])
+        self.assertEqual(self.clicks, 1)
+
+    def test_other_list_cannot_repeat_a_comment(self):
+        self.parent()
+        self.assertEqual(self.comment(text=self.content)['status'], 'verified')
+        self.copy_package('comment', 'other')
+        self.rows = [['one', 'c', 'other']]
+        self.assertEqual(observe_site(self.js, None, 'copy', 'shop')['new'], 1)
+        self.rows = [['c', 'other', 'synthetic comment']]
+        result = act_site(self.js, 'copy', 'shop', 'c', post_id='one', action='comment', text=self.content)
+        self.assertEqual(result['status'], 'already_handled')
+        self.assertEqual(self.clicks, 1)
+
+    def test_copy_reconciles_an_interrupted_publication(self):
+        self.fault = 'after'
+        self.assertEqual(self.publish(), 'uncertain')
+        evidence = self.rows
+        self.copy_package('post', 'other')
+        self.rows = evidence
+        self.fault = None
+        result = act_site(self.js, 'copy', 'shop', 'daily', action='publish', text=self.content)
+        self.assertEqual(result['status'], 'verified')
+        self.assertEqual(self.clicks, 1)
+
+    def test_ambiguous_legacy_effects_hold_only_matching_work(self):
+        self.assertEqual(self.publish('done'), 'verified')
+        self.fault = 'after'
+        self.assertEqual(self.publish('pending'), 'uncertain')
+        self.fault = None
+        old = _key('post', 'shop', 'post')
+        with closing(sqlite3.connect(self.data / 'observations.sqlite3')) as db, db:
+            scope, = db.execute("SELECT stream FROM bindings WHERE package='post'").fetchone()
+            for table in ('bindings', 'checkpoints', 'events'):
+                db.execute(f'UPDATE {table} SET stream=? WHERE stream=?', (old, scope))
+            db.execute('UPDATE effects SET stream=?', (old,))
+        self.origin = 'http://127.0.0.1:8282'
+        self.copy_package('post', 'post')
+
+        def attempt(plan):
+            return act_site(self.js, 'copy', 'shop', plan, action='publish', text=self.content)['status']
+        self.assertEqual(attempt('done'), 'held')
+        self.assertEqual(attempt('pending'), 'held')
+        self.assertEqual(attempt('other'), 'verified')
+        self.bind('2026-12-17T06:00:00+07:00')
+        self.assertEqual(attempt('done'), 'verified')
+        self.assertEqual(attempt('pending'), 'held')
+        self.assertEqual(self.clicks, 4)
 
     def test_same_text_distinct_plans_and_repeated_hour(self):
         self.bind('2026-11-01T01:30:00-04:00')

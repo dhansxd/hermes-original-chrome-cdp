@@ -116,13 +116,16 @@ from site_packages import install_site
 from site_actions import act_site
 from site_observer import observe_site
 origin = (home / 'origin').read_text()
-def open_list(name, install=True):
+def visit_list(name):
     goto_url(origin + '/' + name)
     for _ in range(100):
         if js('location.href') == origin + '/' + name and js('typeof addCases') == 'function':
             break
         time.sleep(.05)
     assert js('location.origin') == origin
+
+def open_list(name, install=True):
+    visit_list(name)
     if install:
         install_site(js, home / (name + '.json'))
     return observe_site(js, None, name, 'shop', start=True)

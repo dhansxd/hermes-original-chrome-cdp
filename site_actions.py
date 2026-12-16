@@ -10,9 +10,9 @@ from datetime import datetime, timezone
 from urllib.parse import urlsplit
 
 if __package__:
-    from .site_observer import _key
+    from .site_observer import _key, _streams
 else:
-    from site_observer import _key
+    from site_observer import _key, _streams
 
 
 _TICKET_SECONDS = 120
@@ -187,6 +187,18 @@ def _proof(snapshot, target, intent):
     return None
 
 
+def _legacy_hold(db, destination, account, kind, head):
+    rows = db.execute("""SELECT intent,proof FROM effects
+        WHERE destination=? AND stream NOT GLOB 'v2:*'""", (destination,))
+    for raw, proof in rows:
+        intent = json.loads(raw)
+        prior_kind = intent.get('kind', 'request' if intent['request'] else 'dm')
+        if prior_kind == kind and intent['owner'] == _key(account):
+            if proof is None or head == intent['head'] or head in intent['covered']:
+                return True
+    return False
+
+
 def _reconcile(db, stream, destination, target, intent, snapshot):
     proof = _proof(snapshot, target, intent)
     if not proof:
@@ -203,8 +215,8 @@ def _reconcile(db, stream, destination, target, intent, snapshot):
         else:
             db.execute("UPDATE effects SET proof=? WHERE stream=? AND destination=? AND head=?",
                        (proof, stream, destination, intent['head']))
-        db.executemany("UPDATE events SET state='verified' WHERE stream=? AND identity=?",
-                       [(stream, key) for key in intent['covered']])
+        db.executemany("UPDATE events SET state='verified' WHERE stream GLOB ? AND identity=?",
+                       [(stream + ':*', key) for key in intent['covered']])
     return {'status': 'verified', 'covered': len(intent['covered'])}
 
 
@@ -244,7 +256,8 @@ def act_site(js, package, account, target, *, action, text=None, draft=None, pos
     ledger = data / 'observations.sqlite3'
     if not ledger.is_file():
         return {'status': 'missing_state'}
-    stream, destination = _key(package, account, spec['kind']), _key(target)
+    scope, stream = _streams(origin, route, package, account, spec['kind'])
+    destination = _key(target)
     if comment:
         destination = _key(post_id, target)
 
@@ -261,7 +274,7 @@ def act_site(js, package, account, target, *, action, text=None, draft=None, pos
     with closing(sqlite3.connect(ledger)) as db:
         run = db.execute("""SELECT occurrence, scheduled FROM runs JOIN bindings USING(job,environment)
             JOIN checkpoints USING(stream) WHERE session=? AND package=? AND stream=?""",
-                         (session, package, stream)).fetchone()
+                         (session, package, scope)).fetchone()
         if not run:
             return {'status': 'unbound'}
         if publish:
@@ -317,21 +330,31 @@ def act_site(js, package, account, target, *, action, text=None, draft=None, pos
             items = []
         else:
             items = [(target, mid, who, body) for mid, who, body in reversed(rows)]
+        # Another list may have handled some of these messages before this list saw them.
+        handled = set()
+        if items:
+            for raw, in db.execute("""SELECT intent FROM effects
+                    WHERE stream=? AND destination=? AND proof IS NOT NULL""", (stream, destination)):
+                handled.update(json.loads(raw)['covered'])
         covered, messages = [], []
         for parent, mid, who, body in items:
             if who == account:
                 break
             key = _key(parent, mid)
             event = db.execute('SELECT author,state FROM events WHERE stream=? AND identity=?',
-                               (stream, key)).fetchone()
+                               (scope, key)).fetchone()
             if not event or event[0] != _key(who):
                 return {'status': 'unobserved'}
-            if event[1] != 'new':
+            if event[1] != 'new' or key in handled:
                 break
             covered.append(key)
             messages.append(body)
-        if not publish and not covered:
-            return {'status': 'already_handled'}
+        if not publish:
+            if not covered:
+                return {'status': 'already_handled'}
+            head = covered[0]
+        if _legacy_hold(db, destination, account, spec['kind'], head):
+            return {'status': 'held'}
         binding = _key(site, stream, destination, snapshot)
         if not request and text is None:
             if draft is None:
@@ -342,8 +365,6 @@ def act_site(js, package, account, target, *, action, text=None, draft=None, pos
             text = reply['text']
         if resolve_site(js, check_path=True) != site:
             return {'status': 'site_changed'}
-        if not publish:
-            head = covered[0]
         intent = dict(kind=spec['kind'], request=request, head=head, covered=covered,
                       sender=None if publish else _key(items[0][2]),
                       owner=_key(account), digest=_key(text), before=[_key(row[0]) for row in rows])
