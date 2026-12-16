@@ -21,10 +21,28 @@
 
 Kerjakan temuan dari penggunaan Hermes sehari-hari di `codex/chrome-site-extensions` sambil melanjutkan F3–F7 sesuai PRD. Perbaikan login berlaku untuk semua situs dan tidak menjadi prasyarat F3.
 
-Dua temuan login masih terbuka setelah F2.
+### Login ChatGPT lewat Google pada 16 Desember 2026
 
-- **Waktu tunggu.** Tambahkan uji regresi untuk pemeriksaan dialog yang mulai menjelang batas 10 detik dan berakhir setelahnya. Simulasi pada `6b9b106` dan `1fc2a87` menghasilkan `consent_deadline` saat pemeriksaan 85 ms dimulai pada 9,945 detik. Perbaiki penanganan batas waktu tanpa menganggap dialog sudah tertutup atau mengulang tindakan.
-- **Panduan verifikasi.** Perjelas kapan `user_action_required` perlu bantuan pengguna, kapan harus memeriksa kembali tab asal, dan kapan masukan yang sudah diizinkan untuk tugas tersebut bisa digunakan. Periksa mengapa referensi Keychain baru ditemukan melalui riwayat percakapan. Pertahankan kredensial di luar plugin.
+**Status terbuka.** Login berhasil di tab semula. Pengguna perlu mengingatkan Hermes agar melanjutkan verifikasi otomatis. Hermes meminta bantuan **sebelum** terjadi timeout. Memperbaiki waktu tunggu saja belum menyelesaikan masalah itu.
+
+**Bukti sesi.** Riwayat Hermes profil default pukul 16:53:31–17:03:56 WIB, plugin 0.22.0 (`6b9b106`). Durasi dari permintaan sampai laporan berhasil sekitar 4 menit 8 detik.
+
+| Waktu WIB | Kejadian |
+|---|---|
+| 16:54:15–16:55:38 | Pengguna meminta login ChatGPT melalui Google. Hermes memilih passkey. |
+| 16:55:49–16:55:54 | Plugin melaporkan `device_verification` dengan `scope=tab` dan `user_action_required`. Hermes langsung meminta pengguna melakukan verifikasi di Mac. |
+| 16:56:04 | Panggilan `chrome_profiles` dengan `action=auth_prompt` dan `wait_for_verification=true` berakhir setelah 10 detik dengan `consent_deadline` pada fase `accessibility`. Panggilan ini tidak membawa kredensial. `agent.log`, `errors.log` dan `gateway.error.log` mencatat satu kejadian yang sama. |
+| 16:56:08–16:56:57 | `browser_exec` masih bisa membaca halaman verifikasi. Hermes menunggu jawaban melalui `clarify` selama 44,38 detik. Pengguna meminta Hermes melanjutkan. |
+| 16:57:22–16:57:59 | Referensi layanan Keychain baru muncul dalam hasil `session_search`. Hermes memeriksa kembali pilihan passkey, lalu menerima `verification_submitted` pada tab yang sama. |
+| 16:58:17–16:58:23 | Hermes memeriksa akun di halaman ChatGPT, kemudian melaporkan login berhasil. |
+
+**Simulasi terpisah.** Pada `6b9b106` dan `1fc2a87`, seluruh 12 tes tunggu lama lulus. Dengan jam tiruan dan dialog yang tetap terbuka, pemeriksaan 85 ms yang dimulai pada detik ke-9,945 melewati batas 10 detik dan menghasilkan error yang sama. Simulasi 80, 90 dan 100 ms mengembalikan status dialog. Log sesi tidak mencatat durasi setiap pemeriksaan sehingga penyebab persis timeout tersebut belum terbukti.
+
+**Perbaikan yang perlu diuji**
+
+- [ ] **Keputusan agent.** Perjelas [skill Chrome](../../../skills/chrome-profiles/SKILL.md#L42) dan [deskripsi alat](../../../plugin.py#L957). Uji bahwa `user_action_required` saja tidak langsung memicu permintaan bantuan. Periksa konteks dialog dan langkah yang masih tersedia dalam tugas yang sama. Setelah verifikasi, pastikan login dari halaman akun.
+- [ ] **Referensi Keychain.** Skill yang dibaca Hermes sudah menyebut `verification_keychain`. Telusuri mengapa referensi yang diperlukan baru ditemukan di percakapan lama. Uji sesi baru dengan dan tanpa referensi yang diizinkan untuk tugas tersebut. Jangan menyimpan kredensial di plugin atau menyamakan riwayat dengan izin.
+- [ ] **Batas waktu.** Tambahkan kasus 85 ms ke [tes tunggu](../../../tests/test_auth_prompt.py#L1584). Periksa [perulangan tunggu](../../../native_auth.py#L572) dan [batas waktu Accessibility](../../../consent.py#L118). Saat waktu habis di tengah pemeriksaan, pertahankan batas 10 detik, periksa ulang tab asal bila masih dimiliki, dan hindari kesimpulan bahwa dialog sudah tertutup atau tindakan perlu diulang.
 
 ## Urutan dan lokasi kerja
 
