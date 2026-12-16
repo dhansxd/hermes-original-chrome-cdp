@@ -17,6 +17,15 @@
 - Hermes menyusun katalog saat diminta. Jangan merekam klik, menjalankan kode saat mendeteksi domain atau memasang repo luar. Pemilihan sumber dan adaptasi untuk situs tertentu menunggu permintaan terpisah.
 - Nama fungsi baru di bawah adalah usulan antarmuka, belum tersedia. Pertahankan pemanggilan format 1 yang sudah dipakai untuk membaca katalog. Setiap tahap memuat pengujian gagal, perubahan terkecil, uji ulang dan pemeriksaan regresi.
 
+## Perbaikan dari pemakaian harian
+
+Kerjakan temuan dari penggunaan Hermes sehari-hari di `codex/chrome-site-extensions` sambil melanjutkan F3–F7 sesuai PRD. Perbaikan login berlaku untuk semua situs dan tidak menjadi prasyarat F3.
+
+Dua temuan login masih terbuka setelah F2.
+
+- **Waktu tunggu.** Tambahkan uji regresi untuk pemeriksaan dialog yang mulai menjelang batas 10 detik dan berakhir setelahnya. Simulasi pada `6b9b106` dan `1fc2a87` menghasilkan `consent_deadline` saat pemeriksaan 85 ms dimulai pada 9,945 detik. Perbaiki penanganan batas waktu tanpa menganggap dialog sudah tertutup atau mengulang tindakan.
+- **Panduan verifikasi.** Perjelas kapan `user_action_required` perlu bantuan pengguna, kapan harus memeriksa kembali tab asal, dan kapan masukan yang sudah diizinkan untuk tugas tersebut bisa digunakan. Periksa mengapa referensi Keychain baru ditemukan melalui riwayat percakapan. Pertahankan kredensial di luar plugin.
+
 ## Urutan dan lokasi kerja
 
 | Tahap | Hasil mandiri | Lokasi utama |

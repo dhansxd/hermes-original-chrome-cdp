@@ -19,6 +19,8 @@ Install, enable, update, disable and remove through the [documented Hermes lifec
 
 Develop site extensions on `codex/chrome-site-extensions`, based on `codex/chrome-login-verification` at `6b9b106` (0.22.0). Use `refactor/native-browser-site-controls`, `restore-native-browser` and `experiment/mac-native-click-catalog` as historical references only. Do not resume or merge those experiments.
 
+Fix [issues found in everyday use](docs/superpowers/plans/2026-12-16-site-extension-host.md#perbaikan-dari-pemakaian-harian) on this same branch alongside the PRD milestones. Keep F3 on track while addressing sign-in issues. Use the installed plugin as the comparison build and leave the default Hermes installation unchanged during development.
+
 The goal is to let Hermes add, update and remove site catalogs and automations independently of plugin releases. Each site can have its own named controls and workflows. A control can be used directly or in several workflows. Removing one workflow must preserve the rest. Threads is an optional example, including when its catalog ships in this repository.
 
 One browser plugin hosts optional site extensions. Each extension can offer any combination of [three ways to use its controls](docs/superpowers/specs/2026-12-16-site-extensions-design.md#tiga-cara-memakai-satu-ekstensi). Hermes can invoke a named control directly. Extension code can run an automation with zero model calls. An automation can also call a selected model for just the steps that need it. Choose per operation. Enabling a chatbot must leave other operations independent of the model. Extensions can be installed, enabled, disabled, updated and removed independently.
