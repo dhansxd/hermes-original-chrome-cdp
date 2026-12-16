@@ -1,5 +1,6 @@
 """Hermes 1.0.2 standalone cron process. No imports from this script in the provider."""
 import json
+import os
 import signal
 import uuid
 from contextlib import ExitStack, contextmanager
@@ -23,7 +24,16 @@ def open_task(attempt):
         raise RuntimeError('Original Chrome is not the selected browser provider')
     discover_builtin_tools()
     get_plugin_manager().discover_and_load()
+    provider = get_provider(PLUGIN_ID)
+    home = os.environ['HERMES_HOME']
     context = dict(task_id=attempt, session_id=attempt, turn_id=attempt)
+
+    def complete(messages):
+        # Cron does not pass the parent's model credentials to its script.
+        # Bind the launcher's own Hermes profile only for the host model call.
+        from agent.runtime_scope import bind_profile_scope
+        with bind_profile_scope(home):
+            return provider.complete_site(messages)
 
     def call(name, **args):
         result = handle_function_call(name, dict(session='site-monitor', **args),
@@ -44,7 +54,7 @@ def open_task(attempt):
         cleanup.callback(clear_session_vars, session)
         completed = interrupted = False
         try:
-            yield call, get_provider(PLUGIN_ID), cleanup
+            yield call, provider, cleanup, complete
             completed = True
         except KeyboardInterrupt:
             interrupted = True

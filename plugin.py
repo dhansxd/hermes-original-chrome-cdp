@@ -875,6 +875,17 @@ def register(ctx):
             except (OSError, sqlite3.Error):
                 logging.warning('Site observation context unavailable for this browser session.')
 
+    # The no_agent process loads its own provider. Keep model access on that host.
+    if hasattr(ctx, 'register_auxiliary_task'):
+        task = 'original_chrome_automation'
+        ctx.register_auxiliary_task(task, display_name='Chrome site automation',
+                                    description='Optional model steps in installed site extensions.')
+
+        def complete_site(messages):
+            return ctx.llm.complete(messages=messages, task=task).text
+
+        provider.complete_site = complete_site
+
     provider.observation_context = observation_context
     ctx.register_browser_provider(provider)
     root = Path(__file__).parent

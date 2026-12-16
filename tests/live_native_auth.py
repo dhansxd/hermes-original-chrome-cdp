@@ -43,7 +43,8 @@ class SignInSkill(unittest.TestCase):
             self.assertTrue(skill['success'])
             for term in ('fill_input', 'new-password', 'current-password', 'identifier_filled',
                          'prompt_unavailable', 'code_declined', 'list_controls(js)', 'resolve_control(',
-                         'click_at_xy', 'read_site(js, account_id, item_id)', 'bind_automation(', 'no_agent=True'):
+                         'click_at_xy', 'read_site(js, account_id, item_id)', 'bind_automation(', 'no_agent=True',
+                         'context.process_new(', 'context.complete(', 'original_chrome_automation'):
                 with self.subTest(term=term):
                     self.assertIn(term, skill['content'])
             control = registry.get_entry('chrome_profiles').schema['description']

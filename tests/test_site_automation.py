@@ -27,7 +27,7 @@ class AutomationTests(unittest.TestCase):
         with self.module.open('a') as f:
             f.write(f'\nfrom pathlib import Path\nPath({str(self.marker)!r}).touch()\n')
             f.write('def hidden(context, inputs): raise AssertionError()\n')
-        self.install()
+        self.install(version='1')
 
     def install(self, **changes):
         self.manifest.write_text(json.dumps(dict(json.loads(self.manifest.read_text()), **changes)))
@@ -113,6 +113,65 @@ class AutomationTests(unittest.TestCase):
             runner._record_new(key, ['A18', None])
         self.assertEqual(runner._record_new(key, ['A18']), 1)
         self.assertNotIn(b'A17', (_sites().parent / 'automations.sqlite3').read_bytes())
+
+    def test_model_work_is_deduplicated_without_blocking_another_job(self):
+        key, counter = self.bind(), self.bind()
+        calls = []
+        def consume(ids):
+            calls.append(ids)
+            self.assertEqual(runner._record_new(counter, ids), 2)
+            return 'processed'
+
+        def run(_):
+            context = runner._Context(None, 'riset', key, '1')
+            return context.process_new(['A17', 'A17', 'A18'], consume)
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            self.assertCountEqual(list(pool.map(run, range(2))), [None, 'processed'])
+        self.assertEqual(calls, [['A17', 'A18']])
+
+    def test_failed_or_empty_completion_leaves_all_ids_available(self):
+        key = self.bind()
+        calls = []
+        def complete(messages):
+            calls.append(messages)
+            if len(calls) == 1:
+                raise ConnectionError('private service response')
+            return '   ' if len(calls) == 2 else 'done'
+
+        context = runner._Context(None, 'riset', key, '1', complete)
+        def run(ids):
+            return context.process_new(ids, lambda fresh: context.complete('Summarize', fresh))
+        self.assertIsNone(run([]))
+        for _ in range(2):
+            with self.assertRaisesRegex(RuntimeError, '^model_unavailable$'):
+                run(['A17'])
+        self.assertEqual(run(['A17']), 'done')
+        self.assertIsNone(run(['A17']))
+        self.assertEqual(run(['A17', 'A18']), 'done')
+        self.assertEqual(len(calls), 4)
+        self.assertEqual(calls[-1], [{'role': 'system', 'content': 'Summarize'},
+                                     {'role': 'user', 'content': '["A18"]'}])
+
+    def test_revocation_during_model_call_discards_result_and_progress(self):
+        key = self.bind()
+        def complete(messages):
+            disable_site('riset')
+            return 'stale'
+        context = runner._Context(None, 'riset', key, '1', complete)
+        with self.assertRaises(runner._Inactive):
+            context.process_new(['A17'], lambda ids: context.complete('Summarize', ids))
+        restore_site(lambda _: True, 'riset', '1')
+        self.assertEqual(runner._record_new(key, ['A17']), 1)
+
+    def test_no_result_or_interruption_keeps_entry_pending(self):
+        context = runner._Context(None, 'riset', self.bind(), '1')
+        def interrupt(ids):
+            raise KeyboardInterrupt
+        with self.assertRaises(KeyboardInterrupt):
+            context.process_new(['A17'], interrupt)
+        self.assertIsNone(context.process_new(['A17'], lambda _: None))
+        self.assertEqual(context.process_new(['A17'], list), ['A17'])
 
     def test_uncertain_click_blocks_competitors_until_evidence_survives_reinstall(self):
         key = self.bind(account='shop')

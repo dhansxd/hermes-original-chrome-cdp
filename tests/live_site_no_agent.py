@@ -1,14 +1,15 @@
-"""F2 and F5. Real cron and browser_exec against disposable loopback pages."""
+"""F2, F5 and F6. Real cron and browser_exec against disposable loopback pages."""
 import json
 import sqlite3
 import shutil
 import time
+import uuid
 from contextlib import closing
 from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 
 from pm.paths import repo_root
-from tests.fakes.fake_llm_provider import Text, ToolCall
+from tests.fakes.fake_llm_provider import Error, FakeLLMServer, Text, ToolCall
 from live_site_actions import ActionFixture, PLUGIN_ID
 from live_site_observer import DRIVER_SETUP
 
@@ -97,6 +98,8 @@ class LiveNoAgent(ActionFixture):
                 self.end_headers()
                 hold = '<img src="/wait">' if (fixture.home / 'hold').exists() else ''
                 if self.path == '/riset':
+                    rows = ''.join(f'<article data-id="{item}"><h2>Title {item[-1]} /mark</h2>'
+                                   'private-body-canary</article>' for item in fixture.rows)
                     rows = f"""<button data-view="latest" onclick="document.querySelector('main').dataset.current='latest'">
                         Latest</button><main>{rows}</main>"""
                 if self.path == '/formulir':
@@ -142,6 +145,136 @@ assert not get_job(job['id']).get('last_status')
         self.assertEqual(self.visits, 3)
         self.assertFalse(model.main_requests() or model.aux_requests())
 
+    def test_summary_default_model_independent_progress_pause_and_direct_control(self):
+        model = self.extension('riset')
+        self.rows = []
+        self.driver(SETUP + RESEARCH + RECEIPT + """
+check(create(bind('ringkas_baru')), dict(status='ok', new=0))
+""")
+        self.assertFalse(model.requests)
+        self.rows = ['A17', 'A17']
+        self.driver(SETUP + RESEARCH + RECEIPT + """
+summary, = list_jobs()
+(home / 'summary-id').write_text(summary['id'])
+check(create(bind('hitung_baru')), dict(status='ok', new=1))
+check(summary, dict(status='ok', new=1, summary='Observed.'))
+check(summary, dict(status='ok', new=0))
+""")
+        self.assertFalse(model.main_requests())
+        request, = model.aux_requests()
+        system, user = request['messages']
+        self.assertEqual(system['role'], 'system')
+        self.assertNotIn('/mark', system['content'])
+        self.assertEqual(user['role'], 'user')
+        self.assertEqual(json.loads(user['content']), ['Title 7 /mark'])
+        self.assertNotIn('private-body-canary', json.dumps(request))
+        self.rows = ['A18', 'A17']
+        self.driver(SETUP + RECEIPT + """
+from cron.jobs import pause_job
+from native_host import Task
+summary = get_job((home / 'summary-id').read_text())
+count, = [job for job in list_jobs() if job['id'] != summary['id']]
+trigger_job(summary['id'])
+pause_job(summary['id'])
+assert tick(verbose=False, sync=True) == 0
+check(count, dict(status='ok', new=1))
+task = Task(home)
+try:
+    task.select('Default')
+    task.run('''import os, sys, time
+from pathlib import Path
+home = Path(os.environ['HERMES_HOME'])
+sys.path.insert(0, str(home / 'plugins' / 'original-chrome-default'))
+from site_reader import resolve_control
+goto_url((home / 'origin').read_text() + '/riset')
+for _ in range(100):
+    if js("!!document.querySelector('[data-view]')"):
+        break
+    time.sleep(.05)
+hit = resolve_control(js, 'riset', 'terbaru')
+assert hit['status'] == 'matched'
+click_at_xy(*hit['point'])
+assert js("document.querySelector('main').dataset.current") == 'latest'
+''')
+finally:
+    task.end()
+""")
+        self.assertEqual(len(model.requests), 1)
+        self.assertFalse(self.effects)
+        for path in [*self.home.rglob('automations.sqlite3'), *self.home.glob('cron/output/**/*.md')]:
+            self.assertNotIn(b'Title 7', path.read_bytes())
+            self.assertNotIn(b'private-body-canary', path.read_bytes())
+
+    def test_summary_hermes_route_switch_and_failed_service_retry(self):
+        default = self.extension('riset')
+        local = self.enterContext(FakeLLMServer(aux=[Text('local result')]))
+        key = uuid.uuid4().hex
+        api = self.enterContext(FakeLLMServer(api_key=key, aux=[
+            Error(status=422, message='private-error-canary'), Text('recovered')]))
+        config = self.home / 'config.yaml'
+        original = config.read_text()
+        def choose(server, name):
+            config.write_text(original + f'''
+auxiliary:
+  original_chrome_automation:
+    provider: custom
+    model: {name}
+    base_url: {server.base_url}
+    key_env: FIXTURE_MODEL_KEY
+''')
+        choose(local, 'local-model')
+        self.rows = ['A17']
+        self.driver(SETUP + RESEARCH + RECEIPT + """
+check(create(bind('ringkas_baru')), dict(status='ok', new=1, summary='local result'))
+""")
+        self.assertEqual([r['model'] for r in local.aux_requests()], ['local-model'])
+        with (self.home / '.env').open('a') as env:
+            env.write('FIXTURE_MODEL_KEY=' + key + '\n')
+        choose(api, 'api-model')
+        self.rows = ['A17', 'A18']
+        self.driver(SETUP + MODEL_FAILURE)
+        self.assertEqual(len(api.requests), 1)
+        self.assertEqual(api.requests[0].get('response'), 'Error')
+        self.driver(SETUP + RECEIPT + """
+job, = list_jobs()
+check(job, dict(status='ok', new=1, summary='recovered'))
+check(job, dict(status='ok', new=0))
+""")
+        self.assertFalse(default.requests or api.main_requests() or local.main_requests())
+        self.assertEqual(len(local.requests), 1)
+        self.assertEqual(len(api.requests), 2)
+        for request in api.aux_requests():
+            self.assertEqual(request['model'], 'api-model')
+            self.assertEqual(json.loads(request['messages'][-1]['content']), ['Title 8 /mark'])
+        for path in [*self.home.glob('scripts/*.py'), *self.home.glob('plugin-data/**/*'),
+                     *self.home.glob('cron/output/**/*.md')]:
+            if path.is_file():
+                contents = path.read_bytes()
+                self.assertFalse(key.encode() in contents)
+                self.assertFalse(b'private-error-canary' in contents)
+
+    def test_summary_single_attempt_during_outage_and_count_still_runs(self):
+        # Pin both routes to the same test server. Hermes otherwise tries the main model on 503.
+        import yaml
+        self.extension('riset')
+        server = self.enterContext(FakeLLMServer(aux=[Error(status=503), Text('restored')]))
+        config = self.home / 'config.yaml'
+        settings = yaml.safe_load(config.read_text())
+        settings['model'].update(base_url=server.base_url, default='single-model')
+        settings['auxiliary'] = dict(transient_retries=0, original_chrome_automation=dict(
+            provider='custom', model='single-model', base_url=server.base_url))
+        config.write_text(yaml.safe_dump(settings))
+        self.rows = ['A17']
+        self.driver(SETUP + RESEARCH + "create(bind('ringkas_baru'))\n" + MODEL_FAILURE)
+        self.assertEqual(len(server.requests), 1)
+        self.driver(SETUP + RESEARCH + RECEIPT + """
+summary, = list_jobs()
+check(create(bind('hitung_baru')), dict(status='ok', new=1))
+check(summary, dict(status='ok', new=1, summary='restored'))
+""")
+        self.assertFalse(server.main_requests())
+        self.assertEqual(len(server.aux_requests()), 2)
+
     def test_automation_package_update_adds_and_retires_a_job(self):
         model = self.extension('riset')
         self.rows = ['A17', 'A17']
@@ -155,10 +288,10 @@ def update(version, names, code):
     manifest.write_text(json.dumps(dict(json.loads(manifest.read_text()), version=version, automations=names)))
     module.write_text(code)
     install_site(lambda _: True, manifest.parent)
-update('2', ['hitung_baru','lain'], source + '\\ndef lain(context, inputs): return hitung_baru(context, inputs)\\n')
+update('3', ['hitung_baru','ringkas_baru','lain'], source + '\\ndef lain(context, inputs): return hitung_baru(context, inputs)\\n')
 secondary = create(bind('lain'))
 check(secondary, dict(status='ok', new=1))
-update('3', ['hitung_baru'], source)
+update('4', ['hitung_baru','ringkas_baru'], source)
 check(secondary, dict(status='inactive'))
 check(primary, dict(status='ok', new=0))
 """)
@@ -200,7 +333,7 @@ from site_packages import disable_site, restore_site
 job = create(bind('hitung_baru'))
 disable_site('riset')
 check(job, dict(status='inactive'))
-restore_site(lambda _: True, 'riset', '1')
+restore_site(lambda _: True, 'riset', '2')
 config = home / 'config.yaml'
 settings = yaml.safe_load(config.read_text())
 settings['plugins'].update(enabled=[], disabled=[plugin.name])
@@ -399,6 +532,16 @@ assert (scripts / 'runs').read_text().splitlines() == ['no occurrence'] * 3
 """)
         self.assertFalse(model.main_requests() or model.aux_requests())
 
+
+MODEL_FAILURE = """
+job, = list_jobs()
+trigger_job(job['id'])
+assert tick(verbose=False, sync=True) == 1
+info = get_job(job['id'])
+assert info['last_status'] == 'error'
+assert 'model_unavailable' in info['last_error']
+assert 'private-error-canary' not in info['last_error']
+"""
 
 RECEIPT = """
 from cron.jobs import get_cron_output_dir

@@ -587,6 +587,18 @@ class ProviderTests(unittest.TestCase):
                                        session_id='chat', config=self.config())
         self.assertIn(result['args']['session'], provider.owners)
 
+    def test_extension_completion_uses_hermes_only_when_called(self):
+        ctx = Mock()
+        plugin.register(ctx)
+        provider = ctx.register_browser_provider.call_args.args[0]
+        self.addCleanup(provider.unload)
+        ctx.llm.complete.assert_not_called()
+        ctx.llm.complete.return_value.text = 'result'
+        messages = [{'role': 'user', 'content': 'sample'}]
+        self.assertEqual(provider.complete_site(messages), 'result')
+        ctx.llm.complete.assert_called_once_with(messages=messages, task='original_chrome_automation')
+        self.assertEqual(ctx.register_auxiliary_task.call_args.args[0], 'original_chrome_automation')
+
     def test_provider_profile_control_and_namespace_hook_are_registered(self):
         ctx = Mock()
         plugin.register(ctx)

@@ -180,7 +180,7 @@ def _monitor_window(session):
 @contextmanager
 def _browser_task(binding, open_task):
     attempt = uuid.uuid4().hex
-    with open_task(attempt) as (call, provider, cleanup):
+    with open_task(attempt) as (call, provider, cleanup, complete):
         selected = call('chrome_profiles', action='select', chrome_device=binding['device'], profile=binding['profile'])
         if selected['selected_profile'] != binding['profile']:
             raise RuntimeError('Unexpected Chrome profile')
@@ -190,7 +190,7 @@ def _browser_task(binding, open_task):
             raise RuntimeError('Unexpected browser session owner')
         (_, window), = provider._browser_sessions(name)
         cleanup.enter_context(_monitor_window(window))
-        yield call, attempt
+        yield call, attempt, complete
 
 
 def run_monitor(package, monitor_id, open_task):
@@ -198,7 +198,7 @@ def run_monitor(package, monitor_id, open_task):
     binding = _active(package, monitor_id)
     if not binding:
         return {'status': 'inactive'}
-    with _browser_task(binding, open_task) as (call, attempt):
+    with _browser_task(binding, open_task) as (call, attempt, _):
         code = _SCAN.format(plugin=PLUGIN_ID, package=package, monitor_id=monitor_id, attempt=attempt)
         output = call('browser_exec', code=code, timeout_s=60)['output']
         return json.loads(output.split('MONITOR ', 1)[1])
@@ -216,6 +216,10 @@ def _job_files(root, index, binding):
             return version, source
 
 
+def _job_file(root, package, key):
+    return root / _identifier(package) / '.jobs' / (_identifier(key) + '.json')
+
+
 def bind_automation(package, job, *, url, device, profile, account=None, inputs=None):
     """Bind a declared job without importing it, opening Chrome or scheduling anything."""
     binding = _binding(package, job, url, account, device, profile)
@@ -224,7 +228,7 @@ def bind_automation(package, job, *, url, device, profile, account=None, inputs=
     with _change() as (root, index):
         if not _job_files(root, index, binding):
             raise ValueError('No active automation for this page')
-        file = root / package / '.jobs' / (key + '.json')
+        file = _job_file(root, package, key)
         file.parent.mkdir(mode=0o700, exist_ok=True)
         _publish(file, binding)
         index.setdefault('jobs', {}).setdefault(package, {})[key] = dict(job=job, digest=_digest(binding))
@@ -237,7 +241,7 @@ def _automation(package, key, version=None):
     expected = index.get('jobs', {}).get(package, {}).get(key)
     if not expected:
         return
-    file = root / _identifier(package) / '.jobs' / (_identifier(key) + '.json')
+    file = _job_file(root, package, key)
     try:
         binding = json.loads(file.read_text(encoding='utf-8'))
         if (_digest(binding) != expected['digest'] or binding['package'] != package or binding['job'] != expected['job']
@@ -250,14 +254,24 @@ def _automation(package, key, version=None):
         return binding, *files
 
 
-def _record_new(key, ids):
-    """Count stable event IDs once per binding, including across concurrent runs."""
+def _event_key(key, event):
+    if not isinstance(event, str) or not event.strip():
+        raise ValueError('Missing event id')
+    return _key(key, event)
+
+
+@contextmanager
+def _progress():
     with closing(sqlite3.connect(_sites().parent / 'automations.sqlite3')) as db, db:
         db.execute('CREATE TABLE IF NOT EXISTS seen (event TEXT PRIMARY KEY)')
+        yield db
+
+
+def _record_new(key, ids):
+    """Count stable event IDs once per binding, including across concurrent runs."""
+    with _progress() as db:
         for event in ids:
-            if not isinstance(event, str) or not event.strip():
-                raise ValueError('Missing event id')
-            db.execute('INSERT OR IGNORE INTO seen VALUES (?)', (_key(key, event),))
+            db.execute('INSERT OR IGNORE INTO seen VALUES (?)', (_event_key(key, event),))
         return db.total_changes
 
 
@@ -334,10 +348,11 @@ class _Inactive(Exception):
 
 
 class _Context:
-    def __init__(self, call, package, key, version):
+    def __init__(self, call, package, key, version, complete=None):
         self.call = call
         self.identity = package, key, version
         self.first = True
+        self._complete = complete
 
     def check(self):
         if not _automation(*self.identity):
@@ -360,6 +375,45 @@ class _Context:
         self.check()
         return _record_new(self.identity[1], ids)
 
+    def process_new(self, ids, process):
+        """Process unseen IDs once per binding. A missing result leaves the batch pending."""
+        self.check()
+        package, key, _ = self.identity
+        try:
+            lock = _job_file(_sites(), package, key).open('rb')
+        except FileNotFoundError:
+            raise _Inactive() from None
+        with lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            self.check()
+            fresh = []
+            with _progress() as db:
+                for event in dict.fromkeys(ids):
+                    if not db.execute('SELECT 1 FROM seen WHERE event=?', (_event_key(key, event),)).fetchone():
+                        fresh.append(event)
+            if not fresh:
+                return None
+            # Other bindings can write to SQLite while the model is running.
+            result = process(fresh)
+            if result is not None:
+                self.record_new(fresh)
+            return result
+
+    def complete(self, instructions, data):
+        """Request text from the profile's Hermes route, without tools or chat history."""
+        self.check()
+        messages = [{'role': 'system', 'content': instructions},
+                    {'role': 'user', 'content': json.dumps(data)}]
+        try:
+            text = self._complete(messages)
+        except Exception:
+            # Provider exceptions can include request data. Keep them out of cron output.
+            raise RuntimeError('model_unavailable') from None
+        self.check()
+        if not isinstance(text, str) or not text.strip():
+            raise RuntimeError('model_unavailable')
+        return text
+
 
 def run_automation(package, key, open_task):
     """Load the verified bytes only in the job process, after selecting its owned Chrome task."""
@@ -368,8 +422,8 @@ def run_automation(package, key, open_task):
         return {'status': 'inactive'}
     binding, version, source = active
     try:
-        with _browser_task(binding, open_task) as (call, _):
-            context = _Context(call, package, key, version)
+        with _browser_task(binding, open_task) as (call, _, complete):
+            context = _Context(call, package, key, version, complete)
             context.check()
             namespace = {'__name__': 'site_automation'}
             exec(compile(source, f'{package}/{version}/automation.py', 'exec'), namespace)
