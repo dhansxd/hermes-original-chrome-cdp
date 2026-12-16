@@ -183,10 +183,14 @@ Chrome connection are running.
 
 ## Manage experimental site catalogs
 
-On `codex/chrome-site-extensions`, give Hermes a local JSON file and name the
-site you want to add or update. For example, ask Hermes to install
-`demo-inbox.json` for the inbox page, then check account `shop` and item `new`
-in a new task. Use the actual site and selectors in place of this fixture.
+On `codex/chrome-site-extensions`, tell Hermes which site and controls
+you want to reuse. For example, “Map the inbox link on this site and save
+it for my next visit.” Hermes inspects the page, chooses stable selectors,
+writes the JSON and calls `install_site` to save it in the active Hermes
+profile. Ordinary browsing leaves the catalog unchanged.
+
+The following example shows the format Hermes writes for a test inbox.
+The account and item IDs are supplied at lookup time.
 
 ```json
 {
@@ -209,7 +213,7 @@ trailing slash. Omit `paths` to cover all routes on the listed origins.
 Queries and fragments are ignored. A match requires one visible account,
 one item with the requested ID and one visible control inside it.
 
-Hermes and manual callers use the same Python helpers inside native
+Hermes uses the following Python helpers inside native
 `browser_exec`. From the active profile's `plugins/original-chrome-default`
 directory, import `install_site`, `disable_site` and `restore_site` from
 `site_packages`, and `read_site` from `site_reader`.

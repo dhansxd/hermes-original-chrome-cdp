@@ -12,7 +12,7 @@ Read [PLAN.md](PLAN.md), [HANDOFF.md](HANDOFF.md), the README and the tutorial b
 - Use one selected device. Report a failure on that device. Use the actual Chrome profile through CDP without copying cookies or starting a second Chrome application.
 - Ordinary task windows close when the task ends. Keep a window when requested, resume its exact session in the same conversation, and close it when requested. The same ownership and resume rules apply to every website and Hermes entry point. Keep the existing stop, interruption, disconnect and cleanup behavior.
 - Use Hermes’s official plugin manager. Document the manual browser-provider selection and switch-back steps. Keep Hermes chat, replies, tools, core, Browser Harness and 9Router upstream.
-- Reusable clicks, site extensions, catalog import and export, and learning belong on an experimental branch. Preserve its history and previous user data during stable upgrades.
+- Reusable clicks, site extensions and catalog management belong on an experimental branch. Hermes authors and saves site catalogs. Never add a plugin recorder or derive catalog changes automatically from browser activity. Preserve its history and previous user data during stable upgrades.
 
 ## Working in this repository
 
