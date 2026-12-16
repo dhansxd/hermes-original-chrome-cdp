@@ -28,7 +28,7 @@ Untuk situs riset, pengguna bisa meminta Hermes membuka sumber pertama atau memb
 
 ### Riwayat tindakan dapat tertukar
 
-**Hasil F1.** [Pengamatan](../site_observer.py#L241) dan [eksekusi](../site_actions.py#L259) memakai [identitas yang sama](../site_observer.py#L16). Dalam [pengujian ulang di Chrome](../tests/live_site_publishing.py#L134), A menerima satu publikasi meski paket diperbarui lalu diganti. B menerima satu publikasi setelah pekerjaan baru membentuk titik awal sendiri. Kedua situs mencatat nol balasan komentar. [Catatan F1](superpowers/plans/2026-12-16-site-extension-host.md#f1-riwayat-terpisah) menjelaskan migrasi dan batas uji.
+**Hasil F1.** [Pengamatan](../site_observer.py#L245) dan [eksekusi](../site_actions.py#L259) memakai [identitas yang sama](../site_observer.py#L16). Dalam [pengujian ulang di Chrome](../tests/live_site_publishing.py#L134), A menerima satu publikasi meski paket diperbarui lalu diganti. B menerima satu publikasi setelah pekerjaan baru membentuk titik awal sendiri. Kedua situs mencatat nol balasan komentar. [Catatan F1](superpowers/plans/2026-12-16-site-extension-host.md#f1-riwayat-terpisah) menjelaskan migrasi dan batas uji.
 
 **Sebelum F1.** Pemeriksaan halaman memakai origin dan rute. Pengamatan dan eksekusi mengelompokkan riwayat berdasarkan ID paket, akun dan jenis pekerjaan. Ini mencampurkan identitas paket dengan identitas situs.
 

@@ -2,7 +2,7 @@
 
 **Keputusan produk** — Pengguna bisa meminta Hermes menambahkan kemampuan untuk satu situs, menggunakannya, lalu mencabutnya tanpa mengganti plugin browser. Plugin tetap berfungsi saat tidak ada ekstensi terpasang.
 
-**Status 16 Desember 2026** — Format 1 sudah bisa dipakai untuk pencocokan kontrol. Format 2, pemuatan kode ekstensi dan eksekusi mandiri dengan riwayat yang terikat ke pekerjaan masih berupa rancangan. Instalasi default belum memakai eksperimen ini.
+**Status 16 Desember 2026** — Format 1 sudah bisa dipakai untuk pencocokan kontrol. F2 membuktikan pemantauan daftar format 1 dengan riwayat per pekerjaan tanpa model pada halaman lokal. Format 2 dan pemuatan kode ekstensi masih berupa rancangan. Instalasi default belum memakai eksperimen ini.
 
 **Mulai di sini** — [Rencana implementasi F1–F7](../plans/2026-12-16-site-extension-host.md) · [Bukti dan keterbatasan](#kondisi-saat-ini-dan-tujuan-pengembangan) · [Catatan eksperimen 0–6](#riwayat-eksperimen-0-6)
 
@@ -86,7 +86,7 @@ Tidak perlu menambahkan Chrome kedua, menyalin cookie, mengganti Browser Harness
 
 [Uji sesudah tahap 6](../../SITE-PACKAGES-REVIEW.md) menemukan riwayat tindakan bisa tertukar ketika satu ID paket berpindah situs dan tindakan bisa terulang ketika ID paket diganti. F1 memperbaiki kedua kasus itu pada simulasi lokal. Simulasi masih memuat empat pekerjaan sosial di Python bersama. Tool `site_draft` terdaftar walaupun profil kosong. Ini menjadi pekerjaan migrasi.
 
-**Batas uji tanpa agent.** Pada `1d97dbe` dengan Hermes 1.0.2 dan Chrome 159 di macOS 27.2.1, skrip `no_agent` berhasil membaca kontrol lokal lewat `browser_exec` tanpa panggilan model. Percobaan ini memakai interpreter Python Hermes yang dipilih eksplisit dan pembantu tugas dari tes repo. Pencocokan menghasilkan `matched`, tetapi proses skrip tidak menerima identitas eksekusi cron sehingga pengamatan menghasilkan `missing_state`. Jalur agent simulasi pada halaman yang sama menghasilkan `matched` dan `baseline`. Pembersihan jendela lulus pada keduanya. Verifikasi pengikatan riwayat, kepemilikan sesi dan interupsi untuk otomasi mandiri. [Audit dispatch](../../SITE-EXTENSIONS-AUDIT.md) mencatat perbedaan pemanggilan hook.
+**Uji awal sebelum F2.** Pada `1d97dbe` dengan Hermes 1.0.2 dan Chrome 159 di macOS 27.2.1, skrip `no_agent` berhasil membaca kontrol lokal lewat `browser_exec` tanpa panggilan model. Percobaan ini memakai interpreter Python Hermes yang dipilih eksplisit dan pembantu tugas dari tes repo. Pencocokan menghasilkan `matched`, tetapi proses skrip tidak menerima identitas eksekusi cron sehingga pengamatan menghasilkan `missing_state`. Jalur agent simulasi pada halaman yang sama menghasilkan `matched` dan `baseline`. Pembersihan jendela lulus pada keduanya. [Audit dispatch](../../SITE-EXTENSIONS-AUDIT.md) mencatat perbedaan pemanggilan hook.
 
 Untuk katalog yang bisa dipasang sekarang, agent mengikuti [format 1 di tutorial](../../TUTORIAL.md#manage-experimental-site-catalogs). Lihat [contoh navigasi Threads](../../examples/threads-navigation.json). Simpan selector dan nama atribut untuk mengenali akun serta sasaran. Nilai formulir, isi pesan dan identitas pribadi tidak masuk ke katalog.
 
@@ -179,7 +179,9 @@ Misalnya, Hermes dapat mengambil beberapa selector alternatif untuk tombol yang 
 
 Jadwalkan lewat Hermes hanya bila diminta. Untuk alur seperti riset, periksa hasil pencarian dan halaman sumber yang dipilih. Untuk alur yang mengubah situs, tentukan sasaran dan bukti perubahan yang sesuai dengan pekerjaan itu.
 
-**Jalur yang diusulkan.** Hermes memicu satu skrip lokal dengan `no_agent`. Skrip memilih pekerjaan yang sudah diikat di profil, membuka tugas lewat dispatcher native dan memuat kode ekstensi hanya untuk pekerjaan itu. Kode memakai kontrol yang sama dengan jalur interaktif. Pemanggilan alat tetap melewati hook kepemilikan. Setiap akhir tugas, kegagalan atau interupsi harus membersihkan jendela sesuai kontrak provider.
+**Hasil F2.** [Pelaksana pemantauan](../../../site_runner.py) memakai riwayat tersendiri untuk setiap ikatan. Uji setelah restart menemukan satu entri baru dan nol pengulangan tanpa panggilan model. [Skrip terpisah](../../../scripts/site_monitor_host.py) bergantung pada API internal Hermes 1.0.2. Ulangi [uji F2](../plans/2026-12-16-site-extension-host.md#f2-pembacaan-terjadwal-tanpa-agent) setelah perubahan Hermes. Pembatalan paksa dapat menunda pembersihan tab sampai pemantauan berikutnya. Waktu jadwal asli belum tersedia bagi skrip.
+
+**Jalur yang diusulkan untuk kode ekstensi.** Hermes memicu satu skrip lokal dengan `no_agent`. Skrip memilih pekerjaan yang sudah diikat di profil, membuka tugas lewat dispatcher native dan memuat kode ekstensi hanya untuk pekerjaan itu. Kode memakai kontrol yang sama dengan jalur interaktif. Pemanggilan alat tetap melewati hook kepemilikan. Setiap akhir tugas, kegagalan atau interupsi harus membersihkan jendela sesuai kontrak provider.
 
 **Pemicu dan identitas.** Pisahkan identitas pekerjaan yang tersimpan, satu percobaan eksekusi dan kejadian yang ingin ditangani. Untuk pemantauan, ID entri dari situs dapat mengenali kejadian yang sama pada beberapa pemeriksaan. Untuk satu publikasi per jadwal, sumber waktu yang dimaksud harus terbukti. Jangan menebaknya dari waktu mulai skrip, jadwal berikutnya atau baris eksekusi terbaru. Jika tidak tersedia, biarkan tindakan yang bergantung padanya tertahan. Katalog dan pemeriksaan baca tetap dapat dikembangkan.
 
@@ -227,7 +229,7 @@ Jangan menjanjikan pengiriman tepat satu kali melalui DOM. Masih ada sela antara
 
 ## 7. Urutan implementasi dan syarat lulus
 
-**Rencana aktif.** F1 lulus pada dua situs lokal. Lanjutkan [F2, pembacaan terjadwal tanpa agent](../plans/2026-12-16-site-extension-host.md#f2-pembacaan-terjadwal-tanpa-agent). Huruf F menandai tahap fondasi. Nomor 0–6 pada akhir dokumen merujuk ke eksperimen lama.
+**Rencana aktif.** F1 dan pemantauan F2 lulus pada simulasi lokal. Lanjutkan [F3, siklus hidup paket](../plans/2026-12-16-site-extension-host.md#f3-siklus-hidup-paket). Huruf F menandai tahap fondasi. Nomor 0–6 pada akhir dokumen merujuk ke eksperimen lama.
 
 | Tahap | Hasil yang harus bisa ditunjukkan |
 |---|---|

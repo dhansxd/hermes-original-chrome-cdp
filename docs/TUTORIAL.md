@@ -336,6 +336,54 @@ deduplication inside that Hermes profile. Separate Hermes data directories
 cannot coordinate. This test covers simulated lists with explicit page
 boundaries. It does not establish the read behavior of any live inbox.
 
+### Monitor a list without an agent
+
+On the experimental branch, Hermes can schedule a read-only format 1
+list with zero model calls. Install the catalog first. When the user
+requests a scheduled check, import the helper from the installed plugin
+as above and create one launcher for the chosen job. For the local
+[test fixture](../tests/live_site_no_agent.py), `origin` is the server's
+loopback origin and `dm` is the installed catalog ID.
+
+```python
+from site_runner import bind_monitor
+
+script = bind_monitor('dm', 'count', url=origin + '/dm',
+                      account='shop', device='local', profile='Default')
+```
+
+Use the actual account ID, selected device and Chrome profile directory
+ID for the requested list. The binding file in the active Hermes profile
+stores those values and the list URL. Use a stable list URL without
+secrets. The generated file in the profile's `scripts` directory refers
+to this binding by ID. Binding alone neither opens Chrome nor schedules
+a job.
+
+Pass the returned filename as `script` to Hermes cron with `no_agent=True`
+and the requested schedule. If the profile has no default Python that
+can import Hermes, use the Hermes project's Python as the job's
+`interpreter`. Pause and resume the existing job through Hermes. Reuse
+its launcher across runs. A new binding starts its own history.
+
+The first complete read establishes a baseline. Later runs return counts
+and reasons. A different visible account leaves the checkpoint in place.
+Disabled or removed packages return `inactive` before navigation. Inspect
+the result even when the script exits successfully. `monitors.sqlite3`
+contains hashed event IDs and scan summaries. It supplies no delivery
+ticket or scheduled instant. The original agent-driven observation and
+action ledger remains separate.
+
+The [standalone script](../scripts/site_monitor_host.py) uses the Hermes
+host dispatcher and session hooks tested on Hermes 1.0.2. The plugin
+validator flags these imports as private. Run the [integration tests](../tests/live_site_no_agent.py)
+after Hermes upgrades. The browser provider does not import that script.
+
+Ordinary completion, errors and graceful interruption close the task
+window. If Hermes force-kills a running script, its marked tab can stay
+open until the next active monitor in the same Hermes and Chrome profile
+connects to the same Chrome process. Recovery checks the target ID and
+skips markers locked by live monitors.
+
 ## Simulate request acceptance and DM replies
 
 Stage 4 is for synthetic fixtures served on `127.0.0.1` only. The

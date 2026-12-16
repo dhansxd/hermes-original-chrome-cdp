@@ -22,14 +22,14 @@
 | Tahap | Hasil mandiri | Lokasi utama |
 |---|---|---|
 | [F1](#f1-riwayat-terpisah) | Identitas situs dan efek stabil | `site_observer.py`, `site_actions.py` |
-| [F2](#f2-pembacaan-terjadwal-tanpa-agent) | Pemeriksaan terjadwal tanpa model yang bisa melanjutkan riwayat | `plugin.py`, `site_observer.py`, pelaksana lokal `site_runner.py` |
+| [F2](#f2-pembacaan-terjadwal-tanpa-agent) | Pemeriksaan terjadwal tanpa model yang bisa melanjutkan riwayat | `site_runner.py`, `scripts/site_monitor_host.py`, `site_observer.py` |
 | [F3](#f3-siklus-hidup-paket) | Pengelolaan paket per profil | `site_packages.py` |
 | [F4](#f4-kontrol-siap-pakai) | Akses langsung dari permintaan biasa | `site_reader.py`, `skills/chrome-profiles/SKILL.md`, `plugin.py` |
 | [F5](#f5-otomasi-kode) | Kode berjalan dengan nol panggilan model | `site_runner.py`, ekstensi uji |
 | [F6](#f6-model-opsional) | Model dipakai hanya pada langkah yang relevan | `site_runner.py`, akses model Hermes |
 | [F7](#f7-pelepasan-dan-regresi) | Provider bebas logika sosial permanen | `site_actions.py`, `site_observer.py`, `site_packages.py`, `plugin.py`, `plugin.yaml` |
 
-F1 lulus pada simulasi lokal. Lanjutkan dari F2. F2 menguji batas integrasi paling awal. F3 dan F4 cukup menggunakan jalur interaktif. Bila F2 menemukan batas penjadwal, lanjutkan keduanya dan catat fungsi otomatis mana yang masih tertahan. Uji F5 dan F6 hanya untuk pemicu yang sudah terbukti. Tahap 0–6 dalam catatan lama adalah pembanding historis.
+F1 dan pemantauan F2 lulus pada simulasi lokal. Lanjutkan dari F3. F3 dan F4 cukup menggunakan jalur interaktif. Bila F2 menemukan batas penjadwal, lanjutkan keduanya dan catat fungsi otomatis mana yang masih tertahan. Uji F5 dan F6 hanya untuk pemicu yang sudah terbukti. Tahap 0–6 dalam catatan lama adalah pembanding historis.
 
 ## F1 Riwayat terpisah
 
@@ -69,15 +69,36 @@ Validasi dan 392 tes provider `6b9b106` lulus. Semua 57 berkas terlacak di insta
 
 **Risiko teknis** — Pada Hermes `750c82d8c6ea`, [identitas cron](https://github.com/NousResearch/hermes-agent/blob/750c82d8c6ea29fe0d431cd71d4baef86692eb64/cron/execution_identity.py#L1) terikat pada proses host. [Skrip](https://github.com/NousResearch/hermes-agent/blob/750c82d8c6ea29fe0d431cd71d4baef86692eb64/cron/scheduler_script.py#L511) berjalan di proses terpisah. [Hook plugin](../../../plugin.py#L860) hanya memanggil `record_run` ketika identitas host tersedia.
 
-- [ ] Simpan percobaan audit sebagai `tests/live_site_no_agent.py`. Gunakan profil sementara dari `ActionFixture` di `tests/live_site_actions.py`, dispatcher dari `tests/native_host.py` dan dua job lokal dengan halaman yang sama. Pilih interpreter Python Hermes secara eksplisit bila instalasi sementara tidak memiliki interpreter bawaan. Panggil `trigger_job` lalu `tick` seperti di `tests/live_site_observer.py`.
-- [ ] Catat kedua hasil pembanding. Pemeriksaan melalui agent simulasi menghasilkan `matched` dan `baseline`. Jalur `no_agent` menghasilkan `matched` dan `missing_state`, tanpa panggilan model. Pemeriksaan kedua setelah satu entri baru harus menemukan tepat satu kejadian.
-- [ ] Ikat pekerjaan lokal ke profil, perangkat, situs, akun bila ada, ID ekstensi dan nama pekerjaan saat dibuat. Gunakan peluncur di direktori skrip profil Hermes yang merujuk ke ikatan tersimpan itu. Saat berjalan, baca ikatan aktif dan buat identitas percobaan lokal terpisah. Jangan membuat identitas cron palsu atau menulis langsung ke basis data penjadwal Hermes.
-- [ ] Buktikan pembacaan ulang melalui catatan pemantauan yang hanya menyimpan kemajuan pekerjaan tersebut. Pertahankan pemeriksaan `ctx.current_cron_execution()` pada jalur lamanya. Ikatan lokal tidak dapat digunakan sebagai bukti waktu penjadwalan ataupun sebagai tiket pengiriman. Uji peluncur lama setelah penghapusan dan pemasangan ulang paket.
-- [ ] Di `site_runner.py`, uji satu tugas milik pelaksana dengan jalur `handle_function_call` yang memicu hook sesuai [audit](../../SITE-EXTENSIONS-AUDIT.md). Tutup sesi dalam pembersihan akhir. Buktikan dukungan pada versi Hermes yang terpasang. Jangan mengganti handler, memakai `ctx.dispatch_tool` yang melewati hook pada pembanding, atau mengimpor pembantu tes dalam produksi.
-- [ ] Untuk pemantauan, ikat hasil dengan identitas entri yang diamati di situs. Untuk tindakan per jadwal, buktikan sumber waktu kejadian yang dimaksud, uji keterlambatan dan pengulangan. Jika Hermes tidak menyediakannya secara andal ke skrip, catat batas itu dan jangan aktifkan tindakan tersebut. Jangan memakai waktu saat proses dimulai sebagai pengganti.
-- [ ] Uji job dinonaktifkan, perubahan akun, dua tugas pada profil yang sama, penghentian saat browser terbuka, kegagalan skrip, restart dan jendela milik pengguna. Periksa penghitung model utama dan tambahan dari server uji.
+- [x] Simpan percobaan audit sebagai `tests/live_site_no_agent.py`. Gunakan profil sementara dari `ActionFixture` di `tests/live_site_actions.py`, dispatcher dari `tests/native_host.py` dan dua job lokal dengan halaman yang sama. Pilih interpreter Python Hermes secara eksplisit bila instalasi sementara tidak memiliki interpreter bawaan. Panggil `trigger_job` lalu `tick` seperti di `tests/live_site_observer.py`.
+- [x] Catat kedua hasil pembanding. Pemeriksaan melalui agent simulasi menghasilkan `matched` dan `baseline`. Jalur `no_agent` menghasilkan `matched` dan `missing_state`, tanpa panggilan model. Pemeriksaan kedua setelah satu entri baru harus menemukan tepat satu kejadian.
+- [x] Ikat pekerjaan lokal ke profil, perangkat, situs, akun bila ada, ID ekstensi dan nama pekerjaan saat dibuat. Gunakan peluncur di direktori skrip profil Hermes yang merujuk ke ikatan tersimpan itu. Saat berjalan, baca ikatan aktif dan buat identitas percobaan lokal terpisah. Jangan membuat identitas cron palsu atau menulis langsung ke basis data penjadwal Hermes.
+- [x] Buktikan pembacaan ulang melalui catatan pemantauan yang hanya menyimpan kemajuan pekerjaan tersebut. Pertahankan pemeriksaan `ctx.current_cron_execution()` pada jalur lamanya. Ikatan lokal tidak dapat digunakan sebagai bukti waktu penjadwalan ataupun sebagai tiket pengiriman. Uji peluncur lama setelah penghapusan dan pemasangan ulang paket.
+- [x] Di `site_runner.py`, uji satu tugas milik pelaksana dengan jalur `handle_function_call` yang memicu hook sesuai [audit](../../SITE-EXTENSIONS-AUDIT.md). Tutup sesi dalam pembersihan akhir. Buktikan dukungan pada versi Hermes yang terpasang. Jangan mengganti handler, memakai `ctx.dispatch_tool` yang melewati hook pada pembanding, atau mengimpor pembantu tes dalam produksi.
+- [x] Untuk pemantauan, ikat hasil dengan identitas entri yang diamati di situs. Untuk tindakan per jadwal, buktikan sumber waktu kejadian yang dimaksud, uji keterlambatan dan pengulangan. Jika Hermes tidak menyediakannya secara andal ke skrip, catat batas itu dan jangan aktifkan tindakan tersebut. Jangan memakai waktu saat proses dimulai sebagai pengganti.
+- [x] Uji job dinonaktifkan, perubahan akun, dua tugas pada profil yang sama, penghentian saat browser terbuka, kegagalan skrip, restart dan jendela milik pengguna. Periksa penghitung model utama dan tambahan dari server uji.
 
 **Lulus untuk pemantauan** — Tugas baru membaca status sebelumnya tanpa giliran agent utama, memilih target tepat, memanggil model nol kali dan menutup hanya jendelanya sendiri. Nyatakan hasil uji waktu jadwal secara terpisah.
+
+
+### Hasil uji F2
+
+16 Desember 2026 · macOS 27.2.1 arm64 · Chrome 159.0.8154.107 · Hermes 1.0.2 (`750c82d8c6ea`) · Python 3.14.9 · profil Hermes sementara · halaman loopback · pembanding F1 `c86f4c2` · implementasi `1ff8f18`.
+
+**Hasil utama.** [Pelaksana](../../../site_runner.py) menggunakan `chrome_profiles` dan `browser_exec` melalui [skrip host](../../../scripts/site_monitor_host.py). Pemeriksaan pertama menyimpan kondisi awal. Setelah proses dimulai ulang dan satu entri ditambahkan, pembacaan dengan akun lain menghasilkan `partial` dan nol tambahan. Akun semula menemukan tepat satu entri. Pemicu berikutnya menemukan nol tambahan. Jumlah panggilan model utama dan tambahan di jalur pemantauan masing-masing nol. Tidak ada klik atau pengiriman ke situs.
+
+| Pemeriksaan | Pembanding | Hasil F2 |
+|---|---|---|
+| Validasi dan unit | 474 unit termasuk 79 tes situs lulus | 480 unit termasuk 85 tes situs lulus. Validasi lulus dengan peringatan impor internal di skrip host. |
+| [Pembacaan lama](../../../tests/live_site_observer.py) | 21 siklus lulus dalam 131,459 detik | 21 siklus lulus dalam 131,927 detik. Identitas dari host tetap cocok dengan catatan Hermes. |
+| [Dua jalur tanpa ikatan lokal](../../../tests/live_site_no_agent.py) | Agent simulasi menghasilkan `matched` dan `baseline`. Skrip langsung menghasilkan `matched` dan `missing_state`. Pelaksana baru belum tersedia. | Kedua perilaku lama tetap sama. Jalur baru menyimpan kemajuan di `monitors.sqlite3` dan tidak membuat `observations.sqlite3`. |
+| Enam pengujian integrasi F2 | Fitur belum tersedia | Lulus dalam 85,194 detik. Seluruh pemeriksaan akhir melaporkan nol jendela uji tersisa. |
+| Jeda, nonaktif, penghapusan dan pemasangan ulang ID yang sama | Belum ada peluncur | Nol kunjungan dari job yang dijeda, paket nonaktif atau peluncur lama. Penghapusan disimulasikan di profil sementara sampai API F3 tersedia. |
+
+**Penghentian.** Perubahan tujuan halaman membuat skrip gagal dan membersihkan jendelanya. SIGTERM saat halaman masih dimuat tidak memajukan posisi baca. Uji pembatalan asli lewat `_run_job_script` awalnya menyisakan satu tab meski proses berikutnya sudah selesai. Hermes dapat memakai SIGKILL sehingga blok pembersihan Python tidak berjalan. F2 menandai tab yang sudah diketahui pemiliknya, memakai penguncian berkas selama pemantauan dan memulihkan tab yang ditinggalkan pada pemantauan aktif berikutnya dalam profil dan proses Chrome yang sama. Tab tugas lain tetap berfungsi. Penghentian paksa sebelum penandaan atau tanpa pemantauan lanjutan tidak memiliki jaminan pembersihan langsung. Riwayat yang sudah selesai disimpan tetap berlaku.
+
+**Batas penjadwalan.** Uji satu pemicu terlambat dua detik, satu pemeriksaan jadwal ulang dan dua pemicu manual. Host mencatat waktu kejadian semula. Ketiga proses skrip menerima `None` dari `current_cron_execution()` tanpa argumen waktu atau variabel `SCHEDULED_INSTANT`. Identitas percobaan lokal hanya berlaku untuk pemantauan. Jangan mengaktifkan pengiriman per slot dari jalur ini.
+
+**Kompatibilitas.** Uji impor publik awal gagal ketika bootstrapping Hermes berada di modul plugin. Kini hanya skrip mandiri yang memuat dispatcher dan hook internal Hermes. Provider dan tes manifest tetap utuh. Validator tetap memperingatkan dependensi skrip tersebut. Jalankan ulang [uji integrasi F2](../../../tests/live_site_no_agent.py) setiap kali Hermes berubah. [Panduan penggunaan](../../TUTORIAL.md#monitor-a-list-without-an-agent) menjelaskan ikatan dan peluncur. Validasi serta 392 tes provider `6b9b106` lulus. Seluruh 57 berkas instalasi default identik dan tidak ada modul Python tambahan di direktori utama.
 
 ## F3 Siklus hidup paket
 
