@@ -190,10 +190,10 @@ writes the JSON and calls `install_site` to save it in the active Hermes
 profile. Ordinary browsing leaves the catalog unchanged.
 
 Format 1 supports one control selector inside an identified item for an
-account. It cannot yet describe several named controls on one page or
-a custom workflow. The optional Threads example uses the same format
-as any other site. Disabling a catalog keeps its versions available for
-restoration. Use `remove_site` to delete all versions of one catalog.
+account. Use [format 2](#manage-format-2-extensions) for several named
+controls or a custom workflow. Disabling a catalog keeps its versions
+available for restoration. Use `remove_site` to delete all versions of
+one catalog.
 
 The following example shows the format Hermes writes for a test inbox.
 The account and item IDs are supplied at lookup time.
@@ -500,6 +500,35 @@ processing. Check all configured routes before using private data.
 The plugin leaves the profile's retry and fallback policy unchanged.
 The returned summary is part of the job output. Choose its delivery
 destination accordingly.
+
+### Use the optional Threads controls
+
+Ask Hermes to install the [Threads directory](examples/threads/) in the
+intended Hermes profile. Pass the directory to `install_site(js, path)`.
+The [manifest](examples/threads/manifest.json) contains six controls for
+the Indonesian desktop interface at `https://www.threads.com`. Installation
+starts no jobs. In a new task, try “Buka permintaan pesan Threads-ku.”
+
+| Control | Where to use it | What to verify after the click |
+|---|---|---|
+| `profil_saya` | Main navigation | The path matches the expected profile. |
+| `kotak_masuk` | Main navigation | The inbox is selected. The link ends in `/messages/` and the page may use `/messages`. |
+| `permintaan_pesan` | Inbox | The path is `/messages/requests`. Check for a help dialog. |
+| `buka_postingan` | A post with a linked timestamp | The path matches the requested post. |
+| `kolom_komentar` | The requested post's detail page | The inline “Balas ke” field has focus. |
+| `editor_postingan` | Main navigation | The “Utas baru” dialog contains an editor. |
+
+For [named lookups](#use-named-controls), pass the expected account's
+relative profile link as `account` on every call. Verify it against the
+requested account. For `buka_postingan`, also pass the timestamp link's
+exact relative `href` as `target`. Check the post path again before
+focusing the comment field. Keep both values out of the manifest.
+Opening the requests tab does not select a request. Focusing an editor
+leaves its contents untouched.
+
+Disable with `disable_site("threads")`, restore with
+`restore_site(js, "threads", "2")` or remove with `remove_site("threads")`.
+The format 1 example below has a separate ID.
 
 ### Check a Threads link
 

@@ -14,7 +14,9 @@ from site_reader import list_controls, resolve_control
 print(list_controls(js))
 ```
 
-Choose the package and control name that match the request. Pass only the exact IDs listed in `requires`, as `target=` for the requested row and `account=` for the requested account. In the same call as the action, resolve again on the intended tab. For example, given the chosen `package`, `name` and requested `row_id`:
+When a named control matches, try `resolve_control` before searching for the button yourself. For `requires`, inspect the chosen control's `account` or `target` selector and attribute via `from site_packages import site_manifests` and `site_manifests(js('location.origin'))`. For the current account, read the attribute from the single visible account marker, ignoring hidden copies. For a specified account or row, check against the requested identity. Keep IDs local and pass only the required `account=` and `target=` values.
+
+Resolve on the intended tab in the same call as the action. For example, given the chosen `package`, `name` and requested `row_id`:
 
 ```python
 hit = resolve_control(js, package, name, target=row_id)

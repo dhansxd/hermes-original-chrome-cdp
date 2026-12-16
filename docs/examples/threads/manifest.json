@@ -1,0 +1,68 @@
+{
+  "format": 2,
+  "id": "threads",
+  "version": "2",
+  "origins": [
+    "https://www.threads.com"
+  ],
+  "controls": {
+    "profil_saya": {
+      "account": {
+        "selector": "[role=\"navigation\"] a[role=\"link\"][href^=\"/@\"]:has(svg)",
+        "attribute": "href"
+      },
+      "selectors": [
+        "[role=\"navigation\"] a[role=\"link\"][href^=\"/@\"]:has(svg)"
+      ]
+    },
+    "kotak_masuk": {
+      "account": {
+        "selector": "[role=\"navigation\"] a[role=\"link\"][href^=\"/@\"]:has(svg)",
+        "attribute": "href"
+      },
+      "selectors": [
+        "[role=\"navigation\"] a[href=\"/messages/\"]"
+      ]
+    },
+    "permintaan_pesan": {
+      "account": {
+        "selector": "[role=\"navigation\"] a[role=\"link\"][href^=\"/@\"]:has(svg)",
+        "attribute": "href"
+      },
+      "selectors": [
+        "a[href=\"/messages/requests\"]"
+      ]
+    },
+    "buka_postingan": {
+      "account": {
+        "selector": "[role=\"navigation\"] a[role=\"link\"][href^=\"/@\"]:has(svg)",
+        "attribute": "href"
+      },
+      "selectors": [
+        "time[datetime]"
+      ],
+      "target": {
+        "selector": "a[role=\"link\"][href^=\"/@\"][href*=\"/post/\"]:has(time[datetime])",
+        "attribute": "href"
+      }
+    },
+    "kolom_komentar": {
+      "account": {
+        "selector": "[role=\"navigation\"] a[role=\"link\"][href^=\"/@\"]:has(svg)",
+        "attribute": "href"
+      },
+      "selectors": [
+        "[data-pressable-container] div[role=\"textbox\"][contenteditable=\"true\"][data-lexical-editor][aria-placeholder^=\"Balas ke\" i]:not([role=\"dialog\"] *)"
+      ]
+    },
+    "editor_postingan": {
+      "account": {
+        "selector": "[role=\"navigation\"] a[role=\"link\"][href^=\"/@\"]:has(svg)",
+        "attribute": "href"
+      },
+      "selectors": [
+        "[role=\"navigation\"] [role=\"button\"]:has(svg[title=\"Utas baru\"])"
+      ]
+    }
+  }
+}
