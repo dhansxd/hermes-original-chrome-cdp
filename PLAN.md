@@ -19,7 +19,7 @@ Install, enable, update, disable and remove through the [documented Hermes lifec
 
 Develop site extensions on `codex/chrome-site-extensions`, based on `codex/chrome-login-verification` at `6b9b106` (0.22.0). Use `refactor/native-browser-site-controls`, `restore-native-browser` and `experiment/mac-native-click-catalog` as historical references only. Do not resume or merge those experiments.
 
-Fix [issues found in everyday use](docs/superpowers/plans/2026-12-16-site-extension-host.md#perbaikan-dari-pemakaian-harian) on this same branch alongside the PRD milestones. Keep F3 on track while addressing sign-in issues. Use the installed plugin as the comparison build and leave the default Hermes installation unchanged during development.
+Fix [issues found in everyday use](docs/superpowers/plans/2026-12-16-site-extension-host.md#perbaikan-dari-pemakaian-harian) on this same branch alongside the PRD milestones. Use the installed plugin as the comparison build and leave the default Hermes installation unchanged during development.
 
 The goal is to let Hermes add, update and remove site catalogs and automations independently of plugin releases. Each site can have its own named controls and workflows. A control can be used directly or in several workflows. Removing one workflow must preserve the rest. Threads is an optional example, including when its catalog ships in this repository.
 
@@ -31,9 +31,9 @@ Use local fixtures to build one extension interface. Choose any external source 
 
 Hermes is the sole author of site mappings. It inspects the relevant DOM, chooses stable selectors, writes the catalog and explicitly calls `install_site` to save it in the active Hermes profile. Keep plugin-side recording, background review and automatic catalog edits out of scope. Ordinary browsing leaves catalog content unchanged. Keep page actions in native `browser_exec` and schedules in Hermes. F2 [monitors a list without an agent](docs/TUTORIAL.md#monitor-a-list-without-an-agent) using a separate read-only history per binding. The standalone launcher uses Hermes host internals verified on 1.0.2. Recheck its dispatcher and cleanup after Hermes updates. It has no verified scheduled instant for sending or publishing.
 
-**Current limits.** Format 1 looks up a single control within an identified item for a known account. Disabling retains saved versions. Individual package deletion, multiple named controls per page and reusable site-defined workflows remain open. The four social actions below are local test cases. See the [cross-site acceptance criteria](docs/superpowers/specs/2026-12-16-site-extensions-design.md#uji-paket-lintas-situs).
+**Current limits.** Format 1 looks up a single control within an identified item for a known account. [Format 2](docs/TUTORIAL.md#manage-format-2-extensions) stores named controls and an optional Python module. Package management never runs the module or creates a schedule. Disabling retains versions. Removing revokes the installation and its monitor bindings, including for old tasks after reinstallation. The four social actions below are local test cases. See the [cross-site acceptance criteria](docs/superpowers/specs/2026-12-16-site-extensions-design.md#uji-paket-lintas-situs).
 
-Follow the [active foundation plan F1–F7](docs/superpowers/plans/2026-12-16-site-extension-host.md). F1 separates list checkpoints from action evidence in local simulations. Keep the [cross-site history checks](docs/SITE-PACKAGES-REVIEW.md#riwayat-tindakan-dapat-tertukar). Continue with F3, independent package lifecycle management. Prove independent lifecycle management, named controls and code execution before adding optional model calls. Move the four social simulations to removable test extensions. Test with an empty profile and two unrelated local sites. No third-party extension or live site is required for this work.
+Follow the [active foundation plan F1–F7](docs/superpowers/plans/2026-12-16-site-extension-host.md). F1 separates list checkpoints from action evidence in local simulations. Keep the [cross-site history checks](docs/SITE-PACKAGES-REVIEW.md#riwayat-tindakan-dapat-tertukar). F3 verifies package management on two local sites. Continue with F4, resolving named controls for ordinary requests. Prove code execution in F5 before adding optional model calls. Move the four social simulations to removable test extensions. Test with an empty profile and two unrelated local sites. No third-party extension or live site is required for this work.
 
 **Historical experiments 0–6.** The links below document earlier evidence. The experimental branch does not yet host executable extensions.
 
@@ -161,9 +161,14 @@ manager must match a single source on that confirmation. A verification
 action on an empty tab watches the original document for up to five seconds.
 A late sheet is reported without applying credentials from the earlier call.
 
-An inspection returns immediately by default. In the same turn, use
+Treat `user_action_required` as an observation. Check the request and
+available steps in the same task before asking for help. A past Keychain
+reference alone does not authorize its use. An inspection returns
+immediately by default. In the same turn, use
 `wait_for_verification=true` only while verification is in progress and
 no other step is available. Reassess after each wait of up to 10 seconds.
+If the final inspection times out, recheck the original page while still
+owned. Do not assume dismissal or replay the action.
 A separate `chrome_prompt` on a tab result never triggers waiting. Leave
 password-display requests alone and continue on the sign-in form when
 usable. After a verification press, check the original page first and

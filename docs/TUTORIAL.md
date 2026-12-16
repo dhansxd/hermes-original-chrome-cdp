@@ -193,7 +193,7 @@ Format 1 supports one control selector inside an identified item for an
 account. It cannot yet describe several named controls on one page or
 a custom workflow. The optional Threads example uses the same format
 as any other site. Disabling a catalog keeps its versions available for
-restoration. The plugin has no command to delete one catalog yet.
+restoration. Use `remove_site` to delete all versions of one catalog.
 
 The following example shows the format Hermes writes for a test inbox.
 The account and item IDs are supplied at lookup time.
@@ -221,15 +221,17 @@ one item with the requested ID and one visible control inside it.
 
 Hermes uses the following Python helpers inside native
 `browser_exec`. From the active profile's `plugins/original-chrome-default`
-directory, import `install_site`, `disable_site` and `restore_site` from
+directory, import `install_site`, `list_sites`, `disable_site`, `restore_site` and `remove_site` from
 `site_packages`, and `read_site` from `site_reader`.
 
 | Request | Call |
 |---|---|
 | Install a local file or update it with a new version string | `install_site(js, path)` |
+| List installed versions and see which are active | `list_sites()` |
 | Check the current page after it loads | `read_site(js, "shop", "new")` |
 | Disable on the next lookup in all tasks | `disable_site("demo-inbox")` |
 | Reactivate a stored version | `restore_site(js, "demo-inbox", "1")` |
+| Remove every stored version and detach its monitors | `remove_site("demo-inbox")` |
 
 The first lookup on an indexed origin fixes the catalog versions for that
 task. Check an update or rollback in a new task. If more than one catalog
@@ -244,6 +246,42 @@ Use the helpers for subsequent changes. Installation checks the format and
 CSS syntax. Verify the actual selectors on the page with `read_site`.
 Keep a separate copy of your source files outside the plugin data directory
 if you plan a full uninstall.
+
+### Manage format 2 extensions
+
+For a manifest with named controls, give `install_site(js, path)` the
+directory containing `manifest.json`. A minimal search form needs one file.
+
+```json
+{
+  "format": 2,
+  "id": "formulir",
+  "version": "1",
+  "origins": ["https://formulir.example"],
+  "controls": {
+    "cari": {"selectors": ["input[type='search']"]}
+  }
+}
+```
+
+For the [research example](superpowers/specs/2026-12-16-site-extensions-design.md#rancangan-paket-situs),
+include `automation.py` with a top-level function for each name in
+`automations`. Installation checks selector syntax and function declarations
+without importing the module. Change the version when editing either file.
+The index checks the manifest and module together. Use the same listing,
+disable, restore and removal calls as for format 1.
+
+In a new task, import `site_manifests` from `site_packages` and use
+`list(site_manifests(js('location.origin')))` to inspect the active manifests
+for that origin. This checks package integrity. It does not check the route
+or resolve a named control. Format 2 currently stores the definitions only.
+No jobs are created and no extension code runs.
+
+Removal revokes the installation before deleting its directory. If cleanup
+was interrupted, repeat the removal or reinstall that ID to finish cleanup.
+Old tasks and monitor launchers stay disconnected after reinstallation.
+Other packages, external source files and history remain in place.
+Hermes still owns the schedule. An old launcher returns `inactive`.
 
 ### Check a Threads link
 

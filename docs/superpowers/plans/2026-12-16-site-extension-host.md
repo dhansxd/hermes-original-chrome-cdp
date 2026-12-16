@@ -15,7 +15,7 @@
 - Gunakan `codex/chrome-site-extensions`. Pembanding provider ialah `6b9b106`, pembanding kode eksperimen ialah `1d97dbe`. Pertahankan registrasi, handler dan schema native. Jangan mengubah core Hermes, Browser Harness, 9Router, profil default atau cabang lama.
 - Gunakan profil Hermes sementara, halaman loopback dan data sintetis. Lindungi tab manual, tab tugas lain dan retensi yang diminta. Tidak ada pembuatan konten nyata, pengiriman eksternal atau penyalinan cookie.
 - Hermes menyusun katalog saat diminta. Jangan merekam klik, menjalankan kode saat mendeteksi domain atau memasang repo luar. Pemilihan sumber dan adaptasi untuk situs tertentu menunggu permintaan terpisah.
-- Nama fungsi baru di bawah adalah usulan antarmuka, belum tersedia. Pertahankan pemanggilan format 1 yang sudah dipakai untuk membaca katalog. Setiap tahap memuat pengujian gagal, perubahan terkecil, uji ulang dan pemeriksaan regresi.
+- Nama fungsi pada tahap yang masih tertunda adalah usulan antarmuka. Pertahankan pemanggilan format 1 yang sudah dipakai untuk membaca katalog. Setiap tahap memuat pengujian gagal, perubahan terkecil, uji ulang dan pemeriksaan regresi.
 
 ## Perbaikan dari pemakaian harian
 
@@ -23,7 +23,7 @@ Kerjakan temuan dari penggunaan Hermes sehari-hari di `codex/chrome-site-extensi
 
 ### Login ChatGPT lewat Google pada 16 Desember 2026
 
-**Status terbuka.** Login berhasil di tab semula. Pengguna perlu mengingatkan Hermes agar melanjutkan verifikasi otomatis. Hermes meminta bantuan **sebelum** terjadi timeout. Memperbaiki waktu tunggu saja belum menyelesaikan masalah itu.
+**Status 16 Desember.** Waktu tunggu dan panduan diperbaiki di `fa89834`. Keputusan model pada dialog nyata masih perlu diamati. Pada sesi awal, login berhasil di tab semula. Pengguna perlu mengingatkan Hermes agar melanjutkan verifikasi otomatis. Hermes meminta bantuan **sebelum** terjadi timeout. Memperbaiki waktu tunggu saja belum menyelesaikan masalah itu.
 
 **Bukti sesi.** Riwayat Hermes profil default pukul 16:53:31–17:03:56 WIB, plugin 0.22.0 (`6b9b106`). Durasi dari permintaan sampai laporan berhasil sekitar 4 menit 8 detik.
 
@@ -38,11 +38,14 @@ Kerjakan temuan dari penggunaan Hermes sehari-hari di `codex/chrome-site-extensi
 
 **Simulasi terpisah.** Pada `6b9b106` dan `1fc2a87`, seluruh 12 tes tunggu lama lulus. Dengan jam tiruan dan dialog yang tetap terbuka, pemeriksaan 85 ms yang dimulai pada detik ke-9,945 melewati batas 10 detik dan menghasilkan error yang sama. Simulasi 80, 90 dan 100 ms mengembalikan status dialog. Log sesi tidak mencatat durasi setiap pemeriksaan sehingga penyebab persis timeout tersebut belum terbukti.
 
-**Perbaikan yang perlu diuji**
+**Hasil perbaikan di cabang eksperimen**
 
-- [ ] **Keputusan agent.** Perjelas [skill Chrome](../../../skills/chrome-profiles/SKILL.md#L42) dan [deskripsi alat](../../../plugin.py#L957). Uji bahwa `user_action_required` saja tidak langsung memicu permintaan bantuan. Periksa konteks dialog dan langkah yang masih tersedia dalam tugas yang sama. Setelah verifikasi, pastikan login dari halaman akun.
-- [ ] **Referensi Keychain.** Skill yang dibaca Hermes sudah menyebut `verification_keychain`. Telusuri mengapa referensi yang diperlukan baru ditemukan di percakapan lama. Uji sesi baru dengan dan tanpa referensi yang diizinkan untuk tugas tersebut. Jangan menyimpan kredensial di plugin atau menyamakan riwayat dengan izin.
-- [ ] **Batas waktu.** Tambahkan kasus 85 ms ke [tes tunggu](../../../tests/test_auth_prompt.py#L1584). Periksa [perulangan tunggu](../../../native_auth.py#L572) dan [batas waktu Accessibility](../../../consent.py#L118). Saat waktu habis di tengah pemeriksaan, pertahankan batas 10 detik, periksa ulang tab asal bila masih dimiliki, dan hindari kesimpulan bahwa dialog sudah tertutup atau tindakan perlu diulang.
+- [x] **Panduan agent.** [Skill Chrome](../../../skills/chrome-profiles/SKILL.md#L46) dan [deskripsi alat](../../../plugin.py#L954) meminta Hermes memeriksa konteks, halaman dan langkah yang tersedia sebelum meminta bantuan. Gunakan sumber yang sesuai dan sudah diizinkan dalam tugas sebelum menunggu. [Tes registrasi Hermes](../../../tests/live_native_auth.py#L16) gagal pada dua sumber panduan lama dan lulus pada kandidat. Tes membaca panduan yang dimuat melalui `skill_view` dan registrasi alat.
+- [x] **Referensi Keychain.** Nama layanan baru terlihat setelah pencarian riwayat pada sesi tersebut. Skill menjelaskan parameter. [Plugin](../../../plugin.py#L534) meneruskan nilai dari panggilan itu dan [pembaca](../../../native_auth.py#L534) tidak memilih layanan bawaan. Riwayat saja tidak memberi izin. Pada `6b9b106` dan kandidat, tiga sesi provider simulasi yang terpisah diuji berurutan. Tanpa referensi, tidak ada pembacaan atau penekanan tombol. Dengan referensi tiruan, satu pembacaan dan satu konfirmasi menghasilkan `verification_submitted`. Sesi tanpa referensi berikutnya kembali menghasilkan nol pembacaan dan nol konfirmasi.
+- [x] **Waktu tunggu.** [Tes 85 ms](../../../tests/test_auth_prompt.py#L1615) dan kasus pembacaan terakhir yang mendadak melambat gagal pada kode awal. [Perulangan](../../../native_auth.py#L572) sekarang memperhitungkan durasi pembacaan sebelumnya. Pada 85 ms, pemeriksaan ke-17 selesai pada detik ke-9,445. Hasilnya tetap `user_action_required` tanpa pemeriksaan ke-18 yang melewati batas 10 detik. Hasil 80, 90 dan 100 ms tetap sama. Bila waktu habis saat membaca, hasil tidak menyatakan dialog tertutup. Periksa halaman semula bila masih dimiliki tanpa mengulang tindakan. Kegagalan Accessibility lebih awal tetap dilaporkan.
+- [ ] **Pemakaian nyata.** Amati apakah Hermes memilih langkah lanjutan yang tersedia sebelum meminta bantuan saat dialog muncul dalam penggunaan biasa. Tes panduan dan dialog simulasi tidak mengukur keputusan model produksi. Tidak ada login baru, akses Keychain asli atau uji SecurityAgent nyata pada tahap ini.
+
+Pada lingkungan uji F3, validasi dan 392 tes provider `6b9b106` lulus. Kandidat `fa89834` lulus validasi dan 492 unit, termasuk 140 tes dialog dan 94 tes situs. Semua 57 berkas terlacak pada instalasi default tetap sama dengan `6b9b106`. Tidak ada tambahan modul Python di direktori utama instalasi.
 
 ## Urutan dan lokasi kerja
 
@@ -56,7 +59,7 @@ Kerjakan temuan dari penggunaan Hermes sehari-hari di `codex/chrome-site-extensi
 | [F6](#f6-model-opsional) | Model dipakai hanya pada langkah yang relevan | `site_runner.py`, akses model Hermes |
 | [F7](#f7-pelepasan-dan-regresi) | Provider bebas logika sosial permanen | `site_actions.py`, `site_observer.py`, `site_packages.py`, `plugin.py`, `plugin.yaml` |
 
-F1 dan pemantauan F2 lulus pada simulasi lokal. Lanjutkan dari F3. F3 dan F4 cukup menggunakan jalur interaktif. Bila F2 menemukan batas penjadwal, lanjutkan keduanya dan catat fungsi otomatis mana yang masih tertahan. Uji F5 dan F6 hanya untuk pemicu yang sudah terbukti. Tahap 0–6 dalam catatan lama adalah pembanding historis.
+F1, pemantauan F2 dan pengelolaan paket F3 lulus pada simulasi lokal. Lanjutkan dari F4 dengan jalur interaktif. Uji F5 dan F6 hanya untuk pemicu yang sudah terbukti. Tahap 0–6 dalam catatan lama adalah pembanding historis.
 
 ## F1 Riwayat terpisah
 
@@ -119,7 +122,7 @@ Validasi dan 392 tes provider `6b9b106` lulus. Semua 57 berkas terlacak di insta
 | [Pembacaan lama](../../../tests/live_site_observer.py) | 21 siklus lulus dalam 131,459 detik | 21 siklus lulus dalam 131,927 detik. Identitas dari host tetap cocok dengan catatan Hermes. |
 | [Dua jalur tanpa ikatan lokal](../../../tests/live_site_no_agent.py) | Agent simulasi menghasilkan `matched` dan `baseline`. Skrip langsung menghasilkan `matched` dan `missing_state`. Pelaksana baru belum tersedia. | Kedua perilaku lama tetap sama. Jalur baru menyimpan kemajuan di `monitors.sqlite3` dan tidak membuat `observations.sqlite3`. |
 | Enam pengujian integrasi F2 | Fitur belum tersedia | Lulus dalam 85,194 detik. Seluruh pemeriksaan akhir melaporkan nol jendela uji tersisa. |
-| Jeda, nonaktif, penghapusan dan pemasangan ulang ID yang sama | Belum ada peluncur | Nol kunjungan dari job yang dijeda, paket nonaktif atau peluncur lama. Penghapusan disimulasikan di profil sementara sampai API F3 tersedia. |
+| Jeda, nonaktif, penghapusan dan pemasangan ulang ID yang sama | Belum ada peluncur | Nol kunjungan dari job yang dijeda, paket nonaktif atau peluncur lama. Pada F2 penghapusan disimulasikan di profil sementara. F3 mengulanginya dengan API paket. |
 
 **Penghentian.** Perubahan tujuan halaman membuat skrip gagal dan membersihkan jendelanya. SIGTERM saat halaman masih dimuat tidak memajukan posisi baca. Uji pembatalan asli lewat `_run_job_script` awalnya menyisakan satu tab meski proses berikutnya sudah selesai. Hermes dapat memakai SIGKILL sehingga blok pembersihan Python tidak berjalan. F2 menandai tab yang sudah diketahui pemiliknya, memakai penguncian berkas selama pemantauan dan memulihkan tab yang ditinggalkan pada pemantauan aktif berikutnya dalam profil dan proses Chrome yang sama. Tab tugas lain tetap berfungsi. Penghentian paksa sebelum penandaan atau tanpa pemantauan lanjutan tidak memiliki jaminan pembersihan langsung. Riwayat yang sudah selesai disimpan tetap berlaku.
 
@@ -131,12 +134,31 @@ Validasi dan 392 tes provider `6b9b106` lulus. Semua 57 berkas terlacak di insta
 
 **Lokasi** — Kembangkan `site_packages.py` dan `tests/test_site_packages.py`. Gunakan direktori versi, indeks profil dan mekanisme pemulihan yang ada. `package_lifecycle.py` tetap mengelola uninstall plugin secara keseluruhan.
 
-- [ ] Gunakan [contoh format 2](../specs/2026-12-16-site-extensions-design.md#rancangan-paket-situs) untuk ekstensi riset dan manifest formulir tanpa `automations`. Uji bahwa format 1 masih terbaca dan versi sekarang menolak format 2.
-- [ ] Pertahankan `install_site(js, path)` untuk JSON lama. Tambahkan dukungan direktori dengan `manifest.json` dan `automation.py` opsional. Simpan isi lengkap versi, termasuk hash modul bila ada. Baca manifest sebagai data. Uji bahwa mendaftar, memasang dan melihat paket tidak menjalankan modul.
-- [ ] Gunakan kembali `disable_site(name)` dan `restore_site(js, name, version)` untuk mematikan, mengaktifkan kembali dan memulihkan. Sediakan `remove_site(name)` untuk mencabut akses dan menghapus versi paket itu saja. Lepas ikatan job terkait. Bila proses putus, indeks tidak boleh menghidupkan kembali paket dari sisa berkas.
-- [ ] Uji pembaruan gagal, ID sama dengan isi berbeda, pemuatan ulang, profil berbeda dan pembaruan saat sesi aktif. Tugas memakai satu versi selama berjalan, tetapi pencabutan harus berlaku sebelum efek berikutnya. Jangan biarkan pemasangan ulang ID sama menghidupkan tugas lama.
+- [x] Gunakan [contoh format 2](../specs/2026-12-16-site-extensions-design.md#rancangan-paket-situs) untuk ekstensi riset dan manifest formulir tanpa `automations`. Uji bahwa format 1 masih terbaca dan pembanding `4e16468` menolak format 2.
+- [x] Pertahankan `install_site(js, path)` untuk JSON lama. Tambahkan dukungan direktori dengan `manifest.json` dan `automation.py` opsional. Simpan isi lengkap versi, termasuk hash modul bila ada. Baca manifest sebagai data. Uji bahwa mendaftar, memasang dan melihat paket tidak menjalankan modul.
+- [x] Gunakan kembali `disable_site(name)` dan `restore_site(js, name, version)` untuk mematikan, mengaktifkan kembali dan memulihkan. Sediakan `remove_site(name)` untuk mencabut akses dan menghapus versi paket itu saja. Lepas ikatan job terkait. Bila proses putus, indeks tidak boleh menghidupkan kembali paket dari sisa berkas.
+- [x] Uji pembaruan gagal, ID sama dengan isi berbeda, pemuatan ulang, profil berbeda dan pembaruan saat sesi aktif. Tugas memakai satu versi selama berjalan, tetapi pencabutan harus berlaku sebelum efek berikutnya. Jangan biarkan pemasangan ulang ID sama menghidupkan tugas lama.
 
 **Lulus** — Pasang dua paket, perbarui dan pulihkan satu, nonaktifkan, aktifkan, hapus lalu muat ulang. Paket kedua, riwayat dan instalasi plugin tetap utuh. Belum ada job baru.
+
+### Hasil uji F3
+
+16 Desember 2026 · macOS 27.2.1 arm64 · Chrome 159.0.8154.107 · Hermes 1.0.2 (`750c82d8c6ea`) · Python 3.14.9 · profil sementara dan dua origin loopback · dispatcher Hermes dan `browser_exec` native.
+
+| Pemeriksaan | Pembanding `4e16468` | Implementasi F3 `3712970` |
+|---|---|---|
+| Validasi dan unit | Lulus, 480 tes termasuk 85 tes situs | Lulus, 489 tes termasuk 94 tes situs |
+| [Paket dalam Chrome](../../../tests/live_site_packages.py) | 1 tes, 3 tugas format 1 | 1 tes, 5 tugas dengan format 1 dan 2, CSS rusak ditolak, 2 paket format 2 dilepas |
+| [Pemantau Hermes](../../../tests/live_site_no_agent.py) | 6 tes dengan penghapusan simulasi | 6 tes dengan `remove_site`, peluncur lama tetap tanpa kunjungan setelah pemasangan ulang |
+| Tugas lama sesudah hapus dan pasang ulang ID serta versi sama | `matched` saat penghapusan disimulasikan | `no_package`. Tugas baru menerima versi terpasang. |
+
+[Uji paket](../../../tests/test_site_packages.py) membuktikan pembaruan atomik, pemulihan, dua profil dan pendeteksian perubahan modul. Contoh riset memiliki dua fungsi dan perintah yang menggagalkan impor di tingkat modul. Tidak ada impor saat memasang, melihat atau memulihkan. Paket formulir cukup memakai manifest. Pada volume Mac yang mengabaikan besar kecil huruf, dua ID pernah berbagi direktori sehingga penghapusan merusak paket lain. Uji regresi kini menolak ID kedua yang memakai direktori sama.
+
+[Penghapusan](../../../site_packages.py#L340) mencabut ikatan di indeks sebelum membersihkan direktori versi dan pemantau. Bila pembersihan terputus, pemanggilan ulang atau pemasangan ulang menyelesaikannya. [Uji gangguan](../../../tests/test_site_runner.py) membuktikan riwayat pemantau utuh. Jadwal tetap dikelola Hermes. Tidak ada jadwal baru dari pemasangan paket. Peluncur yang kehilangan ikatan mengembalikan `inactive`.
+
+Uji lintas proses memakai profil sementara yang sudah berisi JSON dan pilihan tugas dari `4e16468`. Pada kandidat, tugas lama tetap memakai versi 1 sesudah pembaruan. Tugas baru membaca versi 2 dan contoh riset di PRD. Pemasangan ulang sesudah penghapusan hanya tersedia untuk tugas baru. Untuk uji ini, arahkan profil sementara di dalam proses Python Hermes yang sudah aktif. Mengatur `HERMES_HOME` sebelum menjalankan CLI sempat memicu penyiapan dependensi terpisah yang dihentikan dan direktori sementara dibersihkan.
+
+Pada uji akhir dengan panduan paket baru, `skill_view` menampilkan keenam fungsi pengelolaan dan pembacaan paket. `live_site_packages.py` lulus dalam 21,032 detik dan enam tes `live_site_no_agent.py` lulus dalam 83,314 detik. Jalur paket dan pemantau `no_agent` memakai nol panggilan model. Pembanding terpisah dalam tes host memakai model terprogram. Tidak ada klik, pengiriman atau jendela uji tersisa. Validator tetap memperingatkan impor internal Hermes di skrip pemantau F2. Uji host juga menampilkan peringatan manifest plugin WhatsApp yang sama pada pembanding. F3 belum mencocokkan kontrol bernama atau mengeksekusi Python ekstensi.
 
 ## F4 Kontrol siap pakai
 

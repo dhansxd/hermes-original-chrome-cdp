@@ -6,7 +6,7 @@ isolated task windows. Hermes registers and runs its own `browser_exec` tool.
 Use the helpers described by the installed Hermes version for all page interactions.
 
 See the [setup tutorial](docs/TUTORIAL.md) and the [stable provider contract](PLAN.md).
-The [site extensions experiment](PLAN.md#site-extensions-experiment) on `codex/chrome-site-extensions` supports [installing and restoring read-only site catalogs](docs/TUTORIAL.md#manage-experimental-site-catalogs) independently of the plugin version. Ask Hermes to map the requested controls and save the catalog. Ordinary browsing leaves the mappings unchanged. On local test pages it can [monitor a list with zero model calls](docs/TUTORIAL.md#monitor-a-list-without-an-agent), [count new items](docs/TUTORIAL.md#observe-simulated-lists-on-a-schedule), [accept requests and reply to DMs](docs/TUTORIAL.md#simulate-request-acceptance-and-dm-replies), and [reply to comments and publish on a schedule](docs/TUTORIAL.md#simulate-comment-replies-and-scheduled-posts). The [earlier button catalog](https://github.com/dhansxd/hermes-original-chrome-cdp/tree/restore-native-browser) is a historical reference only.
+The [site extensions experiment](PLAN.md#site-extensions-experiment) on `codex/chrome-site-extensions` supports [managing site catalogs](docs/TUTORIAL.md#manage-experimental-site-catalogs) and [storing format 2 packages](docs/TUTORIAL.md#manage-format-2-extensions) independently of the plugin version. Ask Hermes to map the requested controls and save the catalog. Ordinary browsing leaves the mappings unchanged. On local test pages it can [monitor a list with zero model calls](docs/TUTORIAL.md#monitor-a-list-without-an-agent), [count new items](docs/TUTORIAL.md#observe-simulated-lists-on-a-schedule), [accept requests and reply to DMs](docs/TUTORIAL.md#simulate-request-acceptance-and-dm-replies), and [reply to comments and publish on a schedule](docs/TUTORIAL.md#simulate-comment-replies-and-scheduled-posts). The [earlier button catalog](https://github.com/dhansxd/hermes-original-chrome-cdp/tree/restore-native-browser) is a historical reference only.
 An upgrade to stable leaves existing experimental data on disk. Stable does not load it.
 
 The plugin connects through Chrome DevTools Protocol (CDP). Each agent session gets
@@ -331,8 +331,11 @@ account identifiers. After a selection, verify sign-in in the same tab.
 When macOS attaches a secure verification sheet to the current passkey
 confirmation, `auth_prompt` with the original `target` reports
 `state=user_action_required`, `kind=device_verification` and `scope=tab`.
-Recheck that target in the same turn. After verification clears, check the
-page and continue the task.
+Recheck that target in the same turn. Before asking for help or waiting,
+check the current request, the original page and any verification input
+already authorized for this task. A Keychain service name in conversation
+history does not by itself authorize its use. After verification clears,
+check the page and continue the task.
 
 During sign-in, `auth_prompt` also checks for a separate macOS verification dialog.
 A tab result can include a separate `chrome_prompt` with
@@ -361,8 +364,10 @@ is in progress and no other step is available. For a separate system dialog use
 `{"action":"auth_prompt","session":"work","wait_for_verification":true}`.
 For a passkey sheet include the original `target` and any requested manager.
 The plugin checks the requested scope every half second with a 10-second
-polling budget. It returns the current result as soon as the prompt clears
-or changes. Reassess after each wait. If personal input is still needed,
+polling budget. It uses the previous inspection time to decide whether
+another check can finish. If the budget expires mid-read, the result is
+unknown. Recheck the original page while still owned without repeating
+the prior action. Reassess after each wait. If personal input is still needed,
 report the remaining step. A focus or selection request runs once. After dismissal, verify
 the account on the original page, since the user may have cancelled.
 
