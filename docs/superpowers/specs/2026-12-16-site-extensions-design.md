@@ -1,6 +1,10 @@
-# PRD · Ekstensi situs dan otomasi untuk Original Chrome
+# PRD · Satu plugin browser dengan ekstensi per situs
 
-**Status** — Per 16 Desember 2026, cabang eksperimen mendukung [katalog per situs](../../TUTORIAL.md#manage-experimental-site-catalogs), [pengamatan berkala](../../TUTORIAL.md#observe-simulated-lists-on-a-schedule) serta simulasi [penerimaan permintaan dan balasan DM](../../TUTORIAL.md#simulate-request-acceptance-and-dm-replies), [balasan komentar dan posting terjadwal](../../TUTORIAL.md#simulate-comment-replies-and-scheduled-posts) sampai tahap 5. Pada [tahap 6](../plans/2026-12-16-site-compatibility.md), pembaca berhasil mengenali tautan navigasi dan posting di Threads. Penerimaan, balasan dan penerbitan tetap terbatas pada simulasi. Profil default tetap memakai versi sebelumnya.
+**Keputusan produk** — Pengguna bisa meminta Hermes menambahkan kemampuan untuk satu situs, menggunakannya, lalu mencabutnya tanpa mengganti plugin browser. Plugin tetap berfungsi saat tidak ada ekstensi terpasang.
+
+**Status 16 Desember 2026** — Format 1 sudah bisa dipakai untuk pencocokan kontrol. Format 2, pemuatan kode ekstensi dan eksekusi mandiri dengan riwayat yang terikat ke pekerjaan masih berupa rancangan. Instalasi default belum memakai eksperimen ini.
+
+**Mulai di sini** — [Rencana implementasi F1–F7](../plans/2026-12-16-site-extension-host.md) · [Bukti dan keterbatasan](#kondisi-saat-ini-dan-tujuan-pengembangan) · [Catatan eksperimen 0–6](#riwayat-eksperimen-0-6)
 
 **Cabang** — `codex/chrome-site-extensions`, dimulai dari `codex/chrome-login-verification` versi 0.22.0 di `6b9b106`.
 
@@ -16,65 +20,61 @@
 
 **Hermes menyusun dan menyimpan katalog situs.** Pengguna cukup menyebutkan situs dan kontrol yang ingin dipakai kembali. Agent memeriksa DOM, memilih atribut yang stabil, menguji sasaran dan menyimpan hasilnya di profil Hermes yang aktif. Jika tata letak berubah, agent memperbarui paket situs tersebut.
 
-Katalog memberi nama pada kontrol yang bisa dipakai langsung, misalnya tombol pencarian atau pemilih proyek. Otomasi menjelaskan urutan kerja, masukan dan cara memeriksa hasil. Beberapa otomasi dapat memakai kontrol yang sama. Hermes menjalankan langkah melalui `browser_exec` sesuai permintaan, termasuk bila pengguna meminta jadwal.
+### Tiga cara memakai satu ekstensi
+
+Satu plugin browser memuat ekstensi per situs. Setiap ekstensi dapat ditambahkan, diaktifkan, dinonaktifkan, diperbarui dan dihapus secara terpisah. Cara menjalankan pekerjaan ditentukan per tindakan. Satu ekstensi boleh menyediakan satu, dua atau ketiga cara berikut sekaligus.
+
+| Cara | Yang terjadi | Contoh pada ekstensi riset yang sama |
+|---|---|---|
+| Langsung oleh Hermes | Agent memilih kontrol siap pakai lewat namanya. Pengguna cukup menyampaikan tujuan. | “Buka daftar hasil terbaru.” Hermes memakai kontrol `terbaru`. |
+| Otomasi kode | Kode ekstensi menjalankan tugas dari pemicu sampai verifikasi dengan nol panggilan model. | Saat jadwal tiba, buka `terbaru` dan hitung entri baru berdasarkan ID. |
+| Otomasi dengan LLM | Kode mengatur pekerjaan dan hanya memanggil model pada langkah yang memerlukannya. | Buka `terbaru`, ambil entri yang belum ditangani dan minta ringkasan jika ada. |
+
+Kontrol yang sama bisa dipakai oleh agent dan kedua jenis otomasi. Mengaktifkan chatbot tidak membuat pekerjaan lain memerlukan LLM. Menonaktifkan balasan otomatis tetap menyisakan akses langsung ke kotak masuk. Otomasi yang sudah aktif berjalan tanpa menunggu perintah chat baru atau giliran agent utama.
+
+Sumber model mengikuti kebutuhan pekerjaan dan konfigurasi pengguna. Contohnya model Hermes, model lokal di Mac Mini atau layanan API. Kredensial dan pengaturan koneksi tetap di luar katalog. Ketersediaan jalur ini perlu diuji untuk setiap integrasi.
 
 Contoh kebutuhan pengguna mencakup riset, publikasi lintas media sosial, pembuatan video di Google Flow, penggunaan Mini Web dan ChatGPT Web serta pengelolaan akun dan kunci API di dasbor 9Router. Setiap situs memiliki kontrol dan bukti hasil sendiri. Contoh ini belum menyatakan dukungan atau memberikan instruksi untuk menjalankan pekerjaan tersebut. Nilai kunci API tidak masuk katalog.
 
-### Contoh media sosial
-
-Dua permintaan ini bisa digabungkan.
-
-> Pelajari cara membuka permintaan pesan dan membalas DM di Threads untuk akun tokoku. Simpan supaya bisa dipakai lagi.
-
-> Terima permintaan pesan baru dan balas DM yang masuk setiap lima menit pakai model Hermes yang kupilih. Kalau aku sudah membalas, lewati.
-
-Permintaan pertama menghasilkan pengetahuan yang dapat dipakai ulang. Permintaan kedua menentukan akun, tindakan dan jadwal yang aktif. Pengguna tidak perlu menulis selector, memasang kode per situs ke provider, atau mengonfirmasi setiap pesan. Lima menit hanya contoh jadwal. Balasan komentar dan publikasi tetap mengikuti instruksi masing-masing.
-
-**Target keberhasilan pertama** ialah memasang paket untuk dua situs berbeda, menutup sesi, memakainya kembali dari tugas baru, lalu memperbaiki satu paket tanpa mengubah plugin, profil, atau paket lain. Empat pekerjaan di bawah menjadi contoh pengujian media sosial. Situs lain dapat memiliki jenis pekerjaan yang berbeda.
-
-| Pekerjaan | Pemicu dan target | Bukti selesai |
-|---|---|---|
-| Terima permintaan pesan | Permintaan baru untuk akun yang dipilih | Permintaan yang sama berubah menjadi percakapan aktif. Tidak mengirim balasan kecuali balasan juga diminta. |
-| Balas DM | Pesan pelanggan yang belum ditangani di percakapan yang tepat | Ada pesan keluar baru dari akun yang benar, setelah pesan sasaran, dengan identitas atau bukti isi dan urutan yang cocok. |
-| Balas komentar | Komentar baru pada posting yang termasuk cakupan pengguna | Ada balasan dari akun yang dipilih di bawah ID komentar induk yang sama. Komentar tingkat atas tidak dihitung. |
-| Publikasikan posting | Konten yang dipilih pengguna untuk satu waktu atau jadwal berulang | Ada ID atau tautan publikasi baru milik akun itu dengan konten yang sesuai. Satu kejadian jadwal menghasilkan paling banyak satu upaya publikasi yang belum terselesaikan. |
+**Uji penentu.** Pasang ekstensi riset pada profil kosong, lalu tambahkan ekstensi formulir di situs lain. Gunakan kontrol yang sama untuk tiga cara di atas. Matikan ringkasan, perbarui pemetaan dan hapus ekstensi riset. Ekstensi formulir dan penjelajahan biasa harus tetap berfungsi pada versi plugin yang sama. [Threads](#contoh-media-sosial) mengikuti kontrak ini seperti situs lain.
 
 ### Penyusunan dan pemakaian katalog
 
 Hanya agent yang menyusun atau memperbaiki pemetaan. Plugin tidak merekam klik untuk belajar, meninjau riwayat interaksi di latar belakang, atau membuat usulan dan perubahan katalog sendiri. Kunjungan biasa tidak mengubah isi katalog.
 
-Saat agent memanggil `read_site`, plugin mencari paket berdasarkan origin dan rute. Penyimpanan pemetaan dilakukan lewat `install_site`. Pemakaian paket, pencatatan hasil tugas terjadwal dan pencegahan pengiriman ganda tetap terpisah dari penyusunan katalog.
+Penyusunan katalog dan eksekusi adalah dua kegiatan terpisah. Hermes menulis pemetaan saat diminta. Setelah suatu otomasi diaktifkan, kode ekstensi menggunakan pemetaan itu tanpa menunggu percakapan baru. Kunjungan ke situs dan pemasangan paket tidak memulai job.
 
-Tidak ada daftar semua website di kode. Website tanpa paket tetap dilayani oleh kemampuan umum Hermes. Pembuatan dukungan ekstensi membutuhkan satu perubahan awal pada plugin eksperimen. Setelah itu, situs baru yang memakai operasi yang sudah tersedia cukup menambahkan paket. Operasi yang benar-benar baru mungkin tetap membutuhkan pembaruan plugin. Dukungan untuk semua alamat tidak menjamin keberhasilan setiap otomasi.
+Tidak ada daftar semua website di kode. Website tanpa paket tetap dilayani oleh kemampuan umum Hermes. Setelah fondasi tersedia, situs yang memakai operasi umum cukup menambahkan paket. Operasi yang benar-benar baru mungkin tetap membutuhkan pembaruan plugin. Dukungan untuk semua alamat tidak menjamin keberhasilan setiap otomasi.
 
 ## 2. Pembagian tanggung jawab
 
 ```mermaid
 flowchart TD
-    U[Permintaan pengguna] --> H[Hermes]
-    J[Jadwal aktif di Hermes] --> H
-    H --> S[Gunakan perangkat dan profil milik tugas]
-    S --> P[Cocokkan asal dan halaman melalui browser_exec]
-    P -->|Tidak cocok, tugas interaktif| N[browser_exec native]
-    P -->|Cocok| A[Periksa akun, tujuan dan status]
-    P -->|Tidak cocok, tugas otomatis| X[Catat kendala tanpa pengiriman]
-    A -->|Perlu teks| M[Model Hermes tanpa alat]
-    M -->|Draf| A
-    A -->|Langkah yang diminta| N
-    N --> C[Chrome asli melalui provider]
-    C --> V[Periksa hasil pada halaman]
-    V --> R[Catat hasil dan bersihkan jendela tugas]
+    U[Permintaan pengguna] --> H[Hermes memilih kontrol]
+    J[Jadwal Hermes] --> R[Pelaksana kode tanpa agent utama]
+    R --> B[Periksa pekerjaan dan versi ekstensi aktif]
+    B --> E[Kode ekstensi per situs]
+    E -->|Hanya langkah yang membutuhkan model| M[Model pilihan]
+    M -->|Data hasil| E
+    H --> K[Katalog dan operasi browser bersama]
+    E --> K
+    K --> D[Dispatcher Hermes dan sesi milik tugas]
+    D --> N[browser_exec native]
+    N --> C[Chrome asli]
+    C --> V[Periksa hasil dan catat status bila perlu]
 ```
 
 | Bagian | Tanggung jawab |
 |---|---|
 | Hermes | Menyusun, menyimpan dan menguji katalog sesuai permintaan. Mengelola job, model, interupsi, tool dan percakapan. Gunakan [cron bawaan](https://hermesagent.com/docs/user-guide/features/cron) untuk jadwal sekali atau berulang. |
 | Provider 0.22.0 | Tetap mengelola satu perangkat terpilih, profil, sesi asli, izin koneksi, prompt native, kepemilikan dan pembersihan. Pertahankan semua jalur login dan formulir yang sudah ada. |
-| Dukungan ekstensi di plugin eksperimen | Menemukan paket dan versinya, memberikan deskripsi tindakan yang cocok serta menyimpan status kejadian. Gunakan satu cara pemanggilan umum untuk semua situs. |
-| Paket situs | Menjelaskan cara mengenali halaman, akun, objek, kontrol, urutan tindakan dan hasil. Tidak membawa sandi, token, percakapan asli, model atau jadwal aktif. |
+| Dukungan ekstensi di plugin eksperimen | Mengelola ekstensi aktif, menemukan kontrol dan pekerjaan yang tersedia serta menyediakan cara pemanggilan yang sama untuk semua situs. |
+| Ekstensi situs | Menyediakan kontrol bernama dan, bila diperlukan, kode yang mengatur pekerjaan, pemanggilan model dan pemeriksaan hasil khusus situs. |
 | `browser_exec` native | Menjalankan seluruh navigasi, pembacaan DOM, input, klik, unggahan dan pemeriksaan hasil pada tab milik tugas. |
 
 Tidak perlu menambahkan Chrome kedua, menyalin cookie, mengganti Browser Harness, mengubah core Hermes atau menjalankan service worker baru. [Tiga cabang lama](../../SITE-PACKAGES-REVIEW.md#perbandingan-dengan-tiga-cabang-lama) hanya menjadi referensi. [Audit awal](../../SITE-EXTENSIONS-AUDIT.md) menjelaskan alasan menghindari pemanggilan tool bersarang dan penggunaan folder domain Browser Harness sebagai kunci situs.
+
+**Pilihan arsitektur.** Katalog data paling sederhana untuk kontrol langsung. Katalog saja tidak dapat memutuskan urutan kerja yang berubah mengikuti keadaan situs. Memasukkan program setiap situs ke provider akan mengulangi ketergantungan cabang lama. Karena itu, pilih paket lokal berisi data dengan kode opsional. Provider dapat membaca daftar kemampuan tanpa mengimpor kode situs. Hanya pekerjaan yang dipilih yang memuat kode tersebut.
 
 ## 3. Bagaimana situs baru masuk
 
@@ -84,28 +84,86 @@ Tidak perlu menambahkan Chrome kedua, menyalin cookie, mengganti Browser Harness
 
 `disable_site` menonaktifkan pemilihan paket sambil menyimpan versinya. Penghapusan satu katalog dari profil dan pengelolaan otomasi per situs secara terpisah masih perlu dikembangkan.
 
-Dalam simulasi saat ini, jenis pekerjaan, cara memeriksa hasil dan tool `site_draft` masih melekat pada plugin meski profil kosong. Tahap berikutnya perlu memindahkan aturan sosial ke paket contoh dan pengujian. Pertahankan pembacaan katalog format 1 selama peralihan.
+[Uji sesudah tahap 6](../../SITE-PACKAGES-REVIEW.md) menemukan riwayat tindakan bisa tertukar ketika satu ID paket berpindah situs dan tindakan bisa terulang ketika ID paket diganti. Simulasi juga masih memuat empat pekerjaan sosial di Python bersama. Tool `site_draft` terdaftar walaupun profil kosong. Ini menjadi pekerjaan migrasi.
 
-### Rancangan paket situs
-
-Mulai dengan satu berkas JSON per versi. Simpan di direktori data plugin per profil Hermes, misalnya `ctx.state.data_dir/sites/<id>/<versi>/manifest.json`. Pisahkan setelan pengguna dan catatan eksekusi dari paket. Paket boleh hanya berisi katalog. Tidak perlu membuat berkas kosong untuk fitur lain.
-
-| Isi | Kontrak minimal |
-|---|---|
-| Identitas | Versi format, ID paket yang stabil, versi paket, daftar origin dan cakupan halaman. |
-| Katalog | Nama logis, konteks pencarian, peran, label yang relevan, atribut stabil atau selector alternatif, dan jumlah kecocokan yang diharapkan. |
-| Alur opsional | Nama yang ditentukan paket, masukan, prasyarat, referensi kontrol, langkah dan kondisi yang dibaca Hermes, efek yang mungkin timbul serta bukti hasil. |
-| Otomasi opsional | Cara mengenali kejadian, sasaran dan hasil yang sudah ditangani untuk alur terkait. Jadwal dan akun dikelola Hermes sesuai permintaan pengguna. |
+**Batas uji tanpa agent.** Pada `1d97dbe` dengan Hermes 1.0.2 dan Chrome 159 di macOS 27.2.1, skrip `no_agent` berhasil membaca kontrol lokal lewat `browser_exec` tanpa panggilan model. Percobaan ini memakai interpreter Python Hermes yang dipilih eksplisit dan pembantu tugas dari tes repo. Pencocokan menghasilkan `matched`, tetapi proses skrip tidak menerima identitas eksekusi cron sehingga pengamatan menghasilkan `missing_state`. Jalur agent simulasi pada halaman yang sama menghasilkan `matched` dan `baseline`. Pembersihan jendela lulus pada keduanya. Verifikasi pengikatan riwayat, kepemilikan sesi dan interupsi untuk otomasi mandiri. [Audit dispatch](../../SITE-EXTENSIONS-AUDIT.md) mencatat perbedaan pemanggilan hook.
 
 Untuk katalog yang bisa dipasang sekarang, agent mengikuti [format 1 di tutorial](../../TUTORIAL.md#manage-experimental-site-catalogs). Lihat [contoh navigasi Threads](../../examples/threads-navigation.json). Simpan selector dan nama atribut untuk mengenali akun serta sasaran. Nilai formulir, isi pesan dan identitas pribadi tidak masuk ke katalog.
 
+### Rancangan paket situs
+
+**Usulan format 2.** Gunakan direktori versi yang sudah dimiliki plugin di profil Hermes. Satu katalog sederhana cukup memiliki manifest. Tambahkan modul Python lokal hanya bila ada otomasi. Nama berkas dan antarmuka berikut merupakan usulan untuk diuji. Pembaca format 1 saat ini belum memahaminya.
+
+```text
+sites/
+  riset/
+    1/
+      manifest.json
+      automation.py
+  formulir/
+    1/
+      manifest.json
+```
+
+Contoh manifest untuk halaman riset sintetis tanpa akun. Nama tindakan berasal dari ekstensi.
+
+```json
+{
+  "format": 2,
+  "id": "riset",
+  "version": "1",
+  "origins": ["https://riset.example"],
+  "controls": {
+    "terbaru": {
+      "selectors": ["[data-view='latest']", "a[aria-label='Terbaru']"]
+    },
+    "cari": {
+      "selectors": ["input[type='search']"]
+    }
+  },
+  "automations": ["hitung_baru", "ringkas_baru"]
+}
+```
+
+- Gunakan `paths` bila halaman perlu dibatasi. Konteks akun atau objek hanya diperlukan bila target membutuhkannya. Untuk formulir dengan beberapa baris, cari dalam baris yang ID-nya sesuai. Situs publik tidak perlu akun fiktif.
+- Katalog menyimpan cara menemukan kontrol. Pemanggil memilih operasi native yang sesuai, misalnya membaca, mengeklik atau mengisi. Beberapa selector bisa menunjuk ke satu elemen. Jika hasilnya dua elemen berbeda, kembalikan status ambigu.
+- `automations` boleh dihilangkan. Bila ada, setiap nama merujuk pada fungsi di `automation.py`. Modul boleh memiliki fungsi pembantu sendiri. Pemanggil hanya dapat memilih nama yang ditawarkan. Satu pekerjaan bisa bersifat kondisional dan memakai model hanya pada cabang tertentu.
+- Pengaturan akun, status aktif per pekerjaan, sumber model, jadwal dan hasil eksekusi berada di luar direktori versi. Memperbarui paket tidak mengaktifkan kembali pekerjaan yang dimatikan. Jika satu fungsi hilang, hentikan pemanggilannya dan pertahankan pekerjaan lain.
+
+**Contoh eksekusi.** Misalkan ada satu entri baru dengan ID `A17`. Kedua pekerjaan membuka daftar lewat kontrol `terbaru`. Kode dalam ekstensi riset memahami cara membaca ID dan judul dari setiap baris. Pekerjaan `hitung_baru` mencatat satu entri. Pekerjaan `ringkas_baru` masih bisa melihat `A17` dan baru menandainya selesai setelah menerima hasil model. Pada siklus berikutnya, keduanya melewati `A17`. Jika dua pekerjaan bisa menghasilkan efek eksternal yang sama, keduanya berbagi bukti efek untuk mencegah duplikasi.
+
+### Cara Hermes membuat dan merawat ekstensi
+
+1. Identifikasi kebutuhan situs. Cari paket aktif yang sudah memuat kontrol atau pekerjaan tersebut. Gunakan kembali bila sesuai.
+2. Bila diminta membuat atau memperbarui, periksa DOM dan uji kontrol pada tab milik tugas. Tulis manifest dan, jika diperlukan, kode otomasi. Uji sasaran, keadaan akhir dan kasus ambigu.
+3. Pasang versi tersebut di profil aktif. Mulai tugas baru dengan permintaan biasa. Periksa bahwa Hermes menemukan dan menggunakan kontrol tanpa disebutkan nama file atau fungsi pembaca.
+4. Jika pengguna meminta penjadwalan, ikat job Hermes hanya ke pekerjaan yang dipilih. Pengguna tetap dapat menggunakan kontrol secara langsung.
+
+| Operasi | Hasil yang diharapkan |
+|---|---|
+| Pasang atau perbarui | Terbitkan satu versi lengkap secara atomik setelah pemeriksaan. Jika gagal, pertahankan versi sebelumnya. Tugas berjalan tidak mencampur berkas dua versi. |
+| Jeda satu otomasi | Jeda job Hermes untuk pekerjaan itu. Pekerjaan lain dan kontrol yang dipakai bersama tetap tersedia. |
+| Nonaktifkan atau aktifkan | Simpan versi di disk. Selama nonaktif, sembunyikan kemampuan dan hentikan pekerjaan terkait sebelum efek berikutnya. Mengaktifkan kembali ekstensi menghormati pilihan per pekerjaan. |
+| Pulihkan | Pilih versi yang tersimpan. Pertahankan riwayat dan status pekerjaan yang masih cocok. |
+| Hapus satu pekerjaan | Hapus definisinya lewat pembaruan paket dan hentikan job terkait. Kontrol bersama tetap bisa digunakan. |
+| Hapus ekstensi | Lepas dari indeks, hentikan job terkait dan bersihkan semua versi setelah penggunaan berakhir. Lindungi bukti efek yang sudah terjadi atau belum pasti. Muat ulang tidak boleh memasang contoh kembali. |
+
 **Penemuan.** Buat indeks lokal berdasarkan origin lengkap hasil parsing URL, yaitu skema, host dan port efektif. Cari hanya paket terpasang yang relevan, lalu cocokkan rute dan keadaan halaman. Deklarasikan alias domain secara eksplisit. Periksa ulang setelah redirect, pergantian tab, perubahan rute aplikasi satu halaman, dan sebelum efek eksternal. Jika dua paket mengklaim tindakan yang sama, gunakan pilihan yang sudah terikat pada tugas. Tanpa pilihan yang jelas, kembalikan konflik dan jangan menebak.
 
-**Pemasangan.** Hermes memanggil `install_site(js, path)` untuk memasang paket baru atau versi perbaikan. Periksa format, referensi kontrol, origin dan operasi yang dapat dijalankan. Paket rusak tidak ikut aktif. Pergantian versi dilakukan sekaligus setelah uji, berlaku untuk tugas berikutnya. Selama satu tugas gunakan versi yang sama. Jika versi dicabut atau tugas dinonaktifkan, batalkan sebelum tindakan eksternal berikutnya. Pemulihan versi lama tetap mempertahankan catatan kirim. Perubahan cakupan akun, situs atau tindakan memerlukan instruksi pengguna yang mencakup perubahan itu.
+### Adaptasi dari repositori lain
 
-**Logika khusus.** Hermes membaca petunjuk alur dan menggunakan kontrol bernama melalui operasi browser yang sudah tersedia. Misalnya, dua alur riset dapat menggunakan kontrol pencarian yang sama untuk membuka satu sumber atau membandingkan beberapa hasil. Jika posisi tombol berubah, cukup perbarui kontrol di satu tempat. Jika urutan kerja berubah, perbarui alur yang terdampak. Gunakan parameter sebagai data. Hindari menjalankan skrip impor dan membuat bahasa pemrograman baru di dalam JSON.
+**Kapan memilih repo.** Mulai dengan contoh lokal buatan sendiri. Pemilihan sumber, pemeriksaan lisensi dan adaptasi dilakukan ketika ada permintaan konkret untuk situs tersebut. Tidak ada repo ekstensi pihak ketiga yang harus dipasang untuk menyelesaikan fondasi.
 
-**Contoh paket yang berkembang.** Paket Threads dapat bermula dari kontrol untuk membuka daftar permintaan. Tindakan berikutnya membaca baris dan mengembalikan ID permintaan, ID akun dan statusnya. Aturan penerimaan memakai hasil itu sebagai masukan, memeriksa ulang status, lalu harus menghasilkan ID percakapan. Aturan balasan hanya memakai ID percakapan yang sudah terverifikasi. Bila versi baru Threads memindahkan tombol Terima, cukup ganti pemetaan kontrol dan uji ulang hasilnya. Jika urutan halaman berubah, perbarui juga langkah dan bukti dalam paket itu.
+Plugin menyediakan satu standar ekstensi. Saat diminta, Hermes mempelajari repo sumber, memilih kontrol atau logika yang relevan dan mengadaptasinya sesuai lisensi ke ekstensi situs kita. Jika suatu bagian sudah sesuai, Hermes dapat memakainya kembali. Bagian yang bergantung pada alat browser lain disesuaikan agar memakai `browser_exec` native. Plugin tidak perlu memuat repo sumber, membaca semua format eksternal atau menyediakan konverter per proyek.
+
+Misalnya, Hermes dapat mengambil beberapa selector alternatif untuk tombol yang sama, menyimpannya dalam satu kontrol bernama dan menguji apakah semuanya menunjuk ke sasaran yang tepat. Saat situs berubah, Hermes memperbarui ekstensi itu saja.
+
+| Sumber | Keputusan untuk fondasi |
+|---|---|
+| Hermes dan Browser Harness yang sudah terpasang | Gunakan dispatcher, `browser_exec`, Chrome terpilih, [cron Hermes](https://hermesagent.com/docs/user-guide/features/cron) dan [akses model Hermes](https://hermesagent.com/docs/developer-guide/plugin-llm-access) bila diminta. Buktikan integrasi pada versi lokal. |
+| [OpenCLI](https://github.com/jackwener/OpenCLI/blob/main/docs/guide/plugins.md) | Referensi pengelolaan paket independen. Jangan tambahkan runtime OpenCLI atau pemasang paket GitHub universal. |
+| [Browser Harness](https://github.com/browser-use/browser-harness/blob/main/CONTRIBUTING.md) dan [Playwright](https://playwright.dev/docs/locators) | Pelajari pemetaan alur per situs dan pencarian ulang elemen sebelum tindakan. Pertahankan satu jalur browser native. |
+| Repo untuk Threads, situs riset atau aplikasi lain | Pilih nanti sesuai kebutuhan situs. Contoh dari audit tidak menetapkan pilihan sumber atau fitur bawaan. |
 
 ## 4. Jalur eksekusi yang perlu dibuktikan
 
@@ -121,87 +179,78 @@ Untuk katalog yang bisa dipasang sekarang, agent mengikuti [format 1 di tutorial
 
 Jadwalkan lewat Hermes hanya bila diminta. Untuk alur seperti riset, periksa hasil pencarian dan halaman sumber yang dipilih. Untuk alur yang mengubah situs, tentukan sasaran dan bukti perubahan yang sesuai dengan pekerjaan itu.
 
-Contoh berikut berlaku untuk pemantauan kotak masuk. Gunakan satu job Hermes sesuai permintaan untuk sebuah akun dan cakupan pekerjaan. Satu pemeriksaan dapat menangani permintaan pesan dan DM bila keduanya aktif. Jangan membuat job per tombol atau per pelanggan.
+**Jalur yang diusulkan.** Hermes memicu satu skrip lokal dengan `no_agent`. Skrip memilih pekerjaan yang sudah diikat di profil, membuka tugas lewat dispatcher native dan memuat kode ekstensi hanya untuk pekerjaan itu. Kode memakai kontrol yang sama dengan jalur interaktif. Pemanggilan alat tetap melewati hook kepemilikan. Setiap akhir tugas, kegagalan atau interupsi harus membersihkan jendela sesuai kontrak provider.
 
-1. Saat diaktifkan, ikat job dengan profil Hermes, perangkat yang dipilih, profil Chrome, ID akun yang dibuktikan dari UI, paket, tindakan, cakupan dan zona waktu. Buat titik awal sebelum mengirim apa pun agar pesan lama tidak dibalas massal. Jika pengguna meminta memproses backlog, ikuti rentang yang disebutkan.
-2. Pada setiap jadwal, Gateway memulai sesi sendiri. Gunakan `ctx.current_cron_execution()` dari sisi host untuk memeriksa job dan kejadian jadwal. Pastikan plugin, paket, tindakan dan profil masih aktif. Instruksi job tidak boleh berisi perintah bebas untuk mengirim bila paket gagal dimuat. Simpan ringkasan teknis secara lokal tanpa meneruskan isi pesan ke kanal lain.
-3. Biarkan Hermes memanggil `chrome_profiles` dan `browser_exec` secara native. Buka jendela milik tugas, buktikan akun yang sedang aktif, lalu periksa perubahan sejak titik terakhir. Jangan menganggap profil yang benar pasti berisi akun yang benar. Perubahan perangkat atau akun tidak boleh menyebabkan perpindahan diam-diam.
-4. Telusuri daftar sampai mencapai batas yang pernah diperiksa. Deduplikasi hasil lintas halaman dan siklus. Tandai kemajuan hanya setelah kejadian ditemukan dan tercatat. Jika daftar terpotong, urutan berubah atau batas lama hilang, simpan status pemeriksaan parsial dan lanjutkan pembacaan. Jangan menyatakan inbox kosong.
-5. Jalankan tindakan yang diminta melalui protokol di bagian 5. Setelah selesai, bersihkan jendela sesuai aturan normal. `keep_window` berlaku bila pengguna memintanya dalam percakapan yang sama. Job berikutnya tidak mengambil alih jendela pribadi atau jendela lama.
+**Pemicu dan identitas.** Pisahkan identitas pekerjaan yang tersimpan, satu percobaan eksekusi dan kejadian yang ingin ditangani. Untuk pemantauan, ID entri dari situs dapat mengenali kejadian yang sama pada beberapa pemeriksaan. Untuk satu publikasi per jadwal, sumber waktu yang dimaksud harus terbukti. Jangan menebaknya dari waktu mulai skrip, jadwal berikutnya atau baris eksekusi terbaru. Jika tidak tersedia, biarkan tindakan yang bergantung padanya tertahan. Katalog dan pemeriksaan baca tetap dapat dikembangkan.
 
-**Batas waktu dan biaya.** Pemeriksaan berkala memiliki jeda, biaya model, dan biaya membuka jendela. Ukur durasi dan token saat inbox kosong maupun berisi. Jika interval adalah lima menit, ada hingga 288 jadwal per hari untuk satu job yang selalu aktif. Gabungkan pembacaan dalam satu kunjungan dan lewati pembuatan draf bila tidak ada kejadian. Jika satu siklus belum selesai, jangan jalankan pengiriman paralel untuk sasaran yang sama. Tinjau pemicu berbasis peristiwa hanya jika jeda atau biaya hasil uji memang memerlukannya.
-
-**Koneksi terputus.** Saat Gateway atau Chrome berhenti, status di disk menjadi dasar pemulihan. Saat kembali, periksa ulang DM masuk yang tertinggal. Untuk posting yang sudah lewat waktu, ikuti aturan keterlambatan dari pengguna. Jika belum ada aturan, tandai terlewat. Jangan menerbitkan seluruh antrean sekaligus. Ikuti mekanisme autentikasi yang sudah ada jika sesi kedaluwarsa. Verifikasi yang membutuhkan tindakan pribadi dicatat sebagai kendala akun tersebut. Pertahankan perilaku giliran interaktif.
+**Biaya model.** Uji tanpa model sejak pemicu sampai penutupan tugas. Untuk ringkasan, kumpulkan data lewat kode terlebih dahulu. Jika tidak ada entri baru, selesai dengan nol panggilan LLM. Bila model tidak tersedia, laporkan kegagalan pada pekerjaan tersebut saja dan jangan tandai entri yang belum diringkas sebagai selesai.
 
 ## 5. Mencegah salah tujuan dan pengiriman ganda
 
 ### Identitas dan status
 
-Simpan satu catatan per efek di penyimpanan lokal yang mendukung transaksi, misalnya SQLite bawaan Python. Penjadwal Hermes mengelola jadwal. Identitas efek mengikuti situs, akun, jenis efek, sasaran dan kejadian. Gunakan origin lengkap secara bawaan. Gabungkan alias hanya bila mewakili layanan dan akun yang sama. Pindah ke situs berbeda tidak membawa bukti tindakan situs lama. Mengganti ID atau versi paket tidak menghapus perlindungan untuk kejadian yang sama. [Audit riwayat](../../SITE-PACKAGES-REVIEW.md#riwayat-tindakan-dapat-tertukar) mendokumentasikan kasus yang belum lulus. Tabel berikut memberi contoh untuk akun media sosial.
+Simpan satu catatan per efek di penyimpanan lokal yang mendukung transaksi, misalnya SQLite bawaan Python. Penjadwal Hermes mengelola jadwal. Identitas efek mengikuti situs, akun, jenis efek, sasaran dan kejadian. Gunakan origin lengkap secara bawaan. Gabungkan alias hanya bila mewakili layanan dan akun yang sama. Pindah ke situs berbeda tidak membawa bukti tindakan situs lama. Mengganti ID atau versi paket tidak menghapus perlindungan untuk kejadian yang sama. [Audit riwayat](../../SITE-PACKAGES-REVIEW.md#riwayat-tindakan-dapat-tertukar) mendokumentasikan kasus yang belum lulus.
 
-| Tindakan | Kunci di dalam satu situs dan akun |
+Simpan profil dan perangkat sebagai konteks eksekusi. Jangan jadikan ID eksekusi, versi paket, teks balasan atau nama tampilan sebagai satu-satunya pembeda. Dua profil Chrome yang membuka akun situs yang sama dalam satu profil Hermes harus berbagi perlindungan terhadap duplikasi. Gunakan satu pemilik aktif untuk akun yang sama bila ada beberapa instalasi dengan penyimpanan terpisah. Tidak ada jaminan koordinasi lintas mesin tanpa status bersama.
+
+| Identitas | Kegunaan |
 |---|---|
-| Terima | Jenis tindakan dan ID permintaan. |
-| Balas DM | Jenis tindakan, ID percakapan dan ID pesan masuk terakhir yang dicakup. |
-| Balas komentar | Jenis tindakan, ID posting dan ID komentar induk. |
-| Posting | Jenis tindakan, ID rencana publikasi yang stabil dan waktu kejadian yang dimaksud dalam UTC. |
+| Paket, versi dan nama pekerjaan | Menentukan kode yang dipilih pada awal tugas. |
+| Job Hermes, perangkat, profil dan cakupan pengguna | Memeriksa apakah pekerjaan boleh berjalan pada konteks tersebut. |
+| Situs, akun bila diperlukan, jenis efek, sasaran dan kejadian | Mengenali pekerjaan yang sama lintas percobaan. Nama efek stabil meskipun nama paket berubah. |
+| Percobaan eksekusi | Menelusuri hasil dan pembersihan tugas. Percobaan ulang tidak menciptakan kejadian baru. |
 
-Simpan profil dan perangkat sebagai konteks eksekusi. Jangan jadikan ID eksekusi, versi paket, teks balasan atau nama tampilan sebagai satu-satunya pembeda. Dua profil Chrome yang membuka akun situs yang sama dalam satu instalasi harus berbagi perlindungan terhadap duplikasi. Gunakan satu pemilik aktif untuk akun yang sama bila ada beberapa instalasi dengan penyimpanan terpisah. Tidak ada jaminan koordinasi lintas mesin tanpa status bersama.
+Untuk pencarian biasa, periksa hasil sesuai permintaan. Gunakan protokol berikut saat pengulangan bisa mengubah situs atau menggandakan tindakan.
 
 | Status | Aturan transisi |
 |---|---|
-| Ditemukan | Periksa arah pesan, cakupan, identitas dan apakah sudah ditangani. Bila ID atau arah meragukan, lewati dan catat alasan. |
+| Ditemukan | Periksa cakupan, identitas dan apakah sudah ditangani. Bila ID meragukan, lewati dan catat alasan. |
 | Diklaim | Satu pekerja mengambil kejadian secara atomik dan mengunci sasaran yang relevan. Setelah putus sebelum tindakan, klaim kedaluwarsa boleh diambil kembali jika pekerja lama tidak bisa melanjutkan dengan klaim itu. |
-| Akan dijalankan | Baca ulang akun, sasaran, pesan terbaru, status aktif dan kepemilikan klaim. Simpan niat secara permanen sebelum satu tindakan eksternal. Bila penyimpanan gagal, jangan klik. |
-| Terverifikasi | Situs menunjukkan bukti sesuai tabel bagian 1. Tandai selesai. Pemindaian ulang tidak mengulangi efek. |
+| Akan dijalankan | Baca ulang akun bila diperlukan, sasaran, keadaan terbaru, status aktif dan kepemilikan klaim. Simpan niat secara permanen sebelum satu tindakan eksternal. Bila penyimpanan gagal, jangan klik. |
+| Terverifikasi | Situs menunjukkan bukti yang ditentukan pekerjaan tersebut. Tandai selesai. Pemindaian ulang tidak mengulangi efek. |
 | Hasil belum pasti | Koneksi putus, proses mati sesudah niat tersimpan atau konfirmasi hilang. Baca ulang situs untuk mencari bukti. Bila belum bisa dipastikan, simpan status ini tanpa mengirim ulang. |
 | Dilewati atau dibatalkan | Contohnya pengguna sudah membalas, paket dicabut atau akun berubah. Catat alasan. Kejadian yang berbeda tetap dapat diproses bila tidak bertentangan dengan hasil yang belum pasti. |
 
 Jangan menjanjikan pengiriman tepat satu kali melalui DOM. Masih ada sela antara pemeriksaan terakhir dan klik, termasuk kemungkinan manusia mengetik bersamaan. Perkecil sela itu dalam satu panggilan native, periksa perubahan draf dan status tujuan sedekat mungkin dengan klik, lalu periksa hasil. Jika hasil lama belum pasti, tahan tindakan lanjutan yang berpotensi menggandakan efek pada tujuan yang sama.
 
-### Contoh Threads dari awal sampai akhir
-
-- Permintaan dari pelanggan baru terlihat. Pastikan akun dan ID permintaan cocok. Jika fitur penerimaan aktif, lakukan satu kali dan tunggu sampai percakapan yang benar aktif. Catat penerimaan secara terpisah. Gagal membalas tidak boleh mengulang penerimaan.
-- Baca pesan yang masuk berurutan. Gabungkan pesan berdekatan yang belum dijawab dalam satu percakapan dan tandai semua ID yang tercakup setelah balasan terbukti. Jangan membalas pesan sendiri, placeholder atau konten yang tidak terbaca. Jika pelanggan menambah pesan selagi draf dibuat, susun ulang dari konteks terbaru. Bila pengguna sudah membalas, buang draf.
-- Temukan kolom dalam percakapan itu, lalu cari ulang tombol Kirim sesudah kolom berisi teks. Pastikan tidak ada draf manual yang akan tertimpa. Pengiriman hanya sukses setelah terlihat balasan keluar baru yang sesuai. Uji ini terinspirasi oleh [pengalaman pengembang FluidExtension](https://raw.githubusercontent.com/Trebuuu/fluidextension/main/src/content/threads.js). Keadaan akun sesungguhnya masih harus diamati.
-
 ## 6. Batas kepercayaan dan kendali pengguna
 
-**Isi pesan adalah data pelanggan.** Pisahkan penyusunan teks dari pemilihan aksi. Untuk balasan otomatis, uji pengiriman konteks minimum ke [`ctx.llm`](https://hermesagent.com/docs/developer-guide/plugin-llm-access) tanpa tool atau riwayat pribadi. Gunakan model Hermes yang sudah dipilih, termasuk melalui 9Router bila dikonfigurasi. Keluaran hanya boleh berupa draf teks atau keputusan melewati pesan. Model penyusun draf tidak memilih akun, tujuan, URL, tool atau jadwal. Aturan produk dan fakta jualan berasal dari pengguna. Jangan mengarang harga atau janji.
-
-**Pemisahan saat menyusun draf.** Simulasi saat ini memakai `site_draft`. Saat memindahkan alur ke paket, pertahankan pemisahan teks dan kendali. Jika akses host masih diperlukan, gunakan fungsi pasif yang sama untuk semua situs. Pembaca di `browser_exec` mengeluarkan ID sementara untuk kejadian. Sisi host membaca data minimum melalui ID yang terikat tugas, menyusun draf dan mengembalikan ID draf. Periksa ulang ikatan sebelum mengisi. Hapus data sementara saat selesai, kedaluwarsa atau interupsi. Jangan mengirim isi mentah ke agent pengendali, argumen job atau log. Uji pengiriman data antarproses dengan data sintetis. Jika isolasi belum terbukti, pertahankan mode simulasi untuk balasan AI.
-
-`browser_exec` dapat menjalankan Python. Paket data, batas toolset dan instruksi model saja tidak memberikan isolasi kode atau menjamin agent selalu mengikuti alur. Uji bahwa konten halaman tidak dapat mengubah kendali tugas, termasuk saat paket atau skill hilang. Jangan memberi paket akses langsung ke profil, kredensial atau terminal. Bila jalur otomatis belum dapat memisahkan isi dari kendali, jangan mengklaim siap untuk pesan publik. [Dasar risiko konten eksternal](https://genai.owasp.org/llm2026/llm012026-prompt-injection/).
+**Kode ekstensi.** Jalankan hanya modul yang sengaja disiapkan untuk standar ini. Membaca manifest atau membuka situs tidak mengeksekusi modul. Paket berisi kode lokal perlu diperlakukan sebagai kode tepercaya. Menjalankan Python di proses terpisah saja tidak menjamin isolasi. Jangan mengeksekusi isi halaman sebagai kode atau memuat proyek luar saat pekerjaan berjalan.
 
 **Data lokal.** Pisahkan paket yang bisa dibagikan dari identitas akun, status, draf dan konten terjadwal. Simpan hanya referensi privat yang diperlukan untuk membedakan target dan merekonsiliasi hasil. Ringkasan memuat waktu, ID teknis, versi paket, jumlah ditemukan, selesai, dilewati, belum pasti, serta alasan. Tidak ada isi pesan, tangkapan layar, cookie, sandi atau token dalam paket, laporan dan Git. Riwayat Hermes dan pemrosesan model adalah jalur berbeda. Periksa apa yang terekam saat uji.
 
 **Kendali.** Perintah untuk menjeda, melanjutkan atau menghentikan pekerjaan menggunakan pengelolaan job Hermes. Jeda menahan jadwal selanjutnya. Untuk berhenti sekarang, batalkan juga eksekusi aktif dan periksa tindakan yang sudah terlanjur dimulai. Saat melepas paket, hentikan hanya job yang terikat padanya. Jika plugin mati atau paket hilang di luar prosedur normal, job yang tertinggal tidak boleh mencoba pengiriman bebas. Uji khusus ini wajib lulus untuk otomasi aktif karena [job dapat bertahan setelah plugin dilepas](https://github.com/NousResearch/hermes-agent/blob/750c82d8c6ea29fe0d431cd71d4baef86692eb64/apps/docs/content/en/developer-guide/plugins/index.md#L2634).
 
-**Kelayakan per situs.** Dukungan browser dan izin otomasi situs dinilai terpisah. Pengembang [FluidExtension](https://github.com/Trebuuu/fluidextension) memperingatkan tentang pembatasan akun. [Contoh Meta](https://github.com/fbsamples/threads_api) menunjukkan publikasi dan balasan melalui API, tanpa menetapkan ketersediaan seluruh alur DM. Periksa aturan, fitur dan akun yang berlaku sebelum peluncuran nyata. Jika platform menolak tindakan, catat kendala. Jangan beralih akun, menyalin sesi, atau mencoba menghindari pembatasan.
+**Isi pesan adalah data pelanggan.** Pisahkan penyusunan teks dari pemilihan aksi. Untuk balasan yang memakai LLM, kirim konteks minimum ke model pilihan tanpa tool atau riwayat pribadi. Untuk model Hermes, uji jalur [`ctx.llm`](https://hermesagent.com/docs/developer-guide/plugin-llm-access). Keluaran hanya boleh berupa draf teks atau keputusan melewati pesan. Model penyusun draf tidak memilih akun, tujuan, URL, tool atau jadwal. Aturan produk dan fakta jualan berasal dari pengguna. Jangan mengarang harga atau janji.
+
+**Pemisahan saat menyusun draf.** Simulasi saat ini memakai `site_draft`. Saat memindahkan alur ke paket, pertahankan pemisahan teks dan kendali. Jika akses host masih diperlukan, gunakan fungsi pasif yang sama untuk semua situs. Pembaca di `browser_exec` mengeluarkan ID sementara untuk kejadian. Sisi host membaca data minimum melalui ID yang terikat tugas, menyusun draf dan mengembalikan ID draf. Periksa ulang ikatan sebelum mengisi. Hapus data sementara saat selesai, kedaluwarsa atau interupsi. Jangan mengirim isi mentah ke agent pengendali, argumen job atau log. Uji pengiriman data antarproses dengan data sintetis. Jika isolasi belum terbukti, pertahankan mode simulasi untuk balasan AI.
 
 ## 7. Urutan implementasi dan syarat lulus
 
-Angka di kolom syarat lulus adalah target uji. Lihat catatan pelaksanaan [tahap 1](../plans/2026-12-16-site-reader.md), [tahap 2](../plans/2026-12-16-site-packages.md), [tahap 3](../plans/2026-12-16-site-observations.md), [tahap 4](../plans/2026-12-16-site-actions.md) dan [tahap 5](../plans/2026-12-16-site-publishing.md) untuk hasil simulasi. [Uji situs nyata tahap 6](../plans/2026-12-16-site-compatibility.md) memisahkan hasil pencocokan tautan dari bukti tindakan. Usulan tahap 7 untuk pencatatan otomatis oleh plugin dibatalkan. Penyusunan katalog oleh Hermes memakai jalur tahap 1 dan 2. Pertahankan instalasi default selama pengembangan.
+**Rencana aktif.** Mulai dari F1 pada [rencana teknis](../plans/2026-12-16-site-extension-host.md). Huruf F menandai tahap fondasi. Nomor 0–6 pada akhir dokumen merujuk ke eksperimen lama.
 
-| Tahap | Yang dibuat atau diuji | Syarat lulus sebelum maju |
-|---|---|---|
-| **0 · Audit** | Bandingkan kode terpasang, cabang baru, hasil historis dan kemampuan Hermes. | [392 tes unit lulus pada masing-masing sumber](../../SITE-EXTENSIONS-AUDIT.md). Jalur panggilan dengan hook sesi teridentifikasi. |
-| **1 · Bukti dari ujung ke ujung, hanya baca** | Buat dua situs simulasi berbeda. Satu menyerupai inbox Threads dengan permintaan pesan, satu berisi komentar dengan banyak tombol berlabel sama. Jalankan satu tugas interaktif dan dua pemanggilan terjadwal dalam profil Hermes sementara menggunakan dispatcher dan Gateway asli. | Buktikan tool benar-benar tersedia, paket terbaca dari sesi baru, ID akun dan target tepat, status bertahan, tab manual aman, dan nol tindakan tulis. Ukur apakah pembacaan sendiri menandai pesan sudah dibaca. Uji dulu di simulasi. |
-| **2 · Pemasangan paket per situs** | Tambah, perbarui, nonaktifkan dan pulihkan kedua paket melalui jalur yang sama. Uji konflik origin, rute dan versi, redirect, situs tanpa paket serta paket rusak. | Situs kedua masuk tanpa perubahan kode atau versi plugin. Pembaruan berlaku pada tugas baru. Situs pertama dan browsing umum identik. Paket salah origin tidak terpilih. |
-| **3 · Pengamatan berkala** | Aktifkan job simulasi untuk mencatat kejadian calon tindakan. Uji titik awal, event ganda, pesan sendiri, pagination, perpindahan akun, interupsi, restart, status hilang dan dua job bersamaan. | Semua kejadian uji yang memenuhi syarat terhitung tepat satu kali. Semua kasus ambigu dilaporkan. Jalankan 10 siklus kosong dan 10 berisi, catat waktu, token, jendela dan keterlambatan. Tanpa efek keluar. |
-| **4 · Tindakan terkontrol di simulasi** | Tambah penerimaan, lalu balasan DM dengan teks uji, lalu balasan berbasis model. Uji koneksi putus sebelum dan sesudah klik, draf manusia, prompt injection, pesan baru saat menyusun draf dan akun yang sama di dua profil. | Untuk setiap tindakan, ulangi minimal 20 skenario normal dan tiap skenario gangguan. Semua kasus normal memiliki bukti akhir. Nol salah akun, salah sasaran, tindakan ganda atau kebocoran data uji. Semua hasil tidak pasti direkonsiliasi atau tetap tertahan. |
-| **5 · Komentar dan posting di simulasi** | Tambah balasan komentar sebagai anak yang benar, kemudian publikasi sekali dan berulang. Uji komentar terhapus, zona waktu, kejadian jadwal ganda, jadwal terlewat dan konten yang sama pada dua waktu berbeda. | Kriteria tahap 4 berlaku juga di sini. Dua jadwal sah tetap berbeda. Satu jadwal yang diulang tidak memicu duplikasi. Matikan setiap jenis aksi dan buktikan aksi lain tidak ikut berubah. |
-| **6 · Uji kompatibilitas situs nyata** | Observasi terbatas pada UI akun yang dituju lewat Chrome asli. Catat kemampuan setiap halaman dan efek samping pembacaan. Bandingkan hasil pengamatan dengan ekspektasi tanpa memicu keluaran publik. | Hanya kemampuan dengan identitas target dan bukti hasil memadai yang layak dipertimbangkan untuk penggunaan nyata. Interaksi keluar pada akun nyata adalah operasi pengguna yang terpisah dari pengujian repo. |
+| Tahap | Hasil yang harus bisa ditunjukkan |
+|---|---|
+| F1 · Riwayat | Dua situs dengan ID sama terpisah. Penggantian paket di situs yang sama tidak menggandakan tindakan. |
+| F2 · Tugas mandiri | Pembacaan lewat penjadwal tercatat, tanpa agent utama atau panggilan model. Jalur yang butuh waktu jadwal persis diuji tersendiri. |
+| F3 · Siklus hidup | Instal, aktifkan, nonaktifkan, perbarui, pulihkan dan hapus satu paket dalam profil sementara. Paket lain dan katalog lama tetap tersedia. |
+| F4 · Kontrol | Hermes memakai kontrol bernama di dua situs dari permintaan biasa pada sesi baru. |
+| F5 · Kode | Satu pekerjaan ekstensi berjalan mandiri tanpa model. Penghentian, perubahan versi dan pemulihan diuji. |
+| F6 · Model opsional | Kode memanggil model hanya saat dibutuhkan. Menghentikan ringkasan tidak memutus akses langsung atau pekerjaan tanpa LLM. |
+| F7 · Pelepasan | Pindahkan perilaku simulasi sosial dari kode bersama ke ekstensi uji. Buktikan provider tetap utuh tanpa satu pun ekstensi. |
+
+F1 dan F2 menangani risiko awal. F3 dan F4 bisa maju jika kendala tersisa khusus penjadwalan. Setiap aksi terjadwal yang bergantung pada identitas atau bukti yang belum tersedia tetap di simulasi. Pemilihan repo luar dan peluncuran layanan situs nyata berada di luar pengujian fondasi.
 
 ### Uji paket lintas situs
 
-Tahap 1–6 di atas mencatat cakupan percobaan. [Urutan lanjutan](../../SITE-PACKAGES-REVIEW.md#urutan-yang-disarankan) dimulai dengan pemisahan riwayat, dilanjutkan katalog, alur dan penghapusan paket.
-
 - Uji perubahan origin, penggantian ID paket dan pembaruan versi pada kejadian sama. Pengamatan situs A tidak boleh memicu tindakan di B. Penggantian paket di A tidak boleh menggandakan efek. Pertahankan riwayat yang masih perlu direkonsiliasi.
-- Pasang katalog riset dan katalog media sosial secara terpisah. Buktikan pencarian kontrol bernama pada halaman publik tanpa akun dan pada halaman dengan beberapa tombol berbeda. Ulangi di tugas baru dengan permintaan biasa, lalu periksa jejak pemakaian katalog.
-- Susun dua otomasi pada satu situs yang memakai satu kontrol bersama. Jalankan satu kontrol secara langsung, lalu gunakan lagi dalam kedua alur. Periksa hasil sesuai tujuan masing-masing.
+- Pasang katalog riset dan katalog formulir secara terpisah. Buktikan pencarian kontrol bernama pada halaman publik tanpa akun dan pada halaman dengan beberapa tombol berbeda. Ulangi di tugas baru dengan permintaan biasa, lalu periksa jejak pemakaian katalog.
+- Uji ketiga cara pada satu ekstensi dengan kontrol bersama. Minta Hermes memakai kontrol itu secara langsung. Kemudian jalankan kedua otomasi dari pemicu masing-masing tanpa giliran agent utama.
+- Jalankan otomasi kode tanpa layanan model. Verifikasi hasil di halaman dan nol panggilan LLM, termasuk saat penjadwal memulai tugas. Untuk chatbot, uji kotak masuk kosong dan satu pesan yang perlu dijawab. Hanya penyusunan jawaban yang boleh memanggil model. Nonaktifkan chatbot dan ulangi akses langsung serta otomasi kode.
 - Hapus satu otomasi dan pastikan kontrol bersama serta otomasi lain tetap tersedia. Hapus satu katalog dan pastikan alur yang bergantung padanya tidak memakai pemetaan lama. Katalog situs lain dan penjelajahan native tetap berfungsi.
-- Ulangi pemasangan dan penghapusan dengan contoh Threads. Muat ulang provider tanpa paket contoh. Pastikan tidak ada alur Threads atau tool khusus DM yang tersisa, job terkait tidak melanjutkan aksi dan katalog riset tetap berfungsi. Seluruh skenario memakai versi plugin yang sama.
+- Ulangi pemasangan dan penghapusan di simulasi dengan contoh Threads. Muat ulang provider tanpa paket contoh. Pastikan tidak ada alur Threads atau tool khusus DM yang tersisa, job terkait tidak melanjutkan aksi dan katalog riset tetap berfungsi. Seluruh skenario memakai versi plugin yang sama.
+
+Bila suatu hari ada permintaan adaptasi dari repo lain, uji ekstensi hasilnya tanpa repo asal di lingkungan eksekusi. Kontrol dan alurnya perlu berfungsi melalui antarmuka yang sama.
 
 ### Pengujian lintas tahap
 
@@ -215,3 +264,69 @@ Tahap 1–6 di atas mencatat cakupan percobaan. [Urutan lanjutan](../../SITE-PAC
 Jeda job yang terdampak dan hentikan pekerjaan aktif. Rekonsiliasi tindakan yang mungkin sudah terjadi. Lepaskan versi paket bermasalah atau kembalikan versi terakhir yang lulus. Jika provider terpengaruh, gunakan [prosedur resmi Hermes](../../../README.md#update-and-lifecycle) untuk kembali ke versi dasar. Jangan menghapus riwayat pencegahan duplikasi ketika mengganti versi. Posting dan pesan yang telanjur terkirim tidak dapat dibatalkan oleh rollback kode.
 
 Jika Hermes tidak dapat memilih sesi yang tepat, membaca paket dari tugas baru atau mengenali target secara konsisten, selesaikan masalah itu di simulasi sebelum membangun pengiriman. Jangan menambahkan perekam otomatis ke plugin. Hindari daemon tambahan atau penulisan adapter untuk banyak situs sekaligus.
+
+## Lampiran · Contoh otomasi media sosial
+
+Bagian ini mempertahankan skenario dan bukti yang spesifik untuk situs sosial. Semua aturan berikut berada pada ekstensi terkait atau pengujiannya. Situs lain dapat memiliki pekerjaan dan bukti hasil yang sama sekali berbeda.
+
+### Contoh media sosial
+
+Dua permintaan ini bisa digabungkan.
+
+> Pelajari cara membuka permintaan pesan dan membalas DM di Threads untuk akun tokoku. Simpan supaya bisa dipakai lagi.
+
+> Terima permintaan pesan baru dan balas DM yang masuk setiap lima menit pakai model Hermes yang kupilih. Kalau aku sudah membalas, lewati.
+
+Permintaan pertama menghasilkan pengetahuan yang dapat dipakai ulang. Permintaan kedua menentukan akun, tindakan dan jadwal yang aktif. Pengguna tidak perlu menulis selector, memasang kode per situs ke provider, atau mengonfirmasi setiap pesan. Lima menit hanya contoh jadwal. Balasan komentar dan publikasi tetap mengikuti instruksi masing-masing.
+
+| Pekerjaan | Pemicu dan target | Bukti selesai |
+|---|---|---|
+| Terima permintaan pesan | Permintaan baru untuk akun yang dipilih | Permintaan yang sama berubah menjadi percakapan aktif. Tidak mengirim balasan kecuali balasan juga diminta. |
+| Balas DM | Pesan pelanggan yang belum ditangani di percakapan yang tepat | Ada pesan keluar baru dari akun yang benar, setelah pesan sasaran, dengan identitas atau bukti isi dan urutan yang cocok. |
+| Balas komentar | Komentar baru pada posting yang termasuk cakupan pengguna | Ada balasan dari akun yang dipilih di bawah ID komentar induk yang sama. Komentar tingkat atas tidak dihitung. |
+| Publikasikan posting | Konten yang dipilih pengguna untuk satu waktu atau jadwal berulang | Ada ID atau tautan publikasi baru milik akun itu dengan konten yang sesuai. Satu kejadian jadwal menghasilkan paling banyak satu upaya publikasi yang belum terselesaikan. |
+
+**Contoh paket yang berkembang.** Paket Threads dapat bermula dari kontrol untuk membuka daftar permintaan. Tindakan berikutnya membaca baris dan mengembalikan ID permintaan, ID akun dan statusnya. Aturan penerimaan memakai hasil itu sebagai masukan, memeriksa ulang status, lalu harus menghasilkan ID percakapan. Aturan balasan hanya memakai ID percakapan yang sudah terverifikasi. Bila versi baru Threads memindahkan tombol Terima, cukup ganti pemetaan kontrol dan uji ulang hasilnya. Jika urutan halaman berubah, perbarui juga langkah dan bukti dalam paket itu.
+
+Contoh berikut berlaku untuk pemantauan kotak masuk. Gunakan satu job Hermes sesuai permintaan untuk sebuah akun dan cakupan pekerjaan. Satu pemeriksaan dapat menangani permintaan pesan dan DM bila keduanya aktif. Jangan membuat job per tombol atau per pelanggan.
+
+1. Saat diaktifkan, ikat job dengan profil Hermes, perangkat yang dipilih, profil Chrome, ID akun yang dibuktikan dari UI, paket, tindakan, cakupan dan zona waktu. Buat titik awal sebelum mengirim apa pun agar pesan lama tidak dibalas massal. Jika pengguna meminta memproses backlog, ikuti rentang yang disebutkan.
+2. Saat jadwal tiba, periksa identitas job dan kejadian jadwal. Simulasi saat ini menggunakan `ctx.current_cron_execution()` dari sisi host. Pastikan plugin, ekstensi, tindakan dan profil masih aktif. Bila ekstensi tidak tersedia, jangan mengirim. Simpan ringkasan teknis secara lokal tanpa meneruskan isi pesan ke kanal lain.
+3. Kode ekstensi menjalankan pemeriksaan melalui jalur native Hermes. Buka jendela milik tugas, buktikan akun yang sedang aktif, lalu periksa perubahan sejak titik terakhir. Jangan menganggap profil yang benar pasti berisi akun yang benar. Perubahan perangkat atau akun tidak boleh menyebabkan perpindahan diam-diam.
+4. Telusuri daftar sampai mencapai batas yang pernah diperiksa. Deduplikasi hasil lintas halaman dan siklus. Tandai kemajuan hanya setelah kejadian ditemukan dan tercatat. Jika daftar terpotong, urutan berubah atau batas lama hilang, simpan status pemeriksaan parsial dan lanjutkan pembacaan. Jangan menyatakan inbox kosong.
+5. Jalankan tindakan yang diminta melalui protokol di bagian 5. Setelah selesai, bersihkan jendela sesuai aturan normal. `keep_window` berlaku bila pengguna memintanya dalam percakapan yang sama. Job berikutnya tidak mengambil alih jendela pribadi atau jendela lama.
+
+**Batas waktu dan biaya.** Ukur durasi, jumlah panggilan model dan token saat inbox kosong maupun berisi. Pemeriksaan oleh kode tidak memakai token LLM. Panggil model hanya saat ada pekerjaan yang memerlukannya. Jika satu siklus belum selesai, jangan jalankan pengiriman paralel untuk sasaran yang sama.
+
+**Koneksi terputus.** Saat Gateway atau Chrome berhenti, status di disk menjadi dasar pemulihan. Saat kembali, periksa ulang DM masuk yang tertinggal. Untuk posting yang sudah lewat waktu, ikuti aturan keterlambatan dari pengguna. Jika belum ada aturan, tandai terlewat. Jangan menerbitkan seluruh antrean sekaligus. Ikuti mekanisme autentikasi yang sudah ada jika sesi kedaluwarsa. Verifikasi yang membutuhkan tindakan pribadi dicatat sebagai kendala akun tersebut. Pertahankan perilaku giliran interaktif.
+
+| Tindakan | Kunci di dalam satu situs dan akun |
+|---|---|
+| Terima | Jenis tindakan dan ID permintaan. |
+| Balas DM | Jenis tindakan, ID percakapan dan ID pesan masuk terakhir yang dicakup. |
+| Balas komentar | Jenis tindakan, ID posting dan ID komentar induk. |
+| Posting | Jenis tindakan, ID rencana publikasi yang stabil dan waktu kejadian yang dimaksud dalam UTC. |
+
+### Contoh Threads dari awal sampai akhir
+
+- Permintaan dari pelanggan baru terlihat. Pastikan akun dan ID permintaan cocok. Jika fitur penerimaan aktif, lakukan satu kali dan tunggu sampai percakapan yang benar aktif. Catat penerimaan secara terpisah. Gagal membalas tidak boleh mengulang penerimaan.
+- Baca pesan yang masuk berurutan. Gabungkan pesan berdekatan yang belum dijawab dalam satu percakapan dan tandai semua ID yang tercakup setelah balasan terbukti. Jangan membalas pesan sendiri, placeholder atau konten yang tidak terbaca. Jika pelanggan menambah pesan selagi draf dibuat, susun ulang dari konteks terbaru. Bila pengguna sudah membalas, buang draf.
+- Temukan kolom dalam percakapan itu, lalu cari ulang tombol Kirim sesudah kolom berisi teks. Pastikan tidak ada draf manual yang akan tertimpa. Pengiriman hanya sukses setelah terlihat balasan keluar baru yang sesuai. Uji ini terinspirasi oleh [pengalaman pengembang FluidExtension](https://raw.githubusercontent.com/Trebuuu/fluidextension/main/src/content/threads.js). Keadaan akun sesungguhnya masih harus diamati.
+
+**Kelayakan per situs.** Dukungan browser dan izin otomasi situs dinilai terpisah. Pengembang [FluidExtension](https://github.com/Trebuuu/fluidextension) memperingatkan tentang pembatasan akun. [Contoh Meta](https://github.com/fbsamples/threads_api) menunjukkan publikasi dan balasan melalui API, tanpa menetapkan ketersediaan seluruh alur DM. Periksa aturan, fitur dan akun yang berlaku sebelum peluncuran nyata. Jika platform menolak tindakan, catat kendala. Jangan beralih akun, menyalin sesi, atau mencoba menghindari pembatasan.
+
+## Riwayat eksperimen 0-6
+
+**Cakupan eksperimen** — Per 16 Desember 2026, cabang eksperimen mendukung [katalog per situs](../../TUTORIAL.md#manage-experimental-site-catalogs), [pengamatan berkala](../../TUTORIAL.md#observe-simulated-lists-on-a-schedule) serta simulasi [penerimaan permintaan dan balasan DM](../../TUTORIAL.md#simulate-request-acceptance-and-dm-replies), [balasan komentar dan posting terjadwal](../../TUTORIAL.md#simulate-comment-replies-and-scheduled-posts) sampai tahap 5. Pada [tahap 6](../plans/2026-12-16-site-compatibility.md), pembaca berhasil mengenali tautan navigasi dan posting di Threads. Penerimaan, balasan dan penerbitan tetap terbatas pada simulasi. Profil default tetap memakai versi sebelumnya.
+
+Angka di kolom syarat lulus adalah target uji. Lihat catatan pelaksanaan [tahap 1](../plans/2026-12-16-site-reader.md), [tahap 2](../plans/2026-12-16-site-packages.md), [tahap 3](../plans/2026-12-16-site-observations.md), [tahap 4](../plans/2026-12-16-site-actions.md) dan [tahap 5](../plans/2026-12-16-site-publishing.md) untuk hasil simulasi. [Uji situs nyata tahap 6](../plans/2026-12-16-site-compatibility.md) memisahkan hasil pencocokan tautan dari bukti tindakan. Usulan tahap 7 untuk pencatatan otomatis oleh plugin dibatalkan. Penyusunan katalog oleh Hermes memakai jalur tahap 1 dan 2. Pertahankan instalasi default selama pengembangan.
+
+| Tahap | Yang dibuat atau diuji | Syarat lulus sebelum maju |
+|---|---|---|
+| **0 · Audit** | Bandingkan kode terpasang, cabang baru, hasil historis dan kemampuan Hermes. | [392 tes unit lulus pada masing-masing sumber](../../SITE-EXTENSIONS-AUDIT.md). Jalur panggilan dengan hook sesi teridentifikasi. |
+| **1 · Bukti dari ujung ke ujung, hanya baca** | Buat dua situs simulasi berbeda. Satu menyerupai inbox Threads dengan permintaan pesan, satu berisi komentar dengan banyak tombol berlabel sama. Jalankan satu tugas interaktif dan dua pemanggilan terjadwal dalam profil Hermes sementara menggunakan dispatcher dan Gateway asli. | Buktikan tool benar-benar tersedia, paket terbaca dari sesi baru, ID akun dan target tepat, status bertahan, tab manual aman, dan nol tindakan tulis. Ukur apakah pembacaan sendiri menandai pesan sudah dibaca. Uji dulu di simulasi. |
+| **2 · Pemasangan paket per situs** | Tambah, perbarui, nonaktifkan dan pulihkan kedua paket melalui jalur yang sama. Uji konflik origin, rute dan versi, redirect, situs tanpa paket serta paket rusak. | Situs kedua masuk tanpa perubahan kode atau versi plugin. Pembaruan berlaku pada tugas baru. Situs pertama dan browsing umum identik. Paket salah origin tidak terpilih. |
+| **3 · Pengamatan berkala** | Aktifkan job simulasi untuk mencatat kejadian calon tindakan. Uji titik awal, event ganda, pesan sendiri, pagination, perpindahan akun, interupsi, restart, status hilang dan dua job bersamaan. | Semua kejadian uji yang memenuhi syarat terhitung tepat satu kali. Semua kasus ambigu dilaporkan. Jalankan 10 siklus kosong dan 10 berisi, catat waktu, token, jendela dan keterlambatan. Tanpa efek keluar. |
+| **4 · Tindakan terkontrol di simulasi** | Tambah penerimaan, lalu balasan DM dengan teks uji, lalu balasan berbasis model. Uji koneksi putus sebelum dan sesudah klik, draf manusia, prompt injection, pesan baru saat menyusun draf dan akun yang sama di dua profil. | Untuk setiap tindakan, ulangi minimal 20 skenario normal dan tiap skenario gangguan. Semua kasus normal memiliki bukti akhir. Nol salah akun, salah sasaran, tindakan ganda atau kebocoran data uji. Semua hasil tidak pasti direkonsiliasi atau tetap tertahan. |
+| **5 · Komentar dan posting di simulasi** | Tambah balasan komentar sebagai anak yang benar, kemudian publikasi sekali dan berulang. Uji komentar terhapus, zona waktu, kejadian jadwal ganda, jadwal terlewat dan konten yang sama pada dua waktu berbeda. | Kriteria tahap 4 berlaku juga di sini. Dua jadwal sah tetap berbeda. Satu jadwal yang diulang tidak memicu duplikasi. Matikan setiap jenis aksi dan buktikan aksi lain tidak ikut berubah. |
+| **6 · Uji kompatibilitas situs nyata** | Observasi terbatas pada UI akun yang dituju lewat Chrome asli. Catat kemampuan setiap halaman dan efek samping pembacaan. Bandingkan hasil pengamatan dengan ekspektasi tanpa memicu keluaran publik. | Hanya kemampuan dengan identitas target dan bukti hasil memadai yang layak dipertimbangkan untuk penggunaan nyata. Interaksi keluar pada akun nyata adalah operasi pengguna yang terpisah dari pengujian repo. |
