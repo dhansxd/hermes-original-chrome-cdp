@@ -2,7 +2,7 @@
 
 **Keputusan produk** — Pengguna bisa meminta Hermes menambahkan kemampuan untuk satu situs, menggunakannya, lalu mencabutnya tanpa mengganti plugin browser. Plugin tetap berfungsi saat tidak ada ekstensi terpasang.
 
-**Status 16 Desember 2026** — Format 1 sudah bisa dipakai untuk pencocokan kontrol. F2 membuktikan pemantauan daftar format 1 dengan riwayat per pekerjaan tanpa model pada halaman lokal. F3 mengelola versi format 2, termasuk modul Python opsional. F4 membuktikan pemakaian kontrol bernama di dua situs lokal. F5 menjalankan fungsi dari paket tepercaya lewat Hermes tanpa panggilan model. Instalasi default belum memakai eksperimen ini.
+**Status 16 Desember 2026** — Format 1 sudah bisa dipakai untuk pencocokan kontrol. F2 membuktikan pemantauan daftar format 1 dengan riwayat per pekerjaan tanpa model pada halaman lokal. F3 mengelola versi format 2, termasuk modul Python opsional. F4 membuktikan pemakaian kontrol bernama di dua situs lokal. F5 menjalankan fungsi dari paket tepercaya lewat Hermes tanpa panggilan model. F6 menambahkan ringkasan untuk entri baru memakai model pilihan Hermes. Instalasi default belum memakai eksperimen ini.
 
 **Mulai di sini** — [Rencana implementasi F1–F7](../plans/2026-12-16-site-extension-host.md) · [Bukti dan keterbatasan](#kondisi-saat-ini-dan-tujuan-pengembangan) · [Catatan eksperimen 0–6](#riwayat-eksperimen-0-6)
 
@@ -32,7 +32,7 @@ Satu plugin browser memuat ekstensi per situs. Setiap ekstensi dapat ditambahkan
 
 Kontrol yang sama bisa dipakai oleh agent dan kedua jenis otomasi. Mengaktifkan chatbot tidak membuat pekerjaan lain memerlukan LLM. Menonaktifkan balasan otomatis tetap menyisakan akses langsung ke kotak masuk. Otomasi yang sudah aktif berjalan tanpa menunggu perintah chat baru atau giliran agent utama.
 
-Sumber model mengikuti kebutuhan pekerjaan dan konfigurasi pengguna. Contohnya model Hermes, model lokal di Mac Mini atau layanan API. Kredensial dan pengaturan koneksi tetap di luar katalog. Ketersediaan jalur ini perlu diuji untuk setiap integrasi.
+Sumber model mengikuti kebutuhan pekerjaan dan konfigurasi pengguna. Contohnya model Hermes, model lokal di Mac Mini atau layanan API. Kredensial dan pengaturan koneksi tetap di luar katalog. F6 menguji jalur Hermes dengan server tiruan lokal. Ketersediaan tiap model dan layanan produksi perlu diuji tersendiri.
 
 Contoh kebutuhan pengguna mencakup riset, publikasi lintas media sosial, pembuatan video di Google Flow, penggunaan Mini Web dan ChatGPT Web serta pengelolaan akun dan kunci API di dasbor 9Router. Setiap situs memiliki kontrol dan bukti hasil sendiri. Contoh ini belum menyatakan dukungan atau memberikan instruksi untuk menjalankan pekerjaan tersebut. Nilai kunci API tidak masuk katalog.
 
@@ -114,7 +114,7 @@ Contoh manifest untuk halaman riset sintetis tanpa akun. Nama tindakan berasal d
 {
   "format": 2,
   "id": "riset",
-  "version": "1",
+  "version": "2",
   "origins": ["https://riset.example"],
   "controls": {
     "terbaru": {
@@ -190,7 +190,11 @@ Pembaruan menghentikan pemanggilan berikutnya dari proses yang masih memakai ver
 
 **Pemicu dan identitas.** Pisahkan identitas pekerjaan yang tersimpan, satu percobaan eksekusi dan kejadian yang ingin ditangani. Untuk pemantauan, ID entri dari situs dapat mengenali kejadian yang sama pada beberapa pemeriksaan. Untuk satu publikasi per jadwal, sumber waktu yang dimaksud harus terbukti. Jangan menebaknya dari waktu mulai skrip, jadwal berikutnya atau baris eksekusi terbaru. Jika tidak tersedia, biarkan tindakan yang bergantung padanya tertahan. Katalog dan pemeriksaan baca tetap dapat dikembangkan.
 
-**Biaya model.** Uji tanpa model sejak pemicu sampai penutupan tugas. Untuk ringkasan, kumpulkan data lewat kode terlebih dahulu. Jika tidak ada entri baru, selesai dengan nol panggilan LLM. Bila model tidak tersedia, laporkan kegagalan pada pekerjaan tersebut saja dan jangan tandai entri yang belum diringkas sebagai selesai.
+**Model opsional F6.** [Ekstensi riset](../../../tests/fixtures/sites/riset/automation.py) memakai `terbaru` untuk menghitung dan meringkas. Dua pekerjaan memakai peluncur dan jadwal Hermes terpisah. `context.process_new(ids, process)` memilih ID baru per ikatan, menjalankan fungsi untuk kelompok itu dan baru mencatat kemajuan setelah ada hasil. Daftar kosong dan pengulangan tidak memanggil model. Kegagalan, respons kosong atau interupsi membiarkan entri yang belum diproses tetap tersedia.
+
+Fungsi ringkasan memanggil `context.complete(instructions, data)` dari proses pekerjaan. [Host](../../../scripts/site_monitor_host.py) memakai konteks profil peluncur selama panggilan. [Provider](../../../plugin.py) menggunakan `ctx.llm.complete` dan satu tugas tambahan Hermes, `original_chrome_automation`, untuk semua situs. Model hanya menerima instruksi ekstensi dan judul baru sebagai data JSON. Teks hasil menjadi keluaran pekerjaan. Jadwal, pemilihan tab, akun dan tindakan tetap di luar kendali model.
+
+**Batas biaya dan privasi.** Satu panggilan plugin dapat menghasilkan beberapa permintaan HTTP. Saat terjadi gangguan, Hermes dapat meneruskan masukan yang sama ke model utama. [Uji F6](../plans/2026-12-16-site-extension-host.md#hasil-uji-f6) membedakan panggilan plugin, percobaan ke layanan pilihan dan pemakaian model cadangan. Memilih endpoint lokal saja belum menjamin data tetap lokal.
 
 ## 5. Mencegah salah tujuan dan pengiriman ganda
 
@@ -234,7 +238,7 @@ Jangan menjanjikan pengiriman tepat satu kali melalui DOM. Masih ada sela antara
 
 ## 7. Urutan implementasi dan syarat lulus
 
-**Rencana aktif.** F1, pemantauan F2, paket F3, kontrol F4 dan otomasi kode F5 diuji pada simulasi lokal. Lanjutkan [F6, model opsional](../plans/2026-12-16-site-extension-host.md#f6-model-opsional). Huruf F menandai tahap fondasi. Nomor 0–6 pada akhir dokumen merujuk ke eksperimen lama.
+**Rencana aktif.** F1–F6 diuji pada simulasi lokal. Lanjutkan [F7, pelepasan dan regresi](../plans/2026-12-16-site-extension-host.md#f7-pelepasan-dan-regresi). Huruf F menandai tahap fondasi. Nomor 0–6 pada akhir dokumen merujuk ke eksperimen lama.
 
 | Tahap | Hasil yang harus bisa ditunjukkan |
 |---|---|

@@ -411,6 +411,61 @@ Removing a function retires its old launchers even after rollback.
 Removing a package revokes all its bindings. Remove the corresponding
 schedules in Hermes too. A leftover schedule can still start its script.
 
+### Use a model for one step
+
+The same [research package](../tests/fixtures/sites/riset/manifest.json)
+offers the direct control `terbaru`, the counter `hitung_baru` and the
+optional summary `ringkas_baru`. Use a separate launcher and schedule for
+each requested job. For the test server with the package installed, bind
+the summary in the same profile as the counter.
+
+```python
+from site_runner import bind_automation
+
+summary_script = bind_automation('riset', 'ringkas_baru', url=origin + '/riset',
+                                 device='local', profile='Default')
+```
+
+Pass `summary_script` to Hermes cron with `no_agent=True` and the Hermes
+Python interpreter. No chat turn starts. Both jobs open the latest view
+with the same native controls. The summary job collects the titles for
+IDs it has yet to process. A duplicate ID appears only once per batch.
+Pause the summary schedule to keep just the counter and direct control.
+
+In [the extension](../tests/fixtures/sites/riset/automation.py),
+`context.process_new(ids, process)` calls `process(fresh_ids)` only when
+new entries exist. The callback passes fixed instructions and the new
+titles to `context.complete(instructions, data)`. Hermes receives two
+messages, with the data encoded as JSON. The model has no browser tools
+or conversation history. Use its text only as output. Keep routing,
+accounts, scheduling and browser actions in trusted code.
+
+The callback should return a result only on success. Returning `None`
+or raising an exception leaves the batch pending. An empty model response
+or a failed completion raises `model_unavailable` and Hermes records a job
+error. The next run can process the same entries. Concurrent calls for
+one binding share a lock. Other jobs can continue. A crash after a
+model request and before recording progress can cause another request.
+
+**Model selection.** Hermes owns the endpoint and authentication. The
+plugin registers one shared auxiliary task, `original_chrome_automation`.
+The test profile used the main model by default. To choose another
+source, use the Hermes auxiliary model settings for **Chrome site
+automation**. In the loopback tests the corresponding
+`auxiliary.original_chrome_automation` block used `provider`, `model`,
+`base_url` and, for an authenticated endpoint, `key_env` naming a
+variable in the Hermes profile. Keep credentials out of the package,
+launcher and job arguments.
+
+**Retries and fallback.** One call to `context.complete` can result in
+multiple HTTP requests. In the [F6 tests](superpowers/plans/2026-12-16-site-extension-host.md#hasil-uji-f6),
+Hermes retried HTTP 503 and sent the same input to the main model as a
+fallback. Selecting a local endpoint alone does not guarantee local-only
+processing. Check all configured routes before using private data.
+The plugin leaves the profile's retry and fallback policy unchanged.
+The returned summary is part of the job output. Choose its delivery
+destination accordingly.
+
 ### Check a Threads link
 
 The optional [Threads navigation catalog](examples/threads-navigation.json)

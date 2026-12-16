@@ -40,7 +40,7 @@ Kerjakan temuan dari penggunaan Hermes sehari-hari di `codex/chrome-site-extensi
 
 **Hasil perbaikan di cabang eksperimen**
 
-- [x] **Panduan agent.** [Skill Chrome](../../../skills/chrome-profiles/SKILL.md#L47) dan [deskripsi alat](../../../plugin.py#L954) meminta Hermes memeriksa konteks, halaman dan langkah yang tersedia sebelum meminta bantuan. Gunakan sumber yang sesuai dan sudah diizinkan dalam tugas sebelum menunggu. [Tes registrasi Hermes](../../../tests/live_native_auth.py#L16) gagal pada dua sumber panduan lama dan lulus pada kandidat. Tes membaca panduan yang dimuat melalui `skill_view` dan registrasi alat.
+- [x] **Panduan agent.** [Skill Chrome](../../../skills/chrome-profiles/SKILL.md#L49) dan [deskripsi alat](../../../plugin.py#L965) meminta Hermes memeriksa konteks, halaman dan langkah yang tersedia sebelum meminta bantuan. Gunakan sumber yang sesuai dan sudah diizinkan dalam tugas sebelum menunggu. [Tes registrasi Hermes](../../../tests/live_native_auth.py#L16) gagal pada dua sumber panduan lama dan lulus pada kandidat. Tes membaca panduan yang dimuat melalui `skill_view` dan registrasi alat.
 - [x] **Referensi Keychain.** Nama layanan baru terlihat setelah pencarian riwayat pada sesi tersebut. Skill menjelaskan parameter. [Plugin](../../../plugin.py#L534) meneruskan nilai dari panggilan itu dan [pembaca](../../../native_auth.py#L534) tidak memilih layanan bawaan. Riwayat saja tidak memberi izin. Pada `6b9b106` dan kandidat, tiga sesi provider simulasi yang terpisah diuji berurutan. Tanpa referensi, tidak ada pembacaan atau penekanan tombol. Dengan referensi tiruan, satu pembacaan dan satu konfirmasi menghasilkan `verification_submitted`. Sesi tanpa referensi berikutnya kembali menghasilkan nol pembacaan dan nol konfirmasi.
 - [x] **Waktu tunggu.** [Tes 85 ms](../../../tests/test_auth_prompt.py#L1615) dan kasus pembacaan terakhir yang mendadak melambat gagal pada kode awal. [Perulangan](../../../native_auth.py#L572) sekarang memperhitungkan durasi pembacaan sebelumnya. Pada 85 ms, pemeriksaan ke-17 selesai pada detik ke-9,445. Hasilnya tetap `user_action_required` tanpa pemeriksaan ke-18 yang melewati batas 10 detik. Hasil 80, 90 dan 100 ms tetap sama. Bila waktu habis saat membaca, hasil tidak menyatakan dialog tertutup. Periksa halaman semula bila masih dimiliki tanpa mengulang tindakan. Kegagalan Accessibility lebih awal tetap dilaporkan.
 - [ ] **Pemakaian nyata.** Amati apakah Hermes memilih langkah lanjutan yang tersedia sebelum meminta bantuan saat dialog muncul dalam penggunaan biasa. Tes panduan dan dialog simulasi tidak mengukur keputusan model produksi. Tidak ada login baru, akses Keychain asli atau uji SecurityAgent nyata pada tahap ini.
@@ -59,7 +59,7 @@ Pada lingkungan uji F3, validasi dan 392 tes provider `6b9b106` lulus. Kandidat 
 | [F6](#f6-model-opsional) | Model dipakai hanya pada langkah yang relevan | `site_runner.py`, akses model Hermes |
 | [F7](#f7-pelepasan-dan-regresi) | Provider bebas logika sosial permanen | `site_actions.py`, `site_observer.py`, `site_packages.py`, `plugin.py`, `plugin.yaml` |
 
-F1, pemantauan F2, pengelolaan paket F3 dan kontrol F4 lulus pada simulasi lokal. Lanjutkan dari F5 dengan otomasi kode tanpa model. Uji F5 dan F6 hanya untuk pemicu yang sudah terbukti. Tahap 0–6 dalam catatan lama adalah pembanding historis.
+F1–F6 sudah diuji pada simulasi lokal. Lanjutkan dari F7 dengan pembanding empat simulasi sosial. Pertahankan batas pemicu F2 dan catatan percobaan ulang model F6. Tahap 0–6 dalam catatan lama adalah pembanding historis.
 
 ## F1 Riwayat terpisah
 
@@ -253,10 +253,10 @@ Pengukuran akhir per sesi mencakup proses CLI. Kolom token berasal dari penghitu
 
 ## F6 Model opsional
 
-**Lokasi** — `site_runner.py`, `plugin.py` jika perlu akses konteks host, `tests/fixtures/sites/riset/automation.py` dan `tests/live_site_no_agent.py`.
+**Lokasi** — `site_runner.py`, `plugin.py`, `scripts/site_monitor_host.py`, `tests/fixtures/sites/riset/automation.py` dan `tests/live_site_no_agent.py`.
 
-- [ ] Tambahkan `ringkas_baru` pada ekstensi riset. Uji dengan server model tiruan yang mencatat jumlah permintaan. Buktikan di mana kode pekerjaan dapat meminta model pilihan melalui konteks Hermes. [Akses model](https://hermesagent.com/docs/developer-guide/plugin-llm-access) pada host dan ketersediaannya di proses job perlu dibedakan.
-- [ ] Jalankan perbandingan berikut dengan keadaan awal yang sama. Hitungan ini adalah target untuk contoh ringkasan satu langkah.
+- [x] Tambahkan `ringkas_baru` pada ekstensi riset. Uji dengan server model tiruan yang mencatat jumlah permintaan. Buktikan di mana kode pekerjaan dapat meminta model pilihan melalui konteks Hermes. [Akses model](https://hermesagent.com/docs/developer-guide/plugin-llm-access) pada host dan ketersediaannya di proses job perlu dibedakan.
+- [x] Jalankan perbandingan berikut dengan keadaan awal yang sama. Hitungan ini adalah target untuk contoh ringkasan satu langkah.
 
 | Keadaan | Panggilan model | Hasil |
 |---|---:|---|
@@ -266,10 +266,52 @@ Pengukuran akhir per sesi mencakup proses CLI. Kolom token berasal dari penghitu
 | Layanan model gagal | 1 percobaan | Pekerjaan model melaporkan kegagalan, entri tidak ditandai selesai |
 | Ringkasan nonaktif, penghitungan aktif | 0 | Penghitungan berjalan dan kontrol tersedia |
 
-- [ ] Uji bahwa dua pekerjaan yang membaca entri yang sama punya kemajuan masing-masing. Menghitung entri tidak boleh membuatnya hilang dari antrean ringkasan. Pisahkan isi halaman dari kendali tujuan, profil, tindakan dan jadwal.
-- [ ] Gunakan model yang dikonfigurasi pengguna. Uji dukungan model Hermes, endpoint lokal dan layanan API melalui konfigurasi yang tersedia. Catat masing-masing sebagai teruji atau belum teruji. Simpan kredensial di luar paket. Bila suatu jalur belum tersedia, pertahankan pekerjaan kode tanpa model.
+- [x] Uji bahwa dua pekerjaan yang membaca entri yang sama punya kemajuan masing-masing. Menghitung entri tidak boleh membuatnya hilang dari antrean ringkasan. Pisahkan isi halaman dari kendali tujuan, profil, tindakan dan jadwal.
+- [x] Gunakan model yang dikonfigurasi pengguna. Uji dukungan model Hermes, endpoint lokal dan layanan API melalui konfigurasi yang tersedia. Catat masing-masing sebagai teruji atau belum teruji. Simpan kredensial di luar paket. Bila suatu jalur belum tersedia, pertahankan pekerjaan kode tanpa model.
 
 **Lulus** — Satu paket menyediakan tiga cara penggunaan. Menonaktifkan fitur LLM atau mengganti sumbernya tidak mengubah pekerjaan kode dan akses kontrol langsung.
+
+### Hasil uji F6
+
+16 Desember 2026 · macOS 27.2.1 arm64 · Chrome 159.0.8154.107 · Browser Harness 0.1.13 · Hermes 1.0.2 (`750c82d8c6ea`) · Python 3.14.9 · profil Hermes sementara, halaman dan server model loopback.
+
+**Eksekusi.** Versi 2 [paket riset](../../../tests/fixtures/sites/riset/manifest.json) menyediakan kontrol langsung `terbaru` dan dua pekerjaan. [Kode paket](../../../tests/fixtures/sites/riset/automation.py) membaca ID untuk `hitung_baru`. Untuk `ringkas_baru`, kode membaca ID dan judul lalu meminta ringkasan atas judul baru. [Pelaksana](../../../site_runner.py) mengunci ikatan itu saja selama pemrosesan. Pekerjaan lain tetap dapat menulis kemajuannya. Respons kosong, kegagalan, interupsi atau pencabutan saat menunggu tidak menyelesaikan entri.
+
+[Registrasi plugin](../../../plugin.py) menyediakan satu tugas model tambahan Hermes, `original_chrome_automation`. Proses `no_agent` memuat provider sendiri. [Host skrip](../../../scripts/site_monitor_host.py) mengikat profil yang sudah dipilih hanya selama pemanggilan `ctx.llm.complete`. Kode situs menerima teks. Tidak ada tool model atau riwayat percakapan dalam permintaan. Tidak ada registrasi tool per situs. [Tutorial](../../TUTORIAL.md#use-a-model-for-one-step).
+
+**Pengukuran.** [Uji cron dengan Chrome](../../../tests/live_site_no_agent.py) menghitung permintaan yang sampai ke server tiruan. Semua keluaran model diatur oleh tes. Tidak ada giliran agent dalam ketiga skenario F6.
+
+| Keadaan | Permintaan HTTP model | Hasil |
+|---|---:|---|
+| Daftar kosong | 0 | Tidak ada ringkasan |
+| Penghitung melihat A17, lalu ringkasan melihat A17 dua kali | 0 lalu 1 | Masing-masing memproses satu entri. Hanya satu judul sampai ke model. |
+| Pengulangan setelah proses baru | 0 | Tidak ada entri baru |
+| Ringkasan dijeda, A18 muncul | 0 | Penghitung menemukan satu entri. Tugas interaktif memakai kontrol yang sama. |
+| Endpoint diganti, lalu menolak A18 dengan HTTP 422 | 1 | Cron melaporkan `model_unavailable`. A17 tetap selesai. |
+| Endpoint pulih | 1 lalu 0 | Hanya A18 diringkas, pemicu berikutnya melewati A18 |
+| HTTP 503 dengan satu tujuan dan percobaan ulang dimatikan | 1 | Pekerjaan gagal. Penghitung tetap berjalan. Pemicu berikutnya dapat meringkas A17. |
+
+**Rute model dan batas privasi.** Model profil bawaan, penggantian endpoint lokal dan pemanggilan API dengan autentikasi diuji melalui Hermes terhadap server tiruan yang kompatibel dengan Chat Completions. Nama model dan permintaan diperiksa di server. Uji API memakai kunci acak di profil sementara dan server tiruan. Penerusan variabel proses induk saja gagal. Tanpa konteks profil, kunci yang dirujuk `key_env` juga tidak ditemukan di proses skrip. Uji ulang lulus setelah host memakai `bind_profile_scope` dari Hermes untuk profil peluncur. Ringkasan tersimpan sebagai keluaran cron. Tes memeriksa bahwa kunci sintetis dan isi mentah kesalahan tidak muncul di skrip, data plugin dan laporan cron. Belum ada inferensi model produksi di Mac Mini, 9Router atau layanan API luar.
+
+Pada pemeriksaan tambahan, satu pemanggilan `complete` dari skrip cron menghadapi HTTP 503 berulang. Ketika model utama berbeda dan tersedia, Hermes mengirim masukan sintetis yang sama ke tujuan cadangan dan memakai jawabannya. Tabel berikut mencatat jumlah permintaan untuk satu panggilan plugin pada tiap profil uji.
+
+| Pengaturan Hermes | Tujuan pilihan | Model utama sebagai cadangan |
+|---|---:|---:|
+| Percobaan ulang bawaan, dua tujuan | 3 | 1 |
+| `auxiliary.transient_retries=0`, dua tujuan | 1 | 1 |
+| `auxiliary.transient_retries=0`, model dan endpoint sama | 1 | 0 |
+
+Target satu percobaan HTTP saat gagal berlaku pada kondisi yang diuji di atas. Jalur native tidak menjamin satu permintaan jaringan atau pemrosesan lokal saja. Pengaturan percobaan ulang berlaku untuk profil. Plugin tidak mengubahnya.
+
+**Pembanding dan verifikasi.** Pada `4a7a248`, empat uji kemajuan dan satu uji provider yang baru gagal karena antarmuka belum ada. Dua uji integrasi awal belum bisa mengikat `ringkas_baru`. Tiga petunjuk F6 belum tersedia di `skill_view`. Pada kandidat awal, fungsi yang tidak mengembalikan hasil masih menandai entri selesai. [Uji regresi](../../../tests/test_site_automation.py) lulus setelah pekerjaan mempertahankan entri tersebut.
+
+| Pemeriksaan | F5 `4a7a248` | F6 `d4ed6dc` |
+|---|---|---|
+| Validasi dan unit | 508 lulus termasuk 110 tes situs | 513 lulus termasuk 114 tes situs |
+| Cron dan Chrome | 13 tes lulus | 16 tes lulus dalam 265,238 detik |
+| [Paket](../../../tests/live_site_packages.py) dan [kontrol interaktif](../../../tests/live_site_controls.py) | 2 tes paket dan 2 permintaan lulus | Hasil sama, skill yang dimuat juga menyertakan panduan F6 |
+
+[Uji native](../../../tests/live_native.py) pada provider `6b9b106` dan kandidat F6 mempertahankan 14 berkas Harness, empat jendela tugas terpisah, penghentian, pemuatan ulang dan perlindungan tab manual. Nol sesi atau jendela uji tersisa. Provider pembanding lulus validasi dan 392 unit. Seluruh 57 berkas instalasi default tetap sama. Validator cabang eksperimen memperingatkan akses lingkungan di skill dan impor internal Hermes di host skrip, termasuk `bind_profile_scope`. Ulangi pemeriksaan ini saat Hermes diperbarui. Peringatan manifest plugin WhatsApp juga muncul pada pembanding. Tidak ada pengujian Windows fisik atau pengiriman ke situs publik.
 
 ## F7 Pelepasan dan regresi
 
