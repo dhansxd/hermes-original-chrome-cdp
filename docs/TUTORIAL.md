@@ -527,7 +527,7 @@ Opening the requests tab does not select a request. Focusing an editor
 leaves its contents untouched.
 
 Disable with `disable_site("threads")`, restore with
-`restore_site(js, "threads", "6")` or remove with `remove_site("threads")`.
+`restore_site(js, "threads", "7.1")` or remove with `remove_site("threads")`.
 The format 1 example below has a separate ID.
 
 ### Monitor the Threads inbox and requests
@@ -620,6 +620,14 @@ The first complete inbox scan opens no conversations. Later scans open
 only new or changed inbox rows in the job's own tab. Individual requests
 stay closed. The reader checks the account, conversation, peer and activity
 time, then looks for two matching views at the bottom of the loaded chat.
+
+Starting with version 7.1, the monitor scrolls the inbox sidebar if the
+conversation link opens before its row loads. The seven-second idle
+timeout resets only when scrolling advances, within the same browser
+deadline. Both monitoring jobs that open conversations check the incoming
+messages back to the most recent outgoing reply. An older system notice
+cannot block this check. An ambiguous row within that sequence still
+leaves it unresolved. Manual reads still inspect all loaded messages.
 
 The local report includes `inbox` and `requests` as above. A complete inbox
 scan adds `conversations` with these counts for the current run.
