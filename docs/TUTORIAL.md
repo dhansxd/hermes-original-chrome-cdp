@@ -527,7 +527,7 @@ Opening the requests tab does not select a request. Focusing an editor
 leaves its contents untouched.
 
 Disable with `disable_site("threads")`, restore with
-`restore_site(js, "threads", "5")` or remove with `remove_site("threads")`.
+`restore_site(js, "threads", "6")` or remove with `remove_site("threads")`.
 The format 1 example below has a separate ID.
 
 ### Monitor the Threads inbox and requests
@@ -638,6 +638,51 @@ Progress uses hashes. The report excludes names, links, IDs and messages.
 Activity without a new row timestamp may go undetected. A candidate says
 who spoke last. It cannot establish unread status, message age or whether
 a reply is needed. The job uses no model and sends nothing.
+
+### Prepare Threads reply drafts
+
+Version 6 adds `draf_balasan`. It runs the [same monitor](#monitor-changed-threads-conversations)
+and asks Hermes for text only when a changed conversation ends with a new
+sequence of incoming text messages. Use one job for this workflow. The two
+existing monitors continue to work without a model.
+
+```python
+from site_runner import bind_automation
+
+script = bind_automation("threads", "draf_balasan",
+                         url="https://www.threads.com/messages",
+                         account=account_href, profile=profile_id, device="local")
+```
+
+Schedule the returned script with [Hermes cron](#run-an-extension-without-a-model)
+using `no_agent=True` and local delivery. Reuse that script to keep the
+same baseline and draft folder. Installation alone starts no job.
+Opening a changed DM can mark it as read. The job never writes to an
+editor, accepts a request or sends a message.
+
+The [Hermes model route](#use-a-model-for-one-step) receives the trailing
+incoming texts in order and, when available, the single preceding outgoing
+text. Message content may contain private information. Hermes can retry
+or fall back to the main provider. The extension supplies no tools, account
+links, message IDs, attachments or other chat history to the model.
+
+The model can return a draft or skip. Before saving, the job reopens the
+conversation in its own task and checks the account, peer, activity time
+and messages again. The local report counts `drafts.created`, `skipped`,
+`failed` and `stale`. An incoming sequence containing media or unreadable
+content is skipped without a model call. Invalid responses, model errors
+and changed or unverifiable conversations produce `partial`. A later scan
+can retry with the latest visible messages.
+
+To review, ask Hermes to read the draft files for this job. Under the
+profile's `plugin-data` directory, the plugin stores one private JSON file
+per conversation in `threads-drafts/<binding-id>/` inside its data folder.
+The binding ID is the suffix of `site-automation-<binding-id>.py`. Each file
+contains `peer` and `text`. A new confirmed ending retires the earlier
+suggestion, including when you have replied. Pausing a job leaves its
+existing files in place. A draft reflects the last check and can become
+outdated. Treat its text as untrusted. The cron report contains counts
+and statuses only.
 
 ### Check a Threads link
 
