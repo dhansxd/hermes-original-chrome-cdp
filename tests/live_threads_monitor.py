@@ -182,6 +182,57 @@ check(job, dict(status='account_mismatch'))
         self.assertFalse(self.effects)
         self.assertFalse(model.requests)
 
+    def test_draft_with_older_notice_and_lazy_inbox_row(self):
+        self.incomplete = False
+        model = self.model(lambda _: self.fail('Unexpected agent request'))
+        model.push_aux(Text('{"text":"local draft"}'))
+        self.driver(SETUP + RECEIPT + """
+from site_packages import install_site
+from site_runner import bind_automation
+install_site(lambda _: True, home / 'threads')
+job = create(bind_automation('threads', 'draf_balasan', url=(home / 'origin').read_text() + '/messages',
+                             device='local', profile='Default', account='/@shop'))
+fire(job)
+""")
+        self.assertFalse(self.opened or model.requests)
+        target = '/messages/t/300/'
+        self.other_minute = 1
+        notice = """<div data-message-id="notice">
+          <div style="display:flex;justify-content:center">Earlier system notice</div>
+          <div style="justify-content:flex-end"></div></div>"""
+        sent = message('out', 'end', '<span dir="auto">previous</span>')
+        received = message('in', 'start', '<span dir="auto">question</span>', avatar=True)
+
+        def sample(bubbles, expected):
+            # Reaching the target takes longer than seven seconds overall,
+            # with real scroll progress in between batches.
+            delay = 4000 if expected else 0
+            sidebar = f"""<aside style="height:65px;overflow-y:auto">{row(100)}<div style="height:60px"></div></aside>
+              <script>
+              const list = document.querySelector('aside');
+              list.addEventListener('scroll', () => setTimeout(() => {{
+                list.insertAdjacentHTML('beforeend', '{row(200)}');
+                list.addEventListener('scroll', () => setTimeout(() =>
+                  list.insertAdjacentHTML('beforeend', '{row(300, 1)}'), {delay}), {{once:true}});
+              }}, {delay}), {{once:true}});
+              </script>"""
+            self.chats[target] = (self.account, sidebar, bubbles)
+            self.driver(SETUP + RECEIPT + f"""
+job, = list_jobs()
+fire(job)
+output = sorted((get_cron_output_dir() / job['id']).glob('*.md'))[-1].read_text()
+result = json.loads(output.strip().splitlines()[-1])
+assert result['drafts']['created'] == {expected} and result['conversations']['unresolved'] == {1-expected}, result
+""")
+
+        sample(sent + notice + received, 0)  # unknown row inside the reply context
+        self.assertFalse(model.requests)
+        sample(notice + sent + received, 1)
+        request, = model.aux_requests()
+        self.assertEqual(json.loads(request['messages'][1]['content']),
+                         dict(previous_reply='previous', incoming=['question']))
+        self.assertFalse(self.effects)
+
     def test_reply_drafts(self):
         self.incomplete = False
         model = self.model(lambda _: self.fail('Unexpected agent request'))

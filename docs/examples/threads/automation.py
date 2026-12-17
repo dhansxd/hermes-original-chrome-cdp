@@ -37,12 +37,27 @@ _CONVERSATION = r"""([origin, marker, account, target, activity]) => {
     const peer = header?.getAttribute('href');
     // The navigation icon also points to the open thread. Only the inbox row
     // has both the peer's handle and its activity time.
-    const entry = one(all(document, 'a[role=link][href="' + target + '"]:has(time[datetime])')
-        .filter(a => !a.closest('[role=navigation],[role=grid]')));
+    const inbox = all(document, 'a[role=link][href^="/messages/t/"]:has(time[datetime])')
+        .filter(a => !a.closest('[role=navigation],[role=grid]'));
+    const entries = inbox.filter(a => a.getAttribute('href') === target);
     const handle = n => n && all(n, 'span[dir=auto]')[0]?.innerText.trim();
     const name = handle(header);
-    if (!name || peer === account || '/@' + name !== peer || handle(entry) !== name)
+    if (!name || peer === account || '/@' + name !== peer)
         return {status:'peer_unconfirmed'};
+    // Deep links reset the inbox to its first batch. Advance only the sidebar
+    // of a monitored conversation, then verify the actual row on a fresh read.
+    if (activity !== null && !entries.length && inbox.length) {
+        let box = inbox[0].parentElement;
+        while (box && !box.contains(grid) && !['auto','scroll'].includes(getComputedStyle(box).overflowY))
+            box = box.parentElement;
+        if (box && !box.contains(grid) && box.scrollHeight - box.scrollTop - box.clientHeight > 1) {
+            const before = box.scrollTop;
+            box.scrollBy({top:box.clientHeight * .8, behavior:'instant'});
+            if (box.scrollTop > before) return {status:'loading_entry'};
+        }
+    }
+    const entry = one(entries);
+    if (handle(entry) !== name) return {status:'peer_unconfirmed'};
     if (activity !== null) {
         const time = one([...entry.querySelectorAll('time[datetime]')]);
         if (!time || Date.parse(time.dateTime) !== activity) return {status:'activity_changed'};
@@ -63,6 +78,9 @@ _CONVERSATION = r"""([origin, marker, account, target, activity]) => {
         const id = row.dataset.messageId;
         if (!id || ids.has(id)) return {status:'ambiguous_message'};
         ids.add(id);
+        // A monitor needs the incoming tail and the preceding reply. Older
+        // system notices have no sender. Manual reads still inspect every row.
+        if (activity !== null && messages.at(-1)?.direction === 'outgoing') continue;
         const wrap = row.lastElementChild;
         const side = n => getComputedStyle(n).justifyContent;
         const bubble = wrap && one([...wrap.children].filter(n => ['start','end'].includes(side(n))));
@@ -376,10 +394,13 @@ def inspect_changed(target, stamp):
                                  dict(account=account, target=target, activity=stamp))
             if view['status'] in ('account_mismatch', 'inactive'):
                 return view
+            if view['status'] == 'loading_entry':
+                # Renew the idle timeout on scroll progress, within this browser call.
+                stop = min(deadline, time.monotonic() + 7)
             if view['status'] == 'ok' and view == previous:
                 return view
             previous = view
-        time.sleep(.35)
+        time.sleep(.15 if previous and previous['status'] == 'loading_entry' else .35)
     return dict(status='unconfirmed')
 
 def snapshot(view):
