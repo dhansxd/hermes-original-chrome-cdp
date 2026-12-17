@@ -20,7 +20,26 @@ Pada `3e516ce`, kode ekstensi 7.1 masih sama dengan `91ccb9b`. Di lingkungan yan
 
 Peluncur uji memakai `open_task` dan `run_automation` dengan pengikatan yang sama sepanjang tiga putaran. Hanya langkah model yang diteruskan ke proses terpisah seperti pada uji manual. Masukan dicocokkan dengan hash konteks terpilih. Pemeriksaan meliputi identitas percakapan, lawan bicara, teks keluaran model dan kedua penanda pemrosesan. Setiap putaran menutup jendela tugas dan membersihkan tiket. Jadwal serta profil Hermes sementara sudah dihapus. Tidak ada pesan dikirim.
 
-Uji ini belum mencakup DM baru yang tiba saat pemantauan berjalan atau peluncur bawaan yang mengakses model langsung dari profil harian. Instalasi harian tetap di `6b9b106`. Sebanyak 522 tes unit, uji `SignInSkill` dan validasi plugin lulus kembali.
+Pada tahap ini, DM baru yang tiba saat pemantauan berjalan dan akses langsung peluncur bawaan ke model belum diuji. Instalasi harian tetap di `6b9b106`. Sebanyak 522 tes unit, uji `SignInSkill` dan validasi plugin lulus kembali.
+
+## Peluncur bawaan dan akses model langsung
+
+Uji lanjutan pada `a86308d` memakai lingkungan dan paket 7.1 yang sama. Cron menjalankan skrip asli keluaran `bind_automation` untuk `draf_balasan`. Isi skrip diperiksa sebelum dan sesudah eksekusi. Profil Hermes sementara menggunakan konfigurasi penyedia lokal yang sama dengan profil harian. Hanya kunci model yang diperlukan tersedia melalui `key_env` di `.env` sementara berizin `0600`. Tidak ada proses perantara untuk memanggil model.
+
+Enam eksekusi terjadwal tercatat `completed` di Hermes. Hasil pembacaan situs diperiksa terpisah dari status cron.
+
+| Eksekusi | Hasil pembacaan dan draf |
+|---|---|
+| 1–2 | Kotak masuk pertama hanya terbaca sebagian. Pemeriksaan berikutnya menghasilkan `account_mismatch`. Tidak ada patokan kotak masuk atau draf yang dibuat. Pemeriksaan ulang di kedua halaman menemukan satu akun yang sesuai. Penyebab perbedaan belum diketahui. |
+| 3 | Kotak masuk terbaca lengkap. Setelah patokan tersimpan, satu penanda aktivitas lama dihapus dari basis data uji untuk memutar ulang DM terpilih. |
+| 4–5 | Pemindaian parsial membiarkan aktivitas tetap tertunda. Putaran berikutnya pada jadwal yang sama menemukan dua perubahan dan satu kandidat. Peluncur menghasilkan satu draf untuk percakapan terpilih. |
+| 6 | Jadwal sementara berikutnya memakai skrip dan penanda yang sama tanpa pengaturan ulang. Satu aktivitas masuk di percakapan lain menghasilkan draf kedua. Isi dan waktu modifikasi draf pertama tetap sama. |
+
+Pada kedua putaran yang menghasilkan draf, koneksi TCP ke alamat layanan model teramati langsung dari proses peluncur. Pengamatan ini tidak menghitung jumlah permintaan HTTP. Pemeriksaan ulang lewat `browser_exec` mencocokkan lawan bicara, tujuan, penanda waktu aktivitas kedua dan ID pesan masuk terakhir. Waktu aktivitas kedua berada setelah patokan awal dan sebelum draf kedua tersimpan.
+
+Pemeriksaan uji awal mengasumsikan hanya satu perubahan dan satu berkas untuk seluruh kotak masuk. Kedua asumsi itu gagal pada situs aktif. Verifikasi per percakapan menunjukkan dua penerima berbeda dan satu berkas privat per percakapan. Tidak ada pengiriman. Skrip, paket dan kode Hermes tidak diubah.
+
+Jendela tugas, tiket, jadwal, kunci sementara dan profil uji sudah dibersihkan. Dua draf disimpan di luar repo dengan izin `0600`. Sebanyak 522 tes unit, uji `SignInSkill` dan validasi plugin lulus. Instalasi harian tetap di `6b9b106`. Uji ini tidak mengaktifkan pemantauan harian.
 
 ## Kendala yang dapat diulang
 
