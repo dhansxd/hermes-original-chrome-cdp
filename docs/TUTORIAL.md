@@ -527,8 +527,42 @@ Opening the requests tab does not select a request. Focusing an editor
 leaves its contents untouched.
 
 Disable with `disable_site("threads")`, restore with
-`restore_site(js, "threads", "2")` or remove with `remove_site("threads")`.
+`restore_site(js, "threads", "3")` or remove with `remove_site("threads")`.
 The format 1 example below has a separate ID.
+
+### Monitor the Threads inbox and requests
+
+Version 3 adds an optional [read-only job](examples/threads/automation.py).
+After installing the directory, bind it once in the selected Hermes profile.
+Use the verified relative profile link for `account_href` and the selected
+Chrome directory ID for `profile_id`. Keep both out of the package.
+
+```python
+from site_runner import bind_automation
+
+script = bind_automation("threads", "pantau_pesan",
+                         url="https://www.threads.com/messages",
+                         account=account_href, profile=profile_id, device="local")
+```
+
+Use the returned script for one [Hermes no_agent job](#run-an-extension-without-a-model)
+at the requested interval. Reuse it to retain progress. The job scrolls
+the inbox and clicks the Requests tab. It leaves conversations and hidden
+requests closed. No model, replies, acceptance or publishing are involved.
+
+Each list has its own baseline. The first confirmed scan reports
+`baseline: true` and `changed: 0`. Subsequent scans report the number
+of distinct rows observed and how many conversation ID and timestamp
+pairs are new to this job. A change can include outgoing activity.
+Multiple messages may share a single update. The list alone cannot
+establish unread counts or message direction. Only hashed activity
+markers enter the progress database.
+
+A missing timestamp can trigger one reload of that list. A partial or
+unconfirmed list keeps its last confirmed progress. An account mismatch
+discards both results. The job leaves help dialogs untouched. A populated
+requests list still needs verification on the live site. The
+[loopback test](../tests/live_threads_monitor.py) uses synthetic rows.
 
 ### Check a Threads link
 

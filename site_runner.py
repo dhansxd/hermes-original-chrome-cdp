@@ -122,10 +122,11 @@ sys.path.insert(0, str(Path(os.environ['HERMES_HOME']) / 'plugins' / {plugin!r})
 
 def visit(url):
     goto_url(url)
-    for _ in range(100):
-        if js('location.href') == url and js('document.readyState') == 'complete':
+    deadline = time.monotonic() + 15
+    while time.monotonic() < deadline:
+        if js('[location.href, document.readyState]') == [url, 'complete']:
             return
-        time.sleep(.05)
+        time.sleep(.1)
     raise RuntimeError('Scheduled page did not load at the requested URL')
 """
 

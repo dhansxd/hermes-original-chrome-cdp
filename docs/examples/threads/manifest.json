@@ -1,10 +1,11 @@
 {
   "format": 2,
   "id": "threads",
-  "version": "2",
+  "version": "3",
   "origins": [
     "https://www.threads.com"
   ],
+  "automations": ["pantau_pesan"],
   "controls": {
     "profil_saya": {
       "account": {
