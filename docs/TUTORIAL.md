@@ -527,7 +527,7 @@ Opening the requests tab does not select a request. Focusing an editor
 leaves its contents untouched.
 
 Disable with `disable_site("threads")`, restore with
-`restore_site(js, "threads", "4")` or remove with `remove_site("threads")`.
+`restore_site(js, "threads", "5")` or remove with `remove_site("threads")`.
 The format 1 example below has a separate ID.
 
 ### Monitor the Threads inbox and requests
@@ -570,7 +570,7 @@ Version 4 adds `baca_percakapan` to the [same package](examples/threads/).
 Use it inside native `browser_exec` with the requested one-to-one chat
 already open. Supply the verified account's relative profile link and the
 exact relative link from the intended inbox row, including its trailing
-slash. Reading a conversation is separate from the scheduled list monitor.
+slash. The list-only job `pantau_pesan` never invokes this reader.
 Opening a chat can affect its read status.
 
 ```python
@@ -599,6 +599,45 @@ list. This describes the current view only. Older history can be unloaded
 and incoming messages may already have been read. When sender evidence
 conflicts or a message ID repeats, the reader returns a status without
 the conversation. It performs no clicks, typing, model calls or sends.
+
+### Monitor changed Threads conversations
+
+Version 5 adds `pantau_percakapan`. Use this one job for both lists and
+the conversation checks. Existing `pantau_pesan` jobs keep their original
+behavior. Opening a changed conversation can mark it as read.
+
+```python
+from site_runner import bind_automation
+
+script = bind_automation("threads", "pantau_percakapan",
+                         url="https://www.threads.com/messages",
+                         account=account_href, profile=profile_id, device="local")
+```
+
+Use the same [Hermes no_agent setup](#run-an-extension-without-a-model)
+and reuse the returned script. A new binding starts with its own baseline.
+The first complete inbox scan opens no conversations. Later scans open
+only new or changed inbox rows in the job's own tab. Individual requests
+stay closed. The reader checks the account, conversation, peer and activity
+time, then looks for two matching views at the bottom of the loaded chat.
+
+The local report includes `inbox` and `requests` as above. A complete inbox
+scan adds `conversations` with these counts for the current run.
+
+| Field | Meaning |
+|---|---|
+| `incoming_last` | Changed conversations ending in a message from the peer. |
+| `outgoing_last` | Changed conversations ending in a message from the selected account. |
+| `reply_candidates` | Incoming endings with a last message ID unseen for that conversation by this job. A burst counts once. |
+| `unresolved` | Changes left for a later scan, including conflicting evidence or insufficient time. |
+
+An incomplete inbox omits `conversations`. Unresolved changes produce
+`partial` and can be retried while the row remains in the inbox. Confirmed
+rows retain their progress. An account mismatch discards the batch.
+Progress uses hashes. The report excludes names, links, IDs and messages.
+Activity without a new row timestamp may go undetected. A candidate says
+who spoke last. It cannot establish unread status, message age or whether
+a reply is needed. The job uses no model and sends nothing.
 
 ### Check a Threads link
 
