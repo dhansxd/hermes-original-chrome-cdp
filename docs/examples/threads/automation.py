@@ -1,4 +1,89 @@
-"""Read the two main Threads lists without opening a conversation."""
+"""Monitor the two main lists or inspect one already open Threads conversation."""
+import json
+
+
+def baca_percakapan(context, inputs):
+    """Return the mounted messages to the caller in native browser_exec only."""
+    if not hasattr(context, 'js'):
+        return {'status': 'conversation_required'}
+    from site_packages import site_manifests
+
+    origin = context.identity['origin']
+    manifest = next((m for m in site_manifests(origin) if m['id'] == context.identity['package']), None)
+    if not manifest or not context.active():
+        return {'status': 'inactive'}
+    marker = manifest['controls']['kotak_masuk']['account']
+    args = json.dumps([origin, marker, inputs.get('account'), inputs.get('target')])
+    result = context.js('(' + _CONVERSATION + ')(' + args + ')')
+    return result if context.active() else {'status': 'inactive'}
+
+
+_CONVERSATION = r"""([origin, marker, account, target]) => {
+    const all = (root, selector) => [...root.querySelectorAll(selector)].filter(n =>
+        n.checkVisibility({opacityProperty:true, visibilityProperty:true}) &&
+        !n.closest('[hidden],[aria-hidden=true]'));
+    const one = nodes => nodes.length === 1 ? nodes[0] : null;
+    if (location.origin !== origin || !/^\/messages\/t\/\d+\/$/.test(target) ||
+        location.pathname !== target) return {status:'target_mismatch'};
+    if (!account || one(all(document, marker.selector))?.getAttribute(marker.attribute) !== account)
+        return {status:'account_mismatch'};
+
+    const grid = one(all(document, '[role=grid]'));
+    if (!grid || all(document, '[role=dialog],[aria-busy=true],[role=progressbar]').length)
+        return {status:'unconfirmed'};
+    const pane = grid.parentElement.parentElement;
+    const profile = 'a[role=link][href^="/@"]:has(img)';
+    const header = one(all(pane, profile).filter(a => !grid.contains(a)));
+    const peer = header?.getAttribute('href');
+    // The navigation icon also points to the open thread. Only the inbox row
+    // has both the peer's handle and its activity time.
+    const entry = one(all(document, 'a[role=link][href="' + target + '"]:has(time[datetime])')
+        .filter(a => !a.closest('[role=navigation],[role=grid]')));
+    const handle = n => n && all(n, 'span[dir=auto]')[0]?.innerText.trim();
+    const name = handle(header);
+    if (!name || peer === account || '/@' + name !== peer || handle(entry) !== name)
+        return {status:'peer_unconfirmed'};
+
+    const rows = all(grid, '[data-message-id]');
+    if (!rows.length) return {status:'unconfirmed'};
+    const ids = new Set(), messages = [];
+    // The last bubble of an incoming group carries the profile link. Walk back
+    // from that link and never extend its attribution past an outgoing row.
+    let anchored = false;
+    for (const row of rows.reverse()) {
+        const id = row.dataset.messageId;
+        if (!id || ids.has(id)) return {status:'ambiguous_message'};
+        ids.add(id);
+        const wrap = row.lastElementChild;
+        const side = n => getComputedStyle(n).justifyContent;
+        const bubble = wrap && one([...wrap.children].filter(n => ['start','end'].includes(side(n))));
+        if (!bubble || ![side(bubble), 'flow-' + side(bubble), 'flex-' + side(bubble)].includes(side(wrap)))
+            return {status:'direction_unconfirmed'};
+        const incoming = side(bubble) === 'start';
+        const avatars = all(bubble, profile);
+        if (avatars.length) {
+            if (!incoming || one(avatars)?.getAttribute('href') !== peer)
+                return {status:'peer_unconfirmed'};
+            anchored = true;
+        }
+        if (incoming && !anchored) return {status:'peer_unconfirmed'};
+        if (!incoming) anchored = false;
+
+        const message = {id, sender:incoming ? peer : account, direction:incoming ? 'incoming' : 'outgoing'};
+        const media = all(bubble, 'img,video,audio').some(n => !n.closest('a[href^="/@"]'));
+        const text = one(all(bubble, 'span[dir=auto]').filter(n =>
+            !n.closest('button,[role=button],a[href^="/@"],[contenteditable=true]')))?.innerText.trim();
+        message.kind = media ? 'media' : text ? 'text' : 'unknown';
+        if (message.kind === 'text') message.text = text;
+        messages.push(message);
+    }
+    const trailing = [];
+    for (const m of messages) {
+        if (m.direction !== 'incoming') break;
+        trailing.push(m.id);
+    }
+    return {status:'ok', target, peer, messages:messages.reverse(), trailing_incoming:trailing.reverse()};
+}"""
 
 
 def pantau_pesan(context, inputs):
