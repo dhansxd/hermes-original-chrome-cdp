@@ -1,11 +1,11 @@
 {
   "format": 2,
   "id": "threads",
-  "version": "4",
+  "version": "5",
   "origins": [
     "https://www.threads.com"
   ],
-  "automations": ["pantau_pesan", "baca_percakapan"],
+  "automations": ["pantau_pesan", "baca_percakapan", "pantau_percakapan"],
   "controls": {
     "profil_saya": {
       "account": {

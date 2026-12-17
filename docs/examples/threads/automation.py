@@ -1,4 +1,4 @@
-"""Monitor the two main lists or inspect one already open Threads conversation."""
+"""Monitor Threads lists, read an open conversation or inspect changed inbox rows."""
 import json
 
 
@@ -13,12 +13,12 @@ def baca_percakapan(context, inputs):
     if not manifest or not context.active():
         return {'status': 'inactive'}
     marker = manifest['controls']['kotak_masuk']['account']
-    args = json.dumps([origin, marker, inputs.get('account'), inputs.get('target')])
+    args = json.dumps([origin, marker, inputs.get('account'), inputs.get('target'), inputs.get('activity')])
     result = context.js('(' + _CONVERSATION + ')(' + args + ')')
     return result if context.active() else {'status': 'inactive'}
 
 
-_CONVERSATION = r"""([origin, marker, account, target]) => {
+_CONVERSATION = r"""([origin, marker, account, target, activity]) => {
     const all = (root, selector) => [...root.querySelectorAll(selector)].filter(n =>
         n.checkVisibility({opacityProperty:true, visibilityProperty:true}) &&
         !n.closest('[hidden],[aria-hidden=true]'));
@@ -43,6 +43,15 @@ _CONVERSATION = r"""([origin, marker, account, target]) => {
     const name = handle(header);
     if (!name || peer === account || '/@' + name !== peer || handle(entry) !== name)
         return {status:'peer_unconfirmed'};
+    if (activity !== null) {
+        const time = one([...entry.querySelectorAll('time[datetime]')]);
+        if (!time || Date.parse(time.dateTime) !== activity) return {status:'activity_changed'};
+        for (let box = grid; box && box !== document.body; box = box.parentElement) {
+            if (['auto','scroll'].includes(getComputedStyle(box).overflowY) &&
+                box.scrollHeight - box.clientHeight - box.scrollTop > 1)
+                return {status:'unconfirmed'};
+        }
+    }
 
     const rows = all(grid, '[data-message-id]');
     if (!rows.length) return {status:'unconfirmed'};
@@ -87,10 +96,22 @@ _CONVERSATION = r"""([origin, marker, account, target]) => {
 
 
 def pantau_pesan(context, inputs):
-    pages = context.browser(_SCAN)
+    return _report(context, context.browser(_SCAN))
+
+
+def pantau_percakapan(context, inputs):
+    return _report(context, context.browser(_SCAN + _FOLLOW))
+
+
+def _report(context, pages):
     if 'status' in pages:
         return pages
     result = {'status': 'ok'}
+    if 'conversations' in pages:
+        result['conversations'] = pages.pop('conversations')
+        result['inbox'] = pages.pop('inbox')
+        if result['conversations']['unresolved']:
+            result['status'] = 'partial'
     for name, page in pages.items():
         if page['status'] != 'ok':
             result['status'] = 'partial'
@@ -108,6 +129,8 @@ _SCAN = r"""
 import hashlib
 from site_packages import site_manifests
 
+deadline = time.monotonic() + 40
+targets = {}
 origin = binding['origin']
 manifest = next(m for m in site_manifests(origin) if m['id'] == package)
 marker = manifest['controls']['kotak_masuk']['account']
@@ -190,6 +213,8 @@ def collect(path):
             if status == 'end' and previous == current and len(current) == page['count']:
                 events = [hashlib.sha256(f'{path}:{key}:{stamp}'.encode()).hexdigest()
                           for key, stamp in seen.items()]
+                if path == '/messages':
+                    targets.update(zip(events, seen.items()))
                 return dict(status='ok', events=events)
             previous = current
         time.sleep(.35)
@@ -216,4 +241,72 @@ def check_lists():
     return dict(inbox=inbox, requests=requests)
 
 result = check_lists()
+"""
+
+
+_FOLLOW = r"""
+from site_runner import _Context, run_site_step
+
+def inspect_changed(target, stamp):
+    goto_url(origin + target)
+    stop = min(deadline, time.monotonic() + 7)
+    previous = None
+    while time.monotonic() < stop:
+        if js('[location.origin, location.pathname, document.readyState]') == [origin, target, 'complete']:
+            view = run_site_step(js, package, 'baca_percakapan',
+                                 dict(account=account, target=target, activity=stamp))
+            if view['status'] in ('account_mismatch', 'inactive'):
+                return view
+            if view['status'] == 'ok' and view == previous:
+                return view
+            previous = view
+        time.sleep(.35)
+    return dict(status='unconfirmed')
+
+def follow(pages):
+    # Use the same binding lock and hashed progress inside this browser call.
+    # Neither conversation URLs nor message contents cross the job boundary.
+    progress = _Context(None, package, key, version)
+    events = pages['inbox']['events']
+    inbox = dict(status='ok', observed=len(events), baseline=False, changed=0)
+    counts = dict(incoming_last=0, outgoing_last=0, reply_candidates=0, unresolved=0)
+
+    def process(fresh):
+        if 'inbox' in fresh:
+            inbox['baseline'] = True
+            return True
+        inbox['changed'] = len(fresh)
+        confirmed = []
+        for event in fresh:
+            if time.monotonic() >= deadline:
+                break
+            progress.check()
+            number, stamp = targets[event]
+            view = inspect_changed('/messages/t/' + number + '/', stamp)
+            if view['status'] in ('account_mismatch', 'inactive'):
+                pages.clear()
+                pages.update(view)
+                return None
+            if view['status'] != 'ok':
+                continue
+            confirmed.append(event)
+            if view['trailing_incoming']:
+                counts['incoming_last'] += 1
+                last = view['trailing_incoming'][-1]
+                confirmed.append('last:' + number + ':' + last)
+            else:
+                counts['outgoing_last'] += 1
+        checked = counts['incoming_last'] + counts['outgoing_last']
+        counts['unresolved'] = len(fresh) - checked
+        counts['reply_candidates'] = progress.record_new(confirmed) - checked
+        # The confirmed subset and last-message IDs were recorded together.
+        # Leave any unresolved rows pending for the next complete scan.
+        return None
+
+    progress.process_new(['inbox', *events], process)
+    if 'status' not in pages:
+        pages.update(inbox=inbox, conversations=counts)
+
+if result.get('inbox', {}).get('status') == 'ok':
+    follow(result)
 """
