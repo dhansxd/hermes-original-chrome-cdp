@@ -6,7 +6,21 @@
 
 Pada [ekstensi 7.1](../../examples/threads/automation.py) di `91ccb9b`, tiga percakapan pribadi yang berakhir dengan teks masuk diproses melalui model asli Hermes. Dua menghasilkan keputusan `skip`. Satu menghasilkan draf lokal setelah percakapan yang sama diperiksa ulang. Tidak ada teks yang dimasukkan ke editor, balasan dikirim, permintaan diterima atau jadwal permanen dibuat. Pembukaan percakapan dapat mengubah status baca.
 
-Uji menggunakan [pekerjaan draf](../../TUTORIAL.md#prepare-threads-reply-drafts) dan `run_automation` dengan pemicu manual. Chrome terhubung melalui `browser_exec` bawaan di profil Hermes sementara. Proses terpisah memuat plugin uji di memori dengan akses ke model profil pengguna melalui `provider.complete_site` dan tugas `original_chrome_automation`. Tidak ada kredensial yang disalin ke profil sementara. Cron otomatis dengan model asli belum diuji. Pengujian cron lokal memakai layanan model tiruan.
+Uji pertama menggunakan [pekerjaan draf](../../TUTORIAL.md#prepare-threads-reply-drafts) dan `run_automation` dengan pemicu manual. Chrome terhubung melalui `browser_exec` bawaan di profil Hermes sementara. Proses terpisah memuat plugin uji di memori dengan akses ke model profil pengguna melalui `provider.complete_site` dan tugas `original_chrome_automation`. Tidak ada kredensial yang disalin ke profil sementara.
+
+## Uji cron dengan model asli
+
+Pada `3e516ce`, kode ekstensi 7.1 masih sama dengan `91ccb9b`. Di lingkungan yang sama, `InProcessCronScheduler` Hermes menjalankan satu pekerjaan `no_agent` setiap menit dengan hasil lokal. Ketiga jadwal tercatat `completed` tanpa pemicu manual. Sebelum pengujian, pemberitahuan Threads sempat menutupi kotak masuk. Setelah ringkasannya dibuka, jendela baru bisa mengakses kotak masuk. Pekerjaan tidak menangani pemberitahuan itu secara otomatis.
+
+| Putaran | Aktivitas | Panggilan model dari ekstensi | Hasil |
+|---|---|---|---|
+| 1 | Ambil patokan kotak masuk dan permintaan. | 0 | Tidak ada draf. |
+| 2 | Putar ulang satu DM asli dengan menghapus satu penanda aktivitas di basis data sementara. | 1 | Percakapan diperiksa ulang. Satu draf tersimpan dengan izin `0600`. |
+| 3 | Periksa lagi tanpa mengubah penanda. | 0 | Jumlah berkas, isi dan waktu modifikasi draf tetap sama. |
+
+Peluncur uji memakai `open_task` dan `run_automation` dengan pengikatan yang sama sepanjang tiga putaran. Hanya langkah model yang diteruskan ke proses terpisah seperti pada uji manual. Masukan dicocokkan dengan hash konteks terpilih. Pemeriksaan meliputi identitas percakapan, lawan bicara, teks keluaran model dan kedua penanda pemrosesan. Setiap putaran menutup jendela tugas dan membersihkan tiket. Jadwal serta profil Hermes sementara sudah dihapus. Tidak ada pesan dikirim.
+
+Uji ini belum mencakup DM baru yang tiba saat pemantauan berjalan atau peluncur bawaan yang mengakses model langsung dari profil harian. Instalasi harian tetap di `6b9b106`. Sebanyak 522 tes unit, uji `SignInSkill` dan validasi plugin lulus kembali.
 
 ## Kendala yang dapat diulang
 
