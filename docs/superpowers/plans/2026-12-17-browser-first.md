@@ -1,6 +1,8 @@
 # Verifikasi browser dan adaptasi ekstensi per situs
 
-17 Desember 2026 · Audit dokumen, kode dan riwayat pada `81223f5` · Cabang `codex/chrome-site-extensions`
+**18 Desember 2026 · [Verifikasi akhir dengan Codex langsung](#verifikasi-akhir-dengan-codex-langsung).** Kandidat `5009bd5` lulus skenario macOS yang diuji pada Hermes 1.0.6. [Pemasangan harian dan pemulihan](#pemasangan-harian-dan-pemulihan) sudah diverifikasi. [Threads 7.2](#threads-lintas-profil-chrome) sudah aktif. Lihat [status di PRD](../specs/2026-12-16-site-extensions-design.md#kesiapan-pemakaian-harian).
+
+17 Desember 2026 · Audit awal dokumen, kode dan riwayat pada `81223f5` · Cabang `codex/chrome-site-extensions`
 
 **A1 lulus. A2 lulus di macOS dengan dua profil Chrome asli. A3 lulus untuk cakupan aktif di macOS. Uji pembaruan dan pelepasan A4 lulus. B1–B4 dan C1–C2 untuk T1–T3 lulus dalam cakupan pengujian di bawah ini.** Lihat [hasil B1](#hasil-b1), [hasil B2](#hasil-b2), [hasil B3](#hasil-b3) dan [hasil B4](#hasil-b4). [Checklist PRD](../specs/2026-12-16-site-extensions-design.md#7-urutan-implementasi-dan-syarat-lulus) memuat status tiap tahap. Lihat [hasil A1](#hasil-a1), [hasil A2](#hasil-a2), [hasil A3](#hasil-a3) dan [keputusan A4](#hasil-a4). Lihat [sumber C1](#hasil-c1), [pembuktian C2](#hasil-c2) dan [batas pembacaan asli](#pembacaan-asli).
 
@@ -17,7 +19,7 @@
 
 ## A Browser tanpa ekstensi
 
-**Profil Chrome untuk pengujian.** Gunakan profil utama yang ditunjuk pengguna untuk ekstensi Threads. Untuk pengujian lain, boleh memilih profil Chrome asli lain satu per satu, termasuk saat situs belum login atau status pendaftarannya belum diketahui. Cocokkan profil dan akun tujuan di setiap percobaan. Halaman masuk saja tidak membuktikan bahwa akun belum terdaftar. Pilihan ini berlaku untuk tugas uji dan tidak mengubah profil bawaan Hermes.
+**Profil Chrome untuk pengujian.** Satu pemasangan per profil Hermes berlaku untuk semua profil Chrome pada situs yang cocok. Gunakan profil Chrome yang ditunjuk pengguna hanya sebagai pilihan uji Threads asli. Uji lintas profil dapat memakai situs simulasi. Untuk pengujian lain, boleh memilih profil Chrome asli lain satu per satu, termasuk saat situs belum login atau status pendaftarannya belum diketahui. Cocokkan profil dan akun tujuan di setiap percobaan. Halaman masuk saja tidak membuktikan bahwa akun belum terdaftar. Pilihan ini berlaku untuk tugas uji dan tidak mengubah profil bawaan Hermes.
 
 ### A1 Pembanding dan kode
 
@@ -569,3 +571,233 @@ Sumber yang ditinjau saat audit ini adalah [FluidExtension, revisi `59f365299`](
 - **Bukti.** Ulangi [skenario draf](2026-12-17-threads-drafts.md) dengan daftar kosong, pesan beruntun, pengulangan ID, balasan pemilik saat pemrosesan, dua percakapan berbeda dan kegagalan model. Periksa hasil per percakapan. Draf harus sesuai dengan konteks terakhir, tanpa duplikasi atau penimpaan draf pihak lain. Periksa status pekerjaan, berkas privat dan pembersihan. Hanya uji yang diminta boleh memakai DM asli.
 
 **Batas tahap ini.** Tidak ada perubahan provider untuk kasus khusus Threads. Penerimaan permintaan, pengisian editor, pengiriman pesan, komentar dan publikasi berada di luar tugas ini. Tidak ada penjadwalan permanen.
+
+## Kesiapan penggunaan harian
+
+18 Desember 2026. Checkpoint [`5009bd5`](https://github.com/dhansxd/hermes-original-chrome-cdp/commit/5009bd5ee9c7023f71727f65be7318f1507a52ce) berada di `codex/chrome-site-extensions`. Commit pertama yang dipublikasikan dalam putaran ini mencakup perubahan 19 berkas. Setelah push, SHA branch remote sesuai dan `main` tetap di `9a55147`. Uji memakai pemasangan Hermes sementara, Chrome asli dan dua halaman simulasi. Plugin harian tetap di `6b9b106`.
+
+Lingkungan yang sama untuk kedua versi dalam putaran ini memakai macOS 27.2.1 arm64, Chrome 159.0.8154.112, Hermes 1.0.2 `750c82d8c6ea`, Browser Harness 0.1.13 dan Python 3.14.9. Pengelola plugin Hermes memasang checkpoint dari Git ke profil sementara. Dari 108 berkas terlacak, hanya `plugin.py` yang dibedakan pada pemasangan kandidat. Uji tidak mengganti konfigurasi Hermes harian.
+
+### Pemilihan skill dan katalog
+
+Hermes mengambil deskripsi indeks dari [registrasi plugin](../../../plugin.py#L892-L897) dan menambahkan namespace. Batas bawaan pada profil uji adalah 60 karakter. Isi [skill](../../../skills/chrome-profiles/SKILL.md) baru tersedia sesudah pemanggilan yang berhasil. Dalam pengujian lokal, `skill_view` menerima `original-chrome-default:chrome-profiles` dan menolak nama beserta deskripsi. Pada empat sesi pertama pembanding, dua argumen keliru memuat deskripsi, satu memuat tambahan lain dan satu benar pada percobaan pertama.
+
+Bandingkan deskripsi asli (blob plugin `348f678`) dengan kandidat `Use for web (catalog, sign-in/sign-up 2FA passkeys CAPTCHA)` (`cf7c703`). Pada uji sementara, pemeriksaan kata `web` gagal pada registrasi lama dan lulus pada kandidat untuk kontrol langsung dan tertunda. Perbedaan ini hanya memastikan varian yang dimuat. [Tes SignInSkill](../../../tests/live_native_auth.py) yang dipertahankan memeriksa nama terpisah, petunjuk katalog dan istilah autentikasi termasuk passkey dan CAPTCHA tanpa pemotongan. Tidak ada perubahan pada skema, handler, pemilihan sesi atau hook.
+
+Untuk memisahkan pembentukan nama dari eksekusi, kirim hasil `build_skills_system_prompt` dan skema asli `skill_view` serta `browser_exec` ke Flagship melalui 9Router. Ubah hanya deskripsi dalam salinan prompt. Periksa nama pada pemanggilan pertama tanpa menjalankan tool. Urutan awal digilir, dengan lima pengulangan per pertanyaan.
+
+| Permintaan | Nama tepat pada checkpoint | Nama tepat pada kandidat |
+|---|---:|---:|
+| Buka arsip mingguan atau baca skill Chrome untuk menemukan aksi akun native | 6/10 | 9/10 |
+| Buka hasil terbaru atau pelajari tombol dan pasang katalog | 5/10 | 6/10 |
+
+Alternatif yang menyebut akhir nama secara eksplisit menghasilkan 8/10 pada pasangan awal dan menghilangkan petunjuk passkey serta CAPTCHA. Hasil di atas hanya mengukur argumen yang dikembalikan jalur model. Hasil Gateway diukur terpisah.
+
+### Siklus ekstensi dengan sesi Hermes baru
+
+Jalankan Gateway sementara dengan `--sessions-only` dan kirim tiap permintaan dari `hermes chat --cli --source cli -t browser,terminal,skills -Q -q`. Gunakan halaman lokal berisi tombol sasaran dan tombol pengecoh. Ukur klik dengan permintaan POST yang diterima server dan cocokkan judul pada jawaban akhir. Baca daftar versi dan manifest secara terpisah dari jawaban model.
+
+| Permintaan | Bukti pada kandidat |
+|---|---|
+| Pelajari Arsip mingguan dan buat serta pasang ekstensinya | Hermes membaca DOM, memasang satu paket dengan satu kontrol melalui `install_site` dan memeriksa kecocokannya. Nol klik. |
+| Buka arsip mingguan dan sebutkan judul | Sesi baru memakai `list_controls`, `resolve_control` dan satu klik tepat. Judul cocok. |
+| Ubah tampilan menjadi Rekap mingguan lalu minta pembaruan | Atribut `data-view` berubah dari `weekly` menjadi `recap`. Hermes memperbaiki satu kesalahan sintaks, memasang versi baru dengan kontrol berbeda pada ID yang sama dan menyimpan versi awal. Nol klik. |
+| Buka rekap mingguan | Satu klik tepat memakai katalog baru. Judul cocok. |
+| Nonaktifkan | Dua versi tersimpan, keduanya nonaktif, tanpa manifest aktif. Nol klik. |
+| Kembalikan tampilan dan minta pemulihan versi awal | Manifest aktif identik dengan versi awal. Nol klik. Sesi berikutnya membuka arsip lewat katalog dengan satu klik dan judul cocok. |
+| Hapus seluruh versi | Pada pengulangan, Hermes memanggil `remove_site`. Daftar versi dan manifest aktif kosong. Nol klik. |
+| Buka arsip setelah penghapusan | Sesi baru mendapat daftar kosong, tetap membuka arsip melalui DOM dengan satu klik tepat dan judul cocok. Tidak ada paket baru. |
+
+**Jeda saat penghapusan.** Percobaan pertama mencapai batas pengujian 430 detik. Gateway mencatat pesan pengguna, nol token masukan dan keluaran, lalu pemberitahuan penghentian saat uji ditutup. Tidak ada panggilan tool untuk permintaan tersebut. Kedua versi masih tersedia saat diperiksa. Penyebab jeda belum diketahui. Setelah pembersihan, pasang ulang salinan dua manifest hasil belajar di origin lokal baru dengan versi awal aktif, lalu ulangi permintaan yang sama melalui Gateway baru. Penghapusan selesai dalam 32,6 detik dan permintaan sesudahnya dalam 24,1 detik.
+
+**Pengulangan pada checkpoint.** Dengan `5009bd5` tanpa perubahan, Hermes kembali membuat dan memasang katalog, memakainya, memperbarui kontrol, menonaktifkan dan memulihkan versi awal. Tiga permintaan pembukaan memanggil `list_controls` dan `resolve_control`, masing-masing menghasilkan satu klik tepat dan judul yang cocok. Pada pembukaan setelah pembaruan, skrip juga memuat jalur cadangan DOM. Cabang klik yang dijalankan tidak tercatat secara terpisah. Tidak ada klik pada permintaan pengelolaan.
+
+Permintaan kedelapan, penghapusan, kembali mencapai batas 430 detik sebelum ada panggilan tool. Sesi mencatat nol token masukan dan keluaran. Saat menunggu, permintaan terpisah pada Gateway yang sama untuk membaca skill tanpa membuka browser berhasil menjawab `auth_prompt` dalam 12,6 detik. Pada dua rangkaian penuh, permintaan kedelapan selalu berupa penghapusan. Data ini belum memisahkan pengaruh urutan sesi, isi permintaan dan layanan model. Kedua kegagalan tetap dihitung meskipun pengulangan terpisah berhasil.
+
+**Uji terpisah pada checkpoint.** Di profil Hermes sementara kedua, pasang salinan dua manifest yang dihasilkan checkpoint pada origin lokal baru dan pilih versi awal. Hermes menghapus keduanya lewat `remove_site` dalam 33,6 detik. Sesi berikutnya langsung memakai DOM tanpa memuat skill atau memanggil `list_controls`. Tepat satu klik, judul cocok dan paket tetap kosong setelah 20,4 detik. Ini membuktikan fungsi browser setelah penghapusan. Pengujian tersebut di luar 16 sesi pembanding.
+
+**Pemasangan dari Git lokal.** Pada profil kedua, pemindai Hermes memblokir pemasangan biasa dengan status `caution` dan 66 temuan. Peringatan tertinggi menunjuk [impor modul di skill](../../../skills/chrome-profiles/SKILL.md#L14). Baris itu membaca `HERMES_HOME` untuk memasukkan direktori lokal ke jalur impor. Setelah memeriksa sumber, pakai `--force --ref` khusus di profil sementara untuk revisi lokal yang sama dan cocokkan SHA hasil instalasi. Pemasangan tanpa intervensi dari sumber lain belum terbukti.
+
+### Penggunaan ulang dan biaya per permintaan
+
+Ulangi permintaan membuka Hasil terbaru dan Arsip mingguan tanpa menyebut skill atau katalog. Gunakan dua origin lokal dan sesi baru per permintaan. Pada tiap versi, jalankan dua kali per situs per status, putaran kedua dengan urutan terbalik. Saat aktif, paket masing-masing situs sudah terpasang sebelum sesi dimulai. Biaya belajar tidak masuk pengukuran. Semua 16 sesi memeriksa `list_controls` sebelum pencarian DOM umum dan menghasilkan satu klik tepat serta judul yang diminta. Saat aktif, semua memakai `resolve_control`. Saat nonaktif, semua memakai DOM setelah daftar kosong.
+
+Angka berpasangan menunjukkan median dan p95 dengan peringkat terdekat. Dengan empat sampel per baris, p95 adalah nilai tertinggi. Waktu diukur sejak peluncuran CLI hingga proses selesai. Panggilan menghitung `browser_exec`. Jumlah token berasal dari `input_tokens` dan `output_tokens` sesi. Biaya tagihan tidak diukur. Dua kolom terakhir menghitung penolakan nama oleh `skill_view` dan koreksi sintaks kode browser.
+
+| Deskripsi | Paket | Pakai ulang | Detik | Panggilan | Token | Nama salah | Sintaks |
+|---|---|---|---|---|---|---:|---:|
+| Checkpoint | Aktif | 4/4 | 25,9 / 27,5 | 2 / 2 | 22.720 / 31.732 | 3 | 0 |
+| Checkpoint | Nonaktif | 0/4 | 24,9 / 27,3 | 2,5 / 3 | 26.757,5 / 32.360 | 2 | 1 |
+| Kandidat | Aktif | 4/4 | 24,8 / 25,3 | 2 / 2 | 27.141,5 / 31.681 | 4 | 0 |
+| Kandidat | Nonaktif | 0/4 | 25,9 / 29,9 | 2 / 3 | 26.720 / 32.044 | 6 | 1 |
+
+**Keputusan.** Pertahankan deskripsi checkpoint. Nama skill tepat pada panggilan pertama dalam 3/8 sesi checkpoint dan 2/8 sesi kandidat. Semua akhirnya berhasil. Setiap argumen keliru diawali nama yang benar dengan tambahan teks. Deskripsi ikut tersalin pada empat dari lima kesalahan checkpoint dan dua dari sepuluh kesalahan kandidat. Sisanya memuat tambahan lain. Percobaan prompt terpisah tidak memprediksi hasil Gateway. Sampel ini belum membuktikan penghematan waktu atau token yang konsisten. Satu sesi B4 terdahulu melewati katalog dan penyebabnya belum bisa dipastikan.
+
+### Regresi browser dan login
+
+Jalankan `hermes --run-module unittest discover -s tests -p 'test_*.py'` dan `hermes plugins validate .` di lingkungan uji. Checkpoint dan percobaan deskripsi lulus 522/522 tes unit dan validasi. Setelah mengembalikan deskripsi awal, ulangi keduanya dan [SignInSkill](../../../tests/live_native_auth.py) yang diperkuat. Semuanya lulus.
+
+Uji browser memakai dispatcher Hermes dan Chrome asli dengan profil Hermes sementara tanpa paket. Hasil berikut sama pada checkpoint dan percobaan deskripsi.
+
+| Skenario | Hasil per versi |
+|---|---|
+| [Autentikasi native](../../../tests/live_native_auth.py) dan [formulir](../../../tests/live_saved_login.py) | 3/3 uji dialog, 1/1 uji skill dan 6/6 uji formulir. Termasuk isolasi dialog passkey, simulasi sinyal macOS, pendaftaran, login bertahap, OTP, TOTP dan logout dengan vault sementara. |
+| [Klik dan input](../../../tests/live_click_and_input.py) | 11/11 termasuk navigasi lambat, klik di luar layar, input multibaris, retensi dan penutupan popup milik tugas. |
+| [Sesi native](../../../tests/live_native.py) | `--require-unmodified-harness` memeriksa 14 berkas Python. Interupsi, perlindungan jendela manual dan pemuatan ulang lulus. Nol sesi provider tersisa. |
+| [Profil](../../../tests/live_profiles.py) dan [paralel](../../../tests/live_parallel.py) | Empat tugas dengan dua profil lalu dua putaran dengan enam tugas paralel. Inventaris jendela kembali ke kondisi awal. |
+| [Sesi idle](../../../tests/live_idle_window.py) | Dokumen yang sama dibuka kembali setelah pembersihan sesi native. URL dan `performance.timeOrigin` cocok, setelah 58 detik pada checkpoint dan 57 detik pada kandidat. |
+| Transfer lokal dan gulir | Pilih berkas sintetis melalui `browser_exec`, cocokkan isinya di server lokal, unduh ke nama unik, cocokkan setiap byte, hapus berkas uji dan periksa `scrollY`. Seluruh pemeriksaan lulus. |
+
+**Perbandingan langsung dengan versi harian.** Ekstrak `git archive 6b9b106` ke direktori terpisah. Pada lingkungan yang sama, salinan itu lulus validasi dan 392/392 tes unit. Dengan `ORIGINAL_CHROME_TEST_SOURCE` mengarah ke salinan tersebut, jalankan `live_native_auth.py -k NativeAuthentication`, `live_saved_login.py` dan `live_click_and_input.py` dari cabang kerja. Hasilnya 3/3, 6/6 dan 11/11. Dua puluh skenario bersama lulus pada ketiga versi. Putaran ini tidak mengulang SecurityAgent asli, login akun eksternal atau pengujian Windows fisik.
+
+### Keputusan penggunaan harian
+
+**Keputusan saat pengujian Hermes 1.0.2.** Saat itu `6b9b106` tetap dipakai sehari-hari dan `5009bd5` dibatasi pada profil uji. Dua rangkaian penuh tertahan sebelum pemanggilan tool pada permintaan hapus. Katalog berfungsi saat dipakai dan browser tetap berfungsi sesudah penghapusan terpisah. [Investigasi lanjutan](#investigasi-nama-skill-dan-jeda-model-di-hermes-v106) membandingkan posisi permintaan. [Keputusan terbaru](#verifikasi-akhir-dengan-codex-langsung) mempertimbangkan hasil uji dengan Codex langsung.
+
+Pemeriksaan akhir mencocokkan konfigurasi harian dan 57 berkas plugin di `6b9b106`, serta 108 berkas pada masing-masing dari dua instalasi sementara `5009bd5`. Profil Chrome terakhir sama seperti sebelum pengujian. Semua Gateway sementara berhenti, tanpa paket, jadwal atau unduhan uji tersisa.
+
+### Investigasi nama skill dan jeda model di Hermes v1.0.6
+
+18 Desember 2026. Investigasi awal memakai Chrome asli di macOS, Hermes stable `bfc3c81caa28`, 9Router lokal 0.6.3 dengan alias Flagship dan checkpoint `5009bd5` dalam profil sementara. Gateway berjalan dengan `--sessions-only` dan satu sesi `hermes chat --cli --source cli -t browser,terminal,skills -Q -q` per permintaan. Profil harian tetap memakai `6b9b106`.
+
+**Urutan.** Penghapusan dua versi paket simulasi lulus sebagai permintaan pertama (58,3 detik), kesembilan setelah belajar, pembaruan dan pemulihan (47,9 detik), serta kedelapan setelah tujuh permintaan baca skill termasuk satu yang dihentikan (46,7 detik). Daftar versi dan manifest aktif kosong pada ketiga pemeriksaan. Pada rangkaian pertama, pembukaan di posisi kedelapan dan setelah penghapusan masing-masing menghasilkan satu klik tepat. Satu sesi pembukaan setelah pembaruan sempat membaca halaman simulasi lewat terminal tiga kali sebelum klik melalui `browser_exec`. Aturan penggunaan Chrome ditegaskan di profil uji sementara sesudah temuan ini. Dua timeout 430 detik terdahulu tidak merekam isi aliran respons. Di kedua waktu itu terdapat permintaan ke 9Router tanpa catatan penyelesaian yang cocok. Penyebab persisnya masih belum pasti.
+
+**Pencarian.** Minta Hermes membaca skill Chrome dan menyebutkan aksi pemeriksaan pilihan akun tanpa membuka browser. Selang-selingkan permintaan umum dan permintaan yang menyebut nama lengkap. Bandingkan sidik jari nama pada respons streaming lokal dari 9Router dan pada pemanggilan `skill_view` di Hermes. Dari 12 sesi baca di dua rangkaian, sepuluh selesai dengan jawaban `auth_prompt`. Seluruh 22 argumen nama yang selesai cocok di kedua sisi, termasuk 12 yang salah. Delapan nama yang salah tidak ada di pesan masukan. Dalam pengujian lokal terpisah, nama tepat lulus 10/10. Seluruh baris indeks dan satu nama keliru dari sesi uji ditolak masing-masing 10/10 dengan saran nama tepat. Bukti menempatkan kesalahan nama sebelum pencarian lokal. Belum dapat dipisahkan apakah tambahan teks berasal dari model atau proses penerjemahan respons di 9Router.
+
+**Review otomatis.** Konfigurasi harian mematikan `auxiliary.background_review.enabled` dan mengatur `skills.creation_nudge_interval` ke 0. [Hermes melewati review untuk permintaan sekali jalan](https://github.com/NousResearch/hermes-agent/blob/v1.0.6/agent/background_review.py#L304-L322) seperti `chat -q`, termasuk saat konfigurasi bernilai aktif. Kedua rangkaian di atas tidak mengukur dampak menjalankan review sungguhan. Uji terpisah memakai kode [finalisasi giliran](https://github.com/NousResearch/hermes-agent/blob/v1.0.6/agent/turn_finalizer.py#L636-L661) dengan penerima simulasi yang menghitung permintaan review tanpa menulis apa pun. Bandingkan sesi biasa dan sekali jalan, masing-masing dengan review aktif, nonaktif dan nonaktif dengan interval 0. Hanya sesi biasa dengan review aktif dan ambang tercapai meminta review. Enam kombinasi menghasilkan baris indeks dan isi skill identik. Nama tepat selalu diterima, sedangkan nama dengan akhiran tambahan serta seluruh baris indeks selalu ditolak.
+
+**Respons yang terus bertambah.** Kedua permintaan baca di posisi kelima dihentikan oleh penguji saat argumen `skill_view` sudah mencapai 8.606 dan 6.859 karakter. Keduanya belum menjalankan tool. Sesudah penghapusan di posisi kedelapan, permintaan buka arsip juga dihentikan ketika argumen berikutnya mencapai 6.304 karakter. Pada dua kejadian terakhir, fungsi `is_repetition_dominated` yang dipanggil pengamat uji menandai potongan berulang. Panggilan belum lengkap saat dihentikan. Pengulangan buka arsip di Gateway baru dengan paket kosong berhasil dalam 31,3 detik, satu klik tepat dan judul cocok.
+
+Pada profil ini, batas jeda antarbagian respons lokal adalah 900 detik. Batas durasi total streaming nonaktif. [Batas jeda dihitung ulang ketika bagian baru tiba](https://github.com/NousResearch/hermes-agent/blob/v1.0.6/agent/stream_max_lifetime.py#L1-L10). [Hermes mengumpulkan argumen selama streaming](https://github.com/NousResearch/hermes-agent/blob/v1.0.6/agent/chat_completion_helpers.py#L3100-L3113) sebelum dapat menjalankan tool. Gejala ini dapat menjelaskan penantian tanpa panggilan tool. Tidak ada dasar mengubah `remove_site`, menebak nama skill, atau mengaktifkan review di profil harian.
+
+### Siklus ekstensi sembilan sesi
+
+18 Desember 2026 · Hermes 1.0.6 · `5009bd5` · Chrome asli di macOS · `openai-codex` langsung, `gpt-6.3-astra`, `xhigh`.
+
+**Hasil 9/9.** Di profil Hermes sementara, setiap permintaan memakai sesi baru. Pada percobaan persiapan dengan toolset `browser,skills`, Hermes tidak menyediakan `browser_exec`. Setelah `terminal` diikutkan sesuai konfigurasi uji Gateway, seluruh akses halaman dilakukan melalui `browser_exec`. Percobaan persiapan itu berada di luar sembilan sesi berikut.
+
+| Sesi | Tindakan dan bukti pada situs simulasi |
+|---|---|
+| 1–2 | Hermes mempelajari tombol tanpa mengekliknya, memasang versi `1.0.0`, lalu memakai katalog untuk satu klik tepat di sesi baru. |
+| 3–4 | Setelah label dan atribut tombol berubah, Hermes memasang `1.0.1` dengan ID paket yang sama. Versi awal tersimpan. Sesi berikutnya memakai kontrol baru dan membaca judul yang benar. |
+| 5–7 | Penonaktifan menyisakan dua versi tanpa manifest aktif. Pemulihan mengembalikan manifest awal yang identik. Kontrol semula berfungsi lagi. |
+| 8–9 | Penghapusan kedua versi selesai dalam 26,8 detik. Daftar paket dan manifest aktif kosong. Hermes membuka arsip lewat DOM dalam 31,1 detik tanpa membuat ulang paket. |
+
+Seluruh rangkaian memerlukan 317,1 detik dan 24 panggilan `browser_exec`. Server menerima satu klik sasaran untuk masing-masing dari empat permintaan membuka arsip dan nol klik untuk lima permintaan pengelolaan. Tidak ada salah nama skill Chrome atau timeout. Inventaris jendela kembali ke kondisi awal setiap kali. Hasil ini melengkapi [dua kegagalan 430 detik](#siklus-ekstensi-dengan-sesi-hermes-baru). Beberapa kondisi pengujian berubah, sehingga penyebab kegagalan lama belum dapat ditentukan.
+
+## Verifikasi akhir dengan Codex langsung
+
+**Keputusan 18 Desember 2026.** Kandidat [`5009bd5`](https://github.com/dhansxd/hermes-original-chrome-cdp/commit/5009bd5ee9c7023f71727f65be7318f1507a52ce) di `codex/chrome-site-extensions` lulus skenario yang dijalankan di macOS. Tidak ditemukan kegagalan fungsi yang memerlukan patch. Saat verifikasi ini, profil harian masih memakai `6b9b106`. Lihat [hasil pemasangan berikutnya](#pemasangan-harian-dan-pemulihan).
+
+**Lingkungan.** macOS 27.2.1 arm64, Google Chrome 159.0.8154.112, Hermes stable 1.0.6 `bfc3c81caa28`, Browser Harness 0.1.13 dan Python 3.14.9. Setiap revisi memakai profil Hermes sementara sendiri pada Mac yang sama. Pemeriksaan instalasi terhadap arsip Git cocok untuk 57/57 berkas pembanding dan 108/108 berkas kandidat.
+
+**Jalur model.** Jalankan Gateway lokal `--sessions-only` per profil. Setiap permintaan memakai sesi CLI baru dengan perintah berikut dan pertanyaan uji dalam `$query`.
+
+```sh
+hermes chat --cli --source cli --provider openai-codex --model gpt-6.3-astra \
+  --reasoning xhigh -t browser,terminal,skills -Q -q "$query"
+```
+
+Konfigurasi Gateway, catatan sesi dan log panggilan mengonfirmasi **10 sesi dan 57 panggilan model utama** langsung ke Codex. Delapan sesi katalog memakai 33 panggilan. Dua sesi login memakai masing-masing 12 panggilan. Aktivitas layanan pencarian web 9Router pada Mac tidak muncul sebagai rute model uji. [Siklus sembilan sesi](#siklus-ekstensi-sembilan-sesi) di atas dihitung terpisah. Tes lain memakai dispatcher Hermes, kode tanpa model atau respons simulasi.
+
+### Dua situs dan isolasi paket
+
+Fitur katalog hanya tersedia pada kandidat. Gunakan dua situs lokal dengan port berbeda, masing-masing dengan satu tombol sasaran dan satu pengecoh. Biarkan paket situs lain aktif. Minta Hermes membuka hasil terbaru atau arsip mingguan dan menyebutkan judul, tanpa menyebut skill atau katalog. Balik urutan empat kondisi pada putaran kedua.
+
+| Situs | Paket | Putaran 1 | Putaran 2 | Hasil |
+|---|---|---:|---:|---:|
+| Riset | Aktif | 34,6 dtk | 22,8 dtk | 2/2 |
+| Riset | Nonaktif | 24,2 dtk | 24,4 dtk | 2/2 |
+| Arsip | Aktif | 23,6 dtk | 24,8 dtk | 2/2 |
+| Arsip | Nonaktif | 25,6 dtk | 29,6 dtk | 2/2 |
+
+**Hasil 8/8.** Setiap sesi memanggil `list_controls`. Saat aktif, 4/4 sesi memakai `resolve_control`. Saat nonaktif, 4/4 sesi mencari tombol lewat DOM setelah daftar kosong. Judul cocok di setiap jawaban. Server mencatat delapan klik tepat, tanpa klik ganda, klik pengecoh atau efek pada situs lain. Daftar paket tidak berubah. Tidak ada kesalahan nama skill Chrome.
+
+| Paket | Sampel | Detik median / p95 | Panggilan `browser_exec` median / p95 | Token median / p95 |
+|---|---:|---:|---:|---:|
+| Aktif | 4 | 24,2 / 34,6 | 2 / 2 | 11.703 / 12.673 |
+| Nonaktif | 4 | 25,0 / 29,6 | 2 / 3 | 12.773 / 13.111 |
+
+Durasi mencakup proses CLI. Token menjumlahkan masukan dan keluaran sesi. Empat sampel per kondisi membuat p95 metode peringkat terdekat sama dengan nilai maksimum. Hasil ini belum membuktikan penghematan waktu atau token yang konsisten.
+
+| Uji integrasi kandidat | Hasil |
+|---|---|
+| [Dua tugas dan dua paket](../../../tests/live_site_packages.py) | 2/2. Pemeriksaan ulang sebelum tindakan menangani kontrol nonaktif, tertutup, ambigu dan perubahan asal halaman. |
+| [Dua permintaan dengan model simulasi](../../../tests/live_site_controls.py) | 1/1. Chrome asli memakai kontrol dari sesi baru. |
+| [Otomasi tanpa giliran agent utama](../../../tests/live_site_no_agent.py) | 4/4. Hitungan tidak berulang setelah restart. Interupsi menjaga tugas lain. Jadwal lama tidak bisa bertindak setelah plugin dilepas. Paket bisa dihapus saat halaman dimuat. |
+| Isolasi dan pemulihan di berkas uji yang sama | 3/3. Paket lain di situs yang sama tetap berfungsi setelah pembaruan gagal atau paket rusak. Pekerjaan yang gagal pulih setelah restart. Pelepasan paket sosial mempertahankan dua paket lainnya. |
+
+Untuk mengulang tujuh kasus terpilih pada `5009bd5` di profil uji, gunakan filter yang sama.
+
+```sh
+hermes --run-module unittest discover -s tests -p live_site_no_agent.py -v \
+  -k test_automation_counts_once_after_restart -k test_automation_interrupted_while_waiting \
+  -k test_automation_leftover_schedule -k test_automation_removed_while_page \
+  -k test_bad_update -k test_failed_extension -k test_remove_social_restart
+```
+
+### Regresi dua revisi
+
+Untuk setiap arsip Git, jalankan `hermes --run-module unittest discover -s tests -p 'test_*.py'` dan `hermes plugins validate .`. Jalankan skenario Chrome bergantian pada salinan kedua revisi. Gunakan tes bersama dari kandidat dan arahkan `ORIGINAL_CHROME_TEST_SOURCE` ke masing-masing salinan untuk tes yang mendukungnya. Periksa indeks skill bawaan tiap revisi secara terpisah.
+
+| Pemeriksaan | Harian `6b9b106` | Kandidat `5009bd5` |
+|---|---:|---:|
+| Tes unit masing-masing revisi | 392/392 | 522/522 |
+| Validasi Hermes | Lulus | Lulus dengan dua peringatan |
+| [Indeks skill dan deskripsi](../../../tests/live_native_auth.py) | 1/1 | 1/1 |
+| [Formulir, pendaftaran, OTP, TOTP dan login ulang](../../../tests/live_saved_login.py) | 6/6 | 6/6 |
+| [Dialog autentikasi dan isolasi](../../../tests/live_native_auth.py) | 3/3 | 3/3 |
+| [Jendela tugas, interupsi dan muat ulang](../../../tests/live_native.py) | 4 jendela, 0 sesi tersisa | 4 jendela, 0 sesi tersisa |
+| [Perpindahan dua profil](../../../tests/live_profiles.py) | 10/10 | 10/10 |
+| [Enam tugas serentak](../../../tests/live_parallel.py) | 2/2 fase | 2/2 fase |
+| [Klik, input, navigasi lambat, tab dan popup](../../../tests/live_click_and_input.py) | 11/11 | 11/11 |
+| [Pemulihan setelah sesi idle](../../../tests/live_idle_window.py) | 1/1 | 1/1 |
+
+Pada kandidat, pemeriksaan tambahan dari salinan kerja memeriksa nama skill, passkey, CAPTCHA dan panjang deskripsi. Di kedua versi, `--require-unmodified-harness` mencocokkan hash 14 berkas Python Browser Harness.
+
+Kedua revisi memakai pasangan profil Chrome yang sama tanpa menyalin cookie. Dalam salinan uji, jendela pembanding dibiarkan kosong dan diperiksa lewat identitas tab dan jendela. Enam tugas berbagi satu profil lalu terbagi tiga per profil. Setiap fase menjalankan dua putaran input. Sesudah satu tugas dihentikan dan satu selesai, empat tugas lain tetap berfungsi. Dengan batas idle 120 detik, kedua versi kembali ke dokumen yang sama setelah 148 detik. URL dan `performance.timeOrigin` cocok.
+
+### Login setelah timeout dengan Codex langsung
+
+Tunda respons pertama `GET /identify` di [portal lokal](../../../tests/live_saved_login.py) selama 6,5 detik. Gunakan akun sintetis, sandi dan kunci TOTP acak di Vault sementara khusus pengujian. Dalam satu permintaan per revisi, minta Hermes masuk, mencatat akun dan nomor bukti, lalu keluar.
+
+| Bukti | Harian `6b9b106` | Kandidat `5009bd5` |
+|---|---:|---:|
+| Durasi termasuk CLI | 76,3 detik | 89,0 detik |
+| Timeout navigasi yang disengaja | 1 | 1 |
+| Pemuatan halaman awal | 1 | 1 |
+| Pengiriman email, sandi, TOTP dan logout | 1 per langkah | 1 per langkah |
+| Akun dan nomor bukti acak cocok dengan server | Ya | Ya |
+| Status akhir di server | Logout | Logout |
+
+Kedua versi memakai `goto_url`, memeriksa halaman dengan `page_info` setelah timeout dan melanjutkan di tab semula. Hermes memanggil `browser_vault` untuk melihat daftar, mengisi dua langkah dan memasukkan kode. Sandi dan kunci TOTP tidak muncul dalam jawaban. Satu percobaan per revisi membuktikan pemulihan pada skenario ini. Penyebab jeda model sebelum pemanggilan tool pada uji terdahulu tetap terbuka.
+
+### Peringatan dan batas bukti
+
+- Validator menandai pembacaan variabel lingkungan di [skill](../../../skills/chrome-profiles/SKILL.md#L14) dan impor internal Hermes di [peluncur otomasi](../../../scripts/site_monitor_host.py#L14-L19). Pemasangan Git lokal kandidat memakai `--force` pada SHA yang sudah ditinjau di profil sementara. Kelancaran pemasangan biasa tanpa intervensi belum terbukti.
+- Pada putaran pertama kandidat, Python melaporkan satu soket belum tertutup dan dua peringatan `unclosed transport` saat uji formulir dan autentikasi. Port lokal yang teridentifikasi sudah bebas sesudah tes. Dengan `tracemalloc` dan peringatan sumber daya aktif, enam tes formulir dan tiga tes autentikasi lulus ulang 9/9 per revisi tanpa peringatan serupa. Penyebabnya belum terisolasi.
+- Uji dialog passkey asli memeriksa kepemilikan tugas tanpa mendaftarkan kunci baru. Status verifikasi macOS disimulasikan. SecurityAgent asli menunggu kemunculan alami sesuai [keputusan pengguna](../../../PLAN.md#current-macos-limitation). Putaran ini tidak menguji login akun pihak ketiga, Windows fisik atau pengiriman Threads.
+- Kedua Gateway sementara berhenti. Profil uji dan Vault sintetis dihapus. Inventaris jendela dan profil Chrome terakhir kembali seperti semula. Konfigurasi harian, plugin aktif, Hermes core dan `main` tetap utuh.
+
+## Pemasangan harian dan pemulihan
+
+18 Desember 2026. Tahap 3 selesai pada Hermes stable 1.0.6 `bfc3c81caa28`, macOS 27.2.1 dan Chrome 159.0.8154.112. [Pengelola plugin Hermes](../../TUTORIAL.md#update) memasang [`5009bd5`](https://github.com/dhansxd/hermes-original-chrome-cdp/commit/5009bd5ee9c7023f71727f65be7318f1507a52ce) dari URL Git asal pada profil `default` dengan `--force --ref` dan SHA lengkap. Kedua revisi memakai nomor versi `0.22.0`. SHA instalasi dan 108/108 berkas terlacak cocok dengan kandidat. Gateway memuat ulang plugin tanpa restart. Sesi baru memuat skill dengan `list_controls` serta deskripsi `site_model` tanpa memanggilnya.
+
+- **Penjelajahan harian.** Dengan `openai-codex` langsung, `gpt-6.3-astra` dan `xhigh`, Hermes memilih perangkat lokal dan memakai `browser_exec` bawaan. Tanpa paket, `list_controls(js)` menghasilkan `[]` dan Hermes membaca judul IANA melalui DOM. Dalam tugas dengan pilihan profil Chrome khusus sesi, satu `click_at_xy` dari `example.org` mencapai `/help/example-domains` dengan judul “Example Domains”. Jendela tugas ditutup. Jendela lain yang terdeteksi selama pengujian tetap utuh. Penanda profil terakhir Chrome mengikuti aktivitas jendela. Pilihan profil bawaan Hermes tidak berubah.
+- **Login.** Pada kedua revisi, sesi harian membuka formulir latihan publik dan tidak mengirimnya karena instruksi uji melarang akses Vault. Untuk memeriksa login sampai selesai, [enam uji formulir](../../../tests/live_saved_login.py) memuat langsung direktori plugin harian sebelum dan sesudah penggantian melalui `ORIGINAL_CHROME_TEST_SOURCE`. Chrome asli memakai portal lokal, profil Hermes sementara dan Vault sintetis. Hasilnya 6/6 pada `6b9b106` dan 6/6 pada `5009bd5`, termasuk pendaftaran, login bertahap, OTP, TOTP, logout dan pembersihan jendela. Python memperingatkan soal soket dan transport pada pembanding. Port sudah bebas sesudah uji. Peringatan itu tidak muncul pada kandidat. Uji ini tidak membuktikan login akun pihak ketiga atau dialog SecurityAgent nyata.
+- **Pemulihan.** Sebelum penggantian, pemasangan [`6b9b106`](https://github.com/dhansxd/hermes-original-chrome-cdp/commit/6b9b10653d8f1aaf6e717b29680ad4a1bfa2f269) dari cadangan Git lokal berhasil di profil sementara. Petunjuk pemulihan dan salinan data disimpan secara privat di luar repo. Untuk kembali, pasang SHA lama melalui pengelola yang sama, periksa provider `original-chrome-default` dan uji sesi baru. Pertahankan data aktif.
+- **Cakupan.** Kedua profil Gateway siap. Konfigurasi, 19 berkas data plugin lama, Hermes core dan jadwal plugin tetap sama. Saat tahap 3 selesai, belum ada paket situs aktif. Cabang `codex/chrome-site-extensions` tetap terpisah dari `main` di `9a55147`.
+
+## Threads lintas profil Chrome
+
+18 Desember 2026, tahap 4. Hermes 1.0.6 `bfc3c81caa28`, macOS 27.2.1, Chrome 159.0.8154.112 dan provider `5009bd5`. Satu pemanggilan [`install_site`](../../../site_packages.py#L333) dari `browser_exec` memasang [Threads 7.2](../../examples/threads/manifest.json) di profil Hermes harian. Isi manifest dan modul cocok dengan sumber. Indeks situs hanya memuat satu versi aktif. Tidak ada ikatan otomasi atau jadwal baru.
+
+| Pemeriksaan | Hasil |
+|---|---|
+| Paket harian pada dua profil Chrome | Dua tugas baru memilih profil berbeda melalui `chrome_profiles`. Keduanya membaca manifest yang sama untuk `https://www.threads.com` dengan enam kontrol dan empat otomasi. Situs lain tidak mendapat paket. Pemeriksaan nama domain fiktif dilakukan pada indeks lokal karena Hermes menolak alamat yang tidak terdaftar di DNS. |
+| Klik lintas profil di simulasi | Pada profil Hermes sementara, salin paket dengan origin loopback dan pasang dari tugas pertama saja. Buka halaman yang sama dari dua profil Chrome dengan penanda akun berbeda. Pada kedua tugas, `resolve_control` menolak akun yang keliru. Server menerima tepat satu klik Permintaan per akun yang sesuai. |
+| Threads asli di profil Chrome pilihan pengguna | Di profil Hermes harian, `kotak_masuk` dan `permintaan_pesan` cocok. Akun yang berbeda menghasilkan `account_mismatch`. Satu klik membuka `/messages/requests` dengan akun yang sama. Tidak ada DM atau permintaan individual yang dibuka. |
+| Pemantauan tanpa model | Di profil Hermes sementara, jalankan `pantau_pesan` dari salinan paket terpasang dua kali melalui `run_automation` tanpa jadwal. Kedua daftar terkonfirmasi pada kedua pemindaian. Permintaan kosong. Pemindaian kedua melaporkan nol perubahan. |
+| Draf simulasi | [Konteks percakapan](../../../tests/live_threads_context.py) dan [dua draf terpisah](../../../tests/live_threads_monitor.py#L248) lulus dengan data uji. Model simulasi hanya dipanggil untuk akun yang sesuai. Pembaruan dan pemulihan paket mempertahankan kedua draf. Balasan pemilik menghentikan satu draf saja. |
+
+Seluruh 522 uji unit lulus, termasuk 122 uji `test_site*.py` yang juga lulus saat dijalankan terpisah. Jendela uji tertutup. Pilihan profil bawaan, data lama dan konfigurasi Hermes tetap utuh. Bukti lintas profil mencakup penemuan paket harian dan klik pada simulasi. Hanya profil Chrome yang ditunjuk membuka Threads asli. Tidak ada DM asli yang dikirim ke model, draf untuk pengguna nyata, pengiriman atau penerimaan permintaan. [Penonaktifan, pemulihan dan penghapusan](../../TUTORIAL.md#use-the-optional-threads-controls) berlaku untuk paket bersama di profil Hermes tersebut.

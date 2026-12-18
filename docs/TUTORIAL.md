@@ -239,7 +239,7 @@ covers a route, the reader reports `conflict`. A site without a matching
 catalog returns `no_package`. Native browsing remains available in both cases.
 The lookup itself leaves the page unchanged and creates no schedules.
 
-The profile keeps manifests and the active index in
+The active Hermes profile keeps manifests and the active index in
 `plugin-data/agent-plugin-original-chrome-default-31c84a78/sites/`.
 The first management operation indexes existing stage 1 manifests.
 Use the helpers for subsequent changes. Installation checks the format and
@@ -248,6 +248,12 @@ Keep a separate copy of your source files outside the plugin data directory
 if you plan a full uninstall.
 
 ### Manage format 2 extensions
+
+Install a site package once per Hermes profile. All Chrome profiles used by
+that Hermes profile can use it on matching origins and routes. Select the
+Chrome profile for each task or job and check the current account. Changing
+Chrome profiles requires no reinstallation. Separate Hermes profiles keep
+their own packages.
 
 For a manifest with named controls, give `install_site(js, path)` the
 directory containing `manifest.json`. A minimal search form needs one file.

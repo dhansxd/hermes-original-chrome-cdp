@@ -34,10 +34,12 @@ class SignInSkill(unittest.TestCase):
                 with self.subTest(control=control):
                     visible = rows('browser_exec', control)
                     self.assertEqual(len(visible), 1)
-                    self.assertIn('sign-in', visible[0])
-                    self.assertIn('sign-up', visible[0])
-                    self.assertIn('2FA', visible[0])
-                    self.assertIn('catalog', visible[0].lower())
+                    # Hermes shows the short registration before skill_view can load the file.
+                    key, _, description = visible[0].strip().removeprefix('- ').partition(': ')
+                    self.assertEqual(key, name)
+                    for term in ('sign-in', 'sign-up', '2FA', 'passkeys', 'CAPTCHA'):
+                        self.assertIn(term, description)
+                    self.assertIn('catalog', description.lower())
                     self.assertFalse(visible[0].endswith('...'), visible[0])
             skill = json.loads(skill_view(name))
             self.assertTrue(skill['success'])
