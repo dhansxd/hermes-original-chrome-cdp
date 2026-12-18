@@ -1,11 +1,12 @@
 {
   "format": 2,
   "id": "threads",
-  "version": "7.2",
+  "version": "7.5",
   "origins": [
     "https://www.threads.com"
   ],
-  "automations": ["pantau_pesan", "baca_percakapan", "pantau_percakapan", "draf_balasan"],
+  "automations": ["pantau_pesan", "baca_percakapan", "pantau_percakapan", "draf_balasan", "periksa_media", "lampirkan_media",
+                  "pantau_permintaan", "terima_permintaan", "balas_pesan"],
   "controls": {
     "profil_saya": {
       "account": {
@@ -33,6 +34,13 @@
       "selectors": [
         "a[href=\"/messages/requests\"]"
       ]
+    },
+    "permintaan_tersembunyi": {
+      "account": {
+        "selector": "[role=\"navigation\"] a[role=\"link\"][href^=\"/@\"]:has(svg)",
+        "attribute": "href"
+      },
+      "selectors": ["a[href=\"/messages/hidden\"]"]
     },
     "buka_postingan": {
       "account": {
@@ -62,7 +70,17 @@
         "attribute": "href"
       },
       "selectors": [
-        "[role=\"navigation\"] [role=\"button\"]:has(svg[title=\"Utas baru\"])"
+        "[role=\"navigation\"] [role=\"button\"]:has(svg[title=\"Utas baru\"])",
+        "[role=\"navigation\"] [role=\"button\"][aria-label=\"Utas baru\"]"
+      ]
+    },
+    "pilih_media": {
+      "account": {
+        "selector": "[role=\"navigation\"] a[role=\"link\"][href^=\"/@\"]:has(svg)",
+        "attribute": "href"
+      },
+      "selectors": [
+        "[role='dialog'][aria-modal='true']:has(h1):has([role='textbox'][contenteditable='true'][data-lexical-editor]:is([aria-placeholder='Apa yang baru?' i],[aria-placeholder=\"What's new?\" i])) [role='button']:has(svg[title='Lampirkan media'],svg[title='Attach media'])"
       ]
     }
   }

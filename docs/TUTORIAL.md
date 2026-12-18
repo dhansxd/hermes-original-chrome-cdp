@@ -327,9 +327,11 @@ Check its controls in a new task on the configured origin.
 ### Use named controls
 
 In a normal request, give Hermes the site and the goal, for example
-“Buka rincian pesanan contoh A17”. The Chrome skill tells Hermes to look
-for installed controls before searching the full page. The agent chooses
-whether to load that skill. A site with no catalog remains usable.
+“Buka rincian pesanan contoh A17”. The Chrome skill gives priority to an
+active automation that matches the request, then a named control, then
+direct DOM interaction. Each uses the selected Chrome through native
+`browser_exec`. The agent chooses whether to load the skill. Installing
+an extension starts no work on its own.
 
 For a list of orders, this manifest identifies the correct row by its
 current attribute. The requested order ID stays in the task.
@@ -356,9 +358,28 @@ helpers from the active profile. A new call needs fresh imports.
 ```python
 import os, sys
 sys.path.insert(0, os.path.join(os.environ["HERMES_HOME"], "plugins", "original-chrome-default"))
+from site_packages import site_manifests
 from site_reader import list_controls, resolve_control
-print(list_controls(js))
+from site_runner import run_site_step
+origin, path = js('[location.origin, location.pathname]')
+for m in site_manifests(origin):
+    paths = m.get('paths', [])
+    if not paths or path in paths:
+        print(m['id'], m['version'], 'automations', m.get('automations', []))
+    else:
+        print(m['id'], 'other routes', paths)
+print('controls', list_controls(js))
 ```
+
+An empty control list can coexist with an automation. Check the step's
+purpose, execution mode, inputs and effects. Use `run_site_step(js, package,
+name, inputs)` for a matching current tab step. A [standalone
+job](#run-an-extension-without-a-model) uses its own task. A request to
+inspect a page does not start a job or a schedule. After a redirect or
+opening an editor, repeat discovery on the destination. If a step made
+partial progress, inspect that same editor and finish only the outstanding
+part. Check the account and existing result before attempting an action
+that could duplicate an attachment, post or message.
 
 The list gives the package ID, name and required inputs for each control
 declared on this origin and route. It does not scan the page. Once the
@@ -393,6 +414,54 @@ control in the top-level DOM. It does not enter frames or shadow roots.
 Virtual rows must be rendered first. Native actions are separate calls.
 A page can change after resolution, so verify the result before any retry.
 
+### Choose Chrome profiles for a standalone automation
+
+Install the package once in the selected Hermes profile. Its controls and
+current-tab steps remain available across Chrome profiles. Select the
+profiles for each background operation separately. For example, one
+profile can monitor an inbox while another uses only the manual controls.
+
+Use the full result of `chrome_profiles` with `action="list"` as
+`inventory`. Use directory IDs from that device. For an account-specific
+job, verify the intended account on each selected profile through native
+`browser_exec`. The extension must also check the active account when it runs.
+
+```python
+from site_runner import list_automation_profiles, set_automation_profiles
+
+url = "https://www.threads.com/messages"
+current = list_automation_profiles("threads", "pantau_pesan", url=url,
+                                   device=inventory["device"])
+accounts = {first_profile_id: first_account_href, second_profile_id: second_account_href}
+result = set_automation_profiles("threads", "pantau_pesan", url=url, inventory=inventory,
+                                 profiles=list(accounts), accounts=accounts)
+```
+
+The selection replaces the previous one for this package, function, start
+URL, device and JSON `inputs`. When adding a profile, retain the other
+enabled profiles and their accounts from `current`. For public pages omit
+`accounts`. For jobs with accounts provide a complete mapping. Keep
+credentials out of both the package and the job parameters.
+
+| Requested scope | Value of `profiles` |
+|---|---|
+| One profile | `[first_profile_id]` |
+| Several | `[first_profile_id, second_profile_id]` |
+| All profiles currently listed on the device | `"all"` |
+| Pause this operation everywhere on the device | `[]` |
+
+New Chrome profiles join only on a later selection. Adding an account
+creates a separate launcher. Selecting the same profile and account again
+reuses its launcher and progress across updates and restores. A paused
+launcher returns `inactive` even if an old schedule fires. A running action
+may already have started. Check its outcome before retrying.
+
+Hermes owns the schedules. Match the script filenames in `result["active"]`
+(keyed by profile ID) and `result["paused"]` against Hermes cron. Create or
+resume the requested schedules using the [standalone job settings](#run-an-extension-without-a-model)
+and pause the affected schedules. Verify both the saved choices and the
+actual cron state. These helpers alone never open Chrome or start a job.
+
 ### Run an extension without a model
 
 On the experimental branch, a trusted format 2 directory can supply
@@ -405,7 +474,10 @@ For example, the [research fixture](../tests/fixtures/sites/riset/automation.py)
 reads stable IDs after opening the latest view. The [integration test](../tests/live_site_no_agent.py)
 sets the manifest origin to the loopback server in a temporary copy.
 After installing the copy, use the plugin directory on the import path
-in the selected Hermes profile. Bind the requested operation once.
+in the selected Hermes profile. For a new independent launcher, bind
+the requested operation once. To change which profiles run the operation,
+use [profile selection](#choose-chrome-profiles-for-a-standalone-automation)
+to reuse existing launchers.
 
 ```python
 from site_runner import bind_automation
@@ -507,11 +579,235 @@ The plugin leaves the profile's retry and fallback policy unchanged.
 The returned summary is part of the job output. Choose its delivery
 destination accordingly.
 
+### Prepare a video in TikTok Studio
+
+Install the [TikTok directory](examples/tiktok/) with `install_site(js, path)`
+in the intended Hermes profile. Version 1.1 provides three named controls
+(`menu_akun`, `pilih_video`, `keterangan_video`) and two on-demand steps.
+It starts no jobs. Use a new task if the current task already loaded a
+catalog before installation.
+
+Choose the requested Chrome profile, open [TikTok Studio](https://www.tiktok.com/tiktokstudio/upload)
+or [TikTok upload](https://www.tiktok.com/upload) and check the final page.
+The package applies only to `www.tiktok.com/tiktokstudio/upload`. Sign-in
+pages stay with Hermes. Use the expected relative account path, such as
+`/@example`, from the task. Keep account and media details out of the package.
+
+In native `browser_exec`, after adding the provider directory to `sys.path`,
+inspect the empty editor first. This checks the profile link in the account
+menu and closes the menu if the step opened it.
+
+```python
+from site_runner import run_site_step
+print(run_site_step(js, "tiktok", "periksa_editor", {"account": account}))
+```
+
+**Selecting a file can immediately transfer it to TikTok.** For an actual
+upload request, use the supplied caption and an absolute video path accessible
+to both Hermes and Chrome on the selected Mac. Pass the native `cdp` function
+in the same browser call. This step repeats the account and picker checks.
+
+```python
+from site_runner import run_site_step
+print(run_site_step(js, "tiktok", "siapkan_video", {
+    "account": account, "video": video_path, "caption": caption, "cdp": cdp,
+}))
+```
+
+`ready` means the empty picker matches. After selection, Studio can clear the
+file input. The package checks the file name and size during selection and
+rejects conflicting files. For a normal video element it checks metadata.
+For a canvas preview it checks the displayed filename, upload completion,
+playback timer and caption in the preview. A short auxiliary video does
+not establish that the canvas is playing. `prepared` confirms editor values.
+
+For `processing`, `file_unconfirmed`, caption errors or interrupted calls,
+inspect the same editor before any retry. During the [original live upload](superpowers/plans/2026-12-18-social-uploads.md#publikasi-di-lima-platform)
+the transfer had already started. Continue on the existing attachment.
+The [local tests](../tests/live_tiktok_upload.py) exercise both layouts.
+The package does not submit, save or schedule a post. Ask Hermes
+to keep the window open if you want to resume it later.
+
+Disable with `disable_site("tiktok")`, restore with
+`restore_site(js, "tiktok", "1.1")` or remove with `remove_site("tiktok")`.
+To roll back, use version `1.0` if installed.
+
+### Prepare a video in YouTube Studio
+
+Install the [YouTube directory](examples/youtube/) once in the intended Hermes
+profile with `install_site(js, path)`. Version 1.1 covers both YouTube and
+Studio. Select the Chrome profile for the task. Give `account` the requested
+channel's relative path, `/channel/<channel ID>`. The web address and the
+Studio home link must both identify that channel.
+
+Open [YouTube upload](https://www.youtube.com/upload) in the task tab and
+check the destination. Alternatively, on the [Studio dashboard](https://studio.youtube.com/),
+resolve `buka_unggahan` with the expected account and click the matched
+control using native `browser_exec`. It handles both the dashboard upload
+button and the quick actions icon. Wait for the empty upload dialog.
+The other named controls are `pilih_video`, `judul_video`, `deskripsi_video`
+and `berikutnya`. All five take the same `account` argument. A catalog entry
+alone does not establish that its control is available on the current page.
+
+Inspect the picker without selecting a file. Run this inside `browser_exec`
+with the provider directory on `sys.path`.
+
+```python
+from site_runner import run_site_step
+print(run_site_step(js, "youtube", "periksa_editor", {"account": account}))
+```
+
+`studio_required` means the tab is still outside Studio. `no_dialog` means
+the channel matches but the dialog is closed. Only `ready` confirms a matching
+channel and one empty file picker.
+
+**Choosing a file can start the upload and create a private video.** For an
+actual upload request, pass one absolute video path accessible to Hermes and
+Chrome on the selected Mac. Supply only the requested fields. The following
+example assumes the user supplied a description, audience and visibility.
+
+```python
+from site_runner import run_site_step
+result = run_site_step(js, "youtube", "siapkan_video", {
+    "account": account, "video": video_path, "cdp": cdp, "title": title,
+    "description": description, "made_for_kids": made_for_kids, "visibility": visibility,
+})
+print(result)
+```
+
+Omit any unspecified optional fields. `made_for_kids` takes a boolean.
+`visibility` accepts `PRIVATE`, `UNLISTED` or `PUBLIC`. Only a visibility
+request advances through Studio's intermediate screens. The package leaves
+Save, Schedule and Publish untouched.
+
+`prepared` reports the video ID read from the dialog and, if requested, the
+selected visibility. It confirms the requested editor values only. For
+`processing`, `upload_limit`, an interruption or any uncertain outcome, inspect
+the existing video before retrying. Studio may allow editing while encoding
+continues. The package follows the first video ID in the dialog and waits
+for editable fields. If the editor stays busy, use the returned `video_id`
+when present to locate the same video. Confirm server state separately. The
+[browser test](../tests/live_youtube_upload.py) uses two local origins for
+the file and metadata steps. On a [live upload](superpowers/plans/2026-12-18-social-uploads.md#publikasi-di-lima-platform),
+Hermes continued in the same dialog after `processing` and verified the
+saved metadata, public visibility and playback for the resulting Shorts ID.
+
+Use `disable_site("youtube")`, `restore_site(js, "youtube", "1.1")` or
+`remove_site("youtube")` without changing the provider or other packages.
+To roll back, use version `1.0` if installed.
+
+### Prepare an Instagram photo or Reel
+
+Install the [Instagram directory](examples/instagram/) once in the active
+Hermes profile. Version 1.0 works from the requested account's own profile
+on `www.instagram.com`. Use its relative path with both slashes, such as
+`/example/`. Open that profile with the selected Chrome task. In native
+`browser_exec`, use the same provider imports as for the other packages.
+
+```python
+from site_reader import resolve_control
+from site_runner import run_site_step
+
+button = resolve_control(js, "instagram", "buka_postingan", account=account)
+if button["status"] == "matched":
+    click_at_xy(*button["point"])
+    wait_for_element('[role=dialog][aria-modal=true] button', timeout=10)
+    print(run_site_step(js, "instagram", "periksa_editor", {"account": account}))
+```
+
+`ready` confirms the empty upload dialog and its `pilih_media` control.
+**Choosing a file can transfer it immediately.** On an upload request, run
+one of these steps in that same editor. Supply the absolute path on the
+Chrome device. Omit `ai_label` to leave the setting unchanged. A caption
+is optional.
+
+```python
+options = dict(account=account, cdp=cdp, caption=caption, ai_label=ai_label)
+if media_kind == "video":
+    result = run_site_step(js, "instagram", "siapkan_reel", dict(options, video=path))
+elif media_kind == "image":
+    result = run_site_step(js, "instagram", "siapkan_postingan", dict(options, image=path))
+print(result)
+```
+
+The step checks the decoded media against the visible crop area. It chooses
+Asli when the aspect ratios differ and checks the resulting frame before
+advancing. It checks the post type, owner, `keterangan`, requested AI label
+and visible sharing options. A remaining square crop on a portrait video
+returns `crop_unconfirmed`. An additional selected destination returns
+`extra_destination`. Leave the attachment in place while inspecting the
+existing dialog. The step never clicks Bagikan.
+
+### Prepare a Facebook Reel
+
+Install the [Facebook directory](examples/facebook/) independently. Version
+1.1 handles the dedicated Reel editor on `web.facebook.com` and
+`www.facebook.com`. Use the selected task's first tab to open
+[the current profile](https://web.facebook.com/me). Wait for the redirect.
+Compare the final path and query with the intended account, for example
+`/profile.php?id=42`. Keep this task-owned tab open. The Reel editor shows
+the actor's name, while the profile tab provides the account ID.
+
+```python
+from site_runner import run_site_step
+
+assert js("location.pathname+location.search") == account
+profile_target = current_tab()["targetId"]
+origin = js("location.origin")
+new_tab()
+goto_url(origin + "/reels/create")
+wait_for_element('[role=main] [role=form][aria-label="Postingan"]', timeout=10)
+owner = dict(account=account, name=expected_name, profile_target=profile_target)
+print(run_site_step(js, "facebook", "periksa_editor", owner))
+```
+
+Use the expected name from the task. The step checks the edit link on the
+profile and the current actor in `menu_akun`. It checks `pilih_video`
+inside the Reel form. It never switches accounts. After `ready`, run this
+only for an actual upload request in the same task and editor.
+
+```python
+options = dict(owner, video=path, cdp=cdp, caption=caption, audience=audience)
+# Include ai_label only when the task specifies its value.
+if ai_label is not None:
+    options["ai_label"] = ai_label
+print(run_site_step(js, "facebook", "siapkan_reel", options))
+```
+
+Use the audience label displayed by Facebook, such as `Publik`. The step
+waits up to 35 seconds for the file, preview and content check. When
+Facebook hides the filename, the step checks the input event, decoded
+dimensions and duration, cover image, timeline and displayed canvas size.
+It reads the actor, caption and requested disclosure from the separate
+Pratinjau panel when present. If the preview looks gray, check the timeline
+images and advancing playback before publishing. The step fills
+`keterangan` on Edit and checks the text again on Pengaturan. If the
+audience differs, it selects the requested option in the active post's
+audience dialog, checks the radio and reads back the composer row. It
+leaves profile defaults, promotion, scheduling and Posting alone. The
+dedicated editor requires a matching current profile. Business Suite,
+group posting and automatic Page switching are outside this flow.
+
+Both packages use the Indonesian controls observed in Chrome. `prepared`
+confirms the editor state only. For `processing`, a mismatch or a timeout,
+inspect the **same** attachment before retrying. Check the media, caption,
+AI disclosure, destinations and audience again before an authorized
+publication. Verify the resulting post separately. The [Instagram
+test](../tests/live_instagram_upload.py) and [Facebook
+test](../tests/live_facebook_upload.py) use local media and loopback pages.
+
+Use `disable_site(package_id)`, `restore_site(js, package_id, version)` or
+`remove_site(package_id)` separately for `instagram` and `facebook`.
+Use version `"1.0"` for Instagram and `"1.1"` for Facebook. The previous
+Facebook version `"1.0"` remains available for rollback if installed.
+Each installation is shared by the Chrome profiles in that Hermes profile.
+Neither package creates a background job.
+
 ### Use the optional Threads controls
 
 Ask Hermes to install the [Threads directory](examples/threads/) in the
 intended Hermes profile. Pass the directory to `install_site(js, path)`.
-The [manifest](examples/threads/manifest.json) contains six controls for
+The [7.5 manifest](examples/threads/manifest.json) contains eight controls for
 the Indonesian desktop interface at `https://www.threads.com`. Installation
 starts no jobs. In a new task, try “Buka permintaan pesan Threads-ku.”
 
@@ -520,9 +816,11 @@ starts no jobs. In a new task, try “Buka permintaan pesan Threads-ku.”
 | `profil_saya` | Main navigation | The path matches the expected profile. |
 | `kotak_masuk` | Main navigation | The inbox is selected. The link ends in `/messages/` and the page may use `/messages`. |
 | `permintaan_pesan` | Inbox | The path is `/messages/requests`. Check for a help dialog. |
+| `permintaan_tersembunyi` | Requests | The path is `/messages/hidden`. Verify the active account. |
 | `buka_postingan` | A post with a linked timestamp | The path matches the requested post. |
 | `kolom_komentar` | The requested post's detail page | The inline “Balas ke” field has focus. |
 | `editor_postingan` | Main navigation | The “Utas baru” dialog contains an editor. |
+| `pilih_media` | The open “Utas baru” dialog | The attachment control belongs to the expected account's new post. |
 
 For [named lookups](#use-named-controls), pass the expected account's
 relative profile link as `account` on every call. Verify it against the
@@ -533,13 +831,95 @@ Opening the requests tab does not select a request. Focusing an editor
 leaves its contents untouched.
 
 Disable with `disable_site("threads")`, restore with
-`restore_site(js, "threads", "7.2")` or remove with `remove_site("threads")`.
+`restore_site(js, "threads", "7.5")` or remove with `remove_site("threads")`.
+To roll back an upgrade, use `restore_site(js, "threads", "7.4")` if that
+version is installed. Check the active version in a new task.
 The format 1 example below has a separate ID.
+
+### Attach images and videos to a new Threads post
+
+Use the [Threads directory](examples/threads/) to update the existing package.
+Version 7.4 recognizes “Utas baru” both on the navigation button's accessible
+label and on the SVG title. It retains both media steps. The monitor and draft jobs
+continue to use their existing names. Installation starts no automation.
+
+Select the requested Chrome profile and confirm the account. Resolve
+`editor_postingan` and click its matched point in native `browser_exec`.
+If the layout returns `no_control`, check the visible New thread button in
+navigation and verify the hit point before opening the empty composer.
+With the provider directory on `sys.path`, inspect the new-post dialog.
+This step leaves the editor and file picker untouched.
+
+```python
+from site_runner import run_site_step
+print(run_site_step(js, "threads", "periksa_media", {"account": account}))
+```
+
+`ready` identifies the empty input. `picker_closed` means that the attachment
+button is present and the input has not appeared yet. For a requested upload,
+pass the native `cdp` function and a list of absolute image or video paths
+available to Hermes and Chrome on the selected Mac. File selection can start
+a transfer to Threads immediately.
+
+```python
+from site_runner import run_site_step
+result = run_site_step(js, "threads", "lampirkan_media", {
+    "account": account, "files": media_paths, "cdp": cdp,
+})
+print(result)
+```
+
+The step checks the whole batch before attaching it once. It leaves the
+post text untouched. `attached` reports how many items matched the selected
+files and the new image and video previews inside the same dialog. The step
+does not click Post or open a reply or message. Inspect that dialog before
+any retry after an interruption, error or `processing` result.
+
+The [local browser test](../tests/live_threads_media.py) covers file selection
+and previews. A [live video test](superpowers/plans/2026-12-18-social-uploads.md#uji-unggah-nyata-di-threads)
+confirmed playback and a successful upload response without publishing.
+Check the transfer separately because the preview can appear first.
+
+### Manage Threads requests and replies separately
+
+Version 7.5 adds three standalone jobs. Use [profile selection](#choose-chrome-profiles-for-a-standalone-automation)
+with the verified account link for each Chrome profile and the exact start
+URL under `https://www.threads.com`. Existing monitors and private draft
+jobs keep their original behavior. Updating the package starts no new job.
+
+| Requested action | Job | Start path |
+|---|---|---|
+| Observe one request list without opening conversations | `pantau_permintaan` | `/messages/requests` or `/messages/hidden` |
+| Accept new requests on one list without a model | `terima_permintaan` | `/messages/requests` or `/messages/hidden` |
+| Reply to new incoming inbox activity using the Hermes model | `balas_pesan` | `/messages` |
+
+Choose the two lists independently. The first complete scan of each job
+establishes its baseline. For a combined workflow, establish the reply
+baseline before enabling acceptance. A new accepted conversation can then
+appear on a later inbox scan. Acceptance also covers requests that will
+never need a reply. The reply job covers the selected account's changed
+inbox conversations, including existing customers.
+
+Use `inputs={"aturan": reply_rules, "data": service_facts}` for the user's
+nonsecret service instructions and facts. These also work with
+`draf_balasan` for private drafts. The model receives them along with the
+[limited DM context](#prepare-threads-reply-drafts). A different set of
+inputs defines a separate job. Pause the old schedule when replacing it.
+
+Acceptance checks the account, conversation, peer and request control.
+The reply job rechecks the message sequence after generation, leaves manual
+drafts alone and finds Send after typing. It looks for a matching new
+outgoing message. Check the actual account and editor for `held` or
+`partial` outcomes before further action. A draft may remain in the editor
+after interruption. Do not repeat uncertain clicks. A read-only request
+scan does not authorize acceptance. A draft job never sends a reply.
 
 ### Monitor the Threads inbox and requests
 
 Version 3 adds an optional [read-only job](examples/threads/automation.py).
-After installing the directory, bind it once in the selected Hermes profile.
+Use [profile selection](#choose-chrome-profiles-for-a-standalone-automation)
+to manage the monitor. The following example creates a single independent
+launcher in the selected Hermes profile.
 Use the verified relative profile link for `account_href` and the selected
 Chrome directory ID for `profile_id`. Keep both out of the package.
 

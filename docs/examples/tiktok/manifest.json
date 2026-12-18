@@ -1,0 +1,23 @@
+{
+  "format": 2,
+  "id": "tiktok",
+  "version": "1.1",
+  "origins": ["https://www.tiktok.com"],
+  "paths": ["/tiktokstudio/upload"],
+  "automations": ["periksa_editor", "siapkan_video"],
+  "controls": {
+    "menu_akun": {
+      "selectors": ["button[data-tt='Header_NewHeader_Clickable'][aria-haspopup]:has(img[data-tt='components_Avatar_AvatarImg'])"]
+    },
+    "pilih_video": {
+      "selectors": [".upload [data-e2e='select_video_container'] button[data-e2e='select_video_button']"]
+    },
+    "keterangan_video": {
+      "selectors": [
+        "[data-e2e='caption_container'] [contenteditable='true']",
+        "[data-e2e='video_caption'] [contenteditable='true']",
+        ".public-DraftEditor-content[contenteditable='true']"
+      ]
+    }
+  }
+}

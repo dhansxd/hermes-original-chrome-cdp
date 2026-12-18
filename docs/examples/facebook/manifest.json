@@ -1,0 +1,19 @@
+{
+  "format": 2,
+  "id": "facebook",
+  "version": "1.1",
+  "origins": ["https://web.facebook.com", "https://www.facebook.com"],
+  "paths": ["/reels/create"],
+  "automations": ["periksa_editor", "siapkan_reel"],
+  "controls": {
+    "menu_akun": {
+      "selectors": ["[role=banner] [role=button][aria-label='Akun, profil Anda'][aria-expanded]"]
+    },
+    "pilih_video": {
+      "selectors": ["[role=main] [role=form][aria-label='Postingan'] div:has(>input[type=file][accept*='video/mp4']) > [role=button]"]
+    },
+    "keterangan": {
+      "selectors": ["[role=main] [role=form] [role=textbox][contenteditable=true][aria-label^='Deskripsikan reel Anda']"]
+    }
+  }
+}

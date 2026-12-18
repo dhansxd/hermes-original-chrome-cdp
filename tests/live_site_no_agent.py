@@ -371,6 +371,43 @@ check(summary, dict(status='ok', new=1, summary='restored'))
         self.assertFalse(server.main_requests())
         self.assertEqual(len(server.aux_requests()), 2)
 
+    def test_automation_profile_selection_pause_and_resume(self):
+        model = self.extension('riset')
+        self.driver(SETUP + RESEARCH + RECEIPT + """
+from native_host import Task
+from site_runner import set_automation_profiles
+task = Task(home)
+try:
+    inventory = task.call('chrome_profiles', action='list')
+finally:
+    task.end()
+a, b = [row['id'] for row in inventory['profiles'][:2]]
+def choose(profiles):
+    return set_automation_profiles('riset', 'hitung_baru', inventory=inventory, profiles=profiles,
+                                   url=(home / 'origin').read_text() + '/riset')['active']
+scripts = choose([a, b])
+jobs = {profile: create(script) for profile, script in scripts.items()}
+check(jobs[a], dict(status='ok', new=1))
+check(jobs[b], dict(status='ok', new=1))
+assert choose([b]) == {b: scripts[b]}
+manifest = home / 'riset' / 'manifest.json'
+manifest.write_text(json.dumps(dict(json.loads(manifest.read_text()), version='3')))
+install_site(lambda _: True, manifest.parent)
+check(jobs[a], dict(status='inactive'))
+check(jobs[b], dict(status='ok', new=0))
+assert choose([a, b]) == scripts
+check(jobs[a], dict(status='ok', new=0))
+assert choose([]) == {}
+check(jobs[b], dict(status='inactive'))
+everyone = choose('all')
+assert set(everyone) == {row['id'] for row in inventory['profiles']}
+assert everyone[a] == scripts[a] and everyone[b] == scripts[b]
+assert len(list_jobs()) == 2
+assert choose([]) == {}
+""")
+        self.assertEqual(self.visits, 4)
+        self.assertFalse(self.effects or model.main_requests() or model.aux_requests())
+
     def test_automation_package_update_adds_and_retires_a_job(self):
         model = self.extension('riset')
         self.rows = ['A17', 'A17']

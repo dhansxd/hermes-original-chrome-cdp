@@ -1,0 +1,22 @@
+{
+  "format": 2,
+  "id": "instagram",
+  "version": "1.0",
+  "origins": ["https://www.instagram.com"],
+  "automations": ["periksa_editor", "siapkan_reel", "siapkan_postingan"],
+  "controls": {
+    "buka_postingan": {
+      "account": {
+        "selector": "a[role=link][href^='/']:has(img[alt^='Foto profil ' i]):not(main *,[role=dialog] *)",
+        "attribute": "href"
+      },
+      "selectors": ["a[role=link]:has(svg[aria-label='Postingan baru'])"]
+    },
+    "pilih_media": {
+      "selectors": ["[role=dialog][aria-modal=true]:has(input[type=file][accept*='video/mp4']) button"]
+    },
+    "keterangan": {
+      "selectors": ["[role=dialog] [contenteditable=true][aria-label^='Tambahkan keterangan']"]
+    }
+  }
+}

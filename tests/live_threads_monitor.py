@@ -29,6 +29,9 @@ class ThreadsMonitor(ActionFixture):
         self.peers = {}
         self.opened = []
         self.requests = '<span>Belum ada permintaan pesan</span>'
+        self.hidden = '<span>Tidak ada permintaan tersembunyi</span>'
+        self.controls = {}
+        self.extra_inbox_row = ''
 
         class Pages(BaseHTTPRequestHandler):
             def log_message(self, *args):
@@ -46,7 +49,7 @@ class ThreadsMonitor(ActionFixture):
                     page = f"""
                     <a href="/messages/requests">Permintaan</a>
                     <div style="height:90px;overflow-y:auto" id="scroll">
-                      <div id="rows">{row(100, fixture.minute)}{row(200)}<div>Loading</div></div>
+                      <div id="rows">{fixture.extra_inbox_row}{row(100, fixture.minute)}{row(200)}<div>Loading</div></div>
                     </div>
                     <script>
                     document.getElementById('scroll').addEventListener('scroll', () => {{
@@ -61,14 +64,19 @@ class ThreadsMonitor(ActionFixture):
                 elif self.path == '/messages/requests':
                     owner = fixture.requests_account
                     page = '<a href="/messages/hidden">Tersembunyi</a>' + fixture.requests
+                elif self.path == '/messages/hidden':
+                    owner = fixture.requests_account
+                    page = '<a href="/messages/requests">Permintaan</a>' + fixture.hidden
                 elif self.path in fixture.chats:
                     fixture.opened.append(self.path)
                     owner, entry, bubbles = fixture.chats[self.path]
+                    controls = fixture.controls.get(self.path, """
+                    <div role="textbox" contenteditable="true" oninput="fetch('/typed')">private draft</div>
+                    <button onclick="fetch('/sent')">Kirim</button>""")
                     page = f"""{entry}
                     <main><a role="link" href="/@peer"><img><span dir="auto">peer</span></a>
                     <div><div role="grid">{bubbles}</div></div>
-                    <div role="textbox" contenteditable="true" oninput="fetch('/typed')">private draft</div>
-                    <button onclick="fetch('/sent')">Kirim</button></main>"""
+                    {controls}</main>"""
                     if self.path in fixture.peers:
                         page = page.replace('peer', fixture.peers[self.path])
                 else:
@@ -96,6 +104,220 @@ class ThreadsMonitor(ActionFixture):
         data = json.loads(manifest.read_text())
         data['origins'] = [(self.home / 'origin').read_text()]
         manifest.write_text(json.dumps(data))
+
+    def test_skill_selects_monitors_by_profile_without_enabling_drafts(self):
+        model = self.model(lambda _: self.fail('Unexpected model request'))
+        self.driver(SETUP + RECEIPT + """
+from native_host import Task
+from site_packages import install_site
+from site_runner import list_automation_profiles
+install_site(lambda _: True, home / 'threads')
+task = Task(home)
+try:
+    inventory = task.call('chrome_profiles', action='list')
+finally:
+    task.end()
+a, b = [row['id'] for row in inventory['profiles'][:2]]
+url = (home / 'origin').read_text() + '/messages'
+skill = (plugin / 'skills/chrome-profiles/SKILL.md').read_text()
+example, = [part.split('```')[0] for part in skill.split('```python')[1:]
+            if 'set_automation_profiles(' in part.split('```')[0]]
+def choose(profiles):
+    scope = dict(package_id='threads', name='pantau_pesan', inventory=inventory, profiles=profiles,
+                 accounts={a: '/@shop', b: '/@other'}, url=url, inputs={})
+    exec(example, scope)
+    return scope['result']['active']
+one = choose([a])
+assert set(one) == {a} and not list_jobs()
+scripts = choose([a, b])
+assert scripts[a] == one[a]
+jobs = {key: create(script) for key, script in scripts.items()}
+check(jobs[a], dict(status='ok', inbox=dict(status='ok', observed=3, changed=0, baseline=True),
+                    requests=dict(status='ok', observed=0, changed=0, baseline=True)))
+check(jobs[b], dict(status='account_mismatch'))
+assert choose([b]) == {b: scripts[b]}
+check(jobs[a], dict(status='inactive'))
+assert choose([]) == {}
+assert choose([a]) == one
+assert not list_automation_profiles('threads', 'draf_balasan', url=url, device=inventory['device'])
+""")
+        self.assertFalse(self.effects or self.opened or model.requests)
+
+    def start_job(self, name, route, **inputs):
+        output = self.driver(SETUP + f"""
+from site_packages import install_site
+from site_runner import bind_automation
+install_site(lambda _: True, home / 'threads')
+job = create(bind_automation('threads', {name!r}, url=(home / 'origin').read_text() + {route!r},
+                             device='local', profile='Default', account='/@shop', inputs={inputs!r}))
+print('JOB', job['id'])
+""")
+        return output.split('JOB ')[-1].strip()
+
+    def run_job(self, job_id=None):
+        output = self.driver(SETUP + f"""
+from cron.jobs import get_cron_output_dir
+job, = [get_job({job_id!r})] if {job_id!r} else list_jobs()
+fire(job)
+output = sorted((get_cron_output_dir() / job['id']).glob('*.md'))[-1].read_text()
+print('RESULT', output.strip().splitlines()[-1])
+""")
+        return json.loads(output.split('RESULT ')[-1])
+
+    def test_hidden_monitor_does_not_open_requests(self):
+        model = self.model(lambda _: self.fail('Unexpected model request'))
+        self.start_job('pantau_permintaan', '/messages/hidden')
+        self.assertEqual(self.run_job(), dict(status='ok', hidden=dict(status='ok', observed=0,
+                                                                       baseline=True, changed=0)))
+        self.hidden = '<div>' + row(400, href='/messages/t/400/?inbox_override=hidden') + '<div></div></div>'
+        self.assertEqual(self.run_job()['hidden']['changed'], 1)
+        self.assertEqual(self.run_job()['hidden']['changed'], 0)
+        self.requests_account = '/@wrong'
+        self.assertEqual(self.run_job(), dict(status='account_mismatch'))
+        self.assertFalse(self.opened or self.effects or model.requests)
+
+    accept_button = """<button onclick="fetch('/accepted');
+      document.querySelector('a[href*=inbox_override]').href=location.pathname;
+      history.replaceState(null, '', location.pathname);
+      this.outerHTML='<div role=textbox contenteditable=true><br></div>'">Terima</button>"""
+
+    def test_hidden_accept_ignores_the_other_list_and_wrong_recipient(self):
+        model = self.model(lambda _: self.fail('Unexpected model request'))
+        self.start_job('terima_permintaan', '/messages/hidden')
+        self.requests = '<div>' + row(400) + '<div></div></div>'
+        self.assertTrue(self.run_job()['hidden']['baseline'])
+        href = '/messages/t/500/?inbox_override=hidden'
+        entry = row(500, href=href)
+        self.hidden = '<div>' + entry + '<div></div></div>'
+        self.chats[href] = (self.account, entry, message('m1', 'start', 'test', avatar=True))
+        self.controls[href] = self.accept_button
+        self.peers[href] = 'someoneelse'
+        self.assertEqual(self.run_job()['unresolved'], 1)
+        self.assertFalse(self.effects)
+        self.peers.clear()
+        self.assertEqual(self.run_job()['accepted'], 1)
+        self.assertEqual(self.effects, ['/accepted'])
+        self.assertEqual(self.opened, [href, href])
+        self.assertFalse(model.requests)
+
+    def test_accept_new_request_once_and_hold_unconfirmed_click(self):
+        model = self.model(lambda _: self.fail('Unexpected model request'))
+        self.start_job('terima_permintaan', '/messages/requests')
+        old = row(400)
+        self.requests = '<div>' + old + '<div></div></div>'
+        self.assertTrue(self.run_job()['requests']['baseline'])
+        self.assertFalse(self.opened or self.effects)
+        href = '/messages/t/401/?inbox_override=requests'
+        entry = row(401, href=href)
+        self.requests = '<div>' + old + entry + '<div></div></div>'
+        self.chats[href] = (self.account, entry, message('m1', 'start', 'test', avatar=True))
+        self.controls[href] = self.accept_button
+        self.assertEqual(self.run_job()['accepted'], 1)
+        self.assertEqual(self.run_job()['accepted'], 0)
+        self.assertEqual(self.effects, ['/accepted'])
+        self.assertEqual(self.opened, [href])
+        self.requests = '<div>' + row(402) + '<div></div></div>'
+        target = '/messages/t/402/'
+        self.chats[target] = (self.account, row(402), message('m2', 'start', 'test', avatar=True))
+        self.controls[target] = """<button onclick="fetch('/uncertain')">Accept</button>"""
+        self.assertEqual(self.run_job()['held'], 1)
+        self.assertEqual(self.run_job()['held'], 1)
+        self.assertEqual(self.effects, ['/accepted', '/uncertain'])
+        self.assertFalse(model.requests)
+
+    @staticmethod
+    def reply_box(confirm=True):
+        outgoing = message('out1', 'end', '<span dir="auto">private-answer</span>') if confirm else ''
+        return """<div id="box" role="textbox" contenteditable="true"><br></div>
+          <script>box.oninput=()=>{
+            const button=document.createElement('button');
+            button.textContent='Kirim';
+            button.onclick=()=>{
+              if(box.innerText.trim()!=='private-answer')return;
+              fetch('/sent'); box.textContent='';
+              document.querySelector('[role=grid]').insertAdjacentHTML('beforeend',OUTGOING);
+            };
+            box.after(button);
+          }</script>""".replace('OUTGOING', json.dumps(outgoing))
+
+    def test_accepted_request_reaches_reply_job_after_model_failure(self):
+        self.incomplete = False
+        model = self.model(lambda _: self.fail('Unexpected agent request'))
+        reply = self.start_job('balas_pesan', '/messages')
+        accept = self.start_job('terima_permintaan', '/messages/hidden')
+        self.assertTrue(self.run_job(reply)['inbox']['baseline'])
+        self.assertTrue(self.run_job(accept)['hidden']['baseline'])
+        target = '/messages/t/500/'
+        href = target + '?inbox_override=hidden'
+        entry = row(500, href=href)
+        incoming = message('m1', 'start', '<span dir="auto">private-question</span>', avatar=True)
+        self.hidden = '<div>' + entry + '<div></div></div>'
+        self.chats[href] = (self.account, entry, incoming)
+        self.controls[href] = self.accept_button
+        self.assertEqual(self.run_job(accept)['accepted'], 1)
+        self.assertEqual(self.effects, ['/accepted'])
+        self.assertFalse(model.requests)
+        # The same conversation now appears in the inbox. Leave the old list
+        # cached for a cycle to exercise duplicate acceptance after an LLM error.
+        self.extra_inbox_row = row(500)
+        self.chats[target] = (self.account, row(500), incoming)
+        # Older system rows can mount while waiting for the outgoing message.
+        notice = '<div data-message-id="notice"><div>Earlier system notice</div></div>'
+        self.controls[target] = self.reply_box().replace("fetch('/sent');", f"""
+            fetch('/sent');
+            document.querySelector('time').dateTime = '2026-12-01T01:01:00Z';
+            document.querySelector('[role=grid]').insertAdjacentHTML('afterbegin', {json.dumps(notice)});
+        """)
+        model.push_aux(Text('invalid'), Text('{"text":"private-answer"}'))
+        self.assertEqual(self.run_job(reply)['replies']['failed'], 1)
+        self.assertEqual(self.run_job(accept)['accepted'], 0)
+        final = self.run_job(reply)
+        self.assertEqual(self.effects, ['/accepted', '/sent'])
+        self.assertEqual(final['replies']['sent'], 1, final)
+        self.assertEqual(len(model.aux_requests()), 2)
+
+    def test_auto_reply_checks_owner_draft_and_verified_outgoing(self):
+        self.incomplete = False
+        model = self.model(lambda _: self.fail('Unexpected agent request'))
+        self.start_job('balas_pesan', '/messages', aturan='Jawab singkat', data='Toko buka pukul 10')
+        target = '/messages/t/100/'
+        self.assertTrue(self.run_job()['inbox']['baseline'])
+        self.assertFalse(self.opened or model.requests)
+        def update(minute):
+            self.minute = minute
+            self.chats[target] = (self.account, row(100, minute),
+                                  message('m' + str(minute), 'start', '<span dir="auto">private-question</span>',
+                                          avatar=True))
+        update(1)
+        model.set_aux_responder(lambda _: Text('{"text":"private-answer"}'))
+        self.assertEqual(self.run_job()['replies']['manual_draft'], 1)
+        self.assertFalse(self.effects)
+        self.controls[target] = self.reply_box()
+        update(2)
+        self.assertEqual(self.run_job()['replies']['sent'], 1)
+        self.assertEqual(self.run_job()['replies']['sent'], 0)
+        self.assertEqual(self.effects, ['/sent'])
+        prompt = model.aux_requests()[-1]['messages'][0]['content']
+        self.assertIn('Jawab singkat', prompt)
+        self.assertIn('Toko buka pukul 10', prompt)
+        update(3)
+        def changed(_):
+            answer = message('out1', 'end', '<span dir="auto">already answered</span>')
+            self.chats[target] = (self.account, row(100, 3), self.chats[target][2] + answer)
+            return Text('{"text":"private-answer"}')
+        model.set_aux_responder(changed)
+        self.assertEqual(self.run_job()['replies']['stale'], 1)
+        self.assertEqual(self.effects, ['/sent'])
+        model.set_aux_responder(lambda _: Text('{"text":"private-answer"}'))
+        update(4)
+        self.controls[target] = self.reply_box(confirm=False)
+        self.assertEqual(self.run_job()['replies']['held'], 1)
+        self.assertEqual(self.run_job()['replies']['held'], 1)
+        self.assertEqual(self.effects, ['/sent', '/sent'])
+        self.assertFalse(list(self.home.glob('plugin-data/*/threads-drafts/*/*.json')))
+        for path in [*self.home.rglob('automations.sqlite3'), *self.home.glob('cron/output/**/*.md')]:
+            for content in (b'private-question', b'private-answer', b'Jawab singkat', b'/@peer'):
+                self.assertNotIn(content, path.read_bytes())
 
     def test_monitor(self):
         model = self.model(lambda _: self.fail('Unexpected model request'))

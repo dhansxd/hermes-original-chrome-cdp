@@ -1,0 +1,53 @@
+{
+  "format": 2,
+  "id": "youtube",
+  "version": "1.1",
+  "origins": [
+    "https://www.youtube.com",
+    "https://studio.youtube.com"
+  ],
+  "automations": [
+    "periksa_editor",
+    "siapkan_video"
+  ],
+  "controls": {
+    "buka_unggahan": {
+      "account": {
+        "selector": "ytcp-home-button a#home-button",
+        "attribute": "href"
+      },
+      "selectors": [
+        "ytcp-upload-video-button #upload-button button",
+        "ytcp-quick-actions ytcp-icon-button#upload-icon"
+      ]
+    },
+    "pilih_video": {
+      "account": {
+        "selector": "ytcp-home-button a#home-button",
+        "attribute": "href"
+      },
+      "selectors": ["ytcp-uploads-dialog ytcp-uploads-file-picker #select-files-button button"]
+    },
+    "judul_video": {
+      "account": {
+        "selector": "ytcp-home-button a#home-button",
+        "attribute": "href"
+      },
+      "selectors": ["ytcp-uploads-dialog #title-textarea #textbox[contenteditable='true']"]
+    },
+    "deskripsi_video": {
+      "account": {
+        "selector": "ytcp-home-button a#home-button",
+        "attribute": "href"
+      },
+      "selectors": ["ytcp-uploads-dialog #description-textarea #textbox[contenteditable='true']"]
+    },
+    "berikutnya": {
+      "account": {
+        "selector": "ytcp-home-button a#home-button",
+        "attribute": "href"
+      },
+      "selectors": ["ytcp-uploads-dialog #next-button button"]
+    }
+  }
+}

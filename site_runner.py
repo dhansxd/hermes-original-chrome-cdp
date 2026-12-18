@@ -6,7 +6,7 @@ import sqlite3
 import tempfile
 import textwrap
 import uuid
-from contextlib import closing, contextmanager
+from contextlib import ExitStack, closing, contextmanager
 from pathlib import Path
 from types import SimpleNamespace
 from urllib.parse import urlsplit
@@ -210,32 +210,111 @@ def _job_file(root, package, key):
     return root / _identifier(package) / '.jobs' / (_identifier(key) + '.json')
 
 
+@contextmanager
+def _edit_jobs(sample):
+    """Check the shared page and function once. Publish all choices in one index change."""
+    with ExitStack() as rollback:
+        with _change() as (root, index):
+            if sample is not None and not _job_files(root, index, sample):
+                raise ValueError('No active automation for this page')
+            yield root, index, rollback
+        rollback.pop_all()
+
+
+def _create_automation(root, index, binding, rollback):
+    package = binding['package']
+    key = uuid.uuid4().hex
+    file = _job_file(root, package, key)
+    file.parent.mkdir(mode=0o700, exist_ok=True)
+    _publish(file, binding)
+    rollback.callback(file.unlink, missing_ok=True)
+    index.setdefault('jobs', {}).setdefault(package, {})[key] = dict(job=binding['job'], digest=_digest(binding))
+    script = _launcher('automation', package, file)
+    rollback.callback((Path(os.environ['HERMES_HOME']) / 'scripts' / script).unlink, missing_ok=True)
+    return script
+
+
 def bind_automation(package, job, *, url, device, profile, account=None, inputs=None):
     """Bind a declared job without importing it, opening Chrome or scheduling anything."""
     binding = _binding(package, job, url, account, device, profile)
     binding['inputs'] = {} if inputs is None else inputs
-    key = uuid.uuid4().hex
-    with _change() as (root, index):
-        if not _job_files(root, index, binding):
-            raise ValueError('No active automation for this page')
-        file = _job_file(root, package, key)
-        file.parent.mkdir(mode=0o700, exist_ok=True)
-        _publish(file, binding)
-        index.setdefault('jobs', {}).setdefault(package, {})[key] = dict(job=job, digest=_digest(binding))
-        return _launcher('automation', package, file)
+    with _edit_jobs(binding) as (root, index, rollback):
+        return _create_automation(root, index, binding, rollback)
+
+
+def _read_binding(root, package, key, expected):
+    binding = json.loads(_job_file(root, package, key).read_text(encoding='utf-8'))
+    if (_digest(binding) == expected['digest'] and binding['package'] == package and binding['job'] == expected['job']
+            and binding['home'] == _key(str(Path(os.environ['HERMES_HOME']).resolve()))):
+        return binding
+
+
+def _profile_jobs(root, index, package, job, url, device, inputs):
+    parameters = _digest({} if inputs is None else inputs)
+    for key, entry in index.get('jobs', {}).get(package, {}).items():
+        if entry['job'] != job:
+            continue
+        binding = _read_binding(root, package, key, entry)
+        if (binding and binding['url'] == url and binding['device'] == device
+                and _digest(binding['inputs']) == parameters):
+            yield entry, binding, f'site-automation-{key}.py'
+
+
+def list_automation_profiles(package, job, *, url, device, inputs=None):
+    """Return local profile choices. Hermes owns the separate cron state."""
+    root = _sites()
+    return [dict(profile=b['profile'], account=b['account'], script=script, enabled=not entry.get('paused'))
+            for entry, b, script in _profile_jobs(root, _index(root), package, job, url, device, inputs)]
+
+
+def set_automation_profiles(package, job, *, url, inventory, profiles, accounts=None, inputs=None):
+    """Replace one operation's selection using a current chrome_profiles list result."""
+    if not inventory.get('success') or not inventory.get('device'):
+        raise ValueError('Expected a Chrome profile list from the selected device')
+    device = inventory['device']
+    available = [item['id'] for item in inventory['profiles']]
+    if profiles == 'all':
+        if not available:
+            raise ValueError('No Chrome profiles available')
+        profiles = available
+    if not isinstance(profiles, list) or not set(profiles).issubset(available):
+        raise ValueError('Expected Chrome directory IDs from the selected device')
+    wanted = {}
+    for profile in profiles:
+        account = None if accounts is None else accounts.get(profile)
+        if accounts is not None and account is None:
+            raise ValueError('Missing site account for selected Chrome profile')
+        binding = _binding(package, job, url, account, device, profile)
+        binding['inputs'] = {} if inputs is None else inputs
+        wanted[profile] = binding
+
+    active, paused = {}, []
+    with _edit_jobs(next(iter(wanted.values()), None)) as (root, index, rollback):
+        for entry, binding, script in _profile_jobs(root, index, package, job, url, device, inputs):
+            if profiles and accounts is None and binding['account'] is not None:
+                raise ValueError('Missing site accounts for this automation')
+            profile = binding['profile']
+            if profile in wanted and binding['account'] == wanted[profile]['account']:
+                entry.pop('paused', None)
+                active[profile] = script
+                del wanted[profile]
+            else:
+                entry['paused'] = True
+                paused.append(script)
+        for profile, binding in wanted.items():
+            active[profile] = _create_automation(root, index, binding, rollback)
+    return dict(active=active, paused=paused)
 
 
 def _automation(package, key, version=None):
     root = _sites()
     index = _index(root)
     expected = index.get('jobs', {}).get(package, {}).get(key)
-    if not expected:
+    if not expected or expected.get('paused'):
         return
-    file = _job_file(root, package, key)
     try:
-        binding = json.loads(file.read_text(encoding='utf-8'))
-        if (_digest(binding) != expected['digest'] or binding['package'] != package or binding['job'] != expected['job']
-                or binding['home'] != _key(str(Path(os.environ['HERMES_HOME']).resolve()))):
+        binding = _read_binding(root, package, key, expected)
+        if not binding:
             return
         files = _job_files(root, index, binding)
     except FileNotFoundError:

@@ -42,6 +42,106 @@ class AutomationTests(unittest.TestCase):
         self.assertEqual(result, {'status': 'inactive'})
         self.assertFalse(self.marker.exists())
 
+    inventory = dict(success=True, device='local', profiles=[
+        {'id': 'Default', 'name': 'Work'}, {'id': 'Profile 2', 'name': 'Work'}, {'id': 'Profile 3', 'name': 'Home'}])
+
+    def select(self, profiles, **options):
+        return runner.set_automation_profiles('riset', 'hitung_baru', url=self.options['url'],
+                                              inventory=self.inventory, profiles=profiles, **options)
+
+    def test_select_one_some_all_and_pause_preserves_scripts_and_progress(self):
+        key = self.bind()
+        script = f'site-automation-{key}.py'
+        counter = runner._Context(None, 'riset', key, '1')
+        self.assertEqual(counter.record_new(['A17']), 1)
+        self.assertEqual(self.select(['Default'])['active'], {'Default': script})
+        pair = self.select(['Profile 2', 'Default'])['active']
+        self.assertEqual(set(pair), {'Profile 2', 'Default'})
+        self.assertEqual(pair['Default'], script)
+        everyone = self.select('all')['active']
+        self.assertEqual(set(everyone), {'Default', 'Profile 2', 'Profile 3'})
+        self.assertEqual(self.select(['Profile 2', 'Default'])['active'], pair)
+        paused = self.select([])
+        self.assertEqual(paused['active'], {})
+        self.assertCountEqual(paused['paused'], everyone.values())
+        self.inactive(key)
+        with self.assertRaises(runner._Inactive):
+            counter.record_new(['A18'])
+        self.install(version='2')
+        self.inactive(key)
+        disable_site('riset')
+        restore_site(lambda _: True, 'riset', '1')
+        self.inactive(key)
+        self.assertEqual(self.select('all')['active'], everyone)
+        self.assertEqual(counter.record_new(['A17', 'A18']), 1)
+        self.assertEqual(len(list((self.home / 'scripts').glob('*.py'))), 3)
+        remove_site('riset')
+        self.install()
+        self.inactive(key)
+        self.assertNotEqual(self.select(['Default'])['active']['Default'], script)
+
+    def test_profile_choice_separates_accounts_devices_functions_urls_and_inputs(self):
+        others = [self.bind(name='ringkas_baru'), self.bind(device='remote'),
+                  self.bind(url=self.options['url'] + '?other'), self.bind(inputs={'feed': 'other'})]
+        accounts = {'Default': 'shop', 'Profile 2': 'peer'}
+        first = self.select(list(accounts), accounts=accounts)['active']
+        key = Path(first['Default']).stem.split('-')[-1]
+        self.assertEqual(runner._automation('riset', key)[0]['account'], 'shop')
+        changed = self.select(['Default'], accounts={'Default': 'other'})['active']
+        self.assertNotEqual(changed['Default'], first['Default'])
+        self.inactive(key)
+        rows = runner.list_automation_profiles('riset', 'hitung_baru', url=self.options['url'], device='local')
+        self.assertCountEqual([(r['profile'], r['account'], r['enabled']) for r in rows],
+                              [('Default', 'shop', False), ('Profile 2', 'peer', False), ('Default', 'other', True)])
+        self.assertEqual(self.select(list(accounts), accounts=accounts)['active'], first)
+        for other in others:
+            self.assertIsNotNone(runner._automation('riset', other))
+        self.assertFalse(self.marker.exists())
+        self.assertNotIn('shop', (self.home / 'scripts' / first['Default']).read_text())
+
+    def test_invalid_selection_and_incomplete_account_map_leave_every_job_unchanged(self):
+        first = self.select(['Default'], accounts={'Default': 'shop'})
+        for profiles, accounts in [(['Default'], None), ('all', None), (['Work'], {}),
+                                   (['Profile 2', 'Missing'], {}), ('all', {'Default': 'shop'}),
+                                   (['Profile 2'], {'Profile 2': ''}), (['Profile 2'], {'Profile 2': None})]:
+            with self.subTest(profiles=profiles, accounts=accounts), self.assertRaises(ValueError):
+                self.select(profiles, accounts=accounts)
+        self.assertEqual(self.select(['Default'], accounts={'Default': 'shop'}), first)
+        self.assertEqual(len(list((self.home / 'scripts').glob('*.py'))), 1)
+
+    def test_pausing_before_effect_preserves_current_tab_steps_and_manual_controls(self):
+        key = self.bind(account='shop')
+        def inspect():
+            self.select([])
+            return 'ready'
+        result = runner._effect('riset', key, '1', 'mark', 'target', 'e1', inspect,
+                                lambda: self.fail('acted after pause'))
+        self.assertEqual(result, {'status': 'inactive'})
+        self.inactive(key)
+        page = {'location.origin': 'https://riset.example', 'location.pathname': '/riset',
+                "document.querySelector('main').dataset.current": 'latest'}
+        self.assertEqual(runner.run_site_step(page.__getitem__, 'riset', 'tampilan', {}),
+                         {'status': 'ok', 'view': 'latest'})
+        self.assertIn('terbaru', next(site_manifests('https://riset.example'))['controls'])
+
+    def test_concurrent_selection_reuses_launchers_and_partial_creation_rolls_back(self):
+        before = self.select(['Default'])
+        original = runner._launcher
+
+        def fail_second(kind, package, file):
+            if json.loads(file.read_text())['profile'] == 'Profile 3':
+                raise OSError('no space')
+            return original(kind, package, file)
+
+        with patch.object(runner, '_launcher', fail_second), self.assertRaises(OSError):
+            self.select(['Profile 2', 'Profile 3'])
+        self.assertEqual(self.select(['Default']), before)
+        self.assertEqual(len(list((_sites() / 'riset/.jobs').glob('*.json'))), 1)
+        with ThreadPoolExecutor(max_workers=3) as pool:
+            choices = list(pool.map(self.select, ['all'] * 3))
+        self.assertEqual(choices, [choices[0]] * 3)
+        self.assertEqual(len(list((self.home / 'scripts').glob('*.py'))), 3)
+
     def test_native_step_cannot_load_undeclared_code_or_the_wrong_page(self):
         for name, origin, route in [('hidden', 'https://riset.example', '/riset'),
                                     ('hitung_baru', 'https://other.example', '/riset'),

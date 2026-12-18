@@ -2,7 +2,7 @@
 
 **Keputusan produk** — Pengguna bisa meminta Hermes menambahkan kemampuan untuk satu situs, menggunakannya, lalu mencabutnya tanpa mengganti plugin browser. Plugin tetap berfungsi saat tidak ada ekstensi terpasang.
 
-**18 Desember 2026 · [Kesiapan pemakaian harian](#kesiapan-pemakaian-harian).** Kandidat `5009bd5` lulus [verifikasi akhir dengan Codex langsung](../plans/2026-12-17-browser-first.md#verifikasi-akhir-dengan-codex-langsung) pada Hermes 1.0.6 di macOS. Dalam empat sesi dengan paket aktif, Hermes memakai kontrol katalog. Dalam empat sesi dengan paket nonaktif, Hermes memakai DOM. Setiap sesi menghasilkan satu klik tepat. [Profil harian](../plans/2026-12-17-browser-first.md#pemasangan-harian-dan-pemulihan) kini memakai `5009bd5`.
+**18 Desember 2026 · [Kesiapan pemakaian harian](#kesiapan-pemakaian-harian).** Kandidat `5009bd5` lulus [verifikasi akhir dengan Codex langsung](../plans/2026-12-17-browser-first.md#verifikasi-akhir-dengan-codex-langsung) pada Hermes 1.0.6 di macOS. Dalam empat sesi dengan paket aktif, Hermes memakai kontrol katalog. Dalam empat sesi dengan paket nonaktif, Hermes memakai DOM. Setiap sesi menghasilkan satu klik tepat. [Profil harian](../plans/2026-12-17-browser-first.md#pemasangan-harian-dan-pemulihan) awalnya memakai `5009bd5` dan kini memakai [pembaruan skill `3012509`](../../../skills/chrome-profiles/SKILL.md).
 
 **Pengukuran sebelumnya pada `5009bd5`.** [Perbandingan dua deskripsi skill melalui Gateway](../plans/2026-12-17-browser-first.md#penggunaan-ulang-dan-biaya-per-permintaan) mencatat pemakaian ulang pada delapan sesi dengan paket aktif. Deskripsi asli dipertahankan. Sampel kedua pengujian belum cukup untuk menyimpulkan penghematan waktu atau token yang konsisten.
 
@@ -23,6 +23,12 @@
 **Tujuan akhir** — Hermes dapat menambahkan, mengubah, memakai dan menghapus katalog serta otomasi setiap situs secara bertahap. Selama operasi yang dibutuhkan sudah tersedia, perubahan itu cukup dilakukan pada paket situs tanpa mengubah versi plugin. Threads mengikuti aturan yang sama meskipun contoh katalognya disertakan di repo.
 
 **Cakupan ekstensi.** Dalam satu profil Hermes, satu pemasangan berlaku global untuk semua profil Chrome pada alamat situs dan rute yang cocok. Katalog dan kode otomasi tersedia bersama. Setiap tugas atau pekerjaan terjadwal memilih profil Chrome dan memeriksa akun yang dituju. Jangan mengunci paket ke profil pengujian atau memasukkan identitas akun ke dalamnya. Profil Hermes yang berbeda tetap memiliki penyimpanan terpisah.
+
+**Aktivasi otomasi per profil Chrome.** Pengguna memilih satu, beberapa atau semua profil untuk setiap pekerjaan mandiri. Pilihan kosong menjeda pekerjaan itu di seluruh profil pada perangkat tersebut. “Semua” memakai daftar profil saat perintah diberikan. Profil baru ikut ketika pengguna memperluas pilihan. Pemasangan dan pembaruan paket tidak memperluasnya. Kontrol dan langkah manual tetap tersedia di profil lain.
+
+- Hermes membaca ID direktori dari `chrome_profiles` pada perangkat terpilih. Identitas akun situs ditentukan per profil dari UI situs. Jangan menyalin akun pertama ke profil lain. Situs publik boleh berjalan tanpa akun.
+- Simpan pilihan di luar versi paket. Untuk paket, fungsi, URL awal, perangkat dan parameter yang sama, pertahankan peluncur dan riwayat tiap pasangan profil dan akun. Saat akun diganti, hentikan peluncur lama. Jeda berlaku juga bila jadwal lama masih memanggil peluncur. Pemulihan versi tidak membatalkan jeda.
+- Hermes mengelola jadwal tiap peluncur. Menambahkan profil ke pemantauan tidak mengaktifkan draf, penerimaan atau pengiriman. Menghentikan otomasi di satu profil tidak menonaktifkan paket. Periksa akun kembali saat berjalan. Pertahankan bukti efek bersama untuk akun yang sama di dua profil.
 
 **Batas plugin.** Nama situs, pilihan alur, kondisi halaman dan bukti hasil khusus situs harus ikut bisa dilepas bersama paket. Plugin dapat memeriksa kondisi umum seperti kecocokan sasaran dan riwayat kejadian. Jangan menetapkan daftar jenis pekerjaan sosial di kode bersama atau mendaftarkan tool permanen untuk alur tertentu.
 
@@ -92,7 +98,7 @@ Selector, keputusan alur dan bukti hasil khusus situs tetap berada di paket yang
 
 **Ukuran keberhasilan.** Pasang, perbaiki, perbarui, nonaktifkan, aktifkan kembali, pulihkan versi dan hapus satu paket pada versi plugin yang sama. Tidak perlu mengubah skill per situs atau mengedit paket lain. Selama dan setelah tiap operasi, browser biasa dan paket lain harus tetap berfungsi. Bila satu paket gagal, kesalahan harus terbatas pada pekerjaan yang terkait dengannya.
 
-**Contoh saat ini.** [Threads 7.2](../../examples/threads/automation.py#L148-L184) memakai fungsi internal untuk pertukaran data dan penyimpanan. Penggunaan itu diperbolehkan. [F7](../plans/2026-12-16-site-extension-host.md#hasil-uji-f7) sudah menunjukkan pelepasan paket sosial uji. [B2](../plans/2026-12-17-browser-first.md#b2-kegagalan-satu-paket) memeriksa apakah gangguan satu paket berdampak pada browser atau paket lain. Perubahan fungsi yang dipakai ekstensi saat plugin diperbarui merupakan risiko kompatibilitas tersendiri.
+**Contoh saat ini.** [Paket Threads](../../examples/threads/automation.py#L173-L203) memakai fungsi internal untuk pertukaran data dan penyimpanan. Penggunaan itu diperbolehkan. [F7](../plans/2026-12-16-site-extension-host.md#hasil-uji-f7) sudah menunjukkan pelepasan paket sosial uji. [B2](../plans/2026-12-17-browser-first.md#b2-kegagalan-satu-paket) memeriksa apakah gangguan satu paket berdampak pada browser atau paket lain. Perubahan fungsi yang dipakai ekstensi saat plugin diperbarui merupakan risiko kompatibilitas tersendiri.
 
 ## 3. Bagaimana situs baru masuk
 
@@ -198,7 +204,7 @@ Misalnya, Hermes dapat mengambil beberapa selector alternatif untuk tombol yang 
 
 ### Interaksi biasa
 
-1. Hermes memilih profil melalui mekanisme yang ada. Setelah membuka situs, baca origin dan konteks dari tab yang benar. Cari paket **sebelum** meminta model memetakan seluruh halaman lagi.
+1. Hermes memilih profil melalui mekanisme yang ada. Setelah membuka situs, baca origin dan konteks dari tab yang benar. Cari paket **sebelum** meminta model memetakan seluruh halaman lagi. Periksa otomasi di manifest yang sesuai dengan rute meski daftar tombol kosong. Dahulukan otomasi yang memenuhi permintaan, lalu kontrol bernama, lalu DOM langsung. Ulangi pencarian di tujuan setelah pengalihan. Jika ada hasil sebagian, periksa keadaan di tab yang sama dan lanjutkan hanya bagian yang belum selesai.
 2. Uji satu pembaca paket generik yang dipanggil secara eksplisit dari Python native `browser_exec` menggunakan helper Browser Harness yang disediakan saat itu. Panduan pemakaian masuk ke [skill Chrome yang sudah ada](../../../skills/chrome-profiles/SKILL.md). Jangan mengubah argumen kode lewat hook. Jangan memasang helper otomatis di workspace global.
 3. Sebutkan katalog pada deskripsi skill Chrome yang ada. Buktikan agent menemukan pembaca dan paket yang sesuai dari permintaan biasa di sesi baru tanpa nama helper atau petunjuk lokasi. Catat penggunaan sebelum pencarian DOM umum. Bedakan ini dari uji yang memanggil pembaca lewat kode yang telah disiapkan.
 4. Cari ulang elemen di DOM terkini, di dalam percakapan, komentar atau formulir yang tepat. Gunakan peran, label lokal dan atribut stabil. Periksa apakah elemen terlihat, aktif, tidak tertutup dan unik dalam konteksnya. Jangan menyimpan ID node sementara, koordinat layar atau urutan baris sebagai identitas permanen.
@@ -282,15 +288,24 @@ Ikuti [pilihan profil uji](../plans/2026-12-17-browser-first.md#a-browser-tanpa-
 - [x] [B3 — Tiga cara eksekusi](../plans/2026-12-17-browser-first.md#b3-tiga-cara-eksekusi). [Hasil B3](../plans/2026-12-17-browser-first.md#hasil-b3) mencatat pemakaian pada tab aktif, pekerjaan mandiri, jeda dan rute cadangan model.
 - [x] [B4 — Panduan Hermes](../plans/2026-12-17-browser-first.md#b4-panduan-hermes). [Hasil B4](../plans/2026-12-17-browser-first.md#hasil-b4) membedakan pemakaian ulang oleh agent, keberhasilan lewat DOM saja dan regresi login.
 
+- [x] [B5 — Aktivasi per profil Chrome](../plans/2026-12-17-browser-first.md#b5-aktivasi-per-profil-chrome). [Hasil B5](../plans/2026-12-17-browser-first.md#hasil-b5) mencakup pilihan satu, beberapa, semua dan kosong, pergantian akun, jeda, kelanjutan riwayat, pembaruan, pemulihan, pelepasan dan isolasi fungsi. Cron Hermes sementara menjalankan peluncur di dua profil Chrome pada situs simulasi. Kandidat masih lokal.
+
 ### C Setiap situs sesuai permintaan
 
 - [x] [C1 — Pilih sumber](../plans/2026-12-17-browser-first.md#c1-pilih-sumber). [Keputusan per tugas](../plans/2026-12-17-browser-first.md#hasil-c1) merinci sumber, revisi, penyesuaian, atribusi, perbedaan DOM dan pembanding.
 - [x] [C2 — Adaptasi dan pembuktian](../plans/2026-12-17-browser-first.md#c2-adaptasi-dan-pembuktian). [Hasil C2](../plans/2026-12-17-browser-first.md#hasil-c2) mencatat pemasangan dua versi, pemulihan, pelepasan dan penggunaan paket lain pada plugin tetap.
-Untuk contoh Threads, jalankan C1–C2 pada tugas berikut dengan batas pembacaan dan draf lokal.
+Untuk contoh Threads, T1–T3 mencakup pembacaan dan draf lokal. T4–T6 menambah pekerjaan mandiri yang dapat dipilih per profil. Penerimaan dan pengiriman diuji di halaman simulasi.
 
 - [x] [T1 — Daftar pesan dan permintaan](../plans/2026-12-17-browser-first.md#t1-daftar-pesan-dan-permintaan). [Uji 7.1 dan 7.2](../plans/2026-12-17-browser-first.md#hasil-c2) membuktikan perbaikan tautan Permintaan di simulasi. Penyebab sebagian hasil `partial` di situs asli masih belum diketahui.
 - [x] [T2 — Akun dan lawan bicara](../plans/2026-12-17-browser-first.md#t2-akun-dan-lawan-bicara). [Pembaca dan pemindai](../plans/2026-12-17-browser-first.md#hasil-c2) membedakan penanda belum siap, ganda dan berbeda pada simulasi. Hasil nyata dicatat terpisah.
 - [x] [T3 — Perubahan aktivitas dan draf](../plans/2026-12-17-browser-first.md#t3-perubahan-aktivitas-dan-draf). [Uji draf privat](../plans/2026-12-17-browser-first.md#hasil-c2) memeriksa pemisahan hasil per percakapan, pemulihan paket, perubahan konteks, kegagalan model dan pengulangan.
+
+**[Threads 7.5 · kandidat lokal](../plans/2026-12-17-browser-first.md#threads-75).** Paket harian 7.4 hanya memakai tautan Tersembunyi untuk memeriksa kesiapan daftar Permintaan. Versi 7.5 menyediakan [tiga pekerjaan terpisah](../../TUTORIAL.md#manage-threads-requests-and-replies-separately). Versi baru tetap membiarkan pemantau lama dan draf privat berjalan sesuai fungsi asal. Pemasangan tidak membuat jadwal atau memberi izin mengirim.
+
+- [x] T4 · `pantau_permintaan` memantau daftar biasa atau tersembunyi menurut URL awal. Patokan dan riwayat setiap daftar terpisah. Dua daftar kosong terkonfirmasi pada situs asli. Baris terisi dan perubahan akun diuji secara lokal.
+- [x] T5 · `terima_permintaan` memakai kode tanpa model. Abaikan permintaan lama pada pemeriksaan pertama. Periksa akun, ID percakapan, lawan bicara dan tombol sebelum menerima. Simpan bukti penerimaan terpisah dari balasan. Hasil klik yang belum pasti menahan pengulangan.
+- [x] T6 · `balas_pesan` memakai aturan dan data layanan pelanggan dari pengguna untuk langkah model. Baca ulang sasaran dan pesan sebelum mengisi. Pertahankan draf manual. Cocokkan pesan keluar baru sebelum mencatat keberhasilan. Uji lokal memakai model simulasi.
+- [ ] Bukti pemakaian nyata yang tersisa mencakup daftar terisi, tombol Terima, editor dan konfirmasi Kirim. Gunakan kesempatan ketika ada permintaan masuk dan instruksi pengguna untuk tindakan nyata. Pertahankan batas uji baca saja selama belum ada instruksi tersebut.
 
 ### Bukti historis F1–F7
 
@@ -335,6 +350,24 @@ Daftar ini membedakan verifikasi di profil sementara dari pemasangan pada profil
 3. **[Pemasangan harian selesai](../plans/2026-12-17-browser-first.md#pemasangan-harian-dan-pemulihan).** SHA dan 108 berkas cocok dengan `5009bd5`. Sesi harian memverifikasi pemilihan Chrome, klik tanpa paket dan penutupan jendela tugas. Kedua revisi lulus 6/6 uji formulir dan login dengan Vault sementara. Pemasangan `6b9b106` dari cadangan berhasil di profil terpisah. Ikuti [prosedur pemulihan](#pemulihan-dan-batas-rilis) bila provider terganggu. Cabang eksperimen tetap terpisah dari `main`.
 4. **[Threads 7.2 terpasang dan terverifikasi](../plans/2026-12-17-browser-first.md#threads-lintas-profil-chrome).** Dua profil Chrome menemukan satu paket harian. Klik lintas akun dan draf lokal diuji di simulasi. Uji Threads asli pada profil yang ditunjuk mencakup kotak masuk dan daftar Permintaan. Pemasangan tidak mengaktifkan jadwal, penerimaan permintaan atau pengiriman.
 
+### Riset unggah konten lintas situs
+
+Pengguna meminta Facebook, Instagram, Threads, TikTok, YouTube, YouTube Studio dan TikTok Studio. [Rencana unggah konten](../plans/2026-12-18-social-uploads.md) mencatat sumber komunitas dan urutan uji empat paket baru serta pembaruan Threads.
+
+- [x] [TikTok 1.0](../plans/2026-12-18-social-uploads.md#hasil-tiktok-10) terpasang terpisah pada provider harian `3012509`. Uji lokal membuktikan persiapan satu video dan keterangan di dua profil. Pemeriksaan situs asli mencakup pengalihan, akun dan pemilih kosong.
+- [x] [Publikasi TikTok](../plans/2026-12-18-social-uploads.md#publikasi-di-lima-platform) terverifikasi setelah tinjauan. Hermes melanjutkan pada editor yang sama setelah `file_unconfirmed`.
+- [x] [TikTok 1.1](../plans/2026-12-18-social-uploads.md#perbaikan-setelah-publikasi) lulus uji kanvas ketika input dikosongkan. Pemanggilan ulang tidak memilih berkas kedua.
+- [x] [YouTube 1.0](../plans/2026-12-18-social-uploads.md#hasil-youtube-10) terpasang sekali untuk YouTube dan Studio. Dua profil Chrome memakai paket yang sama. Pemeriksaan kanal dan pemilih kosong lulus di situs asli. Persiapan video, metadata, audiens dan visibilitas lulus di simulasi.
+- [x] [Publikasi YouTube](../plans/2026-12-18-social-uploads.md#publikasi-di-lima-platform) terverifikasi. Setelah `processing`, Hermes memeriksa ID, metadata tersimpan, visibilitas dan pemutaran Shorts.
+- [x] [Threads 7.3](../plans/2026-12-18-social-uploads.md#hasil-threads-73) menambah kontrol media, pemeriksaan editor dan lampiran gambar atau video di paket yang sama. Pengujian mencakup pemilih kosong di situs asli, lampiran di simulasi dua profil dan pemulihan 7.2.
+- [x] [Uji unggah nyata di Threads](../plans/2026-12-18-social-uploads.md#uji-unggah-nyata-di-threads) membuktikan satu lampiran, pratinjau berjalan dan respons HTTP 200 untuk transfer video. Tidak ada publikasi.
+- [x] [Threads 7.4 dan YouTube 1.1](../plans/2026-12-18-social-uploads.md#perbaikan-setelah-publikasi) membuka editor asli pada variasi tombol yang sebelumnya gagal. Tata letak lama tetap lulus pada Chrome lokal.
+- [ ] Pada permintaan unggah berikutnya, konfirmasi pengisian keterangan kanvas TikTok 1.1 dan pengisian metadata saat proses enkode di YouTube 1.1 pada situs asli.
+- [x] [Publikasi melalui DOM](../plans/2026-12-18-social-uploads.md#publikasi-di-lima-platform) terverifikasi di kelima platform dengan bantuan Hermes. Saat itu Instagram dan Facebook memakai kontrol bawaan.
+- [x] [Instagram 1.0 dan Facebook 1.0](../plans/2026-12-18-social-uploads.md#instagram-10-dan-facebook-10) terpasang sebagai paket independen. Editor kosong dan penolakan akun keliru lulus di situs asli. Simulasi dua profil mencakup foto dan Reel Instagram serta Reel Facebook sampai pemeriksaan keterangan, audiens dan pengungkapan AI.
+- [x] [Penggantian Reel Facebook](../plans/2026-12-18-social-uploads.md#facebook-11-setelah-uji-unggah-nyata) terverifikasi publik. Versi 1.0 memasang berkas sekali. Hermes menyelesaikan editor yang sama setelah `file_unconfirmed`. Versi 1.1 terpasang dan lulus simulasi panel terpisah serta pemeriksaan editor kosong di situs asli.
+- [ ] Pada unggahan yang diminta berikutnya, verifikasi `siapkan_reel` Facebook 1.1 pada media nyata serta foto dan Reel Instagram secara terpisah. Verifikasi hasil publik secara terpisah bila pengguna meminta publikasi.
+
 ### Pemulihan dan batas rilis
 
 Jeda job yang terdampak dan hentikan pekerjaan aktif. Rekonsiliasi tindakan yang mungkin sudah terjadi. Lepaskan versi paket bermasalah atau kembalikan versi terakhir yang lulus. Jika provider terpengaruh, gunakan [prosedur resmi Hermes](../../../README.md#update-and-lifecycle) untuk kembali ke versi dasar. Jangan menghapus riwayat pencegahan duplikasi ketika mengganti versi. Posting dan pesan yang telanjur terkirim tidak dapat dibatalkan oleh rollback kode.
@@ -343,7 +376,7 @@ Jika Hermes tidak dapat memilih sesi yang tepat, membaca paket dari tugas baru a
 
 ## Lampiran · Contoh otomasi media sosial
 
-Bagian ini berisi contoh kebutuhan dan skenario simulasi. Untuk Threads nyata, batas pekerjaan saat ini adalah membaca dan membuat draf lokal. Contoh penerimaan permintaan, pengiriman, publikasi dan jadwal tidak mengaktifkan tindakan itu.
+Bagian ini berisi contoh kebutuhan dan skenario simulasi. Untuk Threads nyata, pengujian mencakup pembacaan, pembuatan draf lokal dan pemeriksaan editor postingan kosong. Uji pemilihan berkas berlangsung di simulasi. Contoh penerimaan permintaan, pengiriman, publikasi dan jadwal tidak mengaktifkan tindakan itu.
 
 ### Contoh media sosial
 
