@@ -1,10 +1,30 @@
 # Verifikasi browser dan adaptasi ekstensi per situs
 
-**18 Desember 2026 · [Verifikasi akhir dengan Codex langsung](#verifikasi-akhir-dengan-codex-langsung).** Kandidat `5009bd5` lulus skenario macOS yang diuji pada Hermes 1.0.6. [Pemasangan harian dan pemulihan](#pemasangan-harian-dan-pemulihan) sudah diverifikasi. [Threads 7.2](#threads-lintas-profil-chrome) sudah aktif. Lihat [status di PRD](../specs/2026-12-16-site-extensions-design.md#kesiapan-pemakaian-harian).
+**18 Desember 2026 · [Pemasangan B5 dan Threads 7.5](#pemasangan-b5-dan-threads-75).** Hermes harian memakai `0e6c576` di cabang eksperimen. [Verifikasi awal](#verifikasi-akhir-dengan-codex-langsung) mencatat pengujian `5009bd5` sebelum pembaruan skill dan paket. Lihat [status di PRD](../specs/2026-12-16-site-extensions-design.md#kesiapan-pemakaian-harian).
 
 17 Desember 2026 · Audit awal dokumen, kode dan riwayat pada `81223f5` · Cabang `codex/chrome-site-extensions`
 
 **A1 lulus. A2 lulus di macOS dengan dua profil Chrome asli. A3 lulus untuk cakupan aktif di macOS. Uji pembaruan dan pelepasan A4 lulus. B1–B4 dan C1–C2 untuk T1–T3 lulus dalam cakupan pengujian di bawah ini.** Lihat [hasil B1](#hasil-b1), [hasil B2](#hasil-b2), [hasil B3](#hasil-b3) dan [hasil B4](#hasil-b4). [Checklist PRD](../specs/2026-12-16-site-extensions-design.md#7-urutan-implementasi-dan-syarat-lulus) memuat status tiap tahap. Lihat [hasil A1](#hasil-a1), [hasil A2](#hasil-a2), [hasil A3](#hasil-a3) dan [keputusan A4](#hasil-a4). Lihat [sumber C1](#hasil-c1), [pembuktian C2](#hasil-c2) dan [batas pembacaan asli](#pembacaan-asli).
+
+## Pemasangan B5 dan Threads 7.5
+
+18 Desember 2026 · macOS 27.2.1 · Chrome asli 159.0.8154.112 · Hermes 1.0.6 `bfc3c81caa28` · Python 3.14.9. GitHub mengonfirmasi [revisi pemasangan `0e6c576`](https://github.com/dhansxd/hermes-original-chrome-cdp/commit/0e6c5769ed2a9a73aef0e9bad093c04c28f96d33) di `codex/chrome-site-extensions`. Cabang `main` tetap di `9a55147`.
+
+**Sebelum pemasangan.** Uji unit lulus 522/522 pada `3012509` dan 530/530 pada revisi pemasangan. Validasi kedua revisi lulus dengan peringatan akses variabel lingkungan pada skill dan impor internal Hermes pada peluncur. Delapan skenario kandidat lulus lewat Chrome dengan data lokal. Satu menguji pemilihan, jeda dan kelanjutan di dua profil, dua menguji pemantau dan alur balasan Threads, lima menguji media per situs. Lihat [hasil B5](#hasil-b5) dan [batas pengujian Threads](#threads-75).
+
+**Pemasangan dan pemulihan.** Pengelola plugin resmi memasang revisi penuh dengan `--ref`. SHA dan isi 124/124 berkas terpasang cocok, termasuk [skill](../../../skills/chrome-profiles/SKILL.md). Gateway memuat ulang hook dan menyediakan tool pada sesi baru. Di jendela tugas sendiri, `browser_exec` memperbarui paket Threads dari 7.4 ke 7.5. Tugas baru membaca manifest pada ketujuh origin. Perbandingan indeks menunjukkan hanya penambahan dan pengaktifan Threads 7.5. Versi sebelumnya tetap tersimpan. Pada profil terpisah, uji pemulihan dari cadangan lokal berhasil memasang `3012509`, mengembalikan perubahan skill harian sesuai berkas asal, dan mengaktifkan kembali Threads 7.4 dengan `restore_site` pada salinan data. Empat paket lain tetap aktif.
+
+**Lima percakapan baru.** Setiap sesi memakai `openai-codex` langsung dengan `gpt-6.3-astra` dan opsi `--reasoning xhigh`. Riwayat tool menunjukkan kelimanya membaca skill yang memuat pemilihan profil. Permintaan hanya menyebut tujuan dan batas uji.
+
+| Permintaan | Hasil yang diperiksa |
+|---|---|
+| Periksa ekstensi unggah dan status otomasi Threads di Hermes harian | Hermes menyebut Facebook 1.1, Instagram 1.0, Threads 7.5, TikTok 1.1 dan YouTube 1.1. Pemantauan biasa dan tersembunyi, penerimaan dan balasan tersedia tanpa jadwal aktif. |
+| Siapkan penghitung tanpa model untuk dua profil Chrome | Di profil Hermes sementara, Hermes menggunakan `set_automation_profiles` untuk [paket riset](../../../tests/fixtures/sites/riset/manifest.json). Pembacaan ulang menemukan dua peluncur tanpa jadwal. |
+| Jeda hanya profil pertama | Peluncur pertama dijeda, yang kedua tetap aktif. |
+| Lanjutkan profil pertama | Kedua profil kembali aktif. Nama kedua peluncur tetap sama dan tidak ada duplikat. |
+| Buka arsip terbaru lalu sebutkan judulnya | Di situs lokal dengan tombol dan otomasi yang menuju arsip yang sama, Hermes memakai `site_manifests` dan `run_site_step` di `browser_exec`. Server menerima satu permintaan arsip lewat otomasi. Judul acak cocok dan jumlah jendela kembali seperti semula. |
+
+**Batas bukti.** Pengujian pilihan profil lewat percakapan berhenti pada konfigurasi lokal. [Uji cron](#hasil-b5) memeriksa eksekusi terpisah. Satu keberhasilan memakai otomasi tidak menjamin setiap pilihan model. Tidak ada unggahan baru, penerimaan permintaan nyata atau DM terkirim. Isi konfigurasi dan jadwal harian tetap sama. Profil uji dihapus sesudah verifikasi.
 
 ## B5 Aktivasi per profil Chrome
 
@@ -42,7 +62,7 @@ Pada uji tambahan, `all` menghasilkan tepat satu peluncur untuk setiap ID pada d
 
 **Regresi.** Pada `3012509`, salinan awal 7.4 dan kandidat 7.5, jalankan `hermes --run-module unittest discover -s tests -p live_threads_monitor.py -k test_monitor -k test_reply_drafts`. Dua skenario lama lulus pada ketiganya. Lima skenario tambahan lulus pada kandidat melalui cron Hermes di Chrome asli dengan halaman lokal. Untuk mengulangnya, gunakan pola yang sama dan filter `-k test_hidden_ -k test_accept -k test_auto_reply`. SHA-256 modul akhir berawalan `f4e80a50bdf8` dan manifest `e93f36d63e06`.
 
-**Pemeriksaan akhir.** Sebanyak 530 tes unit lulus sebelum dan sesudah perubahan. Validasi plugin lulus dengan dua peringatan yang sudah ada di B5. Pembersihan jendela uji terkonfirmasi. Berkas jadwal, indeks situs dan peluncur harian tetap identik.
+**Pemeriksaan sebelum pemasangan.** Sebanyak 530 tes unit lulus sebelum dan sesudah perubahan. Validasi plugin lulus dengan dua peringatan yang sudah ada di B5. Pembersihan jendela uji terkonfirmasi. Berkas jadwal, indeks situs dan peluncur harian tetap identik.
 
 **Batas verifikasi.** Tidak ada permintaan nyata yang dapat dipakai untuk menguji baris terisi. Tautan berparameter pada daftar tersembunyi, label tombol, perilaku editor dan bukti keluar masih memerlukan verifikasi pada pemakaian nyata. Tidak ada tindakan menerima atau mengirim pada akun asli.
 
@@ -843,7 +863,7 @@ Kedua versi memakai `goto_url`, memeriksa halaman dengan `page_info` setelah tim
 
 Setiap sesi mencapai judul yang benar. Server menerima satu permintaan tujuan per sesi. Dalam beberapa sesi, agent juga membaca DOM pada panggilan yang memeriksa manifest. Prioritas berlaku pada pemilihan tindakan. Skill tidak mencegat panggilan atau memaksa model memuat panduan. Pengujian ini tidak mengaktifkan pemantauan, penerimaan permintaan maupun pengiriman DM.
 
-**Pemeriksaan tambahan.** [Tes penemuan](../../../tests/test_site_reader.py) gagal dengan panduan lama dan lulus dengan panduan baru untuk otomasi tanpa kontrol, rute berbeda, origin berbeda dan paket nonaktif. Skrip pencarian tidak menjalankan modul. Pembanding lulus 524 tes unit, kandidat 525. Uji kontrol lewat dispatcher dan Chrome lulus di kedua versi. Pemeriksaan indeks skill dan validasi plugin lulus. Pada Hermes harian, `skill_view` membaca berkas kandidat. Versi provider terpasang tetap dipatok ke `3012509`. Perubahan skill masih lokal. Setelah pembaruan plugin, pastikan revisi yang dipasang menyertakan perubahan ini.
+**Pemeriksaan sebelum rilis B5.** [Tes penemuan](../../../tests/test_site_reader.py) gagal dengan panduan lama dan lulus dengan panduan baru untuk otomasi tanpa kontrol, rute berbeda, origin berbeda dan paket nonaktif. Skrip pencarian tidak menjalankan modul. Pembanding lulus 524 tes unit, kandidat 525. Uji kontrol lewat dispatcher dan Chrome lulus di kedua versi. Pemeriksaan indeks skill dan validasi plugin lulus. Saat pengujian ini, `skill_view` membaca perubahan lokal pada provider harian `3012509`. [Pemasangan B5](#pemasangan-b5-dan-threads-75) kemudian menyertakan perubahan ini dalam skill bawaan.
 
 ## Threads lintas profil Chrome
 

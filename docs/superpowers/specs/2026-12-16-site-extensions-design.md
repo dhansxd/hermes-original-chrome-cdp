@@ -2,7 +2,7 @@
 
 **Keputusan produk** — Pengguna bisa meminta Hermes menambahkan kemampuan untuk satu situs, menggunakannya, lalu mencabutnya tanpa mengganti plugin browser. Plugin tetap berfungsi saat tidak ada ekstensi terpasang.
 
-**18 Desember 2026 · [Kesiapan pemakaian harian](#kesiapan-pemakaian-harian).** Kandidat `5009bd5` lulus [verifikasi akhir dengan Codex langsung](../plans/2026-12-17-browser-first.md#verifikasi-akhir-dengan-codex-langsung) pada Hermes 1.0.6 di macOS. Dalam empat sesi dengan paket aktif, Hermes memakai kontrol katalog. Dalam empat sesi dengan paket nonaktif, Hermes memakai DOM. Setiap sesi menghasilkan satu klik tepat. [Profil harian](../plans/2026-12-17-browser-first.md#pemasangan-harian-dan-pemulihan) awalnya memakai `5009bd5` dan kini memakai [pembaruan skill `3012509`](../../../skills/chrome-profiles/SKILL.md).
+**18 Desember 2026 · [Kesiapan pemakaian harian](#kesiapan-pemakaian-harian).** Kandidat `5009bd5` lulus [verifikasi akhir dengan Codex langsung](../plans/2026-12-17-browser-first.md#verifikasi-akhir-dengan-codex-langsung) pada Hermes 1.0.6 di macOS. Dalam empat sesi dengan paket aktif, Hermes memakai kontrol katalog. Dalam empat sesi dengan paket nonaktif, Hermes memakai DOM. Setiap sesi menghasilkan satu klik tepat. [Profil harian](../plans/2026-12-17-browser-first.md#pemasangan-harian-dan-pemulihan) beralih dari `5009bd5` ke `3012509`, lalu ke [`0e6c576` dengan B5 dan Threads 7.5](../plans/2026-12-17-browser-first.md#pemasangan-b5-dan-threads-75).
 
 **Pengukuran sebelumnya pada `5009bd5`.** [Perbandingan dua deskripsi skill melalui Gateway](../plans/2026-12-17-browser-first.md#penggunaan-ulang-dan-biaya-per-permintaan) mencatat pemakaian ulang pada delapan sesi dengan paket aktif. Deskripsi asli dipertahankan. Sampel kedua pengujian belum cukup untuk menyimpulkan penghematan waktu atau token yang konsisten.
 
@@ -288,7 +288,7 @@ Ikuti [pilihan profil uji](../plans/2026-12-17-browser-first.md#a-browser-tanpa-
 - [x] [B3 — Tiga cara eksekusi](../plans/2026-12-17-browser-first.md#b3-tiga-cara-eksekusi). [Hasil B3](../plans/2026-12-17-browser-first.md#hasil-b3) mencatat pemakaian pada tab aktif, pekerjaan mandiri, jeda dan rute cadangan model.
 - [x] [B4 — Panduan Hermes](../plans/2026-12-17-browser-first.md#b4-panduan-hermes). [Hasil B4](../plans/2026-12-17-browser-first.md#hasil-b4) membedakan pemakaian ulang oleh agent, keberhasilan lewat DOM saja dan regresi login.
 
-- [x] [B5 — Aktivasi per profil Chrome](../plans/2026-12-17-browser-first.md#b5-aktivasi-per-profil-chrome). [Hasil B5](../plans/2026-12-17-browser-first.md#hasil-b5) mencakup pilihan satu, beberapa, semua dan kosong, pergantian akun, jeda, kelanjutan riwayat, pembaruan, pemulihan, pelepasan dan isolasi fungsi. Cron Hermes sementara menjalankan peluncur di dua profil Chrome pada situs simulasi. Kandidat masih lokal.
+- [x] [B5 — Aktivasi per profil Chrome](../plans/2026-12-17-browser-first.md#b5-aktivasi-per-profil-chrome). [Hasil B5](../plans/2026-12-17-browser-first.md#hasil-b5) mencakup pilihan satu, beberapa, semua dan kosong, pergantian akun, jeda, kelanjutan riwayat, pembaruan, pemulihan, pelepasan dan isolasi fungsi. Cron Hermes sementara menjalankan peluncur di dua profil Chrome pada situs simulasi. Pemilihan profil tersedia di Hermes harian dengan [skill bawaan](../../../skills/chrome-profiles/SKILL.md).
 
 ### C Setiap situs sesuai permintaan
 
@@ -300,7 +300,7 @@ Untuk contoh Threads, T1–T3 mencakup pembacaan dan draf lokal. T4–T6 menamba
 - [x] [T2 — Akun dan lawan bicara](../plans/2026-12-17-browser-first.md#t2-akun-dan-lawan-bicara). [Pembaca dan pemindai](../plans/2026-12-17-browser-first.md#hasil-c2) membedakan penanda belum siap, ganda dan berbeda pada simulasi. Hasil nyata dicatat terpisah.
 - [x] [T3 — Perubahan aktivitas dan draf](../plans/2026-12-17-browser-first.md#t3-perubahan-aktivitas-dan-draf). [Uji draf privat](../plans/2026-12-17-browser-first.md#hasil-c2) memeriksa pemisahan hasil per percakapan, pemulihan paket, perubahan konteks, kegagalan model dan pengulangan.
 
-**[Threads 7.5 · kandidat lokal](../plans/2026-12-17-browser-first.md#threads-75).** Paket harian 7.4 hanya memakai tautan Tersembunyi untuk memeriksa kesiapan daftar Permintaan. Versi 7.5 menyediakan [tiga pekerjaan terpisah](../../TUTORIAL.md#manage-threads-requests-and-replies-separately). Versi baru tetap membiarkan pemantau lama dan draf privat berjalan sesuai fungsi asal. Pemasangan tidak membuat jadwal atau memberi izin mengirim.
+**[Threads 7.5 · terpasang di profil harian](../plans/2026-12-17-browser-first.md#threads-75).** Versi 7.4 hanya memakai tautan Tersembunyi untuk memeriksa kesiapan daftar Permintaan. Versi 7.5 menyediakan [tiga pekerjaan terpisah](../../TUTORIAL.md#manage-threads-requests-and-replies-separately). Versi baru tetap membiarkan pemantau lama dan draf privat berjalan sesuai fungsi asal. Pemasangan tidak membuat jadwal atau memberi izin mengirim.
 
 - [x] T4 · `pantau_permintaan` memantau daftar biasa atau tersembunyi menurut URL awal. Patokan dan riwayat setiap daftar terpisah. Dua daftar kosong terkonfirmasi pada situs asli. Baris terisi dan perubahan akun diuji secara lokal.
 - [x] T5 · `terima_permintaan` memakai kode tanpa model. Abaikan permintaan lama pada pemeriksaan pertama. Periksa akun, ID percakapan, lawan bicara dan tombol sebelum menerima. Simpan bukti penerimaan terpisah dari balasan. Hasil klik yang belum pasti menahan pengulangan.
@@ -350,11 +350,13 @@ Daftar ini membedakan verifikasi di profil sementara dari pemasangan pada profil
 3. **[Pemasangan harian selesai](../plans/2026-12-17-browser-first.md#pemasangan-harian-dan-pemulihan).** SHA dan 108 berkas cocok dengan `5009bd5`. Sesi harian memverifikasi pemilihan Chrome, klik tanpa paket dan penutupan jendela tugas. Kedua revisi lulus 6/6 uji formulir dan login dengan Vault sementara. Pemasangan `6b9b106` dari cadangan berhasil di profil terpisah. Ikuti [prosedur pemulihan](#pemulihan-dan-batas-rilis) bila provider terganggu. Cabang eksperimen tetap terpisah dari `main`.
 4. **[Threads 7.2 terpasang dan terverifikasi](../plans/2026-12-17-browser-first.md#threads-lintas-profil-chrome).** Dua profil Chrome menemukan satu paket harian. Klik lintas akun dan draf lokal diuji di simulasi. Uji Threads asli pada profil yang ditunjuk mencakup kotak masuk dan daftar Permintaan. Pemasangan tidak mengaktifkan jadwal, penerimaan permintaan atau pengiriman.
 
+5. **[B5 dan Threads 7.5 terpasang](../plans/2026-12-17-browser-first.md#pemasangan-b5-dan-threads-75).** Hermes mengenali kelima paket aktif. Pengujian pemilihan profil memakai pekerjaan lokal di profil Hermes sementara. Jadwal harian tetap sama.
+
 ### Riset unggah konten lintas situs
 
 Pengguna meminta Facebook, Instagram, Threads, TikTok, YouTube, YouTube Studio dan TikTok Studio. [Rencana unggah konten](../plans/2026-12-18-social-uploads.md) mencatat sumber komunitas dan urutan uji empat paket baru serta pembaruan Threads.
 
-- [x] [TikTok 1.0](../plans/2026-12-18-social-uploads.md#hasil-tiktok-10) terpasang terpisah pada provider harian `3012509`. Uji lokal membuktikan persiapan satu video dan keterangan di dua profil. Pemeriksaan situs asli mencakup pengalihan, akun dan pemilih kosong.
+- [x] [TikTok 1.0](../plans/2026-12-18-social-uploads.md#hasil-tiktok-10) awalnya dipasang terpisah pada provider harian `3012509`. Uji lokal membuktikan persiapan satu video dan keterangan di dua profil. Pemeriksaan situs asli mencakup pengalihan, akun dan pemilih kosong.
 - [x] [Publikasi TikTok](../plans/2026-12-18-social-uploads.md#publikasi-di-lima-platform) terverifikasi setelah tinjauan. Hermes melanjutkan pada editor yang sama setelah `file_unconfirmed`.
 - [x] [TikTok 1.1](../plans/2026-12-18-social-uploads.md#perbaikan-setelah-publikasi) lulus uji kanvas ketika input dikosongkan. Pemanggilan ulang tidak memilih berkas kedua.
 - [x] [YouTube 1.0](../plans/2026-12-18-social-uploads.md#hasil-youtube-10) terpasang sekali untuk YouTube dan Studio. Dua profil Chrome memakai paket yang sama. Pemeriksaan kanal dan pemilih kosong lulus di situs asli. Persiapan video, metadata, audiens dan visibilitas lulus di simulasi.
