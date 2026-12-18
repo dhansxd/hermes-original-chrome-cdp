@@ -2,9 +2,11 @@
 
 **Keputusan produk** — Pengguna bisa meminta Hermes menambahkan kemampuan untuk satu situs, menggunakannya, lalu mencabutnya tanpa mengganti plugin browser. Plugin tetap berfungsi saat tidak ada ekstensi terpasang.
 
-**Status 16 Desember 2026** — Format 1 sudah bisa dipakai untuk pencocokan kontrol. F2 membuktikan pemantauan daftar format 1 dengan riwayat per pekerjaan tanpa model pada halaman lokal. F3 mengelola versi format 2, termasuk modul Python opsional. F4 membuktikan pemakaian kontrol bernama di dua situs lokal. F5 menjalankan fungsi dari paket tepercaya lewat Hermes tanpa panggilan model. F6 menambahkan ringkasan untuk entri baru memakai model pilihan Hermes. F7 memisahkan empat aksi sosial ke ekstensi uji yang bisa dilepas. Instalasi default belum memakai eksperimen ini.
+**Status 18 Desember 2026 · `81223f5`.** [A1 lulus](../plans/2026-12-17-browser-first.md#hasil-a1) dengan satu perbedaan yang disengaja pada daftar tool. [A2 lulus di macOS](../plans/2026-12-17-browser-first.md#isolasi-dua-profil-chrome-asli) dengan dua profil Chrome asli pada kedua revisi. Penyebab tiga jeda lama sebelum pemanggilan tool belum diketahui. [A3 lulus untuk cakupan aktif di macOS](../plans/2026-12-17-browser-first.md#hasil-a3). Login lokal dengan TOTP dan isolasi dialog passkey lulus. [Login bertahap setelah timeout](../plans/2026-12-17-browser-first.md#login-bertahap-setelah-timeout-navigasi) lulus di portal lokal dengan skill `e91371d`. Kandidat berhasil masuk ke [Firecrawl di profil utama](../plans/2026-12-17-browser-first.md#akun-nyata-dan-pilihan-akun) dan [Exa di profil tambahan](../plans/2026-12-17-browser-first.md#login-google-di-profil-chrome-tambahan). [Autentikasi ulang dengan passkey dan verifikasi macOS](../plans/2026-12-17-browser-first.md#passkey-dalam-satu-giliran-hermes) lulus dalam satu giliran model. [Login setelah timeout di situs nyata](../plans/2026-12-17-browser-first.md#login-di-situs-nyata-setelah-timeout-navigasi) lulus pada Exa dan Firecrawl dengan tenggat awal yang dipersingkat. [A4](../plans/2026-12-17-browser-first.md#hasil-a4) membuktikan pembaruan dan pemulihan Hermes setelah pelepasan. Fase A lulus untuk cakupan aktif di macOS. [B1 lulus](../plans/2026-12-17-browser-first.md#hasil-b1) pada versi plugin yang sama. [B2–B4](../plans/2026-12-17-browser-first.md#hasil-b2) lulus untuk skenario yang diperiksa. Pilihan agent untuk memuat katalog masih bervariasi. [C1–C2 dan T1–T3](../plans/2026-12-17-browser-first.md#hasil-c2) lulus untuk cakupan pengujian. Tiga [pembacaan asli 7.2](../plans/2026-12-17-browser-first.md#pembacaan-asli) lengkap. Permintaan berisi dan draf 7.2 diuji dengan data sintetis. [Pengujian Threads 7.1](../plans/2026-12-17-threads-live-drafts.md#peluncur-bawaan-dan-akses-model-langsung) membuktikan dua draf lokal serta mencatat pembacaan parsial dan ketidakcocokan akun. Bukti itu hanya berlaku untuk skenario yang dijalankan.
 
-**Mulai di sini** — [Rencana implementasi F1–F7](../plans/2026-12-16-site-extension-host.md) · [Bukti dan keterbatasan](#kondisi-saat-ini-dan-tujuan-pengembangan) · [Catatan eksperimen 0–6](#riwayat-eksperimen-0-6)
+**Riwayat 16 Desember 2026.** Format 1 sudah bisa dipakai untuk pencocokan kontrol. F2 membuktikan pemantauan daftar format 1 dengan riwayat per pekerjaan tanpa model pada halaman lokal. F3 mengelola versi format 2, termasuk modul Python opsional. F4 membuktikan pemakaian kontrol bernama di dua situs lokal. F5 menjalankan fungsi dari paket tepercaya lewat Hermes tanpa panggilan model. F6 menambahkan ringkasan untuk entri baru memakai model pilihan Hermes. F7 memisahkan empat aksi sosial ke ekstensi uji yang bisa dilepas. Instalasi default belum memakai eksperimen ini.
+
+**Mulai di sini** — [Checklist aktif](#7-urutan-implementasi-dan-syarat-lulus) · [Audit dan pelaksanaan per tugas](../plans/2026-12-17-browser-first.md) · [Bukti F1–F7](../plans/2026-12-16-site-extension-host.md) · [Riwayat 0–6](#riwayat-eksperimen-0-6)
 
 **Cabang** — `codex/chrome-site-extensions`, dimulai dari `codex/chrome-login-verification` versi 0.22.0 di `6b9b106`.
 
@@ -18,7 +20,7 @@
 
 **Batas plugin.** Nama situs, pilihan alur, kondisi halaman dan bukti hasil khusus situs harus ikut bisa dilepas bersama paket. Plugin dapat memeriksa kondisi umum seperti kecocokan sasaran dan riwayat kejadian. Jangan menetapkan daftar jenis pekerjaan sosial di kode bersama atau mendaftarkan tool permanen untuk alur tertentu.
 
-**Hermes menyusun dan menyimpan katalog situs.** Pengguna cukup menyebutkan situs dan kontrol yang ingin dipakai kembali. Agent memeriksa DOM, memilih atribut yang stabil, menguji sasaran dan menyimpan hasilnya di profil Hermes yang aktif. Jika tata letak berubah, agent memperbarui paket situs tersebut.
+**Hermes menyusun dan menyimpan katalog situs.** Pengguna cukup menyebutkan situs dan tujuannya. Hermes memeriksa paket yang tersedia, menilai sumber komunitas yang relevan dan mencocokkan hasil dengan DOM asli. Bila situs berubah, perbaiki paket itu dan uji pada versi plugin yang sama. Buka kembali pekerjaan plugin hanya jika kegagalan terbukti ada pada perilaku browser atau antarmuka bersama.
 
 ### Tiga cara memakai satu ekstensi
 
@@ -75,6 +77,16 @@ flowchart TD
 Tidak perlu menambahkan Chrome kedua, menyalin cookie, mengganti Browser Harness, mengubah core Hermes atau menjalankan service worker baru. [Tiga cabang lama](../../SITE-PACKAGES-REVIEW.md#perbandingan-dengan-tiga-cabang-lama) hanya menjadi referensi. [Audit awal](../../SITE-EXTENSIONS-AUDIT.md) menjelaskan alasan menghindari pemanggilan tool bersarang dan penggunaan folder domain Browser Harness sebagai kunci situs.
 
 **Pilihan arsitektur.** Katalog data paling sederhana untuk kontrol langsung. Katalog saja tidak dapat memutuskan urutan kerja yang berubah mengikuti keadaan situs. Memasukkan program setiap situs ke provider akan mengulangi ketergantungan cabang lama. Karena itu, pilih paket lokal berisi data dengan kode opsional. Provider dapat membaca daftar kemampuan tanpa mengimpor kode situs. Hanya pekerjaan yang dipilih yang memuat kode tersebut.
+
+**Arah ketergantungan.** Plugin browser boleh memanggil fungsi Hermes. Ekstensi situs boleh memanggil fungsi plugin browser, fungsi Hermes secara langsung atau keduanya. Pemakaian fungsi internal diperbolehkan tanpa mengubah kode induk atau mengganti tool native. Utamakan [antarmuka resmi Hermes](https://hermesagent.com/docs/developer-guide/plugins) bila sesuai. Periksa kembali fungsi internal saat versi induk berubah karena jaminan kompatibilitas Hermes hanya mencakup antarmuka yang didokumentasikan.
+
+**Sesudah pelepasan.** Hermes harus tetap berfungsi tanpa plugin browser ini. Plugin browser harus tetap berfungsi tanpa satu pun paket situs. Setelah prosedur pelepasan selesai, tidak ada kontrol, pemanggilan ulang atau jadwal aktif yang masih mengandalkan komponen yang dilepas. Periksa juga jalur langsung dari paket ke Hermes. Pertahankan data pengguna dan pekerjaan lain sesuai cakupan penghapusan.
+
+Selector, keputusan alur dan bukti hasil khusus situs tetap berada di paket yang bisa dilepas. Contoh paket boleh berada di repo plugin. Salinan aktif dan versinya berada di profil Hermes.
+
+**Ukuran keberhasilan.** Pasang, perbaiki, perbarui, nonaktifkan, aktifkan kembali, pulihkan versi dan hapus satu paket pada versi plugin yang sama. Tidak perlu mengubah skill per situs atau mengedit paket lain. Selama dan setelah tiap operasi, browser biasa dan paket lain harus tetap berfungsi. Bila satu paket gagal, kesalahan harus terbatas pada pekerjaan yang terkait dengannya.
+
+**Contoh saat ini.** [Threads 7.2](../../examples/threads/automation.py#L148-L184) memakai fungsi internal untuk pertukaran data dan penyimpanan. Penggunaan itu diperbolehkan. [F7](../plans/2026-12-16-site-extension-host.md#hasil-uji-f7) sudah menunjukkan pelepasan paket sosial uji. [B2](../plans/2026-12-17-browser-first.md#b2-kegagalan-satu-paket) memeriksa apakah gangguan satu paket berdampak pada browser atau paket lain. Perubahan fungsi yang dipakai ekstensi saat plugin diperbarui merupakan risiko kompatibilitas tersendiri.
 
 ## 3. Bagaimana situs baru masuk
 
@@ -138,7 +150,7 @@ Contoh manifest untuk halaman riset sintetis tanpa akun. Nama tindakan berasal d
 ### Cara Hermes membuat dan merawat ekstensi
 
 1. Identifikasi kebutuhan situs. Cari paket aktif yang sudah memuat kontrol atau pekerjaan tersebut. Gunakan kembali bila sesuai.
-2. Bila diminta membuat atau memperbarui, periksa DOM dan uji kontrol pada tab milik tugas. Tulis manifest dan, jika diperlukan, kode otomasi. Uji sasaran, keadaan akhir dan kasus ambigu.
+2. Bila diminta membuat atau memperbarui, [putuskan cara adaptasi per tugas](#adaptasi-dari-repositori-lain). Periksa DOM dan uji kontrol pada tab milik tugas. Tulis manifest dan hanya kode otomasi yang diperlukan. Uji sasaran, keadaan akhir dan kasus ambigu.
 3. Pasang versi tersebut di profil aktif. Mulai tugas baru dengan permintaan biasa. Periksa bahwa Hermes menemukan dan menggunakan kontrol tanpa disebutkan nama file atau fungsi pembaca.
 4. Jika pengguna meminta penjadwalan, ikat job Hermes hanya ke pekerjaan yang dipilih. Pengguna tetap dapat menggunakan kontrol secara langsung.
 
@@ -149,15 +161,23 @@ Contoh manifest untuk halaman riset sintetis tanpa akun. Nama tindakan berasal d
 | Nonaktifkan atau aktifkan | Simpan versi di disk. Selama nonaktif, sembunyikan kemampuan dan hentikan pekerjaan terkait sebelum efek berikutnya. Mengaktifkan kembali ekstensi menghormati pilihan per pekerjaan. |
 | Pulihkan | Pilih versi yang tersimpan. Pertahankan riwayat dan status pekerjaan yang masih cocok. |
 | Hapus satu pekerjaan | Hapus definisinya lewat pembaruan paket dan hentikan job terkait. Kontrol bersama tetap bisa digunakan. |
-| Hapus ekstensi | Lepas dari indeks, hentikan job terkait dan bersihkan semua versi setelah penggunaan berakhir. Lindungi bukti efek yang sudah terjadi atau belum pasti. Muat ulang tidak boleh memasang contoh kembali. |
+| Hapus ekstensi | Cabut instalasi, versi dan ikatan paket melalui `remove_site`. Hermes mengelola penghentian dan penghapusan jadwal terkait secara terpisah. Peluncur lama harus tetap tidak aktif meski ID paket dipakai lagi. Pertahankan bukti pemrosesan yang masih diperlukan. |
 
 **Penemuan.** Buat indeks lokal berdasarkan origin lengkap hasil parsing URL, yaitu skema, host dan port efektif. Cari hanya paket terpasang yang relevan, lalu cocokkan rute dan keadaan halaman. Deklarasikan alias domain secara eksplisit. Periksa ulang setelah redirect, pergantian tab, perubahan rute aplikasi satu halaman, dan sebelum efek eksternal. Jika dua paket mengklaim tindakan yang sama, gunakan pilihan yang sudah terikat pada tugas. Tanpa pilihan yang jelas, kembalikan konflik dan jangan menebak.
 
 ### Adaptasi dari repositori lain
 
-**Kapan memilih repo.** Mulai dengan contoh lokal buatan sendiri. Pemilihan sumber, pemeriksaan lisensi dan adaptasi dilakukan ketika ada permintaan konkret untuk situs tersebut. Tidak ada repo ekstensi pihak ketiga yang harus dipasang untuk menyelesaikan fondasi.
+**Keputusan per tugas.** Saat ada kebutuhan situs, nilai sumber komunitas pada saat merancang tugas itu. Jika sesuai, jadwalkan adaptasi bagian yang berguna dan buktikan hasilnya di paket lokal. Bila solusi yang ada sudah memenuhi tujuan, pertahankan dan uji ulang. Bila tidak ada sumber yang cocok, jelaskan perbedaan DOM, perilaku, lisensi atau ketergantungan yang membuat Hermes perlu menyusun bagian itu dari pengamatan langsung.
 
-Plugin menyediakan satu standar ekstensi. Saat diminta, Hermes mempelajari repo sumber, memilih kontrol atau logika yang relevan dan mengadaptasinya sesuai lisensi ke ekstensi situs kita. Jika suatu bagian sudah sesuai, Hermes dapat memakainya kembali. Bagian yang bergantung pada alat browser lain disesuaikan agar memakai `browser_exec` native. Plugin tidak perlu memuat repo sumber, membaca semua format eksternal atau menyediakan konverter per proyek.
+Catat di rencana tugas yang sama dan perbarui setelah pengerjaan.
+
+1. Tujuan pengguna, situs, kontrol atau tindakan dan hasil yang dapat diperiksa.
+2. Sumber, revisi, berkas, fungsi, lisensi serta perilaku yang sudah diukur oleh pengembang. Bedakan dari pengamatan di Chrome kita.
+3. Keputusan untuk tiap bagian. Pilih adaptasi kode, adaptasi pola, pertahankan implementasi yang ada, tulis dari DOM atau tinggalkan dengan alasan. Sebutkan bagian yang dipertahankan, yang diubah dan lokasi tujuan.
+4. Skenario pembanding, target keberhasilan dan kasus yang harus ditolak. Jalankan pada versi plugin tetap, lalu buktikan paket lain tetap berfungsi setelah paket ini dilepas.
+5. Tautkan perubahan paket, versi sebelum dan sesudah serta bukti uji. Gunakan istilah *adaptasi kode* hanya jika bagian sumber dapat ditelusuri sampai perubahan nyata beserta atribusi yang diperlukan. Catatan riset atau kesamaan perilaku saja belum membuktikannya.
+
+Hermes menyesuaikan bagian yang dipilih ke format lokal dan `browser_exec` native. Tidak ada pemasangan otomatis repo asing, konverter universal atau pemuatan runtime pihak ketiga saat membuka situs.
 
 Misalnya, Hermes dapat mengambil beberapa selector alternatif untuk tombol yang sama, menyimpannya dalam satu kontrol bernama dan menguji apakah semuanya menunjuk ke sasaran yang tepat. Saat situs berubah, Hermes memperbarui ekstensi itu saja.
 
@@ -166,7 +186,7 @@ Misalnya, Hermes dapat mengambil beberapa selector alternatif untuk tombol yang 
 | Hermes dan Browser Harness yang sudah terpasang | Gunakan dispatcher, `browser_exec`, Chrome terpilih, [cron Hermes](https://hermesagent.com/docs/user-guide/features/cron) dan [akses model Hermes](https://hermesagent.com/docs/developer-guide/plugin-llm-access) bila diminta. Buktikan integrasi pada versi lokal. |
 | [OpenCLI](https://github.com/jackwener/OpenCLI/blob/main/docs/guide/plugins.md) | Referensi pengelolaan paket independen. Jangan tambahkan runtime OpenCLI atau pemasang paket GitHub universal. |
 | [Browser Harness](https://github.com/browser-use/browser-harness/blob/main/CONTRIBUTING.md) dan [Playwright](https://playwright.dev/docs/locators) | Pelajari pemetaan alur per situs dan pencarian ulang elemen sebelum tindakan. Pertahankan satu jalur browser native. |
-| Repo untuk Threads, situs riset atau aplikasi lain | Pilih nanti sesuai kebutuhan situs. Contoh dari audit tidak menetapkan pilihan sumber atau fitur bawaan. |
+| [FluidExtension untuk Threads](../plans/2026-12-17-browser-first.md#t-threads) | Versi 7.2 mengadaptasi pembacaan ID dan penanganan tautan permintaan di modul Threads. [Keputusan T1–T3](../plans/2026-12-17-browser-first.md#hasil-c1) memisahkan kode yang diadaptasi dari pola dan fungsi lama yang dipertahankan. |
 
 ## 4. Jalur eksekusi yang perlu dibuktikan
 
@@ -238,7 +258,37 @@ Jangan menjanjikan pengiriman tepat satu kali melalui DOM. Masih ada sela antara
 
 ## 7. Urutan implementasi dan syarat lulus
 
-**Rencana aktif.** [F1–F7 sudah diuji pada simulasi lokal](../plans/2026-12-16-site-extension-host.md#hasil-uji-f7). Empat tindakan sosial memerlukan sesi cron dengan identitas kejadian. Batas F2 pada skrip `no_agent` masih berlaku. Huruf F menandai tahap fondasi. Nomor 0–6 pada akhir dokumen merujuk ke eksperimen lama.
+**Checklist aktif.** Selesaikan A sebelum B dan B sebelum pekerjaan situs C. T adalah penerapan C pada Threads yang sudah ada. Tidak ada pekerjaan situs yang dimulai selama A atau B masih terbuka. Tanda centang memerlukan hasil pada revisi yang dinilai. Lampirkan revisi, lingkungan, skenario, hasil nyata dan batasnya di baris tugas atau catatan uji tertaut. Jika rancangan perlu berubah, perbarui keputusan dan alasannya di sini sebelum mengerjakan perubahan.
+
+### A Browser tanpa ekstensi
+
+Ikuti [pilihan profil uji](../plans/2026-12-17-browser-first.md#a-browser-tanpa-ekstensi). Profil khusus untuk ekstensi Threads tidak membatasi pengujian lainnya.
+
+- [x] [A1 — Pembanding dan kode](../plans/2026-12-17-browser-first.md#a1-pembanding-dan-kode). [Hasil pada `6b9b106` dan `81223f5`](../plans/2026-12-17-browser-first.md#hasil-a1) mencakup asal cabang, SHA yang dimuat, registrasi native, validasi dan uji silang tanpa paket situs.
+- [x] [A2 — Chrome asli](../plans/2026-12-17-browser-first.md#a2-chrome-asli). [Uji satu profil](../plans/2026-12-17-browser-first.md#hasil-a2) dan [uji dua profil](../plans/2026-12-17-browser-first.md#isolasi-dua-profil-chrome-asli) lulus pada kedua revisi di macOS, termasuk perpindahan profil, isolasi enam tugas, interupsi dan pembersihan. Kegagalan perangkat Windows diuji lewat simulasi.
+- [x] [A3 — Formulir dan autentikasi](../plans/2026-12-17-browser-first.md#a3-formulir-dan-autentikasi). Uji perilaku yang diwarisi dan perbaikan sesudah percabangan. Bedakan simulasi, bukti akun nyata dan kasus yang ditunda pengguna. [Hasil A3](../plans/2026-12-17-browser-first.md#hasil-a3) memisahkan [uji dua akun Vault](../plans/2026-12-17-browser-first.md#dua-akun-vault-pada-satu-situs), [akun nyata](../plans/2026-12-17-browser-first.md#akun-nyata-dan-pilihan-akun), [passkey dan verifikasi macOS dalam satu giliran](../plans/2026-12-17-browser-first.md#passkey-dalam-satu-giliran-hermes), [login di situs nyata setelah timeout](../plans/2026-12-17-browser-first.md#login-di-situs-nyata-setelah-timeout-navigasi) dan simulasi.
+- [x] [A4 — Keputusan kelulusan](../plans/2026-12-17-browser-first.md#a4-keputusan-kelulusan). [Pembaruan dan pelepasan lulus](../plans/2026-12-17-browser-first.md#hasil-a4). Setelah pelepasan, Hermes kembali ke 84 tool dan CDP awal tanpa memuat plugin. Lihat [keputusan untuk cakupan macOS](../plans/2026-12-17-browser-first.md#hasil-a4).
+
+### B Dukungan paket pada plugin yang sama
+
+- [x] [B1 — Pengelolaan paket](../plans/2026-12-17-browser-first.md#b1-siklus-hidup-independen). [Hasil B1](../plans/2026-12-17-browser-first.md#hasil-b1) membuktikan pengelolaan dua paket pada versi plugin tetap, isolasi profil dan pencabutan peluncur lama. Jadwal terkait dihentikan melalui Hermes.
+- [x] [B2 — Kegagalan satu paket](../plans/2026-12-17-browser-first.md#b2-kegagalan-satu-paket). [Hasil B2](../plans/2026-12-17-browser-first.md#hasil-b2) mencatat penolakan pembaruan, kegagalan pekerjaan, pemulihan dan pengujian tab pembanding.
+- [x] [B3 — Tiga cara eksekusi](../plans/2026-12-17-browser-first.md#b3-tiga-cara-eksekusi). [Hasil B3](../plans/2026-12-17-browser-first.md#hasil-b3) mencatat pemakaian pada tab aktif, pekerjaan mandiri, jeda dan rute cadangan model.
+- [x] [B4 — Panduan Hermes](../plans/2026-12-17-browser-first.md#b4-panduan-hermes). [Hasil B4](../plans/2026-12-17-browser-first.md#hasil-b4) membedakan pemakaian ulang oleh agent, keberhasilan lewat DOM saja dan regresi login.
+
+### C Setiap situs sesuai permintaan
+
+- [x] [C1 — Pilih sumber](../plans/2026-12-17-browser-first.md#c1-pilih-sumber). [Keputusan per tugas](../plans/2026-12-17-browser-first.md#hasil-c1) merinci sumber, revisi, penyesuaian, atribusi, perbedaan DOM dan pembanding.
+- [x] [C2 — Adaptasi dan pembuktian](../plans/2026-12-17-browser-first.md#c2-adaptasi-dan-pembuktian). [Hasil C2](../plans/2026-12-17-browser-first.md#hasil-c2) mencatat pemasangan dua versi, pemulihan, pelepasan dan penggunaan paket lain pada plugin tetap.
+Untuk contoh Threads, jalankan C1–C2 pada tugas berikut dengan batas pembacaan dan draf lokal.
+
+- [x] [T1 — Daftar pesan dan permintaan](../plans/2026-12-17-browser-first.md#t1-daftar-pesan-dan-permintaan). [Uji 7.1 dan 7.2](../plans/2026-12-17-browser-first.md#hasil-c2) membuktikan perbaikan tautan Permintaan di simulasi. Penyebab sebagian hasil `partial` di situs asli masih belum diketahui.
+- [x] [T2 — Akun dan lawan bicara](../plans/2026-12-17-browser-first.md#t2-akun-dan-lawan-bicara). [Pembaca dan pemindai](../plans/2026-12-17-browser-first.md#hasil-c2) membedakan penanda belum siap, ganda dan berbeda pada simulasi. Hasil nyata dicatat terpisah.
+- [x] [T3 — Perubahan aktivitas dan draf](../plans/2026-12-17-browser-first.md#t3-perubahan-aktivitas-dan-draf). [Uji draf privat](../plans/2026-12-17-browser-first.md#hasil-c2) memeriksa pemisahan hasil per percakapan, pemulihan paket, perubahan konteks, kegagalan model dan pengulangan.
+
+### Bukti historis F1–F7
+
+[F1–F7](../plans/2026-12-16-site-extension-host.md#hasil-uji-f7) menguji bagian fondasi di lingkungan lokal. Nomor 0–6 pada akhir dokumen merujuk ke eksperimen lama.
 
 | Tahap | Hasil yang harus bisa ditunjukkan |
 |---|---|
@@ -250,7 +300,7 @@ Jangan menjanjikan pengiriman tepat satu kali melalui DOM. Masih ada sela antara
 | F6 · Model opsional | Kode memanggil model hanya saat dibutuhkan. Menghentikan ringkasan tidak memutus akses langsung atau pekerjaan tanpa LLM. |
 | F7 · Pelepasan | Pindahkan perilaku simulasi sosial dari kode bersama ke ekstensi uji. Buktikan provider tetap utuh tanpa satu pun ekstensi. |
 
-F1 dan F2 menangani risiko awal. F3 dan F4 bisa maju jika kendala tersisa khusus penjadwalan. Setiap aksi terjadwal yang bergantung pada identitas atau bukti yang belum tersedia tetap di simulasi. Pemilihan repo luar dan peluncuran layanan situs nyata berada di luar pengujian fondasi.
+Empat tindakan sosial dalam simulasi menggunakan identitas kejadian cron. Batas F2 pada skrip `no_agent` masih berlaku. Aksi yang bergantung pada waktu jadwal asli tetap di simulasi selama bukti itu belum tersedia.
 
 ### Uji paket lintas situs
 
@@ -261,7 +311,7 @@ F1 dan F2 menangani risiko awal. F3 dan F4 bisa maju jika kendala tersisa khusus
 - Hapus satu otomasi dan pastikan kontrol bersama serta otomasi lain tetap tersedia. Hapus satu katalog dan pastikan alur yang bergantung padanya tidak memakai pemetaan lama. Katalog situs lain dan penjelajahan native tetap berfungsi.
 - Ulangi pemasangan dan penghapusan di simulasi dengan contoh Threads. Muat ulang provider tanpa paket contoh. Pastikan tidak ada alur Threads atau tool khusus DM yang tersisa, job terkait tidak melanjutkan aksi dan katalog riset tetap berfungsi. Seluruh skenario memakai versi plugin yang sama.
 
-Bila suatu hari ada permintaan adaptasi dari repo lain, uji ekstensi hasilnya tanpa repo asal di lingkungan eksekusi. Kontrol dan alurnya perlu berfungsi melalui antarmuka yang sama.
+Saat mengadaptasi repo komunitas, uji paket tanpa repo sumber di lingkungan eksekusi. Kontrol dan alur harus tetap berfungsi melalui antarmuka yang sama.
 
 ### Pengujian lintas tahap
 
@@ -278,7 +328,7 @@ Jika Hermes tidak dapat memilih sesi yang tepat, membaca paket dari tugas baru a
 
 ## Lampiran · Contoh otomasi media sosial
 
-Bagian ini mempertahankan skenario dan bukti yang spesifik untuk situs sosial. Semua aturan berikut berada pada ekstensi terkait atau pengujiannya. Situs lain dapat memiliki pekerjaan dan bukti hasil yang sama sekali berbeda.
+Bagian ini berisi contoh kebutuhan dan skenario simulasi. Untuk Threads nyata, batas pekerjaan saat ini adalah membaca dan membuat draf lokal. Contoh penerimaan permintaan, pengiriman, publikasi dan jadwal tidak mengaktifkan tindakan itu.
 
 ### Contoh media sosial
 

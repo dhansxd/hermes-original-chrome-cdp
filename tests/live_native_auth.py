@@ -9,7 +9,7 @@ import uuid
 from pathlib import Path
 from unittest.mock import patch
 
-from native_host import Task, test_host
+from native_host import NAVIGATION_TIMEOUT, Task, test_host
 from native_windows import verify_cleanup, window_keys
 
 
@@ -44,7 +44,9 @@ class SignInSkill(unittest.TestCase):
             for term in ('fill_input', 'new-password', 'current-password', 'identifier_filled',
                          'prompt_unavailable', 'code_declined', 'list_controls(js)', 'resolve_control(',
                          'click_at_xy', 'read_site(js, account_id, item_id)', 'bind_automation(', 'no_agent=True',
-                         'context.process_new(', 'context.complete(', 'original_chrome_automation'):
+                         'context.process_new(', 'context.complete(', 'original_chrome_automation',
+                         'list_sites()', 'install_site(js,', 'restore_site(js,', 'disable_site(', 'remove_site(',
+                         'source revision', 'license', 'current tab', 'run_site_step(js,', 'context.js('):
                 with self.subTest(term=term):
                     self.assertIn(term, skill['content'])
             control = registry.get_entry('chrome_profiles').schema['description']
@@ -89,7 +91,7 @@ class NativeAuthentication(unittest.TestCase):
                                    expect_success=False)
             if not navigation.get('success'):
                 # Chrome can complete navigation after the native helper's reply deadline.
-                self.assertIn('Page.navigate timed out', navigation.get('stderr', ''))
+                self.assertRegex(navigation.get('stderr', ''), NAVIGATION_TIMEOUT)
             task.run("""assert wait_for_element('hanko-auth', timeout=25)
 assert js('location.origin') == 'https://www.passkeys.io'""")
         return owner, peer

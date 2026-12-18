@@ -87,9 +87,19 @@ assert sample['messages'][1]['kind'] == 'media'
 assert sample['trailing_incoming'] == ['mid.4','mid.5']
 assert read() == sample
 assert 'private draft' not in str(sample) and 'quoted preview' not in str(sample)
+js('document.querySelector("nav").hidden=true')
+assert read() == dict(status='account_unconfirmed')
+js('document.querySelector("nav").hidden=false')
+assert read() == sample
+js('document.querySelector("nav").after(document.querySelector("nav").cloneNode(true))')
+assert read() == dict(status='account_ambiguous')
+js('document.querySelector("nav").remove()')
 assert read(account='/@other') == dict(status='account_mismatch')
 assert read(target='/messages/t/43/') == dict(status='target_mismatch')
 js('document.querySelector("body > a").after(document.querySelector("body > a").cloneNode(true))')
+js('document.querySelector("body > a").href="/messages/t/43/"')
+assert read() == sample  # same label, different target
+js('document.querySelector("body > a").href="/messages/t/42/"')
 js('document.querySelector("body > a span").textContent="other"')
 assert read() == dict(status='peer_unconfirmed')
 js('document.querySelector("body > a").remove()')

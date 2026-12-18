@@ -25,8 +25,10 @@ _CONVERSATION = r"""([origin, marker, account, target, activity]) => {
     const one = nodes => nodes.length === 1 ? nodes[0] : null;
     if (location.origin !== origin || !/^\/messages\/t\/\d+\/$/.test(target) ||
         location.pathname !== target) return {status:'target_mismatch'};
-    if (!account || one(all(document, marker.selector))?.getAttribute(marker.attribute) !== account)
-        return {status:'account_mismatch'};
+    const owners = all(document, marker.selector);
+    if (!owners.length) return {status:'account_unconfirmed'};
+    if (owners.length !== 1) return {status:'account_ambiguous'};
+    if (!account || owners[0].getAttribute(marker.attribute) !== account) return {status:'account_mismatch'};
 
     const grid = one(all(document, '[role=grid]'));
     if (!grid || all(document, '[role=dialog],[aria-busy=true],[role=progressbar]').length)
@@ -258,6 +260,31 @@ def _report(context, pages):
     return result
 
 
+# threadRef below adapts threadRef and the request link in listThreads from
+# https://github.com/Trebuuu/fluidextension/blob/59f365299eb73030bce7999eb993c8f6cc73cc4e/src/content/threads.js
+# Keep this notice here because installations copy only the manifest and module.
+#
+# MIT License
+#
+# Copyright (c) 2026 FluidVIP
+#
+# Permission is hereby granted, free of charge, to any person obtaining a copy
+# of this software and associated documentation files (the "Software"), to deal
+# in the Software without restriction, including without limitation the rights
+# to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+# copies of the Software, and to permit persons to whom the Software is
+# furnished to do so, subject to the following conditions:
+#
+# The above copyright notice and this permission notice shall be included in all
+# copies or substantial portions of the Software.
+#
+# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+# EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+# MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.
+# IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM,
+# DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
+# OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE
+# OR OTHER DEALINGS IN THE SOFTWARE.
 _SCAN = r"""
 import hashlib
 from site_packages import site_manifests
@@ -277,13 +304,13 @@ read = r'''([origin, path, marker, account]) => {
     const all = q => [...document.querySelectorAll(q)].filter(visible);
     if (all('[role=dialog]').length) return {status:'blocked'};
     const owners = all(marker.selector);
-    if (!owners.length) return {status:'loading'};
-    if (owners.length !== 1 || owners[0].getAttribute(marker.attribute) !== account)
-        return {status:'account_mismatch'};
+    if (!owners.length) return {status:'account_unconfirmed'};
+    if (owners.length !== 1) return {status:'account_ambiguous'};
+    if (owners[0].getAttribute(marker.attribute) !== account) return {status:'account_mismatch'};
     const requests = path === '/messages/requests';
     const tab = requests ? '/messages/hidden' : '/messages/requests';
     if (!all('a[href="' + tab + '"]').length) return {status:'loading'};
-    const rows = all('a[role=link][href^="/messages/t/"]');
+    const rows = all('a[role=link][href*="/messages/t/"]');
     const busy = all('[aria-busy=true],[role=progressbar]').length > 0;
     if (!rows.length) {
         const empty = requests ? 'Belum ada permintaan pesan' : 'Belum ada pesan';
@@ -291,12 +318,18 @@ read = r'''([origin, path, marker, account]) => {
             !e.closest('a,button,[role=button]') && e.textContent.trim() === empty);
         return {status:confirmed ? 'empty' : 'loading'};
     }
+    function threadRef(link) {
+        if (link.origin !== origin || link.username || link.password || link.hash) return null;
+        if (link.search && !(requests && link.search === '?inbox_override=requests')) return null;
+        const m = /^\/messages\/t\/(\d+)\/?$/.exec(link.pathname);
+        return m ? m[1] : null;
+    }
     const items = [];
     for (const row of rows) {
-        const id = row.getAttribute('href').match(/^\/messages\/t\/(\d+)\/?$/);
+        const id = threadRef(row);
         const times = row.querySelectorAll('time[datetime]');
         const stamp = times.length === 1 ? Date.parse(times[0].dateTime) : NaN;
-        if (id && Number.isFinite(stamp)) items.push([id[1], stamp]);
+        if (id && Number.isFinite(stamp)) items.push([id, stamp]);
     }
     let box = rows[0].parentElement;
     while (box && !['auto','scroll'].includes(getComputedStyle(box).overflowY))
@@ -325,7 +358,7 @@ def collect(path):
         if empty and status == 'empty' and not seen:
             return dict(status='ok', events=[])
         empty = status == 'empty'
-        if status in ('account_mismatch', 'blocked', 'route_changed'):
+        if status in ('account_mismatch', 'account_ambiguous', 'blocked', 'route_changed'):
             return page
         if status in ('more', 'end'):
             current = dict(page['items'])
@@ -351,13 +384,15 @@ def collect(path):
                 return dict(status='ok', events=events)
             previous = current
         time.sleep(.35)
+    if status == 'account_unconfirmed':
+        return page
     return dict(status='partial', observed=len(seen)) if seen else dict(status='unconfirmed')
 
 def check_lists():
     if not account:
         return dict(status='account_required')
     inbox = collect('/messages')
-    if inbox['status'] in ('account_mismatch', 'route_changed', 'blocked'):
+    if inbox['status'] in ('account_mismatch', 'account_ambiguous', 'account_unconfirmed', 'route_changed', 'blocked'):
         return inbox
     hit = resolve_control(js, package, 'permintaan_pesan', account=account)
     if hit['status'] != 'matched':
@@ -369,7 +404,7 @@ def check_lists():
                 break
             time.sleep(.1)
         requests = collect('/messages/requests')
-    if requests['status'] in ('account_mismatch', 'route_changed'):
+    if requests['status'] in ('account_mismatch', 'account_ambiguous', 'account_unconfirmed', 'route_changed'):
         return requests
     return dict(inbox=inbox, requests=requests)
 
@@ -392,7 +427,7 @@ def inspect_changed(target, stamp):
         if js('[location.origin, location.pathname, document.readyState]') == [origin, target, 'complete']:
             view = run_site_step(js, package, 'baca_percakapan',
                                  dict(account=account, target=target, activity=stamp))
-            if view['status'] in ('account_mismatch', 'inactive'):
+            if view['status'] in ('account_mismatch', 'account_ambiguous', 'inactive'):
                 return view
             if view['status'] == 'loading_entry':
                 # Renew the idle timeout on scroll progress, within this browser call.
@@ -418,7 +453,7 @@ for target, stamp, expected in checks or []:
         result['current'].append(False)
         continue
     view = inspect_changed(target, stamp)
-    if view['status'] in ('account_mismatch', 'inactive'):
+    if view['status'] in ('account_mismatch', 'account_ambiguous', 'inactive'):
         result = view
         break
     result['current'].append(view['status'] == 'ok' and snapshot(view) == expected)
@@ -463,7 +498,7 @@ def follow(pages):
             progress.check()
             number, stamp = targets[event]
             view = inspect_changed('/messages/t/' + number + '/', stamp)
-            if view['status'] in ('account_mismatch', 'inactive'):
+            if view['status'] in ('account_mismatch', 'account_ambiguous', 'inactive'):
                 pages.clear()
                 pages.update(view)
                 return None

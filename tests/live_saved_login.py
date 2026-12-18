@@ -10,7 +10,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs
 
-import yaml
+import hermes_yaml as yaml
 from agent.vault_backends import unlock
 from agent.vault_store import get_vault_store, totp_now
 

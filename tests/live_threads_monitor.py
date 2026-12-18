@@ -11,8 +11,9 @@ from live_site_no_agent import RECEIPT, SETUP
 from live_threads_context import message
 
 
-def row(number, minute=0):
-    return (f'<a role="link" href="/messages/t/{number}/"><span dir="auto">peer</span>private-preview-canary'
+def row(number, minute=0, *, href=None):
+    href = href or f'/messages/t/{number}/'
+    return (f'<a role="link" href="{href}"><span dir="auto">peer</span>private-preview-canary'
             f'<time datetime="2026-12-01T01:{minute:02}:00Z"></time></a>')
 
 
@@ -25,6 +26,7 @@ class ThreadsMonitor(ActionFixture):
         self.minute = 0
         self.other_minute = 0
         self.chats = {}
+        self.peers = {}
         self.opened = []
         self.requests = '<span>Belum ada permintaan pesan</span>'
 
@@ -67,6 +69,8 @@ class ThreadsMonitor(ActionFixture):
                     <div><div role="grid">{bubbles}</div></div>
                     <div role="textbox" contenteditable="true" oninput="fetch('/typed')">private draft</div>
                     <button onclick="fetch('/sent')">Kirim</button></main>"""
+                    if self.path in fixture.peers:
+                        page = page.replace('peer', fixture.peers[self.path])
                 else:
                     if self.path != '/favicon.ico':
                         fixture.effects.append(self.path)
@@ -113,7 +117,15 @@ create(bind_automation('threads', 'pantau_pesan', url=(home / 'origin').read_tex
         self.requests = '<div><div>' + row(400) + '<div></div></div></div>'
         self.minute = 1
         sample(dict(status='ok', inbox=ok(3, 1), requests=ok(1, 1)))
+        request = row(400, href='/messages/t/400/?inbox_override=requests')
+        self.requests = '<div><div>' + request + '<div></div></div></div>'
         sample(dict(status='ok', inbox=ok(3), requests=ok(1)))
+        # A foreign URL must not silently disappear, making the rest look complete.
+        mixed = row(401) + row(402, href='https://other.example/messages/t/402/')
+        self.requests = '<div><div>' + mixed + '<div></div></div></div>'
+        sample(dict(status='partial', inbox=ok(3), requests=dict(status='partial', observed=1)))
+        self.requests = '<div><div>' + row(401) + '<div></div></div></div>'
+        sample(dict(status='ok', inbox=ok(3), requests=ok(1, 1)))
         self.requests_account = '/@other'
         self.minute = 2
         sample(dict(status='account_mismatch'))
@@ -232,6 +244,85 @@ assert result['drafts']['created'] == {expected} and result['conversations']['un
         self.assertEqual(json.loads(request['messages'][1]['content']),
                          dict(previous_reply='previous', incoming=['question']))
         self.assertFalse(self.effects)
+
+    def test_two_drafts_survive_restore_and_retire_independently(self):
+        self.incomplete = False
+        model = self.model(lambda _: self.fail('Unexpected agent request'))
+        self.driver(SETUP + """
+from site_packages import install_site
+from site_runner import bind_automation
+install_site(lambda _: True, home / 'threads')
+job = create(bind_automation('threads', 'draf_balasan', url=(home / 'origin').read_text() + '/messages',
+                             device='local', profile='Default', account='/@shop'))
+fire(job)
+""")
+        self.assertFalse(self.opened or model.requests)
+
+        def sample(count, setup=''):
+            self.driver(SETUP + setup + f"""
+from cron.jobs import get_cron_output_dir
+job, = list_jobs()
+fire(job)
+path = sorted((get_cron_output_dir() / job['id']).glob('*.md'))[-1]
+report = json.loads(path.read_text().strip().splitlines()[-1])
+assert report['status'] == 'ok' and report['drafts']['created'] == {count}, report
+""")
+            self.assertFalse(self.effects or list(self.home.glob('plugin-data/*/site-drafts/*')))
+            files = list(self.home.glob('plugin-data/*/threads-drafts/*/*.json'))
+            self.assertTrue(all(f.stat().st_mode & 0o777 == 0o600 for f in files))
+            return {f: f.read_bytes() for f in files}
+
+        first, second = '/messages/t/100/', '/messages/t/300/'
+        self.minute = self.other_minute = 1
+        self.peers[second] = 'another'
+
+        def incoming(text):
+            return message('mid.same', 'start', f'<span dir="auto">{text}</span>', avatar=True)
+
+        self.chats[first] = (self.account, row(100, 1), incoming('first'))
+        self.chats[second] = (self.account, row(300, 1), incoming('second'))
+        empty = self.requests
+        self.requests = '<script>document.querySelector("nav").after(document.querySelector("nav").cloneNode(true))</script>' + empty
+        for status in ('account_ambiguous', 'account_mismatch'):
+            self.driver(SETUP + RECEIPT + f"""
+job, = list_jobs()
+check(job, dict(status={status!r}))
+""")
+            self.assertFalse(self.opened or model.requests or list(self.home.rglob('threads-drafts')))
+            self.requests = empty
+            self.requests_account = '/@other'
+        self.requests_account = self.account
+        self.requests = """<script>
+            const nav = document.querySelector('nav');
+            nav.hidden = true;
+            setTimeout(() => nav.hidden = false, 650);
+        </script>""" + empty
+        model.push_aux(Text('{"text":"one"}'), Text('{"text":"two"}'))
+        files = sample(2)
+        self.requests = empty
+        self.assertEqual(len(files), 2)
+        inputs = [json.loads(req['messages'][-1]['content']) for req in model.aux_requests()]
+        self.assertEqual([data['incoming'] for data in inputs], [['first'], ['second']])
+        drafts = {json.loads(data)['peer']: json.loads(data)['text'] for data in files.values()}
+        self.assertEqual(drafts, {'/@peer': 'one', '/@another': 'two'})
+        # Keep the binding and its progress while replacing the package and restoring it.
+        self.assertEqual(sample(0, """
+from site_packages import install_site
+manifest = home / 'threads' / 'manifest.json'
+spec = json.loads(manifest.read_text())
+(home / 'original-version').write_text(spec['version'])
+manifest.write_text(json.dumps(dict(spec, version='test-update')))
+install_site(lambda _: True, manifest.parent)
+"""), files)
+        self.assertEqual(sample(0, """
+from site_packages import restore_site
+restore_site(lambda _: True, 'threads', (home / 'original-version').read_text())
+"""), files)
+        self.minute = 2
+        self.chats[first] = (self.account, row(100, 2), incoming('first') +
+                             message('mid.owner', 'end', '<span dir="auto">answered</span>'))
+        self.assertEqual(sample(0), {f: data for f, data in files.items() if json.loads(data)['peer'] == '/@another'})
+        self.assertEqual(len(model.requests), 2)
 
     def test_reply_drafts(self):
         self.incomplete = False

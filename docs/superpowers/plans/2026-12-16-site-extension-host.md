@@ -1,6 +1,6 @@
 # Rencana implementasi fondasi ekstensi situs
 
-> Kerjakan sendiri dengan `superpowers:executing-plans` sesuai aturan repo. Tanda `[ ]` berarti pekerjaan belum selesai.
+> **Riwayat F1–F7.** Tanda centang di sini berlaku untuk skenario dan revisi yang tercatat. Untuk pekerjaan berikutnya gunakan [checklist PRD](../specs/2026-12-16-site-extensions-design.md#7-urutan-implementasi-dan-syarat-lulus) dan [rencana verifikasi browser](2026-12-17-browser-first.md). Lihat [hasil A3 untuk dialog akun nyata](2026-12-17-browser-first.md#passkey-dalam-satu-giliran-hermes).
 
 **Tujuan** — Membuktikan satu versi plugin dapat menerima, memakai dan melepas ekstensi situs yang menyediakan kontrol langsung, otomasi kode atau otomasi dengan LLM.
 
@@ -14,7 +14,7 @@
 
 - Gunakan `codex/chrome-site-extensions`. Pembanding provider ialah `6b9b106`, pembanding kode eksperimen ialah `1d97dbe`. Pertahankan registrasi, handler dan schema native. Jangan mengubah core Hermes, Browser Harness, 9Router, profil default atau cabang lama.
 - Gunakan profil Hermes sementara, halaman loopback dan data sintetis. Lindungi tab manual, tab tugas lain dan retensi yang diminta. Tidak ada pembuatan konten nyata, pengiriman eksternal atau penyalinan cookie.
-- Hermes menyusun katalog saat diminta. Jangan merekam klik, menjalankan kode saat mendeteksi domain atau memasang repo luar. Pemilihan sumber dan adaptasi untuk situs tertentu menunggu permintaan terpisah.
+- Pada F1–F7, Hermes menyusun katalog uji tanpa memasang proyek luar atau merekam klik. Untuk paket situs berikutnya, [nilai bagian yang dapat diadaptasi per tugas](../specs/2026-12-16-site-extensions-design.md#adaptasi-dari-repositori-lain).
 - Nama fungsi pada tahap yang masih tertunda adalah usulan antarmuka. Pertahankan pemanggilan format 1 yang sudah dipakai untuk membaca katalog. Setiap tahap memuat pengujian gagal, perubahan terkecil, uji ulang dan pemeriksaan regresi.
 
 ## Perbaikan dari pemakaian harian
@@ -40,10 +40,10 @@ Temuan dari penggunaan Hermes sehari-hari dicatat di `codex/chrome-site-extensio
 
 **Hasil perbaikan di cabang eksperimen**
 
-- [x] **Panduan agent.** [Skill Chrome](../../../skills/chrome-profiles/SKILL.md#L49) dan [deskripsi alat](../../../plugin.py#L965) meminta Hermes memeriksa konteks, halaman dan langkah yang tersedia sebelum meminta bantuan. Gunakan sumber yang sesuai dan sudah diizinkan dalam tugas sebelum menunggu. [Tes registrasi Hermes](../../../tests/live_native_auth.py#L16) gagal pada dua sumber panduan lama dan lulus pada kandidat. Tes membaca panduan yang dimuat melalui `skill_view` dan registrasi alat.
+- [x] **Panduan agent.** [Skill Chrome](../../../skills/chrome-profiles/SKILL.md#L77-L83) dan [deskripsi alat](../../../plugin.py#L965) meminta Hermes memeriksa konteks, halaman dan langkah yang tersedia sebelum meminta bantuan. Gunakan sumber yang sesuai dan sudah diizinkan dalam tugas sebelum menunggu. [Tes registrasi Hermes](../../../tests/live_native_auth.py#L16) gagal pada dua sumber panduan lama dan lulus pada kandidat. Tes membaca panduan yang dimuat melalui `skill_view` dan registrasi alat.
 - [x] **Referensi Keychain.** Nama layanan baru terlihat setelah pencarian riwayat pada sesi tersebut. Skill menjelaskan parameter. [Plugin](../../../plugin.py#L534) meneruskan nilai dari panggilan itu dan [pembaca](../../../native_auth.py#L534) tidak memilih layanan bawaan. Riwayat saja tidak memberi izin. Pada `6b9b106` dan kandidat, tiga sesi provider simulasi yang terpisah diuji berurutan. Tanpa referensi, tidak ada pembacaan atau penekanan tombol. Dengan referensi tiruan, satu pembacaan dan satu konfirmasi menghasilkan `verification_submitted`. Sesi tanpa referensi berikutnya kembali menghasilkan nol pembacaan dan nol konfirmasi.
 - [x] **Waktu tunggu.** [Tes 85 ms](../../../tests/test_auth_prompt.py#L1615) dan kasus pembacaan terakhir yang mendadak melambat gagal pada kode awal. [Perulangan](../../../native_auth.py#L572) sekarang memperhitungkan durasi pembacaan sebelumnya. Pada 85 ms, pemeriksaan ke-17 selesai pada detik ke-9,445. Hasilnya tetap `user_action_required` tanpa pemeriksaan ke-18 yang melewati batas 10 detik. Hasil 80, 90 dan 100 ms tetap sama. Bila waktu habis saat membaca, hasil tidak menyatakan dialog tertutup. Periksa halaman semula bila masih dimiliki tanpa mengulang tindakan. Kegagalan Accessibility lebih awal tetap dilaporkan.
-- [ ] **Pemakaian nyata.** Amati apakah Hermes memilih langkah lanjutan yang tersedia sebelum meminta bantuan saat dialog muncul dalam penggunaan biasa. Tes panduan dan dialog simulasi tidak mengukur keputusan model produksi. Tidak ada login baru, akses Keychain asli atau uji SecurityAgent nyata pada tahap ini.
+- [x] **Pemakaian nyata.** Pada [uji A3 di Google](2026-12-17-browser-first.md#passkey-dalam-satu-giliran-hermes), Hermes menuntaskan autentikasi ulang dalam satu giliran dengan izin Keychain pada permintaan awal. Model melanjutkan setelah `user_action_required` di tab asal. Uji ini tidak mengulangi timeout sesi ChatGPT atau dialog SecurityAgent terpisah.
 
 Pada lingkungan uji F3, validasi dan 392 tes provider `6b9b106` lulus. Kandidat `fa89834` lulus validasi dan 492 unit, termasuk 140 tes dialog dan 94 tes situs. Semua 57 berkas terlacak pada instalasi default tetap sama dengan `6b9b106`. Tidak ada tambahan modul Python di direktori utama instalasi.
 

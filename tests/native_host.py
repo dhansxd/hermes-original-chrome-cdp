@@ -16,6 +16,8 @@ from tools.registry import discover_builtin_tools, registry
 
 ORIGIN = 'https://www.iana.org'
 PLUGIN = 'original-chrome-default'
+# Hermes can truncate stderr after the method, before the timeout message.
+NAVIGATION_TIMEOUT = r'Page\.navigate timed out\b|_IPCResponseTimeout: Page\.navigate\b'
 
 
 @contextmanager

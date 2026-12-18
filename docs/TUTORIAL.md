@@ -527,7 +527,7 @@ Opening the requests tab does not select a request. Focusing an editor
 leaves its contents untouched.
 
 Disable with `disable_site("threads")`, restore with
-`restore_site(js, "threads", "7.1")` or remove with `remove_site("threads")`.
+`restore_site(js, "threads", "7.2")` or remove with `remove_site("threads")`.
 The format 1 example below has a separate ID.
 
 ### Monitor the Threads inbox and requests
@@ -558,9 +558,15 @@ Multiple messages may share a single update. The list alone cannot
 establish unread counts or message direction. Only hashed activity
 markers enter the progress database.
 
-A missing timestamp can trigger one reload of that list. A partial or
-unconfirmed list keeps its last confirmed progress. An account mismatch
-discards both results. The job leaves help dialogs untouched. A populated
+Version 7.2 reads a request link with `?inbox_override=requests` by its
+conversation ID on the same origin. A foreign destination or an unexpected
+query prevents confirmation. A missing timestamp can trigger one reload
+of that list. A partial or unconfirmed list keeps its last confirmed progress.
+
+The scanner waits for the account marker. A missing marker at timeout
+returns `account_unconfirmed`, multiple visible markers return
+`account_ambiguous`, and a different account returns `account_mismatch`.
+These checks protect both lists. The job leaves help dialogs untouched. A populated
 requests list still needs verification on the live site. The
 [loopback test](../tests/live_threads_monitor.py) uses synthetic rows.
 

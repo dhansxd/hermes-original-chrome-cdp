@@ -22,6 +22,10 @@ else:
 """.replace('INCLUDE_TITLES', 'true' if titles else 'false'))
 
 
+def tampilan(context, inputs):
+    return {'status': 'ok', 'view': context.js("document.querySelector('main').dataset.current")}
+
+
 def hitung_baru(context, inputs):
     page = _latest(context)
     if page['status'] != 'ok':

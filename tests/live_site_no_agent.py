@@ -259,15 +259,18 @@ from pathlib import Path
 home = Path(os.environ['HERMES_HOME'])
 sys.path.insert(0, str(home / 'plugins' / 'original-chrome-default'))
 from site_reader import resolve_control
+from site_runner import run_site_step
 goto_url((home / 'origin').read_text() + '/riset')
 for _ in range(100):
     if js("!!document.querySelector('[data-view]')"):
         break
     time.sleep(.05)
+js("document.querySelector('main').dataset.current='local'")
+assert run_site_step(js, 'riset', 'tampilan', {}) == {'status': 'ok', 'view': 'local'}
 hit = resolve_control(js, 'riset', 'terbaru')
 assert hit['status'] == 'matched'
 click_at_xy(*hit['point'])
-assert js("document.querySelector('main').dataset.current") == 'latest'
+assert run_site_step(js, 'riset', 'tampilan', {}) == {'status': 'ok', 'view': 'latest'}
 ''')
 finally:
     task.end()
@@ -326,9 +329,29 @@ check(job, dict(status='ok', new=0))
                 self.assertFalse(key.encode() in contents)
                 self.assertFalse(b'private-error-canary' in contents)
 
+    def test_summary_outage_uses_hermes_fallback_once_for_new_titles(self):
+        import hermes_yaml as yaml
+        fallback = self.extension('riset')
+        preferred = self.enterContext(FakeLLMServer(aux=[Error(status=503)]))
+        config = self.home / 'config.yaml'
+        settings = yaml.safe_load(config.read_text())
+        settings['auxiliary'] = dict(transient_retries=0, original_chrome_automation=dict(
+            provider='custom', model='preferred', base_url=preferred.base_url))
+        config.write_text(yaml.safe_dump(settings))
+        self.rows = ['A17']
+        self.driver(SETUP + RESEARCH + RECEIPT + """
+job = create(bind('ringkas_baru'))
+check(job, dict(status='ok', new=1, summary='Observed.'))
+check(job, dict(status='ok', new=0))
+""")
+        for server in (preferred, fallback):
+            self.assertEqual(len(server.requests), 1)
+            request, = server.aux_requests()
+            self.assertEqual(json.loads(request['messages'][-1]['content']), ['Title 7 /mark'])
+
     def test_summary_single_attempt_during_outage_and_count_still_runs(self):
         # Pin both routes to the same test server. Hermes otherwise tries the main model on 503.
-        import yaml
+        import hermes_yaml as yaml
         self.extension('riset')
         server = self.enterContext(FakeLLMServer(aux=[Error(status=503), Text('restored')]))
         config = self.home / 'config.yaml'
@@ -401,7 +424,7 @@ url = (home / 'origin').read_text() + '/riset'
     def test_automation_leftover_schedule_cannot_run_without_plugin(self):
         model = self.extension('riset')
         self.driver(SETUP + RESEARCH + RECEIPT + """
-import yaml
+import hermes_yaml as yaml
 from site_packages import disable_site, restore_site
 job = create(bind('hitung_baru'))
 disable_site('riset')
@@ -451,13 +474,13 @@ check(create(script), dict(status='event_changed'))
 
     def test_automation_removed_while_page_is_loading(self):
         model = self.extension('riset')
-        self.driver(SETUP + RESEARCH + RECEIPT + """
+        self.driver(SETUP + RESEARCH + RECEIPT + PEER + """
 from concurrent.futures import ThreadPoolExecutor
 from site_packages import remove_site
 hold = home / 'hold'
 hold.touch()
 job = create(bind('hitung_baru'))
-with ThreadPoolExecutor() as pool:
+with preserved_peer(), ThreadPoolExecutor() as pool:
     future = pool.submit(check, job, dict(status='inactive'))
     try:
         for _ in range(400):
@@ -605,6 +628,235 @@ assert (scripts / 'runs').read_text().splitlines() == ['no occurrence'] * 3
 """)
         self.assertFalse(model.main_requests() or model.aux_requests())
 
+    def test_retire_schedules_and_reinstall_without_reviving_launchers(self):
+        self.confirm = True
+        model = self.extension('riset')
+        self.prepare_extension('formulir')
+        probe = SETUP + RECEIPT + """
+from cron.jobs import pause_job, remove_job
+from cron.scheduler_script import _run_job_script
+from site_packages import disable_site, install_site, remove_site, restore_site
+
+def inactive(script):
+    ok, output = _run_job_script(script, interpreter=sys.executable)
+    assert ok, output[-350:]
+    assert json.loads(output.strip().splitlines()[-1]) == {'status': 'inactive'}
+
+def scheduled():
+    return {job['id'] for job in list_jobs()}
+"""
+        self.driver(probe + RESEARCH + """
+install_site(lambda _: True, home / 'formulir')
+assert not list_jobs(include_disabled=True)
+form = create(bind_automation('formulir', 'tandai', url=(home / 'origin').read_text() + '/formulir',
+                              device='local', profile='Default', account='shop',
+                              inputs=dict(row='A17', event='e1')))
+count = create(bind('hitung_baru'))
+summary = bind('ringkas_baru')
+first = create(summary)
+second = create_job(None, '0 1 1 1 *', name='another schedule', script=summary, no_agent=True,
+                    interpreter=sys.executable, deliver='local', failure_deliver='local')
+keep = {form['id'], count['id']}
+retire = {first['id'], second['id']}
+assert scheduled() == keep | retire
+assert {job['id'] for job in list_jobs() if job['script'] == summary} == retire and len(retire) == 2
+check(count, dict(status='ok', new=1))
+
+# Both schedules use the same launcher, even though their names differ.
+for job_id in retire:
+    pause_job(job_id)
+assert scheduled() == keep
+manifest = home / 'riset' / 'manifest.json'
+original = manifest.read_text()
+manifest.write_text(json.dumps(dict(json.loads(original), version='3', automations=['hitung_baru'])))
+install_site(lambda _: True, manifest.parent)
+manifest.write_text(original)
+inactive(summary)
+for job_id in retire:
+    assert remove_job(job_id)
+restore_site(lambda _: True, 'riset', '2')
+inactive(summary)
+assert scheduled() == keep
+check(count, dict(status='ok', new=0))
+
+# Pausing the schedule and revoking the binding are independent operations.
+pause_job(count['id'])
+disable_site('riset')
+inactive(count['script'])
+remove_site('riset')
+inactive(count['script'])
+assert remove_job(count['id'])
+assert scheduled() == {form['id']}
+(home / 'old-launchers').write_text(json.dumps([count['script'], summary]))
+check(form, dict(status='held'))
+""")
+        self.driver(probe + """
+form, = list_jobs(include_disabled=True)
+assert scheduled() == {form['id']}
+old = json.loads((home / 'old-launchers').read_text())
+for script in old:
+    inactive(script)
+assert install_site(lambda _: True, home / 'riset')['version'] == '2'
+for script in old:
+    inactive(script)
+assert scheduled() == {form['id']}
+check(form, dict(status='verified'))
+assert remove_job(form['id'])
+assert not list_jobs(include_disabled=True)
+""")
+        self.assertEqual((self.visits, self.effects), (4, ['mark']))
+        self.assertFalse(model.requests)
+
+    def test_bad_update_and_damaged_package_leave_shared_origin_usable(self):
+        model = self.extension('riset')
+        self.prepare_extension('formulir')
+        self.driver(SETUP + """
+from native_host import Task
+task = Task(home)
+try:
+    task.select('Default')
+    task.run('''
+import json, os, sys
+from pathlib import Path
+home = Path(os.environ['HERMES_HOME'])
+sys.path.insert(0, str(home / 'plugins' / 'original-chrome-default'))
+from package_lifecycle import STATE_DIRECTORY
+from site_packages import install_site, list_sites, remove_site
+from site_reader import list_controls, resolve_control
+origin = (home / 'origin').read_text()
+
+def visit(route):
+    goto_url(origin + route)
+    assert wait_for_element('button')
+
+def form(expected):
+    hit = resolve_control(js, 'formulir', 'tandai', account='shop', target='A17')
+    assert hit['status'] == expected, hit
+
+def research():
+    visit('/riset')
+    hit = resolve_control(js, 'riset', 'terbaru')
+    assert hit['status'] == 'matched' and hit['version'] == '2'
+    click_at_xy(*hit['point'])
+    assert js("document.querySelector('main').dataset.current") == 'latest'
+
+visit('/formulir')
+for name in ('formulir', 'riset'):
+    install_site(js, home / name)
+before = list_sites()
+path = home / 'formulir' / 'manifest.json'
+original = path.read_text()
+for invalid in ('format', 'selector', 'function'):
+    data = json.loads(original)
+    data['version'] = '2'
+    if invalid == 'format':
+        del data['origins']
+    elif invalid == 'selector':
+        data['controls']['tandai']['selectors'] = ['[']
+    else:
+        data['automations'].append('missing')
+    path.write_text(json.dumps(data))
+    try:
+        install_site(js, path.parent)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError(invalid)
+    assert list_sites() == before
+    form('matched')
+    research()
+    visit('/formulir')
+js("(()=>{const a=document.querySelector('article');a.after(a.cloneNode(true))})()")
+form('ambiguous_target')
+js("document.querySelectorAll('article')[1].remove()")
+js("document.querySelector('button').remove()")
+form('no_control')
+research()
+installed = home / 'plugin-data' / STATE_DIRECTORY / 'sites' / 'formulir' / '1' / 'automation.py'
+installed.write_text('raise AssertionError()')
+visit('/formulir')
+form('no_package')
+assert list_controls(js) == []
+research()
+remove_site('formulir')
+remove_site('riset')
+assert list_controls(js) == []
+js("document.querySelector('main').dataset.current='reset'")
+js("document.querySelector('button').click()")
+assert js("document.querySelector('main').dataset.current") == 'latest'
+''')
+finally:
+    task.end()
+""")
+        self.assertFalse(self.effects or model.requests)
+
+    def test_failed_extension_job_preserves_peer_and_recovers_after_restart(self):
+        model = self.extension('riset')
+        self.prepare_extension('formulir')
+        self.confirm = True
+        probe = SETUP + RECEIPT + """
+from cron.jobs import remove_job
+from site_packages import restore_site
+"""
+        self.driver(probe + RESEARCH + PEER + """
+install_site(lambda _: True, home / 'formulir')
+form = create(bind_automation('formulir', 'tandai', url=(home / 'origin').read_text() + '/formulir',
+                              device='local', profile='Default', account='shop',
+                              inputs=dict(row='A17', event='e1')))
+research = create(bind('hitung_baru'))
+(home / 'job-ids').write_text(json.dumps([form['id'], research['id']]))
+manifest = home / 'riset' / 'manifest.json'
+with preserved_peer() as verify_peer:
+    for version, failure, reason in (
+        ('3', "raise RuntimeError('failed research')", 'failed research'),
+        ('4', "context.record_new([''])", 'Missing event id'),
+    ):
+        manifest.write_text(json.dumps(dict(json.loads(manifest.read_text()), version=version,
+                                             automations=['hitung_baru'])))
+        manifest.with_name('automation.py').write_text(
+            "def hitung_baru(context, inputs):\\n"
+            "    context.browser('result = 1')\\n    " + failure)
+        install_site(lambda _: True, manifest.parent)
+        trigger_job(research['id'])
+        assert tick(verbose=False, sync=True) == 1
+        info = get_job(research['id'])
+        assert info['last_status'] == 'error' and reason in info['last_error'], info['last_error'][-350:]
+        verify_peer()
+        check(form, dict(status='held' if version == '3' else 'verified'))
+""")
+        self.driver(probe + """
+form, research = map(get_job, json.loads((home / 'job-ids').read_text()))
+check(form, dict(status='verified'))
+restore_site(lambda _: True, 'riset', '2')
+check(research, dict(status='ok', new=1))
+for job in (research, form):
+    assert remove_job(job['id'])
+assert not list_jobs(include_disabled=True)
+""")
+        self.assertEqual(self.effects, ['mark'])
+        self.assertFalse(model.requests)
+
+
+PEER = """
+from contextlib import contextmanager
+from native_host import Task
+from native_windows import window_keys, verify_cleanup
+
+@contextmanager
+def preserved_peer():
+    peer = Task(home)
+    try:
+        peer.select('Default')
+        tab = peer.run("js('window.sentinel=42');print(current_tab()['targetId'])")
+        before = window_keys()
+        def verify_peer():
+            verify_cleanup(before, 8)
+            assert peer.run("assert js('window.sentinel') == 42;print(current_tab()['targetId'])") == tab
+        yield verify_peer
+        verify_peer()
+    finally:
+        peer.end()
+"""
 
 MODEL_FAILURE = """
 job, = list_jobs()

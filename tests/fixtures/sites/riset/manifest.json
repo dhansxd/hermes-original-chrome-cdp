@@ -7,5 +7,5 @@
   "controls": {
     "terbaru": {"selectors": ["[data-view='latest']"]}
   },
-  "automations": ["hitung_baru", "ringkas_baru"]
+  "automations": ["tampilan", "hitung_baru", "ringkas_baru"]
 }

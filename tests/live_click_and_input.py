@@ -1,12 +1,14 @@
-"""Regression checks on public pages through native Hermes and installed Chrome."""
+"""Regression checks through native Hermes and installed Chrome."""
 import json
 import os
 import tempfile
+import threading
 import unittest
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from native_host import Task, test_host
+from native_host import NAVIGATION_TIMEOUT, Task, test_host
 from native_windows import verify_cleanup, window_keys
 
 
@@ -28,7 +30,7 @@ class PublicActions(unittest.TestCase):
         # A native navigation can still commit after the helper's 5s reply deadline.
         result = task.call('browser_exec', code=f'goto_url({url!r})', expect_success=False)
         if not result.get('success'):
-            self.assertIn('Page.navigate timed out', result.get('stderr', ''))
+            self.assertRegex(result.get('stderr', ''), NAVIGATION_TIMEOUT)
         origin = urlsplit(url).netloc
         location = task.run(f"""import time
 for _ in range(30):
@@ -128,6 +130,68 @@ print(host)""")
         self.assertFalse(self.provider.owners)
         self.assertFalse(self.provider.sessions)
         self.open_page(task, 'https://www.iana.org/domains')
+
+    def test_navigation_timeout_keeps_the_tab_for_one_offscreen_click(self):
+        # Hold the response until the native Page.navigate call returns.
+        release = threading.Event()
+        visits = []
+
+        class Page(BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def do_GET(self):
+                if self.path != '/slow':
+                    return self.send_error(404)
+                visits.append(self.path)
+                if not release.wait(20):
+                    return self.send_error(504)
+                self.send_response(200)
+                self.send_header('Content-Type', 'text/html')
+                self.end_headers()
+                self.wfile.write(b"""<!doctype html><div id="area" style="margin:170vh 0"></div>
+<script>
+const root = document.querySelector('#area').attachShadow({mode:'open'});
+root.innerHTML = '<button><span>Details</span></button>';
+window.hits = [];
+document.addEventListener('click', e => {
+    hits.push(e.isTrusted && e.composedPath().includes(root.querySelector('button')));
+});
+</script>""")
+
+        server = self.enterContext(ThreadingHTTPServer(('127.0.0.1', 0), Page))
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.shutdown)
+        url = f'http://127.0.0.1:{server.server_port}/slow'
+        config = self.home / 'config.yaml'
+        config.write_text(config.read_text().replace('browser:\n', 'browser:\n  allow_private_urls: true\n'))
+        task = self.task()
+        tab = task.run("print(current_tab()['targetId'])").strip()
+        try:
+            reply = task.call('browser_exec', code=f'goto_url({url!r})', expect_success=False)
+        finally:
+            release.set()
+        self.assertFalse(reply['success'])
+        self.assertRegex(reply['stderr'], NAVIGATION_TIMEOUT)
+        check = task.call('browser_exec', code=f"""import json
+assert 'dialog' not in page_info()
+assert wait_for_element('#area', timeout=10)
+assert page_info()['url'] == {url!r} and current_tab()['targetId'] == {tab!r}
+point = js('''(() => {{
+    const root = document.querySelector('#area').shadowRoot;
+    const button = root.querySelector('button');
+    if (button.getBoundingClientRect().top < innerHeight) throw Error('Expected an offscreen button');
+    button.scrollIntoView({{block:'center', behavior:'instant'}});
+    const r = button.getBoundingClientRect();
+    const x = r.left + r.width/2, y = r.top + r.height/2;
+    return button.contains(root.elementFromPoint(x, y)) ? [x, y] : null;
+}})()''')
+assert point
+click_at_xy(*point)
+print(json.dumps(js('window.hits')))""")
+        self.assertEqual(check['session'], reply['session'])
+        self.assertEqual(json.loads(check['output']), [True])
+        self.assertEqual(visits, ['/slow'])
 
     def test_offscreen_footer_with_native_input(self):
         task = self.task()
