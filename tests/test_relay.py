@@ -317,6 +317,33 @@ class RelayTests(unittest.TestCase):
         self.assertNotIn('Target.activateTarget', forwarded)
         self.assertNotIn('Page.bringToFront', forwarded)
 
+    def test_temporary_focus_only_accepts_a_task_owned_tab(self):
+        with patch.dict(os.environ, BU_CDP_WS=self.session.url):
+            with self.assertRaisesRegex(relay.CDPError, 'does not belong'):
+                with relay.temporary_focus(lambda: {'targetId': 'manual'}):
+                    self.fail('Reached a tab outside this task')
+
+    def test_focus_disconnect_does_not_replace_an_interruption(self):
+        upstream = self.wire.call.side_effect
+        detached = threading.Event()
+
+        def call(method, params=None, sid=None, **kwargs):
+            if method == 'Runtime.evaluate':
+                return {'result': {'value': 'hidden'}}
+            if method == 'Target.detachFromTarget' and params['sessionId'] == 'new-sid':
+                detached.set()
+            return upstream(method, params, sid, **kwargs)
+
+        self.wire.call.side_effect = call
+        with patch.dict(os.environ, BU_CDP_WS=self.session.url):
+            with self.assertRaises(KeyboardInterrupt):
+                with relay.temporary_focus(lambda: {'targetId': 'owned'}):
+                    with self.session.lock:
+                        client, = [ws for ws, sessions in self.session.clients.items() if 'new-sid' in sessions]
+                    client.close()
+                    self.assertTrue(detached.wait(2))
+                    raise KeyboardInterrupt
+
     def test_create_queued_before_cleanup_cannot_leave_a_late_window(self):
         entered, release = threading.Event(), threading.Event()
         original_guard = relay.consent_guard

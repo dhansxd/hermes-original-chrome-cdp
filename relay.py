@@ -15,6 +15,7 @@ import secrets
 import threading
 import time
 import tempfile
+from contextlib import closing, contextmanager, suppress
 from pathlib import Path
 
 from websockets.sync.client import connect
@@ -135,6 +136,36 @@ class Connection:
         self.ws.close()
         if threading.current_thread() is not self.reader:
             self.reader.join(2)
+
+
+@contextmanager
+def temporary_focus(current_tab):
+    """Temporarily render the current hidden page inside native browser_exec."""
+    target = current_tab()['targetId']
+    url = os.environ.get('BU_CDP_WS', '')
+    if not re.fullmatch(r'ws://127\.0\.0\.1:\d+/devtools/browser/[\w-]{43}', url):
+        raise RuntimeError('Temporary focus requires the original Chrome task relay.')
+
+    # The harness daemon survives a CLI timeout. Give this operation its own
+    # client so ChromeSession._client detaches it even if finally cannot run.
+    ws = connect(url, proxy=None, close_timeout=1,
+                 logger=logging.Logger('original-chrome-focus', logging.CRITICAL + 1))
+    with closing(Connection(ws, lambda event: None)) as client:
+        sid = client.call('Target.attachToTarget', {'targetId': target, 'flatten': True})['sessionId']
+        result = client.call('Runtime.evaluate', {'expression': 'document.visibilityState'}, sid)
+        hidden = result['result'].get('value') == 'hidden'
+        if hidden:
+            client.call('Emulation.setFocusEmulationEnabled', {'enabled': True}, sid)
+        try:
+            if current_tab()['targetId'] != target:
+                raise RuntimeError('The browser switched tabs while preparing temporary focus.')
+            yield
+        finally:
+            if hidden:
+                # Reset synchronously while the tab is alive. Closing this client
+                # also detaches its session if the tab or connection disappeared.
+                with suppress(CDPError, ConnectionError, TimeoutError):
+                    client.call('Emulation.setFocusEmulationEnabled', {'enabled': False}, sid, timeout=2)
 
 
 class ChromeSession:
