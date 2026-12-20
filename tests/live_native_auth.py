@@ -43,6 +43,15 @@ class SignInSkill(unittest.TestCase):
                     self.assertFalse(visible[0].endswith('...'), visible[0])
             skill = json.loads(skill_view(name))
             self.assertTrue(skill['success'])
+            guide = skill['content'].replace('`', '')
+            with self.subTest(topic='password supplied for this task'):
+                self.assertIn('fill_registration', guide)
+                self.assertRegex(guide, r'password and (?:the )?(?:exact )?origin[^.]*without a handle')
+                self.assertIn('ambiguous_password_form', guide)
+                self.assertIn('fill_reverted', guide)
+            with self.subTest(topic='Hermes without the registration action'):
+                self.assertRegex(guide, r'(?i)without fill_registration[^.]*manager')
+                self.assertNotIn('passwords and codes in chat cannot replace its prompts', guide)
             for term in ('fill_input', 'new-password', 'current-password', 'identifier_filled',
                          'prompt_unavailable', 'code_declined', 'list_controls(js)', 'resolve_control(',
                          'click_at_xy', 'read_site(js, account_id, item_id)', 'no_agent=True',
@@ -55,6 +64,7 @@ class SignInSkill(unittest.TestCase):
             control = registry.get_entry('chrome_profiles').schema['description']
             for source, guide in [('skill', skill['content']), ('chrome_profiles', control)]:
                 with self.subTest(source=source):
+                    self.assertIn('fill_registration', guide)
                     self.assertIn('TOTP', guide)
                     self.assertRegex(guide, r'email or SMS[^.]*without (?:a )?`?handle')
                 text = guide.replace('`', '')
