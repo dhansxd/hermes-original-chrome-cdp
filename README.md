@@ -357,9 +357,12 @@ the sheet inside a tab's passkey confirmation. An unavailable check
 returns an error. The plugin looks for a secure field and a supported
 English or Indonesian request naming Google Chrome in the same system
 dialog. Inspection alone never acts on it. Ordinary browsing runs no such checks.
-When SecurityAgent asks to display a saved password for Chrome using a
-recognized English or Indonesian message, inspection reports `visible`.
-Leave the dialog alone and continue on the sign-in form when usable.
+For recognized English or Indonesian wording, `request=password_autofill`
+means Chrome is asking to fill a password. Match it to the current task.
+The same field can appear inside `chrome_prompt` or on a blocked inspection.
+A missing `request` gives no information about the purpose.
+For `request=password_display`, SecurityAgent is asking to reveal a saved
+password. Leave it hidden and continue on the sign-in form when usable.
 A verification action reports `user_action_required` without looking up or
 entering a Mac password. Other prompts can return that state too.
 This dialog also counts when checking for multiple Chrome requests.

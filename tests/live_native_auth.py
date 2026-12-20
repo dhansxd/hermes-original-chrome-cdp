@@ -73,7 +73,7 @@ class SignInSkill(unittest.TestCase):
                     self.assertRegex(text, r'empty password field[^.]*picker')
                 with self.subTest(source=source, topic='missing picker after account selection'):
                     self.assertRegex(text, r'no_prompt[^.]*edit[^.]*fill_input')
-                for topic in ('SecurityAgent', 'user_action_required', 'verification_pending',
+                for topic in ('SecurityAgent', 'request=password_display', 'request=password_autofill', 'user_action_required', 'verification_pending',
                               'verification_submitted', 'wait_for_verification', 'scope=tab', 'scope=chrome'):
                     with self.subTest(source=source, topic=topic):
                         self.assertIn(topic, text)
@@ -116,7 +116,7 @@ assert js('location.origin') == 'https://www.passkeys.io'""")
         # Only the macOS visibility signal is simulated. Both tasks use real Chrome.
         plugin = sys.modules[type(self.provider).__module__]
         auth = sys.modules[plugin.auth_prompt.__module__]
-        with patch.object(auth, '_chrome_verification', side_effect=[True, True, False]):
+        with patch.object(auth, '_chrome_dialog', side_effect=[{'request': None}, {'request': None}, False]):
             visible = owner.call('chrome_profiles', action='auth_prompt')
             self.assertEqual((visible['scope'], visible['state']), ('chrome', 'visible'))
             cleared = owner.call('chrome_profiles', action='auth_prompt', wait_for_verification=True)

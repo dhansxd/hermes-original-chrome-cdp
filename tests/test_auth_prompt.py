@@ -1286,17 +1286,75 @@ class PromptTests(unittest.TestCase):
         read.assert_not_called()
         self.assertEqual((self.ui.typed, self.confirm.presses), ([], 0))
 
+    def test_system_request_is_distinguishable_even_when_chrome_stops_responding(self):
+        label = self.system_dialog().children[0]
+        for request, text in (
+                ('password_display', 'Google Chrome sedang mencoba menampilkan sandi'),
+                ('password_display', '“Google Chrome” wants to show passwords.'),
+                ('password_autofill', 'Google Chrome sedang mencoba mengisi otomatis sandi.'),
+                ('password_autofill', 'Google Chrome is trying to autofill passwords.')):
+            with self.subTest(request=request, text=text):
+                label.attrs['AXValue'] = text
+                self.assertEqual(self.prompt(target=None).get('request'), request)
+                self.assertEqual(self.prompt().get('chrome_prompt', {}).get('request'), request)
+                with patch.object(self.session.wire, 'call', side_effect=TimeoutError):
+                    self.assertEqual(self.prompt().get('request'), request)
+        self.assertEqual((self.ui.typed, self.confirm.presses), ([], 0))
+
+    def test_localized_autofill_uses_the_confirmation_even_if_cancel_is_default(self):
+        system = self.system_dialog()
+        system.children[0].attrs['AXValue'] = 'Google Chrome sedang mencoba mengisi otomatis sandi.'
+        cancel = system.children[2]
+        cancel.attrs.update(AXTitle='Batalkan', AXSubrole='AXDefaultButton')
+        result = self.prompt(target=None, secret='synthetic-device-input')
+        self.assertEqual(result.get('state'), 'verification_submitted', result)
+        self.assertEqual(result.get('request'), 'password_autofill')
+        self.assertEqual((self.confirm.presses, cancel.presses, len(self.ui.typed)), (1, 0, 1))
+
+    def test_autofill_replaced_with_a_different_request_during_lookup(self):
+        label = self.system_dialog().children[0]
+        label.attrs['AXValue'] = 'Google Chrome is trying to autofill passwords.'
+
+        def replace_request(_):
+            label.attrs['AXValue'] = 'Google Chrome wants to use a key.'
+            return USER
+
+        with patch('native_auth._keychain_secret', side_effect=replace_request):
+            result = self.prompt(target=None, keychain='test-service')
+        self.assertFalse(result['success'], result)
+        self.assertEqual((self.ui.typed, self.confirm.presses), ([], 0))
+
+    def test_deep_native_groups_keep_the_same_sheet_and_refuse_ambiguous_fields(self):
+        system = self.system_dialog()
+        controls = Node('AXGroup', *system.children[1:])
+        nested = controls
+        for _ in range(5):
+            nested = Node('AXGroup', nested)
+        system.children[1:] = [nested]
+        self.assertEqual(self.prompt(target=None)['state'], 'visible')
+        controls.children.append(Node('AXSecureTextField'))
+        with patch('native_auth._keychain_secret') as read:
+            self.assertEqual(self.prompt(target=None, keychain='test-service')['state'], 'user_action_required')
+            read.assert_not_called()
+        controls.children.pop()
+        result = self.prompt(target=None, secret='synthetic-device-input')
+        self.assertEqual(result.get('state'), 'verification_submitted', result)
+        self.assertEqual([entry[0] for entry in self.ui.typed], [self.secure])
+        self.assertEqual(self.confirm.presses, 1)
+
     def test_password_display_stays_visible_without_applying_a_login_secret(self):
         for text in ('Google Chrome sedang mencoba menampilkan sandi',
                      'Google Chrome mencoba menampilkan kata sandi.',
-                     'Google Chrome is trying to show passwords.'):
+                     'Google Chrome is trying to show passwords.',
+                     'Google Chrome wants to show passwords.',
+                     'Google Chrome ingin menampilkan sandi.'):
             with self.subTest(text=text), patch('native_auth._VERIFICATION_WAIT', 0), \
                     patch('native_auth._keychain_secret', return_value=USER) as read:
                 self.system_dialog().children[0].attrs['AXValue'] = text
                 self.assertEqual(self.prompt(target=None)['state'], 'visible')
                 result = self.prompt(target=None, keychain='test-service')
                 self.assertEqual(result, dict(success=True, scope='chrome',
-                                 kind='device_verification', state='user_action_required'))
+                                 kind='device_verification', state='user_action_required', request='password_display'))
                 read.assert_not_called()
                 self.assertEqual((self.ui.typed, self.confirm.presses), ([], 0))
 
@@ -1746,7 +1804,7 @@ class PromptTests(unittest.TestCase):
             self.provider.stopped(session_key='route')
 
         with patch.object(self.provider, 'close_session', return_value=True) as close, \
-                patch('native_auth._chrome_verification', side_effect=[True, False]) as read, \
+                patch('native_auth._chrome_dialog', side_effect=[{'request': None}, False]) as read, \
                 patch('native_auth.time.sleep', side_effect=stop):
             result = self.prompt(target=None, wait_for_verification=True)
             self.assertFalse(result['success'])
@@ -1754,7 +1812,7 @@ class PromptTests(unittest.TestCase):
             read.assert_called_once()
 
     def test_wait_does_not_report_clear_on_an_unreadable_system_dialog(self):
-        with patch('native_auth._chrome_verification', side_effect=[True, None]), \
+        with patch('native_auth._chrome_dialog', side_effect=[{'request': None}, None]), \
                 patch('native_auth.time.sleep'):
             self.assertFalse(self.prompt(target=None, wait_for_verification=True)['success'])
 
@@ -1836,10 +1894,10 @@ class PromptTests(unittest.TestCase):
         system = self.system_prompt()
         system.children[0].attrs['AXValue'] = 'Google Chrome sedang mencoba menampilkan sandi'
         self.assertEqual(self.prompt(target=None), dict(success=True, scope='chrome',
-                         state='visible', kind='device_verification'))
+                         state='visible', kind='device_verification', request='password_display'))
         with patch.object(self.session.wire, 'call', side_effect=TimeoutError):
             self.assertEqual(self.prompt(), dict(success=True, scope='chrome',
-                             state='user_action_required', kind='device_verification'))
+                             state='user_action_required', kind='device_verification', request='password_display'))
         with patch('native_auth.time.sleep', side_effect=lambda _: system.children.clear()):
             self.assertEqual(self.prompt(target=None, wait_for_verification=True)['state'], 'no_prompt')
         self.assertEqual(self.ui.typed, [])

@@ -436,7 +436,11 @@ def _match(ax, pid, document, account, password_manager, target, choice):
 _CHROME_NAME = r'(?:Google Chrome|“Google Chrome”|"Google Chrome")\s+'
 _REQUESTING_CHROME = _CHROME_NAME + r'(?:meminta|mencoba|ingin|is trying to|wants to|requests)\b'
 _PASSWORD_DISPLAY = _CHROME_NAME + (
-    r'(?:(?:sedang )?mencoba menampilkan (?:kata )?sandi|is trying to show passwords?)\b')
+    r'(?:(?:(?:sedang )?mencoba|ingin) menampilkan (?:kata )?sandi'
+    r'|(?:is trying to|wants to) (?:show|display) passwords?)\b')
+_PASSWORD_AUTOFILL = _CHROME_NAME + (
+    r'(?:(?:(?:sedang )?mencoba|ingin) mengisi (?:otomatis )?(?:kata )?sandi'
+    r'|(?:is trying to|wants to) (?:autofill|fill) passwords?)\b')
 _CONFIRM_LABELS = ('continue', 'lanjutkan', 'ok', 'allow', 'izinkan', 'unlock', 'buka kunci')
 
 
@@ -454,20 +458,25 @@ def _chrome_dialog(ax, *, observe_only=False):
             if not process.exe().startswith('/System/Library/'):
                 continue
             for window in ax.roots(process.pid):
-                chrome = password_display = secure = False
+                chrome = secure = False
+                request = None
                 for node in ax.nodes(window):
                     role = ax.text(node, 'AXRole')
-                    if role == 'AXStaticText' and not password_display:
+                    if role == 'AXStaticText' and request != 'password_display':
                         label = ax.text(node, 'AXTitle') or ax.text(node, 'AXValue')
                         # Match the requesting app, not an item named in another app's request.
-                        request = ' '.join(label.split())
-                        password_display = bool(re.match(_PASSWORD_DISPLAY, request))
-                        chrome = chrome or bool(re.match(_REQUESTING_CHROME, request))
+                        label = ' '.join(label.split())
+                        if re.match(_PASSWORD_DISPLAY, label):
+                            request = 'password_display'
+                        elif re.match(_PASSWORD_AUTOFILL, label):
+                            request = 'password_autofill'
+                        elif re.match(_REQUESTING_CHROME, label):
+                            chrome = True
                     elif not secure and _secure_field(ax, node, role):
                         secure = True
                 # Inspection and actions must count the same windows before choosing one.
-                if (chrome or password_display) and secure:
-                    matches.append({'window': window, 'pid': process.pid, 'password_display': password_display})
+                if (chrome or request) and secure:
+                    matches.append({'window': window, 'pid': process.pid, 'request': request})
         except (psutil.Error, OSError, ConsentError):
             unreadable = True
     if len(matches) > 1:
@@ -480,9 +489,16 @@ def _chrome_dialog(ax, *, observe_only=False):
     return matches[0] if matches else False
 
 
+def _chrome_prompt_info(dialog):
+    info = {'kind': 'device_verification', 'scope': 'chrome'}
+    if dialog['request']:
+        info['request'] = dialog['request']
+    return info
+
+
 def _chrome_verification(ax):
     dialog = _chrome_dialog(ax, observe_only=True)
-    return bool(dialog) if isinstance(dialog, dict) else dialog
+    return _chrome_prompt_info(dialog) if dialog else dialog
 
 
 def _verification_target(ax, dialog):
@@ -494,7 +510,11 @@ def _verification_target(ax, dialog):
 
     def visit(node, buttons, depth=0):
         role = ax.text(node, 'AXRole')
-        if role in ('AXWebArea', 'AXScrollArea') or depth > 6:
+        # Match the native inspection depth. Never silently ignore another
+        # secure field or button just because it is inside a deeper group.
+        if depth > 20:
+            raise ConsentError('consent_ax_tree_depth')
+        if role in ('AXWebArea', 'AXScrollArea'):
             return
         if role == 'AXSheet':
             buttons = []
@@ -506,7 +526,7 @@ def _verification_target(ax, dialog):
             title = ' '.join(label.split()).casefold()
             if (title in _CONFIRM_LABELS or (buttons is not window_buttons and title == 'buka')
                     or (ax.text(node, 'AXSubrole') == 'AXDefaultButton'
-                        and title not in ('cancel', 'batal', 'close', 'tutup'))):
+                        and title not in ('cancel', 'batal', 'batalkan', 'close', 'tutup'))):
                 buttons.append(node)
             return
         for child in ax.children(node):
@@ -644,23 +664,23 @@ def _auth_prompt_once(session, target, owns_target, account, password_manager, c
             raise RuntimeError('Could not inspect macOS verification for Chrome.')
         if not dialog:
             return {'success': True, 'scope': 'chrome', 'state': 'no_prompt'}
-        if dialog['password_display']:
-            return {'success': True, 'scope': 'chrome', 'state': 'user_action_required',
-                    'kind': 'device_verification'}
+        info = _chrome_prompt_info(dialog)
+        if dialog['request'] == 'password_display':
+            return {'success': True, 'state': 'user_action_required', **info}
 
         def still():
             return chrome_verification() is not False
 
         def refresh():
             current = _chrome_dialog(ax)
-            if current and not current['password_display'] and current['pid'] == dialog['pid']:
+            if current and current['request'] == dialog['request'] and current['pid'] == dialog['pid']:
                 return current['window']
             return None
 
         state = confirm(dialog['pid'], dialog['window'], refresh, still)
         if not owns_target(after_press=state in ('verification_submitted', 'verification_pending')):
             raise RuntimeError('Chrome session ended during prompt inspection.')
-        return {'success': True, 'scope': 'chrome', 'state': state, 'kind': 'device_verification'}
+        return {'success': True, 'state': state, **info}
 
     def confirm(pid, dialog, refresh, still, *, passkey=False):
         field, button = _verification_target(ax, dialog)
@@ -719,7 +739,7 @@ def _auth_prompt_once(session, target, owns_target, account, password_manager, c
         if not owned and fields['state'] != 'choice_pressed':
             raise RuntimeError('Chrome session ended during prompt inspection.')
         if owned and visible:
-            fields['chrome_prompt'] = {'kind': 'device_verification', 'scope': 'chrome'}
+            fields['chrome_prompt'] = visible
         return {'success': True, **fields}
 
     try:
@@ -743,7 +763,7 @@ def _auth_prompt_once(session, target, owns_target, account, password_manager, c
             if visible is None:
                 raise RuntimeError('Could not inspect macOS verification for Chrome.')
             if visible:
-                return {'success': True, 'scope': 'chrome', 'state': 'visible', 'kind': 'device_verification'}
+                return {'success': True, 'state': 'visible', **visible}
             return {'success': True, 'scope': 'chrome', 'state': 'no_prompt'}
         document = _document(session, target, owns_target, deadline=deadline)
         pid = session.identity['pid']
@@ -818,9 +838,9 @@ def _auth_prompt_once(session, target, owns_target, account, password_manager, c
     except (TimeoutError, ConsentError) as error:
         if isinstance(error, ConsentError) and str(error) != 'consent_ax_read:-25204':
             raise
-        if owns_target() and ax.trusted() and chrome_verification() and owns_target():
-            return {'success': True, 'state': 'user_action_required',
-                    'kind': 'device_verification', 'scope': 'chrome'}
+        visible = owns_target() and ax.trusted() and chrome_verification()
+        if visible and owns_target():
+            return {'success': True, 'state': 'user_action_required', **visible}
         if str(error):
             raise
         raise RuntimeError('Chrome did not respond while checking the sign-in prompt.') from error

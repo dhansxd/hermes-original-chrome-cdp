@@ -111,13 +111,13 @@ hints can collide. The confirmation has its own actionable `choice`.
 
 ### Pending official Hermes support
 
-The user deferred these four items on 2026-12-15. All four linked
-proposals were open at review time. Revisit each when an official Hermes
-release supports it, even if it ships through a different change. Verify
-the installed version in the selected Chrome before marking an item done.
-Keep Hermes core and its native browser tools unchanged.
+The four items below were deferred on 15 December 2026. As of 21 December,
+the separate local Hermes branch supports task-supplied site passwords and
+registration with `fill_registration`. Inspect the actual Vault schema.
+Automatic email and SMS retrieval remain separate work. The plugin does
+not modify the Hermes core or its native tools.
 
-| Deferred capability | Upstream proposal | Check before resuming |
+| Capability | Upstream proposal | Evidence needed |
 | --- | --- | --- |
 | Use a password or code supplied directly in chat for one task without requiring storage | [#139307](https://github.com/NousResearch/hermes-agent/pull/139307) | A synthetic login succeeds without preloading or saving credentials. |
 | Fill the new password and confirmation through Hermes Vault during registration | [#121418](https://github.com/NousResearch/hermes-agent/pull/121418) | Both registration fields are filled and the adjacent sign-in form stays untouched. |
@@ -131,10 +131,16 @@ remain in scope. Registration with an available manager can still proceed.
 
 ### Current macOS limitation
 
-The user deferred further live tests of the separate SecurityAgent
-dialog on 2026-12-15. Revisit this check when the user reports that
-the dialog appeared during normal Chrome use. Other login work can
-continue in the meantime.
+On 21 December 2026 Dani confirmed that the separate SecurityAgent
+dialog is part of the implementation. The earlier pause applied to a
+live test. Keep simulated verification, live inspection and actual
+submission to that dialog as separate results.
+
+A recognized Chrome autofill request reports `request=password_autofill`.
+A request to reveal saved passwords reports `request=password_display`
+and does not receive a login credential. Both signals can accompany a
+tab result or a blocked Chrome inspection. Neither identifies the tab.
+The plugin rechecks the request type and controls before each action.
 
 The macOS scope is limited to verification triggered by Google Chrome
 for the requested task. Other applications and unrelated system prompts
@@ -271,7 +277,7 @@ All six passed on the candidate.
   keeps its `account_ref` across steps.
 - A change of account or site on the passkey sheet during simulated
   credential lookup prevented entry. A change after entry prevented
-  confirmation. The separate SecurityAgent test remains deferred.
+  confirmation. This run did not test the separate SecurityAgent dialog.
 - With page discovery unavailable, `keep_window` retained an owned page
   and rejected an attached service worker without replacing that page.
 
