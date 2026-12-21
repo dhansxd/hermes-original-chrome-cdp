@@ -104,6 +104,16 @@ use in that profile and describe the signed-in state. An active session
 does not establish whether Chrome can sign in again after logout.
 Review any screenshots or page excerpts locally before sharing them.
 
+### Use details from a previous Telegram message
+
+On the custom Hermes build with the private Home DM configured, send
+`demo@example.org|example-password` in one message. In the same conversation,
+send `Login ke https://example.org pakai Chrome profil B5` or
+`Daftar di https://example.org pakai data tadi` with the intended site
+and profile. The account and site here are examples. Send
+`Template GPT` to format the account, or `Lupakan data tadi` to clear it.
+A new session or gateway restart clears the temporary details.
+
 ## Use another Chrome profile
 
 Ask Hermes to list the current Chrome profiles with `chrome_profiles`. The result

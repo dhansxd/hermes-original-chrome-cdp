@@ -71,6 +71,15 @@ Ordinary browsing and passive prompt inspection preserve background behavior. Fo
 2. Handle saved accounts and passkeys offered in that window by any available manager, including Google Password Manager and Apple Passwords. Support the account picker and the subsequent Continue button for the same site and account, including a direct confirmation without a picker. Check for ambiguous choices and window changes before acting. Continue in the existing tab after verification.
 3. Test cleanup, retention, ordinary browsing and the native handlers. Update the existing skill and report which interactions were verified in Chrome.
 
+### Credentials supplied in an earlier message
+
+Support a later instruction in the same private conversation for credentials
+the user already sent. Hermes custom handles formatting, private replies,
+explicit notes and Vault saves. The provider follows the live task handle
+for sign-in, registration and the associated authenticator challenge.
+Preserve the exact site, action, profile and tab ownership checks. Do not
+keep private values in plugin state or require a second paste for a live task.
+
 ### Unattended sign-in
 
 Keep the stable provider's behavior. The only addition is automatic form

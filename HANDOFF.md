@@ -4,6 +4,8 @@ Kontrak versi stabil ada di [PLAN.md](PLAN.md). Baca [aturan repo](AGENTS.md) da
 
 ## Status 21 Desember 2026
 
+**Kredensial lintas pesan.** Pengguna bisa memberi data lebih dahulu lalu meminta format, penyimpanan lokal, login atau pendaftaran di pesan berikutnya dalam DM Telegram dan topik yang sama. Hermes custom mengelola data sementara. Plugin mengikuti referensi tugas dari Hermes untuk situs dan formulir yang diminta. Lihat [panduan kredensial](docs/CREDENTIAL-ENTRY.md).
+
 [Verifikasi macOS](PLAN.md#current-macos-limitation) termasuk dalam pekerjaan aktif. `auth_prompt` membedakan permintaan Chrome untuk mengisi dan menampilkan sandi pada teks yang dikenali. Simulasi dialog dengan Chrome asli memeriksa kelanjutan pada tab yang sama. Konfirmasi pada SecurityAgent asli masih belum teruji.
 
 ## Status 18 Desember 2026

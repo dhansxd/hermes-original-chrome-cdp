@@ -12,17 +12,29 @@ The plugin supplies the existing `chrome-profiles` skill. Hermes owns
 Chrome and macOS present their own account and device prompts.
 The plugin adds no credential store, page handler or global prompt section.
 
+## Credentials supplied in a previous Telegram message
+
+The custom gateway can receive credentials first and act on the next message
+in the same Home DM and topic. When it provides a temporary `dm_` handle,
+use the identifier and the target site given for this turn. Pass the handle
+alone to `browser_vault` with `fill` for login or `fill_registration` for sign-up.
+Use `enter_code` with the same handle for the associated authenticator challenge.
+The handle is absent from saved Vault listings and expires after this task.
+The user can request a local note or a Vault save separately.
+
 ## What the agent uses
 
 | State in the task tab | Next action |
 | --- | --- |
 | The expected account is already signed in | Continue the task. |
 | The user supplies ordinary details | Use `fill_input` for the name, username or email in the requested form. Keep correct entries. Follow the requested credential source and save only on request. |
+| The user supplied a site password for this task | When supported, use `fill` for sign-in or `fill_registration` for sign-up with `password` and the exact intended `origin` (scheme, host and port). Omit `handle`. Keep the password out of page scripts and replies. |
 | The site asks for an email or username before offering a saved password | If the exact identifier is known, fill the empty field with `fill_input`. Inspect Chrome's picker at the empty password field. If an earlier row selection left no suggestions after focus and click, use the site's edit option once to re-enter the same known identifier before submitting a password. |
 | Chrome offers an account | Follow the requested manager and account in the [native picker](../README.md#native-sign-in-prompts-on-macos). Match the source shown on that row and recheck it on confirmation. Omit the manager filter if the user has no preference. |
 | Signing in with a login available to Hermes | Match the exact origin and identifier from `browser_vault` → `list`. Use `fill` with the matching handle. |
 | No match and the user wants to save the login in Hermes | Open the intended form. `save_login` prompts through Hermes, saves the login and tries to fill it. Check the nested `fill.success`. If only saving succeeded, reuse the returned handle when the form is ready. |
-| Registration form | Use `fill_input` in `browser_exec` for ordinary fields in that form. Activate the empty new password field for the requested manager. Check both password and confirmation after autofill. Verify registration on the site. |
+| Registration form | Complete ordinary fields first. Use `fill_registration` for both password fields when supported. Reuse a saved handle only on request, after matching the origin and account. For browser autofill, open the requested manager's suggestions at the empty new password field. Verify both fields and the site's registration result. |
+| `ambiguous_password_form` or `fill_reverted` | Check the requested form and missing fields. A partial fill is a failure. Never fall back to login `fill` or `save_login` on a sign-up form. |
 | Sign-out | Use the site's sign-out control and check the resulting account state. |
 | Email or SMS code | Use `enter_code` without a handle. This requests the sent code through Hermes even when the account also has a saved authenticator key. |
 | Authenticator or generic code field | Use `enter_code` with the matching handle, even after a Chrome fill. Hermes uses a stored authenticator key or requests the code. Without a matching login, omit the handle for a code prompt. |
@@ -31,9 +43,9 @@ The plugin adds no credential store, page handler or global prompt section.
 | SecurityAgent reports `request=password_display` | Leave the saved password hidden and use the sign-in form when available. The state `user_action_required` alone does not identify the request. |
 | The user supplied their Mac login secret for this task | Keep the original target and requested manager for a tab verification. A late sheet is reported without applying the earlier credential. Never switch to a shared system prompt. After `verification_pending` or `verification_submitted`, check the original page without repeating the press. Never repeat the value in a reply. |
 | The user declines saving or code entry | Respect `save_declined` or `code_declined`. Do not repeat the prompt. |
-| A required prompt is unavailable | Report which step remains. A session with no saved login and no interactive prompt cannot complete this path from a chat password alone. |
+| A required prompt is unavailable | Continue the available steps for the requested credential source. If the installed tool lacks the required inputs and the manager cannot fill the field, report what remains. |
 
-Hermes 1.0.2 excludes `new-password` from saved-login fills. If a required
+The standard login action excludes `new-password` fields. If a required
 field is still empty and the manager offers no matching option, report the
 missing field. A successful login fill does not establish registration.
 
@@ -47,23 +59,10 @@ requested window retention. Do not repeat passwords or codes in replies.
 
 ## What a new session can reuse
 
-For unattended sign-in on a site that accepts a password and TOTP, the
-same Hermes profile needs a matching login and its authenticator key.
-`hermes vault add --kind login` supports both through interactive prompts.
-In Hermes 1.0.2, the browser's `save_login` prompt saves the identifier
-and password. Entering one code during sign-in does not save a key that
-can generate the next code.
-
-The native `browser_vault` arguments are `action`, `handle`, `backend`,
-`label` and `target`. There is no password or code argument. If interactive
-prompts are unavailable, `save_login` can return `prompt_unavailable` on
-the first form. A password-only login can instead reach the code field
-and get that result from `enter_code`. A password supplied in chat does
-not provision the vault.
-
-The [pending items in the plan](../PLAN.md#pending-official-hermes-support)
-track first-use credentials from chat, Vault registration confirmation
-and automatic retrieval of email and SMS codes.
+A saved Vault login remains available to the same Hermes profile. A saved
+authenticator key enables TOTP for that site. A single code cannot generate
+a later code. Temporary DM data lasts for the current conversation in the
+running gateway. The plugin does not maintain a second credential store.
 
 ## Why the skill is the right place
 

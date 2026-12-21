@@ -267,17 +267,12 @@ login handle even if Chrome filled the password. For a code sent by email
 or SMS, omit the handle so Hermes asks for that specific code. Check whether
 the page submitted it automatically.
 
-When signing up, use the registration form even if the site also shows a
-sign-in form. A saved-login fill can populate that neighboring form. Check
-whether the requested manager filled the new password and confirmation,
-then verify the site's registration result.
-
-If there is no matching login and you want to save one, Hermes can open its
-login prompt on the current site. Saving and filling have separate results.
-With both the login and authenticator key saved, Hermes can fill a password
-and TOTP without prompting. With the vault available, Hermes 1.0.2 directs
-the agent to use its credential tools and prompts for passwords and codes.
-Sending those values in chat alone does not complete this flow.
+Use `fill` for sign-in and `fill_registration` for sign-up when available.
+On the custom Hermes build you can send an account in the configured Telegram
+Home DM, then name the site and action in a later message in the same topic.
+Hermes provides a temporary handle for that task and checks the site before
+filling the form. The Chrome provider does not save a copy. Save a login in
+Hermes Vault explicitly if you want to reuse it across sessions.
 See [credential entry](docs/CREDENTIAL-ENTRY.md) for the tested paths.
 
 The bundled skill guides the agent to click a visible CAPTCHA start button
