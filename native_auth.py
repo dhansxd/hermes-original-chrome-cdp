@@ -219,11 +219,15 @@ def _secure_field(ax, node, role):
         role == 'AXTextField' and ax.text(node, 'AXSubrole') == 'AXSecureTextField')
 
 
+_TOUCH_ID = re.compile(r'\bTouch ID\b', re.IGNORECASE)
+
+
 def _inspect(ax, dialog, account, host, password_manager, target, choice):
     # Read native labels only. Never read input values or walk a website.
     headings, sign_in = [], []
     confirmations, proceed = [], []
     verification_parents = set()
+    touch_parents = set()
     sources = {}
     password_rows = {}
     credential_types = {}
@@ -255,6 +259,8 @@ def _inspect(ax, dialog, account, host, password_manager, target, choice):
             if source := _manager(lower):
                 sources.setdefault(None, set()).add(source)
         if role == 'AXStaticText' and not is_list:
+            if len(sheets) >= 2 and _TOUCH_ID.search(label):
+                touch_parents.add(sheets[-2])
             message = _passkey_message(label)
             if message:
                 confirmations.append((*message.groups(), sheets[-1] if sheets else None))
@@ -392,12 +398,13 @@ def _inspect(ax, dialog, account, host, password_manager, target, choice):
                            and (account is None or account == user))
         for row in from_rows:
             sources.setdefault(None, set()).update(sources.get(row, ()))
-        if sign_in_matches and sheet in verification_parents:
+        if sign_in_matches and (sheet in verification_parents or sheet in touch_parents):
             labels = sources.get(None, ())
             if password_manager is not None and (len(labels) != 1 or not matches_manager(next(iter(labels)))):
                 return 'passkey', 'provider_unavailable', [], None
             # The sheet and its controls may survive an account or relying party change.
-            return 'device_verification', 'confirm', [], (site, user, frozenset(labels))
+            method = 'touch_id' if sheet not in verification_parents else None
+            return 'device_verification', 'confirm', [], (site, user, frozenset(labels), method)
         valid = sign_in_matches and len(proceed) == 1 and not (protected or choices or named or sign_in)
         return matched('passkey', 'confirm', proceed if valid else [], user, site)
     if re.search(r'\b(passkeys?|kunci sandi)\b', title):
@@ -436,8 +443,9 @@ def _match(ax, pid, document, account, password_manager, target, choice):
 _CHROME_NAME = r'(?:Google Chrome|“Google Chrome”|"Google Chrome")\s+'
 _REQUESTING_CHROME = _CHROME_NAME + r'(?:meminta|mencoba|ingin|is trying to|wants to|requests)\b'
 _PASSWORD_DISPLAY = _CHROME_NAME + (
-    r'(?:(?:(?:sedang )?mencoba|ingin) menampilkan (?:kata )?sandi'
-    r'|(?:is trying to|wants to) (?:show|display) passwords?)\b')
+    r'(?:(?:(?:sedang )?mencoba|ingin) (?:menampilkan|melihat) (?:kata )?sandi'
+    r'|(?:is trying to|wants to) (?:show|display|reveal|view) '
+    r'(?:(?:your|the|a) )?(?:saved )?passwords?)\b')
 _PASSWORD_AUTOFILL = _CHROME_NAME + (
     r'(?:(?:(?:sedang )?mencoba|ingin) mengisi (?:otomatis )?(?:kata )?sandi'
     r'|(?:is trying to|wants to) (?:autofill|fill) passwords?)\b')
@@ -458,14 +466,17 @@ def _chrome_dialog(ax, *, observe_only=False):
             if not process.exe().startswith('/System/Library/'):
                 continue
             for window in ax.roots(process.pid):
-                chrome = secure = False
+                chrome = secure = touch_id = False
                 request = None
                 for node in ax.nodes(window):
                     role = ax.text(node, 'AXRole')
-                    if role == 'AXStaticText' and request != 'password_display':
+                    if role == 'AXStaticText':
                         label = ax.text(node, 'AXTitle') or ax.text(node, 'AXValue')
                         # Match the requesting app, not an item named in another app's request.
                         label = ' '.join(label.split())
+                        touch_id = touch_id or bool(_TOUCH_ID.search(label))
+                        if request == 'password_display':
+                            continue
                         if re.match(_PASSWORD_DISPLAY, label):
                             request = 'password_display'
                         elif re.match(_PASSWORD_AUTOFILL, label):
@@ -475,8 +486,9 @@ def _chrome_dialog(ax, *, observe_only=False):
                     elif not secure and _secure_field(ax, node, role):
                         secure = True
                 # Inspection and actions must count the same windows before choosing one.
-                if (chrome or request) and secure:
-                    matches.append({'window': window, 'pid': process.pid, 'request': request})
+                if (chrome or request) and (secure or touch_id):
+                    matches.append({'window': window, 'pid': process.pid, 'request': request,
+                                    'touch_only': not secure})
         except (psutil.Error, OSError, ConsentError):
             unreadable = True
     if len(matches) > 1:
@@ -491,6 +503,8 @@ def _chrome_dialog(ax, *, observe_only=False):
 
 def _chrome_prompt_info(dialog):
     info = {'kind': 'device_verification', 'scope': 'chrome'}
+    if dialog.get('touch_only'):
+        info['method'] = 'touch_id'
     if dialog['request']:
         info['request'] = dialog['request']
     return info
@@ -575,9 +589,15 @@ _VERIFICATION_WAIT = 5.0
 
 
 def auth_prompt(session, target, owns_target, account, password_manager=None, choice=None, *,
-                focus=False, wait_for_verification=False, verification_secret=None,
+                focus=False, wait_for_prompt=False, wait_for_verification=False, verification_secret=None,
                 verification_keychain=None):
     read_secret = _verification_reader(verification_secret, verification_keychain)
+    if wait_for_prompt is not False:
+        if (wait_for_prompt is not True or wait_for_verification is not False or read_secret is not None
+                or account is not None or choice is not None or focus):
+            raise ValueError('wait_for_prompt is for inspection only. Omit actions, credentials and other waits.')
+        return _auth_prompt_once(session, target, owns_target, None, password_manager, None,
+                                 focus=False, wait_for_prompt=True, deadline=time.monotonic() + _VERIFICATION_WAIT)
     if read_secret is not None:
         if wait_for_verification is not False or account is not None or choice is not None or focus:
             raise ValueError('Complete a verification prompt with a Mac password in a single call. '
@@ -592,6 +612,7 @@ def auth_prompt(session, target, owns_target, account, password_manager=None, ch
     started = time.monotonic()
     deadline = started + 10
     interval = 0.5
+    previous = None
     while True:
         try:
             result = _auth_prompt_once(session, target, owns_target, None, password_manager, None,
@@ -609,6 +630,11 @@ def auth_prompt(session, target, owns_target, account, password_manager=None, ch
             break
         if result.get('kind') != 'device_verification' or result.get('scope') != scope:
             break
+        # Let the caller reassess a different request or a fallback from Touch ID.
+        current = result.get('request'), result.get('method')
+        if previous is not None and current != previous:
+            break
+        previous = current
         # Leave time for a complete inspection, including after a delayed wake-up.
         duration = finished - started
         if remaining <= interval + duration:
@@ -626,7 +652,7 @@ def auth_prompt(session, target, owns_target, account, password_manager=None, ch
 
 
 def _auth_prompt_once(session, target, owns_target, account, password_manager, choice, *, focus, deadline=None,
-                       read_secret=None):
+                       read_secret=None, wait_for_prompt=False):
     inspect = account is None and choice is None
     system_only = target is None and inspect and not focus and password_manager is None
     if not system_only and (not isinstance(target, str) or not target):
@@ -634,7 +660,9 @@ def _auth_prompt_once(session, target, owns_target, account, password_manager, c
     if account is not None and (not isinstance(account, str) or not account.strip()):
         raise ValueError('Omit account to inspect or supply an exact username or email.')
     ax = NativeAX()
-    secret_deadline = None if read_secret is None else time.monotonic() + _VERIFICATION_WAIT
+    arrival_deadline = deadline if wait_for_prompt else None
+    if read_secret is not None:
+        arrival_deadline = time.monotonic() + _VERIFICATION_WAIT
 
     def start_scan(seconds):
         # CDP, the tab sheet and the separate system dialog share one wait budget.
@@ -648,15 +676,15 @@ def _auth_prompt_once(session, target, owns_target, account, password_manager, c
         return _chrome_verification(ax) if start_scan(2) else None
 
     def wait_for_rescan():
-        if time.monotonic() + 0.25 >= secret_deadline:
+        if time.monotonic() + 0.25 >= arrival_deadline:
             return False
         time.sleep(0.25)
-        if not owns_target():
+        if not owns_target() or not process_alive(session.identity):
             raise RuntimeError('Chrome session ended during prompt inspection.')
-        if time.monotonic() >= secret_deadline:
+        if time.monotonic() >= arrival_deadline:
             return False
         ax.clear()
-        ax.deadline = secret_deadline
+        ax.deadline = arrival_deadline
         return True
 
     def system_result(dialog):
@@ -665,7 +693,9 @@ def _auth_prompt_once(session, target, owns_target, account, password_manager, c
         if not dialog:
             return {'success': True, 'scope': 'chrome', 'state': 'no_prompt'}
         info = _chrome_prompt_info(dialog)
-        if dialog['request'] == 'password_display':
+        if read_secret is None:
+            return {'success': True, 'state': 'visible', **info}
+        if dialog['request'] == 'password_display' or dialog.get('touch_only'):
             return {'success': True, 'state': 'user_action_required', **info}
 
         def still():
@@ -749,8 +779,8 @@ def _auth_prompt_once(session, target, owns_target, account, password_manager, c
                 raise ValueError('Use the active task’s local Chrome session.')
             if not ax.trusted():
                 raise RuntimeError('Chrome prompt inspection needs macOS Accessibility access.')
-            if read_secret is not None:
-                ax.deadline = secret_deadline
+            if arrival_deadline is not None:
+                ax.deadline = arrival_deadline
                 dialog = _chrome_dialog(ax)
                 while dialog is False and wait_for_rescan():
                     dialog = _chrome_dialog(ax)
@@ -778,22 +808,30 @@ def _auth_prompt_once(session, target, owns_target, account, password_manager, c
                 raise ValueError('Use the active task’s local Chrome tab.')
             session.wire.call('Target.activateTarget', {'targetId': target}, timeout=2)
         match = _match(ax, pid, document, account, password_manager, target, choice)
-        if match is None and secret_deadline is not None:
+        if match is None and arrival_deadline is not None:
             # No sheet was present for this action. Observe late arrivals on
             # the same document without carrying the secret into a new prompt.
             read_secret = None
-            while wait_for_rescan():
-                if _document(session, target, owns_target, deadline=secret_deadline) != document:
+            while match is None:
+                if wait_for_prompt:
+                    result = tab_result(state='no_prompt')
+                    if 'chrome_prompt' in result:
+                        return result
+                if not wait_for_rescan():
+                    if wait_for_prompt:
+                        return result
+                    break
+                if _document(session, target, owns_target, deadline=arrival_deadline) != document:
                     raise RuntimeError('The original Chrome document changed during prompt inspection.')
                 match = _match(ax, pid, document, None, password_manager, target, None)
-                if match is not None:
-                    break
         if match is None:
             # A tab request never authorizes an action on a Chrome-wide dialog.
             return tab_result(state='no_prompt')
         window, dialog, kind, step, options, verification = match
         if kind == 'device_verification':
             state = 'user_action_required'
+            if verification[-1] == 'touch_id':
+                return tab_result(kind=kind, state=state, scope='tab', method='touch_id')
             if read_secret is not None:
                 def still():
                     # The tab keeps its own verdict: only its own sheet decides.

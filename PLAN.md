@@ -114,6 +114,14 @@ The agent clicks the visible CAPTCHA start button or checkbox with
 dialog or an accepted code alone does not establish sign-in. Check the
 expected account on the destination page.
 
+Use the [read-only CAPTCHA check](docs/TUTORIAL.md#check-a-captcha-or-mac-prompt)
+in native `browser_exec` on the original task tab. Give interactive challenges
+to the user in the same turn and resume from the site's observed state.
+Keep the existing retention and cleanup rules. For late native prompts use
+`auth_prompt` with `wait_for_prompt=true` for passive inspection. A Touch ID
+instruction without a secure field requires the user on the Mac. Reassess
+the next prompt when the request or method changes.
+
 For a passkey confirmation following account selection, compare the
 `account_ref` on the same tab and host with the selection result. Masked
 hints can collide. The confirmation has its own actionable `choice`.
@@ -170,7 +178,7 @@ two-task simulation both tasks received the same Chrome-wide signal. That
 test did not evaluate timing.
 
 Each `auth_prompt` call checks the current macOS UI for a SecurityAgent
-dialog with a secure field and supported English or Indonesian text naming
+dialog with a secure field or Touch ID instruction and supported English or Indonesian text naming
 Chrome as the requester. A responsive tab keeps its own result, with a
 separate `chrome_prompt` when visible. After a timeout or Chrome Accessibility
 error `-25204`, a matching dialog still yields `user_action_required`.

@@ -477,7 +477,7 @@ class ChromeProvider(BrowserProvider):
         return profile
 
     def window_control(self, action, name, task_id, session_id, *, session_key='', turn_id='', target=None, account=None,
-                       password_manager=None, choice_ref=None, focus=False, wait_for_verification=False,
+                       password_manager=None, choice_ref=None, focus=False, wait_for_prompt=False, wait_for_verification=False,
                        verification_secret=None, verification_keychain=None):
         from gateway.session_context import get_session_env
         route = session_key or get_session_env('HERMES_SESSION_KEY', '') or session_id
@@ -532,7 +532,7 @@ class ChromeProvider(BrowserProvider):
                             and not session.closed and not session.disconnected
                             and (bool(session.owned) if target is None else target in session.owned))
             return auth_prompt(session, target, owns_target, account, password_manager, choice_ref,
-                               focus=focus, wait_for_verification=wait_for_verification,
+                               focus=focus, wait_for_prompt=wait_for_prompt, wait_for_verification=wait_for_verification,
                                verification_secret=verification_secret,
                                verification_keychain=verification_keychain)
         if action == 'close_window':
@@ -583,6 +583,7 @@ class ChromeProvider(BrowserProvider):
                                            session_key=kwargs.get('session_key', ''), target=args.get('target'),
                                            account=args.get('account'), password_manager=args.get('password_manager'),
                                            choice_ref=args.get('choice'), focus=args.get('focus', False),
+                                           wait_for_prompt=args.get('wait_for_prompt', False),
                                            wait_for_verification=args.get('wait_for_verification', False),
                                            verification_secret=args.get('verification_secret'),
                                            verification_keychain=args.get('verification_keychain'))
@@ -946,7 +947,8 @@ def register(ctx):
                        'and check the new password and confirmation after autofill. '
                        'Save only on request. For email or SMS codes use enter_code without a handle. '
                        'For TOTP use enter_code with the matching handle. Use browser_exec for page controls, '
-                       'including a visible CAPTCHA start button or checkbox. Check the result before acting again. '
+                       'including a visible CAPTCHA start button or checkbox once. Check captcha_status in '
+                       'browser_exec on the original target. Leave interactive challenges to the user. '
                        'auth_prompt checks native sign-in UI in the same local Mac Chrome session. '
                        'Pass the tab’s current_tab() targetId in target for account choices. '
                        'Omit account and choice to see the current options in display order. '
@@ -964,6 +966,8 @@ def register(ctx):
                        'and press the confirmation’s own choice. '
                        'A separate chrome_prompt can belong to another window. Follow the tab result while usable. '
                        'With just action and session, auth_prompt checks macOS verification without contacting Chrome. '
+                       'If a prompt may open late, inspect with wait_for_prompt=true for up to five seconds. '
+                       'For method=touch_id let the user verify on the Mac. Never send a secret for that prompt. '
                        'For kind=device_verification continue in the same turn and session. For scope=tab keep '
                        'the original target and requested password_manager. For scope=chrome omit both. '
                        'On user_action_required check the request, original page and available steps before asking for help. '
@@ -1003,6 +1007,9 @@ def register(ctx):
             'account': {'type': 'string', 'description': 'For auth_prompt only. Exact username or email if known. Never pass a password or code.'},
             'choice': {'type': 'string', 'description': 'For auth_prompt only. Copy the choice from the selected row of the current prompt.'},
             'focus': {'type': 'boolean', 'description': 'For auth_prompt inspection only. Bring the owned login tab to the foreground for a native picker.'},
+            'wait_for_prompt': {'type': 'boolean',
+                                'description': 'For auth_prompt inspection only. Wait up to five seconds for a prompt to appear. '
+                                               'Omit focus, account, choice, credentials and wait_for_verification.'},
             'wait_for_verification': {'type': 'boolean',
                                       'description': 'For auth_prompt inspection during verification. Omit focus, account, choice and credentials. '
                                                      'Poll a visible device prompt for up to 10 seconds and return the latest status.'},

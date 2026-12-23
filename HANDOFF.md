@@ -2,6 +2,12 @@
 
 Kontrak versi stabil ada di [PLAN.md](PLAN.md). Baca [aturan repo](AGENTS.md) dan [tutorial](docs/TUTORIAL.md). Bandingkan perubahan terhadap revisi yang sedang terpasang melalui alat bawaan Hermes.
 
+## Status 24 Desember 2026
+
+[CAPTCHA dan dialog Mac](docs/TUTORIAL.md#check-a-captcha-or-mac-prompt) memakai tab dan sesi asal. Gunakan `captcha_status` di `browser_exec`, lalu periksa hasil pada halaman. Untuk dialog Mac yang terlambat muncul, gunakan `auth_prompt` dengan `wait_for_prompt=true`. Pengguna menyelesaikan tantangan interaktif dan Touch ID.
+
+`tests/live_verification.py` memakai Chrome asli, halaman lokal, dan persetujuan simulasi khusus sesi uji. Pemeriksaan macOS asli mengembalikan `no_prompt`. Siklus Touch ID memakai simulasi. Pengujian ini tidak mencakup CAPTCHA produksi atau konfirmasi di jendela SecurityAgent asli.
+
 ## Status 21 Desember 2026
 
 **Kredensial lintas pesan.** Pengguna bisa memberi data lebih dahulu lalu meminta format, penyimpanan lokal, login atau pendaftaran di pesan berikutnya dalam DM Telegram dan topik yang sama. Hermes custom mengelola data sementara. Plugin mengikuti referensi tugas dari Hermes untuk situs dan formulir yang diminta. Lihat [panduan kredensial](docs/CREDENTIAL-ENTRY.md).

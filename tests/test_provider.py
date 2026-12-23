@@ -617,6 +617,7 @@ class ProviderTests(unittest.TestCase):
         self.assertNotIn('override', registered['site_model'])
         self.assertNotIn('override', registered['chrome_profiles'])
         properties = registered['chrome_profiles']['schema']['parameters']['properties']
+        self.assertEqual(properties['wait_for_prompt']['type'], 'boolean')
         self.assertEqual(properties['wait_for_verification']['type'], 'boolean')
         self.assertEqual(properties['verification_secret']['type'], 'string')
         self.assertEqual(properties['verification_keychain']['type'], 'string')

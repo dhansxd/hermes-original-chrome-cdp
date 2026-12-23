@@ -74,7 +74,8 @@ class SignInSkill(unittest.TestCase):
                 with self.subTest(source=source, topic='missing picker after account selection'):
                     self.assertRegex(text, r'no_prompt[^.]*edit[^.]*fill_input')
                 for topic in ('SecurityAgent', 'request=password_display', 'request=password_autofill', 'user_action_required', 'verification_pending',
-                              'verification_submitted', 'wait_for_verification', 'scope=tab', 'scope=chrome'):
+                              'verification_submitted', 'wait_for_verification', 'scope=tab', 'scope=chrome',
+                              'captcha_status', 'wait_for_prompt', 'method=touch_id'):
                     with self.subTest(source=source, topic=topic):
                         self.assertIn(topic, text)
                 with self.subTest(source=source, topic='keep working after a verification observation'):

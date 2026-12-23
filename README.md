@@ -275,10 +275,12 @@ filling the form. The Chrome provider does not save a copy. Save a login in
 Hermes Vault explicitly if you want to reuse it across sessions.
 See [credential entry](docs/CREDENTIAL-ENTRY.md) for the tested paths.
 
-The bundled skill guides the agent to click a visible CAPTCHA start button
-or checkbox through `browser_exec`, then inspect the result on the same page.
-If the site requires a person to complete a challenge, stay on that tab during the turn.
-Verify the account on the resulting page before reporting a successful login.
+The [CAPTCHA check](docs/TUTORIAL.md#check-a-captcha-or-mac-prompt) runs on demand
+inside native `browser_exec`. It inspects visible widget containers, checkbox
+labels and outer frames on the initiating tab. It leaves challenge contents and
+response fields alone. Click an available start control once, then check the page.
+Leave interactive challenges to the user. Verify the expected account on the
+resulting page before reporting a successful login.
 
 ### Native sign-in prompts on macOS
 
@@ -349,9 +351,18 @@ To inspect only the system dialog in a live local task session, call
 reads the current macOS UI without contacting Chrome or changing focus.
 It reports `visible` or `no_prompt` at Chrome scope. This check cannot see
 the sheet inside a tab's passkey confirmation. An unavailable check
-returns an error. The plugin looks for a secure field and a supported
-English or Indonesian request naming Google Chrome in the same system
-dialog. Inspection alone never acts on it. Ordinary browsing runs no such checks.
+returns an error. The plugin looks for a supported English or Indonesian
+request naming Google Chrome together with a secure field or a Touch ID
+instruction in the same system dialog. Ordinary browsing runs no such checks.
+
+If a native prompt may appear late, inspect with `wait_for_prompt=true`.
+This watches for its arrival for up to five seconds. Include the original
+`target` for a tab prompt. Omit it and the manager for a separate system
+dialog. This option cannot be combined with actions, verification inputs
+or another wait. A Touch ID instruction without a secure field reports
+`method=touch_id` in a matching passkey sheet or SecurityAgent dialog.
+The user completes that step on the Mac. The plugin leaves the controls alone.
+
 For recognized English or Indonesian wording, `request=password_autofill`
 means Chrome is asking to fill a password. Match it to the current task.
 The same field can appear inside `chrome_prompt` or on a blocked inspection.
@@ -367,7 +378,8 @@ is in progress and no other step is available. For a separate system dialog use
 `{"action":"auth_prompt","session":"work","wait_for_verification":true}`.
 For a passkey sheet include the original `target` and any requested manager.
 The plugin checks the requested scope every half second with a 10-second
-polling budget. It uses the previous inspection time to decide whether
+polling budget. A change in request or verification method returns immediately
+for reassessment. It uses the previous inspection time to decide whether
 another check can finish. If the budget expires mid-read, the result is
 unknown. Recheck the original page while still owned without repeating
 the prior action. Reassess after each wait. If personal input is still needed,
@@ -535,6 +547,7 @@ Real-site regression checks use the native Hermes dispatcher in a temporary Herm
 hermes --run-module unittest discover -s tests -p live_click_and_input.py
 hermes --run-module unittest discover -s tests -p live_file_transfer.py
 hermes --run-module unittest discover -s tests -p live_native_auth.py
+hermes --run-module unittest discover -s tests -p live_verification.py
 hermes --run-module unittest discover -s tests -p live_saved_login.py
 ```
 

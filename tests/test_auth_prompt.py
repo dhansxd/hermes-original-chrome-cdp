@@ -164,8 +164,10 @@ class PromptTests(unittest.TestCase):
         return {'windowId': 1, 'bounds': dict(zip(('left', 'top', 'width', 'height'), FRAME))}
 
     def prompt(self, account=None, task='task', target='page', manager=None, choice=None, focus=False,
-               wait_for_verification=False, secret=None, keychain=None):
+               wait_for_verification=False, secret=None, keychain=None, wait_for_prompt=False):
         args = {'action':'auth_prompt', 'session':'work', 'target':target}
+        if wait_for_prompt:
+            args['wait_for_prompt'] = True
         if wait_for_verification:
             args['wait_for_verification'] = True
         if secret is not None:
@@ -1601,6 +1603,111 @@ class PromptTests(unittest.TestCase):
             system.children.clear()
             self.assertEqual(self.prompt(target=None), dict(success=True, scope='chrome', state='no_prompt'))
         self.assertEqual((self.activations, self.cancel.presses), ([], 0))
+
+    def test_watch_for_late_system_prompt_never_contacts_chrome_or_enters_input(self):
+        system = self.system_dialog()
+        self.ui.system.clear()
+        with patch.object(self.session.wire, 'call', side_effect=AssertionError('Unexpected CDP call')), \
+                patch('native_auth.time.sleep', side_effect=lambda _: self.ui.system.append(system)) as sleep:
+            self.assertEqual(self.prompt(target=None)['state'], 'no_prompt')
+            sleep.assert_not_called()
+            result = self.prompt(target=None, wait_for_prompt=True)
+            self.assertEqual((result.get('state'), result.get('scope')), ('visible', 'chrome'))
+            sleep.assert_called_once()
+        self.assertEqual((self.ui.typed, self.confirm.presses, self.activations), ([], 0, []))
+
+    def test_watch_for_late_picker_is_passive_and_stops_on_navigation(self):
+        self.window.children.clear()
+        with patch('native_auth.time.sleep', side_effect=lambda _: self.window.children.append(self.dialog)):
+            self.assertEqual(self.prompt(wait_for_prompt=True)['state'], 'account_required')
+        self.window.children.clear()
+        with patch('native_auth.time.sleep', side_effect=lambda _: self.pages[0].update(url=URL + '?next')):
+            self.assertFalse(self.prompt(wait_for_prompt=True)['success'])
+        self.assertEqual((self.ui.typed, self.button.presses, self.activations), ([], 0, []))
+
+    def test_watch_for_prompt_reports_shared_signal_without_claiming_it(self):
+        self.window.children.clear()
+        self.system_dialog()
+        with patch('native_auth.time.sleep', side_effect=AssertionError('Prompt already visible')):
+            result = self.prompt(wait_for_prompt=True)
+        self.assertEqual(result['state'], 'no_prompt')
+        self.assertEqual(result['chrome_prompt']['scope'], 'chrome')
+        self.assertEqual((self.ui.typed, self.confirm.presses), ([], 0))
+
+    def test_watch_for_prompt_is_bounded_and_stops_on_ownership_loss(self):
+        with patch('native_auth.time') as clock:
+            clock.monotonic.side_effect = lambda: .25 * clock.sleep.call_count
+            result = self.prompt(target=None, wait_for_prompt=True)
+            self.assertEqual(result['state'], 'no_prompt')
+            self.assertGreater(clock.sleep.call_count, 0)
+            self.assertLessEqual(clock.sleep.call_count, 20)
+        with patch('native_auth.time.sleep', side_effect=lambda _: self.session.owned.clear()) as sleep:
+            self.assertFalse(self.prompt(target=None, wait_for_prompt=True)['success'])
+            sleep.assert_called_once()
+
+    def test_watch_for_prompt_never_combines_inspection_with_an_action(self):
+        self.system_dialog()
+        for kwargs in (dict(target=None, secret='example'), dict(target=None, keychain='test-service'),
+                       dict(account=USER), dict(choice='row'), dict(focus=True), dict(wait_for_verification=True)):
+            with self.subTest(keys=list(kwargs)), patch('native_auth._keychain_secret') as read:
+                self.assertFalse(self.prompt(wait_for_prompt=True, **kwargs)['success'])
+                read.assert_not_called()
+        self.assertEqual((self.ui.typed, self.confirm.presses, self.button.presses, self.activations),
+                         ([], 0, 0, []))
+
+    def test_touch_id_only_is_visible_and_never_accepts_input(self):
+        system = self.system_dialog()
+        system.children[1] = Node('AXStaticText', title='Gunakan Touch ID untuk melanjutkan.')
+        with patch('native_auth._keychain_secret') as read:
+            result = self.prompt(target=None)
+            self.assertEqual((result.get('state'), result.get('method')), ('visible', 'touch_id'))
+            self.assertEqual(self.prompt()['chrome_prompt']['method'], 'touch_id')
+            self.assertEqual(self.prompt(target=None, keychain='test-service')['state'], 'user_action_required')
+            read.assert_not_called()
+        system.children[0].attrs['AXValue'] = 'Another App wants to use Google Chrome.'
+        self.assertEqual(self.prompt(target=None)['state'], 'no_prompt')
+        self.assertEqual((self.ui.typed, self.confirm.presses), ([], 0))
+
+    def test_touch_id_in_a_passkey_sheet_stays_on_its_tab_until_the_method_changes(self):
+        self.passkey_sheet(f'Sign in to "example.org" with your passkey for "{USER}"?', 'Sign In', 'Continue')
+        biometric = Node('AXSheet', Node('AXStaticText', title='Use Touch ID to continue.'))
+        self.dialog.children.append(biometric)
+        with patch('native_auth._keychain_secret') as read:
+            result = self.prompt(keychain='test-service')
+            self.assertEqual(result, dict(success=True, scope='tab', state='user_action_required',
+                                          kind='device_verification', method='touch_id'))
+            read.assert_not_called()
+        self.assertEqual(self.prompt(target=None)['state'], 'no_prompt')
+        with patch('native_auth.time.sleep', side_effect=lambda _: biometric.children.append(
+                Node('AXSecureTextField'))) as sleep:
+            result = self.prompt(wait_for_verification=True)
+            sleep.assert_called_once()
+        self.assertEqual(result['kind'], 'device_verification')
+        self.assertNotIn('method', result)
+        self.assertEqual((self.ui.typed, self.button.presses, self.activations), ([], 0, []))
+
+    def test_wait_stops_if_the_system_request_changes_in_place(self):
+        label = self.system_dialog().children[0]
+        label.attrs['AXValue'] = 'Google Chrome is trying to autofill passwords.'
+        with patch('native_auth.time.sleep', side_effect=lambda _: label.attrs.update(
+                AXValue='Google Chrome wants to show your saved password.')) as sleep:
+            result = self.prompt(target=None, wait_for_verification=True)
+            sleep.assert_called_once()
+        self.assertEqual(result['request'], 'password_display')
+        self.assertEqual((self.ui.typed, self.confirm.presses), ([], 0))
+
+    def test_extended_password_display_labels_never_enter_a_login_secret(self):
+        system = self.system_dialog()
+        for label in ('Google Chrome wants to show your saved password.',
+                      '“Google Chrome” is trying to reveal a password.',
+                      'Google Chrome ingin melihat kata sandi tersimpan.'):
+            system.children[0].attrs['AXValue'] = label
+            with self.subTest(label=label), patch('native_auth._keychain_secret') as read:
+                result = self.prompt(target=None, keychain='test-service')
+                self.assertEqual(result.get('request'), 'password_display')
+                self.assertEqual(result['state'], 'user_action_required')
+                read.assert_not_called()
+        self.assertEqual((self.ui.typed, self.confirm.presses), ([], 0))
 
     def test_wait_for_chrome_verification_rechecks_without_contacting_chrome(self):
         system = self.system_prompt()
