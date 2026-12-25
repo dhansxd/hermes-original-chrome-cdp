@@ -116,6 +116,31 @@ class Receipts(unittest.TestCase):
             self.assertEqual((result['creation'], result['storage']), ('verified', 'locked'))
         self.assertEqual((issuer.calls, store.count), (1, 2))
 
+    def test_lost_site_evidence_never_reports_fresh_success_or_creates_again(self):
+        issuer, store = Issuer(), Store()
+        self.assertTrue(self.issue(issuer, store)['success'])
+        issuer.state = lambda order: 'ready'
+        result = self.issue(issuer, store)
+        self.assertFalse(result['success'])
+        self.assertEqual(result['creation'], 'held')
+        self.assertEqual((issuer.calls, store.count), (1, 1))
+
+    def test_target_disappears_during_final_site_proof(self):
+        issuer, store = Issuer(), Store()
+        active = True
+
+        def state(order):
+            nonlocal active
+            if issuer.calls:
+                active = False
+                return 'verified'
+            return 'ready'
+
+        issuer.state = state
+        result = self.issue(issuer, store, active=lambda: active)
+        self.assertFalse(result['success'])
+        self.assertEqual((issuer.calls, store.count), (1, 1))
+
     def test_collision_never_overwrites(self):
         issuer = Issuer()
         store = Store('label_exists')

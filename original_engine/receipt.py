@@ -89,15 +89,28 @@ def receive_new(identity, target, document, order, source, *, active, vault=None
                     'UPDATE private_receipts SET storage=? WHERE id=? AND binding=?', (value, receipt, bound)
                 )
 
+        observed_verified = False
+
         def inspect():
+            nonlocal observed_verified
+            observed_verified = False
             if status() == 'different_destination':
                 return 'destination_changed'
             if not active():
                 return 'inactive'
             result = source.state(order)
-            if vault.backend is None and result == 'ready':
-                return 'not_attempted' if status() == 'not_received' else 'held'
-            return result if result in ('ready', 'verified') else 'unavailable'
+            if not active():
+                return 'inactive'
+            if result == 'verified':
+                observed_verified = True
+                return 'verified'
+            if result != 'ready':
+                return 'unavailable'
+            # Ready means the connector currently has no evidence of creation.
+            # Never reinterpret a previous receipt as authorization to issue again.
+            if status() != 'not_received':
+                return 'held'
+            return 'not_attempted' if vault.backend is None else 'ready'
 
         def issue():
             with db:
@@ -157,6 +170,10 @@ def receive_new(identity, target, document, order, source, *, active, vault=None
                 inspect=inspect,
                 act=issue,
             )['status']
+            # The shared effect barrier can return a cached success to a second writer.
+            # It prevents replay but isn't fresh proof on this document.
+            if site == 'verified' and (not observed_verified or not active()):
+                site = 'held'
         except Exception:
             site = 'unconfirmed'
         storage = status()
