@@ -48,6 +48,6 @@ LULUS = bukti pada ruang lingkup skenario di bawah. PARSIAL = ada pengujian teta
 | V42 | TERHALANG | Tidak ada uji Save/Update Google, Apple atau ekstensi asli. Penyimpanan lokal bukan pengganti hasil provider. |
 | V43 | LULUS | [G4](G4.md) H3/H4 dua tugas aktif dan Stop, batas 1–600 detik terpisah dari TTL, 26 tes OTP native/prompt per host termasuk tanpa kanal. Transport uji, bukan ponsel. |
 | V44 | LULUS | test_continuity pause ketika penulis aktif, pending dibatalkan, callback ganda ditolak, stop final. continuity_chrome jeda melewati reload. |
-| V45 | PARSIAL | Lima slot tab, pilihan tampilan tidak memindah sasaran, tampilan privat disamarkan, tanpa streaming piksel atau ponsel asli. |
-| V46 | PARSIAL | Panel pemilik tunggal, jeda, aksi lokal dan pengembalian pemeriksaan. Bukan kendali interaktif dari ponsel. |
-| V47 | PARSIAL | Tutup dan buka kembali panel saat jeda di Chrome, rotasi pengendali, penolakan callback lama, Stop final. Kehilangan jaringan dengan jam uji, belum ponsel atau dialog native nyata. |
+| V45 | PARSIAL | [G4](G4.md) 5 tab, popup dan tugas kedua, status privat tanpa isi halaman. Tab pilihan ditutup tidak mengubah sasaran. Belum visual halaman dan ponsel asli. |
+| V46 | PARSIAL | Panel pemilik tunggal, jeda, aksi lokal dan pengembalian pemeriksaan. Lima interupsi saat Resume tetap dijeda. Bukan kendali interaktif dari ponsel. |
+| V47 | PARSIAL | [G4](G4.md) jaringan Mini App diputus pada target uji. Jeda bertahan, peluncuran baru pemilik, callback lama ditolak, sasaran ditutup, Stop final. Belum dialog native atau WebView ponsel. |
