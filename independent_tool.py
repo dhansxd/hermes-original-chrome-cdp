@@ -8,6 +8,7 @@ if __package__:
     from .original_engine.task import Identity, Task
     from .original_engine.cards import Cards
     from .original_engine.channels import Channels
+    from .original_engine.continuity import MAX_WAIT, bound_wait
     from .original_engine.distribution import Distribution
     from .original_engine.jobs import review, scheduled
     from .standalone import open_task
@@ -16,6 +17,7 @@ else:
     from original_engine.task import Identity, Task
     from original_engine.cards import Cards
     from original_engine.channels import Channels
+    from original_engine.continuity import MAX_WAIT, bound_wait
     from original_engine.distribution import Distribution
     from original_engine.jobs import review, scheduled
     from standalone import open_task
@@ -68,7 +70,7 @@ SCHEMA = {
                 'description': 'For wait_for or automatic verification after private_input. Same HTTPS site and account; match an expected heading or status.',
                 'properties': {
                     **{k: {'type': 'string'} for k in ('origin', 'expect', 'account')},
-                    'seconds': {'type': 'integer', 'minimum': 1, 'maximum': 300},
+                    'seconds': {'type': 'integer', 'minimum': 1, 'maximum': MAX_WAIT},
                 },
                 'required': ['origin', 'expect'],
                 'additionalProperties': False,
@@ -304,12 +306,15 @@ def register_independent(ctx, provider):
                     'proof' in args and not isinstance(args['proof'], dict)
                 ):
                     raise EngineError('invalid_private_request')
+                proof = args.get('proof')
+                if observe or proof is not None:
+                    proof = bound_wait(proof, ctx.get_config('site_wait_seconds'))
                 return json.dumps(
                     channels.run(
                         task,
-                        args.get(field),
+                        proof if observe else args.get(field),
                         observe=observe,
-                        proof=None if observe else args.get('proof'),
+                        proof=None if observe else proof,
                         platform=get_session_env('HERMES_SESSION_PLATFORM', ''),
                         actor=get_session_env('HERMES_SESSION_ACTOR_ID', ''),
                         chat_id=get_session_env('HERMES_SESSION_CHAT_ID', ''),

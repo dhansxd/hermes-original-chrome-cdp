@@ -101,7 +101,7 @@ class Controls(unittest.TestCase):
             yield self.relay, 'sid', 'tab'
 
         def expire(*args):
-            self.now = 301
+            self.now = 601
             return 'verified', 'tab'
 
         with (
@@ -194,3 +194,90 @@ class Controls(unittest.TestCase):
         self.assertIsNone(self.relay.private_observer)
         self.assertFalse(self.relay.private_phase)
         self.assertEqual(self.task.phase, 'stopped')
+
+    def test_wait_is_capped_separately_and_paused_timeout_is_final(self):
+        from original_engine.continuity import bound_wait, observe_attached
+
+        base = dict(origin='https://example.com', expect='Done')
+        self.assertEqual(bound_wait(base, None)['seconds'], 600)
+        self.assertEqual(bound_wait(base, 33)['seconds'], 33)
+        self.assertEqual(bound_wait(dict(base, seconds=60), 33)['seconds'], 33)
+        self.assertEqual(bound_wait(dict(base, seconds=15), 33)['seconds'], 15)
+        for bad in (0, -1, 601, False, 1.2, '20'):
+            with self.assertRaises(EngineError):
+                bound_wait(base, bad)
+            with self.assertRaises(EngineError):
+                bound_wait(dict(base, seconds=bad), 33)
+        self.panel.close()
+
+        def announced(_):
+            self.panel = Panel(self.task, 'owner')
+            self.assertEqual(self.panel.view()['remaining'], 33)
+            self.assertEqual(self.action('pause', 0), 'paused')
+            self.now = 32
+            self.assertEqual(self.panel.view()['remaining'], 1)
+            self.now = 33
+
+        with patch('original_engine.continuity.page_status', return_value=('not_ready', None)):
+            result = observe_attached(self.task, self.relay, 'sid', bound_wait(base, 33), announce=announced)
+        self.assertEqual(result['status'], 'expired')
+        self.assertEqual(self.action('resume', 1), 'inactive')
+        self.assertEqual(self.task.phase, 'unconfirmed')
+        self.assertIsNone(self.task.observation_end)
+
+    def test_control_reopen_requires_new_signed_owner_and_revokes_stale_inflight_requests(self):
+        from test_private_identity import PrivateIdentity
+        from original_engine.telegram_private import verify
+
+        self.panel.close()
+        panel = Panel(self.task, '42', ttl=45)
+        auth = PrivateIdentity()
+        auth.setUp()
+        self.addCleanup(auth.doCleanups)
+        tickets = auth.launches
+        auth.start = tickets.add(panel)
+        with patch(
+            'original_engine.telegram_private.verify',
+            side_effect=lambda s, b, n: verify(s, b, n, public_key=auth.public),
+        ):
+            raw = auth.launch()
+            first = tickets.claim(raw)['access']
+            held = tickets.request(first)
+            self.assertEqual(held.receive('42', 'pause', dict(revision=0)), 'paused')
+            auth.now += 1
+            self.now += 1
+            with self.assertRaises(ValueError):
+                tickets.claim(auth.launch())
+            self.assertEqual(held.receive('42', 'cancel'), 'closed')
+            self.assertEqual(held.receive('42', 'resume', dict(revision=1)), 'inactive')
+            for invalid in (raw, auth.launch(99)):
+                with self.assertRaises(ValueError):
+                    tickets.claim(invalid)
+            second = tickets.claim(auth.launch())['access']
+            self.assertIsNone(tickets.request(first))
+            controller = tickets.request(second)
+            self.assertEqual(held.receive('42', 'stop', dict(revision=2)), 'inactive')
+            self.assertEqual(controller.receive('42', 'resume', dict(revision=1)), 'stale')
+            # Simulate loss without pagehide. A link opened in parallel cannot seize control.
+            auth.now += 14
+            self.now += 14
+            with self.assertRaises(ValueError):
+                tickets.claim(auth.launch())
+            auth.now += 1
+            self.now += 1
+            with self.assertRaises(ValueError):
+                tickets.claim(auth.launch(auth_date=str(auth.now - 7)))
+            final = tickets.claim(auth.launch())['access']
+            self.assertIsNone(tickets.request(second))
+            self.assertEqual(controller.receive('42', 'resume', dict(revision=3)), 'inactive')
+            self.assertEqual(self.task.phase, 'paused')
+            live = tickets.request(final)
+            self.assertEqual(json.loads(live.receive('42', 'status'))['remaining'], 29)
+            self.assertEqual(live.receive('42', 'resume', dict(revision=3)), 'resumed')
+            self.assertEqual(self.task.phase, 'active')
+            self.assertEqual(live.receive('42', 'stop', dict(revision=4)), 'stopped')
+            auth.now += 1
+            with self.assertRaises(ValueError):
+                tickets.claim(auth.launch())
+            tickets.drop(auth.start)
+            self.assertIsNone(tickets.request(final))

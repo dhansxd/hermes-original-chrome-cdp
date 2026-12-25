@@ -137,9 +137,28 @@ def run(runtime):
                     js("document.querySelectorAll('section button')[2].click()")
                     wait(lambda: task.phase == 'paused')
                     lab.control.call('Target.closeTarget', dict(targetId=tab))
-                    wait(lambda: panel.closed)
+                    wait(lambda: panel.controller.released)
                     assert task.phase == 'paused'
+                    prior = panel.controller
+                    wait(lambda: int(time.time()) > case.now)
+                    case.now = int(time.time())
+                    link = origin + '/#' + urlencode({'tgWebAppData': case.launch()})
+                    tab = lab.control.call('Target.createTarget', dict(url='about:blank', newWindow=True))[
+                        'targetId'
+                    ]
+                    sid = lab.control.call('Target.attachToTarget', dict(targetId=tab, flatten=True))[
+                        'sessionId'
+                    ]
+                    lab.control.call('Page.navigate', dict(url=link), sid)
+                    wait(lambda: js("document.querySelectorAll('section button').length===4"))
+                    assert task.phase == 'paused' and task.engine.target == target
+                    assert prior.receive('42', 'stop', dict(revision=panel.seq)) == 'inactive'
+                    assert js("document.querySelectorAll('section button')[2].textContent==='Resume checks'")
+                    js("document.querySelectorAll('section button')[2].click()")
+                    wait(lambda: task.phase == 'active')
+                    assert task.engine.target == target
                     surface.launches.drop(start)
+                    assert panel.closed and task.panel is None
                 findings = 0
                 inspected = 0
                 for f in list(lab.data.rglob('*')) + list(Path(folder).rglob('*')):
@@ -160,6 +179,7 @@ def run(runtime):
                             raw_marker_files=findings,
                             panel=True,
                             disconnected_paused=True,
+                            reconnected=True,
                         )
                     )
                 )

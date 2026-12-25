@@ -14,6 +14,7 @@ from pathlib import Path
 from urllib.parse import parse_qsl, urlsplit
 
 from .private import _Handler, _PAGE
+from .panel import Panel
 
 # https://core.telegram.org/bots/webapps#validating-data-for-third-party-use
 _PRODUCTION = bytes.fromhex('e7bf03a2fa4602af4580703d88dda5bb59f32ed8b02a56c187fe7d34caed242d')
@@ -61,6 +62,7 @@ class Pending:
     request: object
     created: int
     session: str | None = None
+    controller: object | None = None
 
 
 class Launches:
@@ -82,12 +84,14 @@ class Launches:
             item = self.pending.get(start)
             if (
                 item is None
-                or item.session
+                or (item.session and not isinstance(item.request, Panel))
                 or item.created > issued + 5
                 or item.request.destination.owner != user
                 or item.request.status != 'waiting'
             ):
                 raise ValueError('unavailable')
+            if isinstance(item.request, Panel):
+                item.controller = item.request.bind(issued, self.clock())
             item.session = secrets.token_urlsafe(32)
             return dict(item.request.describe(), access=start + '.' + item.session)
 
@@ -96,7 +100,7 @@ class Launches:
         with self.lock:
             item = self.pending.get(start)
             if item and item.session and secrets.compare_digest(item.session.encode(), session.encode()):
-                return item.request
+                return item.controller or item.request
 
     def drop(self, start):
         with self.lock:
@@ -137,14 +141,15 @@ if (d.panel) {
    try {
      const r=JSON.parse(await send('status'));
      scope.textContent=[r.connected?'Online':'Disconnected',r.phase,
-                       r.private?'Private · hidden':'Status only'].join(' · ');
+                       r.private?'Private · hidden':'Status only',
+                       (r.remaining<=30?'Expiring · ':'')+r.remaining+'s'].join(' · ');
      box.replaceChildren();
      for(const t of r.tabs)button((t.view?'✓ ':'')+(t.child?'Popup ':'Tab ')+t.slot+
                               (t.current?' · target':''),'select',{revision:r.revision,slot:t.slot});
      if(r.connected)button(r.phase==='paused'?'Resume checks':'Pause · use Chrome locally',
                             r.phase==='paused'?'resume':'pause',{revision:r.revision});
      button('Stop','stop',{revision:r.revision});
-   }catch{ended=true;box.replaceChildren();scope.textContent='Disconnected or finished';}
+   }catch{ended=true;box.replaceChildren();scope.textContent='Disconnected or finished. Reopen the status link if paused.';}
    finally{busy=false;}
  }
  await refresh();const timer=setInterval(refresh,1200);

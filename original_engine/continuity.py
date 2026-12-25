@@ -53,6 +53,18 @@ def page_status(task, relay, sid, spec):
     return status, (frame['id'], frame['loaderId'])
 
 
+MAX_WAIT = 600
+
+
+def bound_wait(spec, limit):
+    if limit is None:
+        limit = MAX_WAIT
+    if type(limit) is not int or not 1 <= limit <= MAX_WAIT:
+        raise EngineError('invalid_wait_limit')
+    validate_proof(spec)
+    return dict(spec, seconds=min(limit, spec.get('seconds', MAX_WAIT)))
+
+
 def validate_proof(spec):
     if (
         not isinstance(spec, dict)
@@ -61,8 +73,8 @@ def validate_proof(spec):
             isinstance(k, str) and k.isprintable() and k.strip() and len(k) <= 180
             for k in (spec.get('origin'), spec.get('expect'), spec.get('account', '-'))
         )
-        or type(spec.get('seconds', 90)) is not int
-        or not 1 <= spec.get('seconds', 90) <= 300
+        or type(spec.get('seconds', MAX_WAIT)) is not int
+        or not 1 <= spec.get('seconds', MAX_WAIT) <= MAX_WAIT
     ):
         raise EngineError('invalid_wait')
     parsed = urlsplit(spec['origin'])
@@ -87,11 +99,12 @@ def observe_attached(task, relay, sid, spec, *, announce=None, interval=0.35):
     with task._state:
         if task.phase != 'active':
             raise EngineError('task_cancelled')
+        deadline = task.clock() + spec.get('seconds', MAX_WAIT)
+        task.observation_end = deadline
         task._phase = 'observing'
     last = None
     notified = False
     status = 'expired'
-    deadline = task.clock() + spec.get('seconds', 90)
     try:
         while task.clock() < deadline:
             with task._state:
@@ -138,6 +151,7 @@ def observe_attached(task, relay, sid, spec, *, announce=None, interval=0.35):
             time.sleep(min(interval, max(0, deadline - task.clock())))
     finally:
         with task._state, relay.lock:
+            task.observation_end = None
             if task._phase == 'observing':
                 if status == 'verified' and (
                     task.pause_epoch != epoch
@@ -149,9 +163,12 @@ def observe_attached(task, relay, sid, spec, *, announce=None, interval=0.35):
                     status = 'unconfirmed'
                 task._phase = 'active' if status == 'verified' else 'unconfirmed'
             else:
-                if task._phase == 'paused':
-                    task._prior = 'unconfirmed'
-                status = task._phase
+                if task._phase == 'paused' and task._prior == 'observing':
+                    task._prior = None
+                    task._phase = 'unconfirmed'
+                    status = 'expired' if task.clock() >= deadline else 'unconfirmed'
+                else:
+                    status = task._phase
     return dict(
         success=status == 'verified',
         executor='independent',

@@ -42,6 +42,7 @@ class Task:
         self._tabs = set()
         self.panel = None
         self.pause_epoch = 0
+        self.observation_end = None
 
     @property
     def phase(self):

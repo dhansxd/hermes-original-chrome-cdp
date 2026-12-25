@@ -34,6 +34,10 @@ config_schema:
     type: dict
     default: {}
     description: Explicit HTTPS site dialog choices keyed by exact origin and title; button and expected result required.
+  site_wait_seconds:
+    type: int
+    default: 600
+    description: Independent site evidence wait limit (1–600 seconds), separate from private form or OTP expiry.
   private_telegram:
     type: dict
     default: {}

@@ -40,3 +40,13 @@ main python tests/measure_start.py "$lab/engine" . independent --count 30
 ```
 
 Ini memakai titik masuk uji yang sama dengan root sementara baru. Ulangi untuk arsip dan pin host lainnya. Pengukuran waktu di G5 memakai H1. Untuk uji pemilihan alat, jalankan tests/measure_choice.py melalui main python dengan tiga argumen: interpreter terisolasi berisi mlx-lm, direktori model lokal, lalu native atau independent. Kode hasil model tidak dijalankan. Jangan jalankan live_* sebagai bagian dari rangkaian ini. Pemeriksaan [G6](G6.md) berdiri sendiri tanpa Hermes dan tidak menulis status.
+
+T43: ulangi pengujian host dari root tiap arsip, tetap di dalam lingkungan di atas. Paket uji diletakkan di luar instalasi host.
+
+```bash
+uv pip install --python "$lab/main/bin/python" --target "$lab/host-tests" pytest==9.1.1 pytest-asyncio==1.5.0
+(cd "$lab/host" && main env PYTHONPATH="$lab/host-tests" python -B -m pytest -p no:cacheprovider -o addopts='' -q \
+  tests/gateway/test_telegram_vault_code_reply.py tests/gateway/test_local_viewer_vault_prompt.py)
+```
+
+main_engine memakai DNS terbatas ke example.com dan, hanya pada mode mandiri, www.iana.org untuk bukti heading publik. Jangan gunakan profil utama atau jalur live sebagai pengganti.

@@ -38,7 +38,7 @@ Checked = scope of task delivered, not full live scenario coverage. Gates are se
 - [ ] **T34** Rekonsiliasi hasil sekali tampil
 - [ ] **T35** Audit integrasi privasi
 - [ ] **T42** Popup lintas permukaan dan provider
-- [ ] **T43** Jeda nonblokir dan kontrol tugas
+- [x] **T43** Jeda nonblokir dan kontrol tugas · [G4](G4.md)
 - [ ] **T44** Tampilan langsung dan daftar tab
 - [ ] **T45** Take Over dan pengembalian kendali
 - [x] **T36** Matriks kompatibilitas · [G5](G5.md)

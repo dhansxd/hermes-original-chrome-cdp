@@ -5,6 +5,7 @@ import os
 import subprocess
 import sys
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
@@ -32,7 +33,7 @@ def choose(interpreter, model, url):
 
 
 def run(options):
-    with TemporaryDirectory() as folder, browser(initialized=True, public_example=True) as lab, server() as local_url:
+    with TemporaryDirectory() as folder, browser(initialized=True, public_example=True, public_iana=options.mode == 'independent') as lab, server() as local_url:
         url = 'https://example.com'
         root = Path(__file__).resolve().parents[1]
         home = Path(folder) / 'host'
@@ -78,6 +79,52 @@ def run(options):
                         denied = client.call('browser_exec', session=alias, code='print(1)', expect_success=False)
                         assert not denied.get('success') and 'writer' in str(denied), denied
                         assert client.call('original_chrome', action='inspect', session=alias) == result
+                        # Only a fixed public page. No password, vault, native UI or item is opened.
+                        # A title alone cannot satisfy the evidence contract. Use a page with a real heading.
+                        result = client.call('original_chrome', action='open', session=alias,
+                                             url='https://www.iana.org/help/example-domains')
+                        receipt = dict(origin='https://www.iana.org', expect='Example Domains', seconds=5)
+                        denied = client.call('original_chrome', action='wait_for', session=alias,
+                                             proof=dict(receipt, seconds=601), expect_success=False)
+                        assert denied.get('error') == 'invalid_wait', denied
+                        outcome = client.call('original_chrome', action='wait_for', session=alias, proof=receipt)
+                        assert outcome['status'] == 'verified' and outcome['submits'] == 0
+                        module = sys.modules[type(independent).__module__.rsplit('.', 1)[0]+'.private_session']
+                        adapter = sys.modules[type(provider).__module__]
+                        with module.private_page(independent), patch.object(adapter, 'auth_prompt') as native:
+                            denied = client.call('chrome_profiles', action='auth_prompt', target=result['target'],
+                                                 session=alias, expect_success=False)
+                            native.assert_not_called()
+                            assert denied.get('error') == 'writer_busy', denied
+                            for name, opts in [('original_chrome', dict(action='inspect')),
+                                               ('browser_exec', dict(code='print(1)'))]:
+                                denied = client.call(name, session=alias, expect_success=False, **opts)
+                                assert not denied.get('success') and 'writer' in str(denied), denied
+                        assert client.call('original_chrome', action='inspect', session=alias) == result
+                        print('Public outcome verified; 3 competing tools rejected', flush=True)
+                        # Separate Main sessions and tools, with a wait occupying only its own writer.
+                        with ThreadPoolExecutor(max_workers=1) as pool:
+                            other = Task(home)
+                            try:
+                                opened = other.call('original_chrome', action='open', url=url)
+                                assert opened['target'] != result['target']
+                                peer, = [t for t in provider.independent.values() if t is not independent]
+                                pending = pool.submit(other.call, 'original_chrome', action='wait_for',
+                                    proof=dict(origin=url, expect='Unreachable synthetic status', seconds=10),
+                                    expect_success=False)
+                                deadline = time.monotonic()+5
+                                while peer.phase != 'observing' and not pending.done() and time.monotonic()<deadline:
+                                    time.sleep(0.02)
+                                assert peer.phase == 'observing'
+                                assert client.call('original_chrome', action='inspect', session=alias) == result
+                                assert peer.phase == 'observing' and not pending.done()
+                            finally:
+                                other.end()
+                            stopped = pending.result(4)
+                            assert not stopped['success'] and peer.phase == 'stopped', stopped
+                            assert len(provider.sessions)==1 and opened['target'] not in lab.pages()
+                            assert client.call('original_chrome', action='inspect', session=alias) == result
+                            print('Peer progressed during wait; Stop retired only the waiting task', flush=True)
                         provider.human_wait(client.id, 'first')
                         provider.human_wait(client.id, 'second')
                         provider.human_resume(client.id, 'first')

@@ -38,7 +38,7 @@ LULUS = bukti pada ruang lingkup skenario di bawah. PARSIAL = ada pengujian teta
 | V32 | PARSIAL | Field PIN, passphrase, password dokumen dan API key di HTTPS nyata pada situs uji; item lintas scope dan locked diuji di backend uji saja. |
 | V33 | PARSIAL | provision mengikat identitas dan bukti proyek di Chrome; 1 penerbitan uji berulang 2 kali, bukan proyek eksternal atau penyimpanan sistem sungguhan. |
 | V34 | PARSIAL | test_receipt bentrok, mask, kegagalan simpan, callback terlambat, no replay. Penyedia langsung sekali tampil belum tersedia. |
-| V35 | PARSIAL | [G4](G4.md): 30 penanda, 20 interupsi pada permukaan Mini App, pemeriksaan sebagian berkas, workspace, keluaran alat, argumen dan terminal. Belum seluruh sink termasuk gambar, crash dan native. |
+| V35 | PARSIAL | [G4](G4.md): 30 penanda, 20 interupsi pada permukaan Mini App, pemeriksaan sebagian berkas, workspace, keluaran alat, argumen dan terminal. Tiga akses bersaing ditolak H3/H4. Belum seluruh sink termasuk gambar, crash dan native. |
 | V36 | PARSIAL | distribution_lifecycle instal ulang offline, rusak, putus dan rollback, empat snapshot host. Update melalui pengelola resmi masih terblokir. |
 | V37 | LULUS | 10 latihan interupsi menggunakan penyimpanan dan peluncur sementara serta uji scheduler terpisah. Ledger terbaru dipertahankan. |
 | V38 | GAGAL | [G5](G5.md): p95 hangat dan reduksi enumerasi memenuhi ambang uji, korpus baru native 21/30 dan mandiri 27/30, cakupan kanal dan corpus nyata belum lengkap. |
@@ -46,8 +46,8 @@ LULUS = bukti pada ruang lingkup skenario di bawah. PARSIAL = ada pengujian teta
 | V40 | TERHALANG | Keputusan G5 tahan. [G6](G6.md) membutuhkan izin aktivasi lain dan data observasi; keduanya tidak ada. |
 | V41 | PARSIAL | continuity_chrome preferensi cookie terikat, dialog dan popup anak memblokir, peer tetap berjalan. Belum izin browser dan tumpukan native. |
 | V42 | TERHALANG | Tidak ada uji Save/Update Google, Apple atau ekstensi asli. Penyimpanan lokal bukan pengganti hasil provider. |
-| V43 | PARSIAL | Tugas lain bergerak selama wait, TTL teruji. Tidak mengandalkan fitur OTP fork. Belum konfirmasi OTP native di berbagai kanal. |
+| V43 | LULUS | [G4](G4.md) H3/H4 dua tugas aktif dan Stop, batas 1–600 detik terpisah dari TTL, 26 tes OTP native/prompt per host termasuk tanpa kanal. Transport uji, bukan ponsel. |
 | V44 | LULUS | test_continuity pause ketika penulis aktif, pending dibatalkan, callback ganda ditolak, stop final. continuity_chrome jeda melewati reload. |
 | V45 | PARSIAL | Lima slot tab, pilihan tampilan tidak memindah sasaran, tampilan privat disamarkan, tanpa streaming piksel atau ponsel asli. |
 | V46 | PARSIAL | Panel pemilik tunggal, jeda, aksi lokal dan pengembalian pemeriksaan. Bukan kendali interaktif dari ponsel. |
-| V47 | PARSIAL | Panel ditutup ketika jeda, target hilang, dialog dan Stop tidak mengaktifkan ulang. Belum putus jaringan ponsel atau UI native nyata. |
+| V47 | PARSIAL | Tutup dan buka kembali panel saat jeda di Chrome, rotasi pengendali, penolakan callback lama, Stop final. Kehilangan jaringan dengan jam uji, belum ponsel atau dialog native nyata. |

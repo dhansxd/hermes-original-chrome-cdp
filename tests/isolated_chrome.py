@@ -56,7 +56,7 @@ class Lab:
 
 
 @contextmanager
-def browser(*, initialized=False, public_example=False, local_cert_pin=None):
+def browser(*, initialized=False, public_example=False, public_iana=False, local_cert_pin=None):
     if not os.environ.get('OC_DISPOSABLE_TEST') == 'yes':
         raise RuntimeError('Set OC_DISPOSABLE_TEST=yes in a disposable HOME only')
     with tempfile.TemporaryDirectory(prefix='oc-chrome-', dir='/tmp') as directory:
@@ -70,7 +70,8 @@ def browser(*, initialized=False, public_example=False, local_cert_pin=None):
                 '--disable-background-networking', '--disable-component-update', '--disable-crash-reporter',
                 '--disable-default-apps', '--use-mock-keychain', '--password-store=basic',
                 '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1'
-                + (', EXCLUDE example.com' if public_example else ''),
+                + (', EXCLUDE example.com' if public_example else '')
+                + (', EXCLUDE www.iana.org' if public_iana else ''),
                 'about:blank'], env=dict(HOME=directory, TMPDIR=directory, PATH=os.defpath),
                 start_new_session=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         if initialized:

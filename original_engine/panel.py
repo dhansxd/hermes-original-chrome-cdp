@@ -1,10 +1,12 @@
 """Task-scoped progress and local handoff; no keyboard, image, navigation or desktop bridge."""
 
 import json
+import math
 import threading
 from dataclasses import dataclass
 
 from .harness import EngineError
+from .continuity import MAX_WAIT
 
 
 @dataclass(frozen=True)
@@ -12,11 +14,36 @@ class Owner:
     owner: str
 
 
+class _Control:
+    """Revocable session for a single panel. Never wraps a private input request."""
+
+    def __init__(self, panel, issued):
+        self.panel = panel
+        self.destination = panel.destination
+        self.issued = issued
+        self.seen = panel.task.clock()
+        self.released = False
+
+    def receive(self, owner, action, value=None):
+        panel = self.panel
+        with panel.lock:
+            if owner != self.destination.owner:
+                return 'not_authorized'
+            if self.released or panel.controller is not self or panel.status != 'waiting':
+                return 'inactive'
+            if action == 'cancel':
+                self.released = True
+                return 'closed'
+            self.seen = panel.task.clock()
+            return panel.receive(owner, action, value)
+
+
 class Panel:
-    def __init__(self, task, owner, ttl=300):
+    def __init__(self, task, owner, ttl=MAX_WAIT):
         self.task = task
         self.destination = Owner(owner)
-        self.deadline = task.clock() + min(ttl, 300)
+        self.deadline = task.clock() + min(ttl, MAX_WAIT)
+        self.controller = None
         self.closed = False
         self.lock = threading.RLock()
         self.slots = {}
@@ -28,11 +55,42 @@ class Panel:
                 raise EngineError('controls_unavailable')
             if task.panel and not task.panel.closed and task.panel.deadline > task.clock():
                 raise EngineError('controller_busy')
+            self.observation = task.observation_end
+            if self.observation is not None:
+                self.deadline = min(self.observation, self.deadline)
             task.panel = self
+
+    def bind(self, issued, now):
+        # Only the signed owner may re-open the same notice. Never extend the task deadline.
+        # Called from the shared launch registry; never queue behind a slow target recheck.
+        if not self.lock.acquire(blocking=False):
+            raise ValueError('unavailable')
+        try:
+            if self.status != 'waiting' or self.task.panel is not self:
+                raise ValueError('unavailable')
+            old = self.controller
+            if old is not None:
+                inactive = self.task.clock() - old.seen >= 15
+                if (
+                    issued <= old.issued
+                    or now - issued > 5
+                    or not (old.released or (inactive and self.task.phase == 'paused'))
+                ):
+                    raise ValueError('unavailable')
+                self.seq += 1
+            self.controller = _Control(self, issued)
+            return self.controller
+        finally:
+            self.lock.release()
 
     @property
     def status(self):
-        if self.closed or self.task.phase == 'stopped' or self.task.clock() >= self.deadline:
+        if (
+            self.closed
+            or self.task.phase == 'stopped'
+            or self.task.clock() >= self.deadline
+            or (self.observation is not None and self.task.observation_end != self.observation)
+        ):
             return 'inactive'
         return 'waiting'
 
@@ -66,6 +124,7 @@ class Panel:
             )
         return dict(
             phase=task.phase,
+            remaining=max(0, math.ceil(self.deadline - task.clock())),
             tabs=tabs,
             private=hidden,
             connected=connected and self.target in ids,
