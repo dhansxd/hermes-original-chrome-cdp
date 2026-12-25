@@ -198,6 +198,7 @@ class ChromeSession:
         self.clients = {}
         self.accepted_client = False
         self.private_phase = False
+        self.private_residue = False
         self.path = '/devtools/browser/' + secrets.token_urlsafe(32)
         # No page data in websocket debug logs.
         self.logger = logging.Logger('original-chrome-cdp', logging.CRITICAL + 1)
@@ -491,7 +492,7 @@ class ChromeSession:
         with self.lock:
             if self.closed:
                 raise RuntimeError('Browser session is closed.')
-            if getattr(self, 'private_phase', False):
+            if getattr(self, 'private_phase', False) or getattr(self, 'private_residue', False):
                 raise RuntimeError('The task is currently private.')
             sessions = self.clients[client]
             if sid and sid not in sessions:
@@ -636,7 +637,8 @@ class ChromeSession:
             ws.close(1008, 'Unknown browser session')
             return
         with self.lock:
-            closed = self.closed or getattr(self, 'private_phase', False)
+            closed = (self.closed or getattr(self, 'private_phase', False)
+                      or getattr(self, 'private_residue', False))
             if not closed:
                 self.clients[ws] = {}
                 self.accepted_client = True

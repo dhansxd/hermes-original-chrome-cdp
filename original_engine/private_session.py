@@ -5,6 +5,7 @@ import secrets
 import string
 import time
 from contextlib import contextmanager, suppress
+from dataclasses import dataclass
 
 from .effects import key
 from .harness import EngineError, Harness
@@ -21,10 +22,61 @@ _TYPES = {
 }
 
 
+@dataclass(frozen=True, repr=False)
+class _PrivateBinding:
+    target: str
+    origin: str
+    account_key: str | None
+    labels: tuple[str, ...]
+
+
+def same_destination(task, target, spec):
+    bound = task._private_binding
+    return not bound or (
+        target == bound.target
+        and spec['origin'] == bound.origin
+        and (bound.account_key is None or bound.account_key == key(spec.get('account', '')))
+    )
+
+
+def _protect(task, relay, target, spec):
+    # Hold even an uncertain delivery. Keep only public field labels from the request,
+    # never a field value, site-provided selector, or URL path.
+    with task._state, relay.lock:
+        if (
+            task._phase != 'active'
+            or task.engine.target != target
+            or not relay.private_phase
+            or not same_destination(task, target, spec)
+        ):
+            raise EngineError('private_destination_changed')
+        previous = task._private_binding
+        labels = set(previous.labels) if previous else set()
+        labels.update(spec[k] for k in ('field', 'confirmation') if k in spec)
+        task._private_binding = _PrivateBinding(
+            target, spec['origin'], key(spec['account']) if 'account' in spec else None, tuple(sorted(labels))
+        )
+        relay.private_residue = True
+
+
+def clear_protection(task, relay):
+    # Called under the task and relay locks after evidence, not simply on private UI closure.
+    task._private_binding = None
+    relay.private_residue = False
+
+
 @contextmanager
-def private_page(task):
+def private_page(task, *, destination=None, recheck=False, leave=False):
     """Drain the general executor and deny every relay client until the field binding is released."""
-    with task.writer():
+    with task.writer(read=recheck, private=True):
+        if recheck and not task._private_binding:
+            raise EngineError('private_destination_changed')
+        if (
+            task._private_binding
+            and not leave
+            and (destination is None or not same_destination(task, task.engine.target, destination))
+        ):
+            raise EngineError('private_destination_changed')
         if task.router.decisions.pending:
             raise EngineError('dialog_outcome_pending')
         old = task.engine
@@ -32,6 +84,8 @@ def private_page(task):
         target = old.target
         if not target:
             raise EngineError('open_site_first')
+        if task._private_binding and target != task._private_binding.target:
+            raise EngineError('private_destination_changed')
         old._check(target)
         with relay.lock:
             if relay.private_phase or relay.dialog_sessions or relay.closed:
@@ -69,6 +123,96 @@ def private_page(task):
                     raise
                 finally:
                     relay.private_phase = False
+
+
+def leave_private(task, url):
+    """An explicit new navigation must retire the old document before a general client returns."""
+    Harness.validate_navigation(url)
+    with private_page(task, leave=True) as (relay, sid, target):
+        if not task._private_binding:
+            raise EngineError('private_destination_changed')
+
+        def call(method, params=None):
+            relay.check_device()
+            if (
+                not relay.private_phase
+                or relay.closed
+                or relay.disconnected
+                or relay.dialog_sessions
+                or task.engine.target != target
+                or task.phase != 'active'
+                or target not in relay.owned_pages
+            ):
+                raise EngineError('private_pending')
+            return relay.wire.call(method, params or {}, sid, timeout=4)
+
+        def frame():
+            return call('Page.getFrameTree')['frameTree']['frame']
+
+        def examine(doc, expr):
+            ctx = call('Page.createIsolatedWorld', dict(frameId=doc['id']))['executionContextId']
+            reply = call('Runtime.evaluate', dict(contextId=ctx, expression=expr, returnByValue=True))
+            return reply.get('result', {}).get('value')
+
+        task.guard()
+        previous = frame()
+        if examine(previous, with_surfaces('(__SURFACES__)(document).nodes.length===0')) is not True:
+            raise EngineError('dialog_pending')
+        if frame()['loaderId'] != previous['loaderId'] or task.popup():
+            raise EngineError('private_pending')
+        try:
+            nav = call('Page.navigate', dict(url=url, frameId=previous['id']))
+            loader = nav.get('loaderId')
+            if (
+                not loader
+                or loader == previous['loaderId']
+                or nav.get('isDownload')
+                or nav.get('errorText')
+                or nav.get('frameId') != previous['id']
+            ):
+                raise EngineError('outcome_unknown')
+            until = time.monotonic() + min(task.engine.timeout, 15)
+            while time.monotonic() < until:
+                doc = frame()
+                if (
+                    doc['loaderId'] == loader
+                    and doc['id'] == previous['id']
+                    and not doc.get('unreachableUrl')
+                ):
+                    state = examine(doc, _FRESH)
+                    if isinstance(state, dict) and state.get('ready') == 'complete' and not task.popup():
+                        last = frame()
+                        with task._state, relay.lock:
+                            if (
+                                task._phase != 'active'
+                                or task.engine.relay is not relay
+                                or task.engine.target != target
+                                or relay.closed
+                                or relay.disconnected
+                                or relay.dialog_sessions
+                                or relay.owned_pages - (task._tabs or {target})
+                                or target not in relay.owned_pages
+                                or last['loaderId'] != loader
+                                or last['id'] != doc['id']
+                            ):
+                                raise EngineError('outcome_unknown')
+                            clear_protection(task, relay)
+                        return dict(success=True, executor='independent', target=target, state=state)
+                time.sleep(0.06)
+        except Exception:
+            raise EngineError('outcome_unknown') from None
+        raise EngineError('outcome_unknown')
+
+
+_FRESH = with_surfaces(r"""(()=>{
+ if(self!==top||document.readyState!=='complete'||document.prerendering||
+    !['https:','http:'].includes(location.protocol)||document.wasDiscarded)return null;
+ const privateFields=document.querySelectorAll('input[type=password],input[autocomplete~=one-time-code i],input[autocomplete~=new-password i],input[autocomplete~=current-password i]');
+ if([...privateFields].some(n=>n.value.length))return null;
+ const state={ready:document.readyState,elements:document.querySelectorAll('button,a,input').length};
+ if(__SURFACES__(document).nodes.length)state.interruption='dialog_pending';
+ return state;
+})()""")
 
 
 class BoundField:
@@ -157,7 +301,7 @@ def prompt(task, owner, spec, present, *, vault=None, proof=None, announce=None)
     storage = 'not_requested'
     attempted = False
     managing = False
-    with private_page(task) as (relay, sid, target):
+    with private_page(task, destination=spec) as (relay, sid, target):
         task.guard()
         if proof is not None:
             state, _ = page_status(task, relay, sid, proof)
@@ -210,6 +354,7 @@ def prompt(task, owner, spec, present, *, vault=None, proof=None, announce=None)
             ):
                 return False
             task.guard()
+            _protect(task, relay, target, spec)
             attempted = True
             return field.check(value)
 

@@ -5,7 +5,7 @@ import time
 from urllib.parse import urlsplit
 
 from .harness import EngineError
-from .private_session import private_page
+from .private_session import private_page, same_destination, clear_protection
 from .surfaces import with_surfaces
 
 
@@ -27,6 +27,8 @@ def page_status(task, relay, sid, spec):
 
     frame = call('Page.getFrameTree')['frameTree']['frame']
     world = call('Page.createIsolatedWorld', dict(frameId=frame['id'], worldName='original-chrome-outcome'))
+    if task._private_binding:
+        spec = dict(spec, protectedLabels=task._private_binding.labels)
     reply = call(
         'Runtime.evaluate',
         dict(
@@ -91,15 +93,19 @@ def validate_proof(spec):
 
 def wait_for(task, spec, *, announce=None, interval=0.35):
     validate_proof(spec)
-    with private_page(task) as (relay, sid, target):
+    held = task._private_binding is not None
+    scope = private_page(task, destination=spec, recheck=True) if held else private_page(task)
+    with scope as (relay, sid, target):
         return observe_attached(task, relay, sid, spec, announce=announce, interval=interval)
 
 
 def observe_attached(task, relay, sid, spec, *, announce=None, interval=0.35, rejected=None):
     """Continue on the original private attachment; never reopen the general relay between phases."""
     with task._state:
-        if task.phase != 'active':
+        if task.phase != 'active' and not (task.phase == 'unconfirmed' and task._private_binding):
             raise EngineError('task_cancelled')
+        if not same_destination(task, task.engine.target, spec):
+            raise EngineError('private_destination_changed')
         deadline = task.clock() + spec.get('seconds', MAX_WAIT)
         task.observation_end = deadline
         task.observation_signal = None
@@ -142,6 +148,7 @@ def observe_attached(task, relay, sid, spec, *, announce=None, interval=0.35, re
                 if state in ('verified', 'site_rejected'):
                     sample = (state, doc, epoch)
                     if doc and last == sample and not task.popup():
+                        relay.check_device()
                         with task._state, relay.lock:
                             if relay.closed or relay.disconnected:
                                 raise EngineError('relay_lost')
@@ -172,9 +179,15 @@ def observe_attached(task, relay, sid, spec, *, announce=None, interval=0.35, re
                     or relay.dialog_sessions
                     or relay.disconnected
                     or relay.closed
+                    or task.engine.relay is not relay
+                    or relay.owned_pages - (task._tabs or {task.engine.target})
+                    or not same_destination(task, task.engine.target, spec)
+                    or (task._private_binding and task.engine.target not in relay.owned_pages)
                     or task.clock() >= deadline
                 ):
                     status = 'unconfirmed'
+                if status == 'verified' and task._private_binding:
+                    clear_protection(task, relay)
                 task._phase = 'active' if status == 'verified' else 'unconfirmed'
             else:
                 if task._phase == 'paused' and task._prior == 'observing':
@@ -202,7 +215,14 @@ _PROOF = with_surfaces(r"""spec=>{
     const b=n.getBoundingClientRect();return b.width>0&&b.height>0;
  });
  if(__SURFACES__(document).nodes.length)return 'dialog_pending';
- if(visible('input[type=password],input[autocomplete=one-time-code],iframe[src*="captcha" i],iframe[title*="challenge" i]').length)
+ const fields='input[type=password],input[autocomplete~=one-time-code i],input[autocomplete~=new-password i],input[autocomplete~=current-password i]';
+ // Showing a filled password as text does not make the document public.
+ if(spec.protectedLabels && [...document.querySelectorAll('input')].some(n=>n.value.length &&
+   (spec.protectedLabels.includes(n.getAttribute('aria-label')) ||
+    [...(n.labels||[])].some(label=>spec.protectedLabels.includes(label.textContent.trim())))))
+   return 'verification_pending';
+ if([...document.querySelectorAll(fields)].some(n=>n.value.length)||
+    visible(fields+',iframe[src*="captcha" i],iframe[title*="challenge" i]').length)
     return 'verification_pending';
  const hits=visible('h1,h2,h3,h4,h5,h6,[role=heading],[role=status]').filter(n=>
     !n.closest('form,[contenteditable=true]') && n.innerText.trim()===spec.expect);

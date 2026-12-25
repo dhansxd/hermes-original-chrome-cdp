@@ -115,7 +115,12 @@ class Panel:
                 and self.target in relay.owned_pages
             )
             ids = set(relay.owned_pages) if connected else set()
-            hidden = not connected or relay.private_phase or bool(relay.dialog_sessions)
+            hidden = (
+                not connected
+                or relay.private_phase
+                or bool(relay.dialog_sessions)
+                or getattr(relay, 'private_residue', False) is True
+            )
             ordinary = task._tabs or {self.target}
             phase = task.phase
             if not connected:

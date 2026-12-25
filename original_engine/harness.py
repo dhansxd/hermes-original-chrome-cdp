@@ -69,6 +69,8 @@ class Harness:
 
     def __enter__(self):
         with self.lock:
+            if getattr(self.relay, 'private_residue', False) is True:
+                raise EngineError('private_pending')
             if self.aborted.is_set() or self.proc is not None:
                 raise EngineError('invalid_engine_lifecycle')
             self.relay._start()
@@ -304,9 +306,12 @@ class Harness:
             self.target = result['target']
             return result
 
-    def navigate(self, url, *, new=False):
+    @staticmethod
+    def validate_navigation(url):
         from urllib.parse import urlsplit
 
+        if not isinstance(url, str):
+            raise EngineError('invalid_navigation')
         parsed = urlsplit(url)
         if (
             parsed.scheme not in ('http', 'https')
@@ -315,6 +320,9 @@ class Harness:
             or any(ord(ch) <= 32 or ch == '\\' for ch in url)
         ):
             raise EngineError('invalid_navigation')
+
+    def navigate(self, url, *, new=False):
+        self.validate_navigation(url)
         return self._call('new' if new else 'open', url=url)
 
     def ui(self, spec):

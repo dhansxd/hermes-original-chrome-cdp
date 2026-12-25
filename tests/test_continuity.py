@@ -50,6 +50,71 @@ class Controls(unittest.TestCase):
         self.assertEqual(self.action('resume', 2), 'inactive')
         self.task.stop()
 
+    def protect(self):
+        from original_engine.private_session import _protect
+
+        self.relay.private_phase = True
+        _protect(
+            self.task,
+            self.relay,
+            'tab',
+            dict(origin='https://example.com', account='Example', field='Primary'),
+        )
+        return dict(origin='https://example.com', account='Example', expect='Ready')
+
+    def test_private_hold_survives_detachment_and_blocks_general_writers(self):
+        self.protect()
+        self.relay.private_phase = False
+        self.assertTrue(self.panel.view()['private'])
+        self.assertFalse(self.task.hold('parked', target='substitute'))
+        self.assertTrue(self.task.hold('parked'))
+        self.task.engine.resumable = Mock(return_value=True)
+        self.assertTrue(self.task.resume('chat', 'parked'))
+        self.assertTrue(self.relay.private_residue)
+        for context in (self.task.writer(), self.task.writer(read=True), self.task.native_focus()):
+            with self.assertRaisesRegex(EngineError, 'private_pending'), context:
+                self.fail()
+        self.assertIsNone(self.task.engine.proc)
+
+    def test_incomplete_proof_or_different_account_does_not_release_private_hold(self):
+        from original_engine.continuity import observe_attached
+
+        proof = self.protect()
+        for invalid in (
+            dict(proof, origin='https://wrong.example'),
+            dict(proof, account='Other'),
+            dict(origin=proof['origin'], expect='Ready'),
+        ):
+            with self.assertRaisesRegex(EngineError, 'private_destination_changed'):
+                observe_attached(self.task, self.relay, 'sid', invalid)
+        with patch('original_engine.continuity.page_status', return_value=('account_mismatch', None)):
+            outcome = observe_attached(self.task, self.relay, 'sid', proof)
+        self.assertEqual(outcome['site_result'], 'account_mismatch')
+        self.assertTrue(self.relay.private_residue)
+        with patch('original_engine.continuity.page_status', return_value=('verified', 'doc')):
+            outcome = observe_attached(self.task, self.relay, 'sid', proof, interval=0.001)
+        self.assertTrue(outcome['success'])
+        self.assertFalse(self.relay.private_residue)
+        self.assertIsNone(self.task._private_binding)
+
+    def test_child_appearing_at_final_proof_retains_privacy(self):
+        from original_engine.continuity import observe_attached
+
+        proof = self.protect()
+
+        def late_child():
+            self.relay.owned_pages.add('popup')
+            return False
+
+        with (
+            patch.object(self.task, 'popup', side_effect=late_child),
+            patch('original_engine.continuity.page_status', return_value=('verified', 'doc')),
+        ):
+            outcome = observe_attached(self.task, self.relay, 'sid', proof, interval=0.001)
+        self.assertFalse(outcome['success'])
+        self.assertEqual(self.task.phase, 'unconfirmed')
+        self.assertTrue(self.relay.private_residue)
+
     def test_pause_during_action_cancels_pending_request_not_the_task(self):
         req = self.task.pending = Mock()
         with self.task.writer():

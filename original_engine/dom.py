@@ -38,7 +38,7 @@ DOM = with_surfaces(r"""(spec => {
     if(spec.document && page.document!==spec.document)return status('document_changed');
     const modals=layers.nodes;
     const text=n=>(n.getAttribute('aria-label')||n.innerText||'').trim();
-    if(find(document,'input[type=password],input[autocomplete=one-time-code],iframe[src*="captcha" i],iframe[title*="challenge" i]').length)
+    if(find(document,'input[type=password],input[autocomplete~=one-time-code i],iframe[src*="captcha" i],iframe[title*="challenge" i]').length)
       return status('private_or_verification');
     const proof=find(document,'h1,h2,h3,[role=heading],[role=status]').filter(n=>text(n)===spec.expect);
     const modal=layers.front();
@@ -65,7 +65,7 @@ DOM = with_surfaces(r"""(spec => {
     if(spec.mode==='page'&&!title)return {status:'dialog_pending',origin:page.origin,document:page.document};
     return status('dialog_pending');
   }
-  if (find(document,'input[type=password],input[autocomplete=one-time-code],iframe[src*="captcha" i]').length)
+  if (find(document,'input[type=password],input[autocomplete~=one-time-code i],iframe[src*="captcha" i]').length)
     return status('private_or_verification');
   if (spec.mode==='page') return {status:'page',page};
   const previous=spec.page;
@@ -141,7 +141,7 @@ DOM = with_surfaces(r"""(spec => {
   if(!title)return query(document,location,performance,innerWidth);
   if(surfaces(document).nodes.length)
     return status('dialog_pending');
-  if(find(document,'input[type=password],input[autocomplete=one-time-code],iframe[src*="captcha" i]').length)
+  if(find(document,'input[type=password],input[autocomplete~=one-time-code i],iframe[src*="captcha" i]').length)
     return status('private_or_verification');
   const frames=find(document,'iframe[title]').filter(n=>n.title===title);
   if(frames.length!==1)return status('frame_unavailable');

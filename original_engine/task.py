@@ -57,6 +57,7 @@ class Task:
         self.pause_epoch = 0
         self.observation_end = None
         self.observation_signal = None
+        self._private_binding = None
 
     @property
     def phase(self):
@@ -87,6 +88,9 @@ class Task:
             if self.lock.locked():
                 return False
             self._target = target or self.engine.target
+            if self._private_binding and self._target != self.engine.target:
+                self._target = None
+                return False
             if not self._target:
                 return False
             self._until = self.clock() + ttl if ttl is not None else None
@@ -120,10 +124,12 @@ class Task:
             return True
 
     @contextmanager
-    def writer(self, *, read=False):
+    def writer(self, *, read=False, private=False):
         with self._state:
             if self.phase == 'stopped':
                 raise EngineError('invalid_engine_lifecycle')
+            if self._private_binding and not private:
+                raise EngineError('private_pending')
             if self.phase != 'active' and not (read and self.phase == 'unconfirmed'):
                 raise EngineError('task_' + self.phase)
             if not self.lock.acquire(blocking=False):
@@ -210,6 +216,20 @@ class Task:
         return self.phase == 'active' and not self.engine.relay.dialog_sessions and not self.popup()
 
     def perform(self, action, *, url=None, target=None, intent=None, catalog=None):
+        if self._private_binding:
+            if action == 'inspect' and url is None and target in (None, self.engine.target):
+                with self.writer(read=True, private=True):
+                    return dict(
+                        success=True,
+                        executor='independent',
+                        target=self.engine.target,
+                        state=dict(interruption='private_pending'),
+                    )
+            if action == 'open' and target is None and intent is None and catalog is None:
+                from .private_session import leave_private
+
+                return leave_private(self, url)
+            raise EngineError('private_pending')
         if (
             action == 'act'
             and self.phase == 'unconfirmed'
