@@ -68,6 +68,24 @@ class RuntimeTests(unittest.TestCase):
         self.assertFalse(task.resume('chat','parked'))
         self.assertEqual(task.phase,'stopped')
 
+    def test_focus_before_first_workspace_write_and_link_refusal(self):
+        path = self.home / 'host' / 'plugin-data' / 'fresh'
+        task = Task(Identity(path,'chat','first','local','Default'),sys.executable,Mock())
+        self.assertFalse(path.exists())
+        with task.native_focus():
+            self.assertEqual(path.stat().st_mode & 0o777, 0o700)
+            self.assertEqual((path / '.chrome-focus').stat().st_mode & 0o777, 0o600)
+        (path / '.chrome-focus').unlink()
+        (path / '.chrome-focus').symlink_to(self.home / 'other')
+        with self.assertRaisesRegex(EngineError,'focus_unavailable'), task.native_focus():
+            self.fail()
+        self.assertFalse((self.home / 'other').exists())
+        alias = self.home / 'redirect'
+        alias.symlink_to(path, target_is_directory=True)
+        denied = Task(Identity(alias,'chat','second','local','Default'),sys.executable,Mock())
+        with self.assertRaisesRegex(EngineError,'workspace_unavailable'), denied.native_focus():
+            self.fail()
+
     def test_focus_conflict_does_not_steal_other_writer(self):
         a, b = self.task(), self.task('b')
         with a.native_focus():

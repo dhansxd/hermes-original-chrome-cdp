@@ -1,6 +1,7 @@
 """Execution boundary shared by standalone and the plugin's tool adapter."""
 
 import os
+import stat
 import time
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -24,6 +25,17 @@ class Identity:
             self.workspace.is_absolute() and self.conversation and self.task and self.device and self.profile
         ):
             raise EngineError('invalid_identity')
+
+    def prepare_workspace(self):
+        """A fresh host can return its plugin-data path before the directory exists."""
+        try:
+            self.workspace.mkdir(mode=0o700, parents=True, exist_ok=True)
+            info = self.workspace.lstat()
+        except OSError:
+            raise EngineError('workspace_unavailable') from None
+        if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid():
+            raise EngineError('workspace_unavailable')
+        return self.workspace
 
 
 class Task:
@@ -138,8 +150,15 @@ class Task:
         import fcntl
 
         with self.writer():
-            path = self.identity.workspace / '.chrome-focus'
-            fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+            workspace = self.identity.prepare_workspace()
+            try:
+                root = os.open(workspace, os.O_RDONLY | os.O_NOFOLLOW | os.O_DIRECTORY)
+                try:
+                    fd = os.open('.chrome-focus', os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600, dir_fd=root)
+                finally:
+                    os.close(root)
+            except OSError:
+                raise EngineError('focus_unavailable') from None
             with os.fdopen(fd, 'r+') as stream:
                 try:
                     fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)

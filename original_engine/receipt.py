@@ -55,7 +55,7 @@ def receive_new(identity, target, document, order, source, *, active, vault=None
     if vault.workspace != workspace.resolve():
         return dict(success=False, creation='not_attempted', storage='unavailable', label=order.label)
     ref = vault.reference(d, identity.device, order.label)
-    ledger = workspace / 'automations.sqlite3'
+    ledger = identity.prepare_workspace() / 'automations.sqlite3'
     if ledger.is_symlink():
         raise ValueError('unexpected_ledger')
     receipt = key(order.origin, order.account, order.project, order.event)

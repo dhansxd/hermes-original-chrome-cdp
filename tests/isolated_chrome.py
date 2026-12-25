@@ -56,7 +56,9 @@ class Lab:
 
 
 @contextmanager
-def browser(*, initialized=False, public_example=False, public_iana=False, local_cert_pin=None):
+def browser(*, initialized=False, public_example=False, public_iana=False, local_cert_pin=None, profile=None):
+    if profile not in (None, 'Default', 'Profile 1'):
+        raise ValueError('Unexpected test profile')
     if not os.environ.get('OC_DISPOSABLE_TEST') == 'yes':
         raise RuntimeError('Set OC_DISPOSABLE_TEST=yes in a disposable HOME only')
     with tempfile.TemporaryDirectory(prefix='oc-chrome-', dir='/tmp') as directory:
@@ -65,6 +67,7 @@ def browser(*, initialized=False, public_example=False, public_iana=False, local
         def launch():
             return subprocess.Popen([
                 CHROME, '--user-data-dir=' + str(data), '--headless=new', '--remote-debugging-port=0',
+                *(['--profile-directory='+profile] if profile else []),
                 *(['--ignore-certificate-errors-spki-list='+local_cert_pin] if local_cert_pin else []),
                 '--no-first-run', '--no-default-browser-check', '--disable-sync', '--disable-extensions',
                 '--disable-background-networking', '--disable-component-update', '--disable-crash-reporter',

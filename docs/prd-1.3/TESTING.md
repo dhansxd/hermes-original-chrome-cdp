@@ -37,6 +37,8 @@ labrun core python tests/private_window.py
 mkdir -m 700 "$lab/ui"
 labrun core python tests/private_ui_chrome.py "$lab/ui"
 main python tests/main_engine.py "$lab/engine"
+main python tests/main_family.py "$lab/engine" Default
+main python tests/main_family.py "$lab/engine" "Profile 1"
 main python tests/main_engine.py "$lab/engine" --mode native
 main python tests/main_channels.py "$lab/engine"
 main python tests/measure_start.py "$lab/engine" "$lab/old" native --count 30
