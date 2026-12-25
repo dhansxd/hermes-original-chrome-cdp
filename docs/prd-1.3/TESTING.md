@@ -68,3 +68,24 @@ done
 ```
 
 Tiga korpus terpisah, 30 permintaan per kombinasi. Varied: tests/selection-id.json dibekukan dengan SHA-256 64f87a016e16d17daa41a806a9855b68d49d71d767dc331480c72c42cc15c5ae. Urutan kategori 10 paket, 10 kontrol dan 10 DOM. Konteks sesi host dirotasi Desktop/CLI/Telegram, masing-masing 10. Ini menguji skema dan bagian instruksi provider yang disediakan host, bukan klien fisik, seluruh prompt percakapan, kredensial atau pengiriman pesan. Nama alat pertama dihitung persis, tanpa menerjemahkan helper atau mencoba ulang. Ukuran tambahan shape_and_url: mandiri mengusulkan open atau new_tab dengan URL yang diminta dan tanpa aksi lain; native menyertakan URL di code yang dapat diurai sebagai Python. Bukan pengujian kebenaran kode atau keberhasilan navigasi. Program uji pilihan tidak mengeksekusi keluaran model.
+
+### V38 · Read and reversible draft at an isolated loopback site
+
+Run sequentially on H1. A new test-only Hermes home opts into local development URLs for the disposable server only during this test. No changes to product or daily settings. This is not the public site or installer test. Chrome is isolated with external DNS disabled. Only three exact reviewed native scripts can be approved. The test controller handles navigation and teardown directly; the plugin performs the measured read and save. No model, existing account or production site. The intermediate pin measures the behavior before client reuse.
+
+```bash
+mkdir -p "$lab/src/measure-e2f6220" "$lab/logs"
+git archive e2f6220 | tar -xf - -C "$lab/src/measure-e2f6220"
+prefix="$lab/logs/draft"
+for pin in github-b445451 installed-f923cc99 measure-e2f6220 native independent; do
+  root="$lab/src/$pin"; mode=native
+  case "$pin" in
+    measure-e2f6220) mode=independent ;;
+    native|independent) root="$PWD"; mode="$pin" ;;
+  esac
+  main python tests/measure_draft.py "$lab/engine" "$root" "$mode" --count 30 >"$prefix-$pin.log" 2>&1 || exit 1
+done
+labrun core python scripts/report_draft.py "$prefix" "$lab/DRAFT.csv"
+```
+
+The report exits 2 when either comparable warm ready or first-action p95 is over 115% of either baseline. It requires both cold and warm records for every trial and matched create/undo counts. This is not a release approval.
