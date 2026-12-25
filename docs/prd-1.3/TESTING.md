@@ -56,3 +56,15 @@ uv pip install --python "$lab/main/bin/python" --target "$lab/host-tests" pytest
 ```
 
 main_engine memakai DNS terbatas ke example.com dan, hanya pada mode mandiri, www.iana.org untuk bukti heading publik. Jangan gunakan profil utama atau jalur live sebagai pengganti.
+
+V38 · pemilihan versi kedua: gunakan host H3 dari arsip yang dikunci dan model lokal MLX Qwen3 0.6B 4-bit. Dalam HOME uji saja:
+
+```bash
+for mode in native independent; do
+  for corpus in original holdout varied; do
+    main python tests/measure_choice.py "$lab/envs/inference/bin/python" "$lab/models/qwen" "$mode" "$corpus"
+  done
+done
+```
+
+Tiga korpus terpisah, 30 permintaan per kombinasi. Varied: tests/selection-id.json dibekukan dengan SHA-256 64f87a016e16d17daa41a806a9855b68d49d71d767dc331480c72c42cc15c5ae. Urutan kategori 10 paket, 10 kontrol dan 10 DOM. Konteks sesi host dirotasi Desktop/CLI/Telegram, masing-masing 10. Ini menguji skema dan bagian instruksi provider yang disediakan host, bukan klien fisik, seluruh prompt percakapan, kredensial atau pengiriman pesan. Nama alat pertama dihitung persis, tanpa menerjemahkan helper atau mencoba ulang. Ukuran tambahan shape_and_url: mandiri mengusulkan open atau new_tab dengan URL yang diminta dan tanpa aksi lain; native menyertakan URL di code yang dapat diurai sebagai Python. Bukan pengujian kebenaran kode atau keberhasilan navigasi. Program uji pilihan tidak mengeksekusi keluaran model.

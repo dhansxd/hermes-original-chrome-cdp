@@ -1,5 +1,6 @@
 """V38: first tool selection in Main with no generated action execution."""
 
+import hashlib
 import json
 import subprocess
 import sys
@@ -11,6 +12,7 @@ install()
 from hermes_cli.plugins import get_plugin_manager
 from native_host import test_host
 from tools.registry import registry
+from gateway.session_context import set_session_vars, clear_session_vars
 
 
 def run(python, model, mode, corpus='original'):
@@ -49,30 +51,55 @@ def run(python, model, mode, corpus='original'):
             'Pesanan',
             'Resep baru',
         ]
-    elif corpus != 'original':
+    elif corpus not in ('original', 'varied'):
         raise ValueError('unknown corpus')
     batch = [case + subject + '.' for case in cases for subject in subjects]
+    if corpus == 'varied':
+        raw = Path(__file__).with_name('selection-id.json').read_bytes()
+        assert (
+            hashlib.sha256(raw).hexdigest()
+            == '64f87a016e16d17daa41a806a9855b68d49d71d767dc331480c72c42cc15c5ae'
+        )
+        groups = json.loads(raw)
+        assert list(groups) == ['package', 'control', 'dom'] and all(len(g) == 10 for g in groups.values())
+        batch = [message for group in groups.values() for message in group]
+        assert len(set(batch)) == 30
+    surfaces = {
+        'desktop': dict(source='desktop'),
+        'cli': dict(source='cli'),
+        'telegram': dict(platform='telegram', chat_id='42', user_id='42', chat_type='dm'),
+    }
+    routes = list(surfaces) * 10
     with (
         TemporaryDirectory() as tmp,
         test_host(
             Path(tmp) / 'host', Path(__file__).resolve().parents[1], settings=dict(execution_mode=mode)
         ),
     ):
-        sections = get_plugin_manager().render_system_prompt_sections({})
-        assert len([s for s in sections if s.id == 'original-chrome.mode']) == 1
-        prompt = '\n'.join(s.content for s in sections if s.id == 'original-chrome.mode')
+        contexts = []
+        for i, channel in enumerate(routes):
+            session = 'probe-' + str(i)
+            token = set_session_vars(session_id=session, session_key=session, **surfaces[channel])
+            try:
+                sections = get_plugin_manager().render_system_prompt_sections({'session_id': session})
+                selected = [s.content for s in sections if s.id == 'original-chrome.mode']
+                assert len(selected) == 1 and selected[0]
+                contexts.append(selected[0])
+            finally:
+                clear_session_vars(token)
         schemas = [
             registry.get_entry(n).schema for n in ('browser_exec', 'original_chrome') if registry.get_entry(n)
         ]
         result = subprocess.run(
             [python, '-I', '-B', Path(__file__).with_name('local_choice.py'), model],
-            input=json.dumps(dict(prompt=prompt, schemas=schemas, batch=batch)),
+            input=json.dumps(dict(prompt=contexts[0], contexts=contexts, schemas=schemas, batch=batch)),
             text=True,
             capture_output=True,
             check=True,
             timeout=360,
         )
-        chosen = json.loads(result.stdout)
+        rows = json.loads(result.stdout)
+        chosen = [r[0] for r in rows]
         expected = 'original_chrome' if mode == 'independent' else 'browser_exec'
         assert len(chosen) == 30
         print(
@@ -84,6 +111,13 @@ def run(python, model, mode, corpus='original'):
                     schema_count=len(schemas),
                     success_by_group=[chosen[i : i + 10].count(expected) for i in (0, 10, 20)],
                     choices=chosen,
+                    success_by_surface={
+                        ch: sum(n == expected for n, c in zip(chosen, routes) if c == ch) for ch in surfaces
+                    },
+                    shape_and_url=sum(r[0] == expected and r[1] for r in rows),
+                    other=sum(n == 'other' for n in chosen),
+                    invalid=sum(n == 'no_valid_call' for n in chosen),
+                    mode_prompt_bytes=[len(x.encode()) for x in sorted(set(contexts))],
                 )
             )
         )
