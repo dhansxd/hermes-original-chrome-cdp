@@ -166,3 +166,53 @@ class PrivateChannels(unittest.TestCase):
                         choose.assert_not_called()
                 finally:
                     request.receive(destination.owner, 'cancel')
+
+    def test_tui_hidden_input_on_raw_pty_collects_a_line_and_restores_mode(self):
+        import tty
+        import time
+
+        master, slave = pty.openpty()
+        self.addCleanup(os.close, master)
+        self.addCleanup(os.close, slave)
+        tty.setraw(slave)
+        before = termios.tcgetattr(slave)
+        with ThreadPoolExecutor(1) as pool:
+            result = pool.submit(terminal, self.r, fd=slave)
+            try:
+                self.assertTrue(select.select([master], [], [], 2)[0])
+                line = os.read(master, 2048)
+                for public in (b'profile', b'test', b'pin', b'300s'):
+                    self.assertIn(public, line)
+                os.write(master, self.marker[:4].encode())
+                time.sleep(0.12)
+                self.assertFalse(result.done())
+                self.assertFalse(select.select([master], [], [], 0.02)[0])
+                os.write(master, self.marker[4:].encode() + b'\r')
+                self.assertEqual(result.result(2), 'used')
+                self.assertEqual(termios.tcgetattr(slave), before)
+                self.assertFalse(select.select([master], [], [], 0.03)[0])
+            finally:
+                self.r.receive('owner', 'cancel')
+
+    def test_private_metadata_and_liveness_do_not_consume_the_request(self):
+        account = 'sample@example.invalid'
+        req = Request(
+            self.d,
+            lambda: self.d,
+            lambda *_: True,
+            field='Access code',
+            account=account,
+            project='Site settings',
+            clock=lambda: self.now,
+        )
+        self.assertEqual(req.receive('other', 'status'), 'not_authorized')
+        self.assertEqual(req.receive('owner', 'status'), 'waiting')
+        self.assertNotIn(account, json.dumps(req.describe()))
+        self.assertNotIn(account, req.summary())
+        self.assertIn('s•••e', req.summary())
+        self.assertEqual(req.describe()['field'], 'Access code')
+        self.assertEqual(req.describe()['project'], 'Site settings')
+        self.assertEqual(req.receive('owner', 'use', self.marker), 'used')
+        self.assertEqual(req.receive('owner', 'status'), 'inactive')
+        with self.assertRaises(ValueError):
+            Request(self.d, lambda: self.d, lambda *_: True, field='Access\ncode')

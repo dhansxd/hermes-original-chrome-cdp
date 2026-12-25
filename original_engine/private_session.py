@@ -209,6 +209,9 @@ def prompt(task, owner, spec, present, *, vault=None, proof=None, announce=None)
             allow_save=bool(label),
             choose=choose if label else None,
             label=label,
+            field=spec['field'],
+            project=spec.get('project'),
+            account=spec.get('account'),
         )
         with task._state:
             if task.phase != 'active':

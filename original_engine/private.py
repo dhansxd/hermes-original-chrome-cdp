@@ -12,6 +12,8 @@ from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
 
+from .private_ui import LOCAL_PAGE
+
 
 @dataclass(frozen=True)
 class Destination:
@@ -52,6 +54,9 @@ class Request:
         allow_save=False,
         choose=None,
         label=None,
+        field=None,
+        account=None,
+        project=None,
     ):
         self.destination = destination
         self._current = current
@@ -64,6 +69,35 @@ class Request:
         self.allow_save = allow_save
         self._choose = choose
         self.label = label
+        for text in (field, project, account, label):
+            if text is not None and (not isinstance(text, str) or not text.isprintable() or len(text) > 160):
+                raise ValueError('invalid_description')
+        self.field = field
+        self.project = project
+        # Hints help distinguish accounts but are never used as proof.
+        self.hint = None
+        if account:
+            name = account.partition('@')[0]
+            self.hint = name[:1] + '•••' + (name[-1:] if len(name) > 3 else '')
+
+    def summary(self):
+        d = self.destination
+        return ' · '.join(
+            x
+            for x in (
+                'Original Chrome',
+                d.origin,
+                d.profile,
+                d.purpose,
+                self.project,
+                self.hint,
+                self.field,
+                d.kind,
+                self.label,
+                str(self.describe()['seconds']) + 's',
+            )
+            if x
+        )
 
     def describe(self):
         d = self.destination
@@ -71,6 +105,9 @@ class Request:
             origin=d.origin,
             kind=d.kind,
             purpose=d.purpose,
+            field=self.field,
+            project=self.project,
+            account_hint=self.hint,
             profile=d.profile,
             save=self.allow_save,
             label=self.label,
@@ -99,6 +136,8 @@ class Request:
                 return 'inactive'
             if self.deadline <= self._clock():
                 return self._finish('expired')
+            if action == 'status':
+                return self._status
             if action == 'cancel':
                 return self._finish('cancelled')
             if action in ('stored', 'generate'):
@@ -152,7 +191,9 @@ def _terminal(request, *, fd=None, save=False):
         return request.status
     original = termios.tcgetattr(fd)
     hidden = termios.tcgetattr(fd)
-    hidden[3] &= ~(termios.ECHO | termios.ECHONL)
+    # A TUI can leave the terminal in raw mode. A partial keystroke is not a response.
+    hidden[0] = (hidden[0] | termios.ICRNL) & ~(termios.INLCR | termios.IGNCR)
+    hidden[3] = (hidden[3] | termios.ICANON) & ~(termios.ECHO | termios.ECHONL)
     data = bytearray()
     try:
         termios.tcsetattr(fd, termios.TCSAFLUSH, hidden)
@@ -162,22 +203,7 @@ def _terminal(request, *, fd=None, save=False):
                 choices += '; 3 use stored'
             if request.describe()['generate']:
                 choices += '; 4 generate and save'
-            os.write(
-                fd,
-                (
-                    'Original Chrome · '
-                    + request.destination.origin
-                    + ' · '
-                    + request.destination.profile
-                    + ' · '
-                    + request.destination.kind
-                    + ' · '
-                    + request.label
-                    + '\n'
-                    + choices
-                    + ': '
-                ).encode(),
-            )
+            os.write(fd, (request.summary() + '\n' + choices + ': ').encode())
             while request.status == 'waiting' and not select.select([fd], [], [], 0.1)[0]:
                 pass
             if request.status != 'waiting':
@@ -190,22 +216,13 @@ def _terminal(request, *, fd=None, save=False):
             if reply not in (b'1', b'2'):
                 return request.receive(request.destination.owner, 'cancel')
             save = reply == b'2'
-        os.write(
-            fd,
-            (
-                'Original Chrome · '
-                + request.destination.origin
-                + ' · '
-                + request.destination.kind
-                + ' (empty cancels): '
-            ).encode(),
-        )
+        os.write(fd, (request.summary() + ' (empty cancels): ').encode())
         while request.status == 'waiting':
             if select.select([fd], [], [], 0.1)[0]:
                 data.extend(os.read(fd, 8193))
                 if not data or data == b'\n':
                     return request.receive(request.destination.owner, 'cancel')
-                if not data.endswith(b'\n'):
+                if not data.endswith(b'\n') or any(byte in data for byte in (0, 3, 4, 27)):
                     return request.receive(request.destination.owner, 'cancel')
                 return request.receive(
                     request.destination.owner, 'save' if save else 'use', data[:-1].decode('utf8')
@@ -265,7 +282,8 @@ class _Handler(BaseHTTPRequestHandler):
         self.send_header(
             'Content-Security-Policy',
             "default-src 'none'; frame-ancestors 'none'; form-action 'none'; "
-            "base-uri 'none'; connect-src 'self'; script-src 'nonce-" + (nonce or 'none') + "'",
+            f"base-uri 'none'; connect-src 'self'; script-src 'nonce-{nonce or 'none'}'; "
+            f"style-src 'nonce-{nonce or 'none'}'",
         )
         self.end_headers()
         self.wfile.write(data)
@@ -275,7 +293,7 @@ class _Handler(BaseHTTPRequestHandler):
         if self.path != '/' or self.headers.get('Host') != form.host:
             return self._reply(404)
         nonce = secrets.token_urlsafe(24)
-        self._reply(200, _PAGE.replace('NONCE', nonce), nonce)
+        self._reply(200, LOCAL_PAGE.replace('NONCE', nonce), nonce)
 
     def do_POST(self):
         form = self.server.form
@@ -303,46 +321,3 @@ class _Handler(BaseHTTPRequestHandler):
         except (TypeError, ValueError, KeyError, RecursionError, OSError):
             return self._reply(400)
         self._reply(200, result)
-
-
-_PAGE = """<!doctype html><meta charset=utf-8><title>Original Chrome · Private input</title>
-<h2>Original Chrome</h2><p id=scope>Checking request…</p>
-<form hidden autocomplete=off><label>Private value <input type=password autocomplete=off required></label>
-<button value=use>Use once</button><button value=save hidden>Use and save</button>
-<button value=stored hidden formnovalidate>Use stored</button>
-<button value=generate hidden formnovalidate>Generate and save</button>
-<button value=cancel formnovalidate>Cancel</button></form>
-<script nonce=NONCE>
-(async () => {
- const key = location.hash.slice(1);
- history.replaceState(null, '', '/');
- const form = document.querySelector('form'), field = document.querySelector('input');
- const scope = document.getElementById('scope');
- async function send(action, value, keepalive=false) {
-   const r = await fetch('/input',{method:'POST',cache:'no-store',credentials:'omit',keepalive,
-      headers:{'Content-Type':'application/json','X-Private-Request':key},
-      body:JSON.stringify({action,value})});
-   if (!r.ok) throw Error();
-   return r.text();
- }
- let active = false;
- try {
-   const d = JSON.parse(await send('describe'));
-   scope.textContent = [d.origin,d.profile,d.kind,d.purpose,d.label].filter(Boolean).join(' · ');
-   document.querySelector('[value=stored]').hidden = !d.stored;
-   document.querySelector('[value=generate]').hidden = !d.generate;
-   setTimeout(()=>{field.value='';form.hidden=true;if(active)scope.textContent='Expired';active=false;},d.seconds*1000);
-   document.querySelector('[value=save]').hidden = !d.save;
-   active = true; form.hidden = false;
- } catch { scope.textContent = 'Request unavailable'; return; }
- addEventListener('pagehide', () => { field.value=''; if(active) send('cancel',undefined,true).catch(()=>{}); });
- form.onsubmit = async event => {
-   event.preventDefault(); if (!active) return;
-   active = false; form.hidden = true;
-   const action = event.submitter?.value || 'use';
-   const response = send(action, ['use','save'].includes(action) ? field.value : undefined);
-   field.value='';
-   try {scope.textContent=await response;} catch {scope.textContent='Unconfirmed';}
- };
-})();
-</script>"""

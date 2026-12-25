@@ -13,7 +13,8 @@ from http.server import ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qsl, urlsplit
 
-from .private import _Handler, _PAGE
+from .private import _Handler
+from .private_ui import MINI_PAGE
 from .panel import Panel
 
 # https://core.telegram.org/bots/webapps#validating-data-for-third-party-use
@@ -115,68 +116,13 @@ class Launches:
             self.drop(start)
 
 
-_PANEL = """
-if (d.panel) {
- const box=document.createElement('section');
- scope.after(box);
- let busy=false, ended=false;
- function button(label,action,data) {
-   const el=document.createElement('button');
-   el.textContent=label; el.type='button'; box.append(el);
-   el.onclick=async()=>{
-     if(busy||ended)return;
-     busy=true;box.replaceChildren();
-     try {
-       const result=await send(action,data);
-       if(result==='stopped')ended=true;
-       scope.textContent=result;
-     }catch{ended=true;scope.textContent='Disconnected';}
-     finally{busy=false;}
-     if(!ended)refresh();
-   };
- }
- async function refresh(){
-   if(ended||busy)return;
-   busy=true;
-   try {
-     const r=JSON.parse(await send('status'));
-     scope.textContent=[r.connected?'Online':'Disconnected',r.phase,
-                       r.private?'Private · hidden':'Status only',
-                       (r.remaining<=30?'Expiring · ':'')+r.remaining+'s'].join(' · ');
-     box.replaceChildren();
-     for(const t of r.tabs)button((t.view?'✓ ':'')+(t.child?'Popup ':'Tab ')+t.slot+
-                              (t.current?' · target':''),'select',{revision:r.revision,slot:t.slot});
-     if(r.connected)button(r.phase==='paused'?'Resume checks':'Pause · use Chrome locally',
-                            r.phase==='paused'?'resume':'pause',{revision:r.revision});
-     button('Stop','stop',{revision:r.revision});
-   }catch{ended=true;box.replaceChildren();scope.textContent='Disconnected or finished. Reopen the status link if paused.';}
-   finally{busy=false;}
- }
- await refresh();const timer=setInterval(refresh,1200);
- addEventListener('pagehide',()=>{ended=true;clearInterval(timer);send('cancel',undefined,true).catch(()=>{});});
- return;
-}
-"""
-
-_MINI_PAGE = _PAGE.replace(
-    'const key = location.hash.slice(1);',
-    # A reused WebView may navigate only the fragment. Destroy the old UI before accepting a fresh launch.
-    "addEventListener('hashchange',()=>{if(new URLSearchParams(location.hash.slice(1)).has('tgWebAppData'))"
-    "{document.querySelector('input').value='';document.querySelector('form').hidden=true;location.reload();}});"
-    "let key=new URLSearchParams(location.hash.slice(1)).get('tgWebAppData') || '';",
-).replace(
-    "const d = JSON.parse(await send('describe'));",
-    "const d=JSON.parse(await send('describe')); key=d.access; delete d.access;" + _PANEL,
-)
-
-
 class MiniHandler(_Handler):
     def do_GET(self):
         form = self.server.form
         if self.headers.get('Host') != form.host or self.path.partition('?')[0] != '/':
             return self._reply(404)
         nonce = secrets.token_urlsafe(24)
-        self._reply(200, _MINI_PAGE.replace('NONCE', nonce), nonce)
+        self._reply(200, MINI_PAGE.replace('NONCE', nonce), nonce)
 
     def do_POST(self):
         form = self.server.form

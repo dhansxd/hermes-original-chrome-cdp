@@ -153,7 +153,7 @@ def run(runtime):
                     wait(lambda: js("document.querySelectorAll('section button').length===4"))
                     assert task.phase == 'paused' and task.engine.target == target
                     assert prior.receive('42', 'stop', dict(revision=panel.seq)) == 'inactive'
-                    assert js("document.querySelectorAll('section button')[2].textContent==='Resume checks'")
+                    assert js("document.querySelectorAll('section button')[2].dataset.action==='resume'")
                     js("document.querySelectorAll('section button')[2].click()")
                     wait(lambda: task.phase == 'active')
                     assert task.engine.target == target

@@ -33,6 +33,8 @@ for test in standalone_lifecycle page_lifecycle_chrome task_restart late_submit_
   labrun core python "tests/$test.py" "$lab/engine"
 done
 labrun core python tests/private_window.py
+mkdir -m 700 "$lab/ui"
+labrun core python tests/private_ui_chrome.py "$lab/ui"
 main python tests/main_engine.py "$lab/engine"
 main python tests/main_engine.py "$lab/engine" --mode native
 main python tests/main_channels.py "$lab/engine"

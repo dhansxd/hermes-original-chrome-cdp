@@ -95,7 +95,7 @@ class Panel:
         return 'waiting'
 
     def describe(self):
-        return dict(panel=True)
+        return dict(panel=True, profile=self.task.identity.profile)
 
     def close(self):
         with self.lock, self.task._state:
