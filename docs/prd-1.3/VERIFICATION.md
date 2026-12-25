@@ -11,7 +11,7 @@ LULUS = bukti pada ruang lingkup skenario di bawah. PARSIAL = ada pengujian teta
 | V05 | PARSIAL | Google Chrome terpasang, direktori data sementara, startup dan pemeriksaan profil; launch/consent interaktif dan profil berakun tidak diuji. |
 | V06 | LULUS | owned_engine 5 origin, 5 tab, 1 jendela, kembali tab kedua. standalone_lifecycle juga memeriksa aksi pertama new_tab tanpa sisa seed. |
 | V07 | LULUS | [G2](G2.md) popup_chrome 3/3, dua origin HTTPS uji dan dua tugas. Per putaran: popup batal bukan sukses, satu login terverifikasi di induk, tab manual dalam jendela tugas selamat. Bukan penyedia akun eksternal. |
-| V08 | PARSIAL | [G2](G2.md) main_family H3/H4 × dua profil terpisah: parent, peer, child; dua konflik fokus ditolak per putaran, pergantian akun uji terdeteksi. Belum lintas profil dalam satu proses atau akun nyata. |
+| V08 | PARSIAL | [G2](G2.md) H3/H4 × 4 pasang profil, 24 tugas, 16 penolakan konflik fokus, 8 pergantian akun terdeteksi. Untuk profil berbeda: dua proses Chrome dan inventaris gabungan uji, belum satu proses desktop. |
 | V09 | LULUS | [G2](G2.md) H3/H4 keep dan Stop antarpercakapan. Freeze nyata menahan, resume target sama setelah thaw; discard, restart worker dan relay putus tidak mengadopsi pengganti. |
 | V10 | TERHALANG | Unit Windows tidak menggantikan SSH, reconnect dan cleanup perangkat nyata. |
 | V11 | LULUS | [G3](G3.md) intent_chrome: 4 rute via act, 3 draf, 0 publikasi. Workflow submit yang terlalu luas tidak dijalankan. |
