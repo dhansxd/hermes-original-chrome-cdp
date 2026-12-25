@@ -5,6 +5,7 @@ import os
 import platform
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -140,20 +141,39 @@ class Distribution:
             return {}
         _check_root(self.root)
         pointer = self.root / 'active.json'
-        if pointer.is_symlink():
-            raise EngineError('invalid_runtime_pointer')
-        if not pointer.exists():
+        try:
+            fd = os.open(pointer, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        except FileNotFoundError:
             return {}
-        data = json.loads(pointer.read_text())
-        if not isinstance(data, dict) or data.get('format') != _FORMAT:
+        except OSError:
+            raise EngineError('invalid_runtime_pointer') from None
+        try:
+            info = os.fstat(fd)
+            if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid()
+                    or not 0 < info.st_size <= 4096):
+                raise EngineError('invalid_runtime_pointer')
+            data = json.loads(os.read(fd, info.st_size))
+        except (OSError, ValueError, RecursionError):
+            raise EngineError('invalid_runtime_pointer') from None
+        finally:
+            os.close(fd)
+        if (not isinstance(data, dict) or type(data.get('format')) is not int
+                or data['format'] != _FORMAT or not isinstance(data.get('current'), dict)):
             raise EngineError('invalid_runtime_pointer')
         return data
 
-    def _verify(self, item):
-        if not item:
+    @staticmethod
+    def _descriptor(item):
+        if item is None:
             raise EngineError('engine_not_installed')
-        if not isinstance(item, dict) or not re.fullmatch('[a-f0-9]{32}', str(item.get('slot'))):
+        if not isinstance(item, dict) or any(
+                not isinstance(item.get(field), str)
+                or not re.fullmatch('[a-f0-9]{%d}' % length, item[field])
+                for field, length in (('slot', 32), ('lock', 64), ('digest', 64))):
             raise EngineError('invalid_runtime_pointer')
+
+    def _verify(self, item):
+        self._descriptor(item)
         slot = self.root / item['slot']
         _check_root(slot)
         python = slot / 'bin/python'
@@ -161,9 +181,21 @@ class Distribution:
             raise EngineError('runtime_integrity_error')
         return python
 
+    def _intact(self, *candidates):
+        # Only retain a known working rollback pointer. Never pick an unrecorded directory,
+        # nor delete a damaged slot that another process may still be using.
+        for item in candidates:
+            try:
+                self._verify(item)
+            except (EngineError, OSError):
+                continue
+            return item
+        return None
+
     def python(self):
         item = self._read().get('current')
-        if item and item.get('lock') != PIN:
+        self._descriptor(item)
+        if item['lock'] != PIN:
             raise EngineError('engine_upgrade_required')
         return self._verify(item)
 
@@ -181,7 +213,8 @@ class Distribution:
                     _build(slot, Path(scratch), offline)
                 new = dict(slot=slot.name, lock=PIN, digest=_digest(slot))
                 self._verify(new)
-                _publish(self.root, dict(format=_FORMAT, current=new, previous=old))
+                previous = self._intact(old, before.get('previous'))
+                _publish(self.root, dict(format=_FORMAT, current=new, previous=previous))
             except BaseException:
                 # Never delete a published slot, including a signal just after replace().
                 if self._read().get('current', {}).get('slot') != slot.name:
@@ -194,7 +227,8 @@ class Distribution:
             before = self._read()
             previous = before.get('previous')
             self._verify(previous)
-            _publish(self.root, dict(format=_FORMAT, current=previous, previous=before.get('current')))
+            next_backup = self._intact(before.get('current'))
+            _publish(self.root, dict(format=_FORMAT, current=previous, previous=next_backup))
             return 'rolled_back'
 
     def status(self):

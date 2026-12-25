@@ -39,7 +39,7 @@ LULUS = bukti pada ruang lingkup skenario di bawah. PARSIAL = ada pengujian teta
 | V33 | PARSIAL | provision mengikat identitas dan bukti proyek di Chrome; 1 penerbitan uji berulang 2 kali, bukan proyek eksternal atau penyimpanan sistem sungguhan. |
 | V34 | PARSIAL | test_receipt bentrok, mask, kegagalan simpan, callback terlambat. receipt_restart: 6 kill, 12 pemeriksaan pemulihan, 0 penerbitan ulang. Penyedia langsung sekali tampil belum tersedia. |
 | V35 | PARSIAL | [G4](G4.md): H1–H4 masing-masing 8 hasil hook, 3 replay SessionDB, 226 log, 89 sampel argv dan 212 berkas. H3 tambahan: 3 panggilan MLX lokal, 0 temuan. Uji terpisah 30 penanda, 20 interupsi dan 3 gambar UI. Belum seluruh sink crash, telemetry, WebView dan native. |
-| V36 | PARSIAL | distribution_lifecycle instal ulang offline, rusak, putus dan rollback, empat snapshot host. Update melalui pengelola resmi masih terblokir. |
+| V36 | PARSIAL | [G2](G2.md) publikasi runtime dihentikan paksa di dua batas, dependency hilang, rebuild, tiga rollback dan wheel rusak. Empat snapshot host. Update host dan plugin melalui pengelola resmi belum lulus. |
 | V37 | LULUS | 10 latihan interupsi menggunakan penyimpanan dan peluncur sementara serta uji scheduler terpisah. Ledger terbaru dipertahankan. |
 | V38 | GAGAL | [G5](G5.md): p95 hangat dan reduksi enumerasi memenuhi ambang, 300/300 draf dibatalkan. Korpus baru: native 28/30 dan mandiri 30/30 menurut nama alat, belum 30/30 keduanya. Format dan URL sesuai hanya untuk 20 dan 14. |
 | V39 | PARSIAL | Chrome asli terisolasi, example.com, transfer_chrome unggah dan unduh lokal 1/1, isi cocok. Windows, paket harian, transfer eksternal, login ponsel dan proyek eksternal tidak diaktifkan. |

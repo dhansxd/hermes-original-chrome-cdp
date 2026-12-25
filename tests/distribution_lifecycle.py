@@ -1,5 +1,9 @@
-"""Exercise two complete isolated installs, corruption, rollback and failed upgrade."""
+"""Exercise isolated installs, process interruption, dependency loss and repair."""
+
 import json
+import multiprocessing
+import os
+import signal
 import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -8,6 +12,35 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from original_engine import distribution as package
 from original_engine.harness import EngineError
+
+
+def interrupt(root, wheels, after):
+    # Only the isolated build child is terminated. Dependencies are already installed
+    # and verified in a fresh slot before the active pointer can change.
+    replace = os.replace
+
+    def publish(source, destination):
+        if Path(destination) != root / 'active.json':
+            return replace(source, destination)
+        if after:
+            replace(source, destination)
+        os.kill(os.getpid(), signal.SIGKILL)
+
+    with patch.object(package.os, 'replace', publish):
+        package.Distribution(root).install(offline=wheels, rebuild=True)
+
+
+def interrupted_build(engine, wheels, after):
+    child = multiprocessing.get_context('spawn').Process(target=interrupt, args=(engine.root, wheels, after))
+    child.start()
+    child.join(240)
+    if child.is_alive():
+        child.terminate()
+        child.join(10)
+        raise AssertionError('isolated runtime test worker timed out')
+    assert child.exitcode == -signal.SIGKILL
+    child.close()
+    return package.Distribution(engine.root)
 
 
 def run():
@@ -30,13 +63,22 @@ def run():
             else:
                 raise AssertionError('interrupted update succeeded')
         assert engine.python() == a
-        assert engine.install(offline=wheels, rebuild=True) == 'installed'
+        engine = interrupted_build(engine, wheels, False)
+        assert engine.python() == a
+        engine = interrupted_build(engine, wheels, True)
         b = engine.python()
         assert b != a and a.exists()
-        (b.parent / 'unexpected').touch()
+        dependency = next((b.parent.parent / 'lib').glob('python*/site-packages/browser_harness/__init__.py'))
+        dependency.unlink()
         assert engine.status() == 'runtime_integrity_error'
+        assert engine.install(offline=wheels, rebuild=True) == 'installed'
+        c = engine.python()
+        assert c not in (a, b)
         assert engine.rollback() == 'rolled_back'
         assert engine.python() == a
+        assert engine.rollback() == 'rolled_back' and engine.python() == c
+        assert engine.rollback() == 'rolled_back' and engine.python() == a
+        package._run([a, '-I', '-B', '-c', 'from browser_harness import helpers, run'], root)
         next(wheels.glob('browser_harness-*.whl')).write_bytes(b'corrupt')
         try:
             engine.install(offline=wheels, rebuild=True)
@@ -45,8 +87,21 @@ def run():
         else:
             raise AssertionError('corrupt artifact accepted')
         assert engine.python() == a
-        print(json.dumps(dict(offline_install=True, active_preserved=True,
-                              failed_upgrade=True, rollback=True, corrupt_wheel_rejected=True)))
+        print(
+            json.dumps(
+                dict(
+                    offline_install=True,
+                    active_preserved=True,
+                    interrupted_publications=2,
+                    missing_dependency=True,
+                    repaired=True,
+                    rollback_roundtrip=True,
+                    failed_upgrade=True,
+                    rollback=True,
+                    corrupt_wheel_rejected=True,
+                )
+            )
+        )
 
 
 if __name__ == '__main__':
