@@ -23,7 +23,10 @@ from dataclasses import replace
 class Page(Handler):
     def do_GET(self):
         body = b'<!doctype html><title>Private label</title><p aria-label="Account">Example</p>'
-        if self.path == '/complete':
+        if self.path == '/cookies':
+            body += b"""<dialog open aria-label="Cookies"><button onclick="this.closest('dialog').remove();
+              document.querySelector('h1').innerText='Preference saved'">Only necessary</button></dialog><h1></h1>"""
+        elif self.path == '/complete':
             body += b'<h1>Done</h1>'
         else:
             body += b'<dialog open>Cookie options</dialog><h1>Pending</h1>'
@@ -60,6 +63,23 @@ def run(runtime):
                     client.call('Target.detachFromTarget', dict(sessionId=sid))
 
             try:
+                peer.perform('open', url=origin + '/cookies')
+                intent = dict(
+                    origin=origin,
+                    area='Cookies',
+                    action='dialog.choose',
+                    label='Only necessary',
+                    expect='Preference saved',
+                )
+                assert peer.perform('act', intent=intent)['status'] == 'dialog_needs_decision'
+                peer.router.dialog_preferences = {
+                    origin: {'Cookies': dict(button=intent['label'], expect=intent['expect'])}
+                }
+                assert (
+                    peer.perform('act', intent=dict(intent, label='All'))['status'] == 'dialog_needs_decision'
+                )
+                assert peer.perform('act', intent=intent)['status'] == 'verified'
+                assert peer.perform('act', intent=intent)['status'] == 'verified'
                 peer.perform('open', url=origin + '/complete')
                 for i in range(5):
                     primary.perform('new_tab' if i else 'open', url=origin + ('/complete' if i < 4 else ''))

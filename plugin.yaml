@@ -30,6 +30,10 @@ config_schema:
     type: str
     default: ""
     description: Absolute plugin runtime root. Defaults to a private engine directory in the current plugin state.
+  dialog_preferences:
+    type: dict
+    default: {}
+    description: Explicit HTTPS site dialog choices keyed by exact origin and title; button and expected result required.
   private_telegram:
     type: dict
     default: {}

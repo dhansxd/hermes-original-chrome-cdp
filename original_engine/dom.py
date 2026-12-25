@@ -16,6 +16,28 @@ DOM = r"""(spec => {
     const items=[...document.querySelectorAll('[role=tab],nav a,nav button')];
     page.section=selected.map(n=>items.indexOf(n)).join(',');
   }
+  if(spec.mode==='dialog'){
+    if(location.protocol!=='https:' || location.origin!==spec.origin)return status('origin_changed');
+    if(spec.document && page.document!==spec.document)return status('document_changed');
+    const modals=find(document,'dialog[open],[role=dialog],[role=alertdialog],[aria-modal=true]');
+    const text=n=>(n.getAttribute('aria-label')||n.innerText||'').trim();
+    if(find(document,'input[type=password],input[autocomplete=one-time-code],iframe[src*="captcha" i]').length)
+      return status('private_or_verification');
+    const proof=find(document,'h1,h2,h3,[role=heading],[role=status]').filter(n=>text(n)===spec.expect);
+    if(!modals.length)return status(proof.length===1?'verified':'missing_dialog');
+    if(modals.length!==1 || proof.length)return status('ambiguous_dialog');
+    const modal=modals[0];
+    if(modal.getAttribute('aria-label')!==spec.area || modal.querySelector('input,form,iframe,[contenteditable]'))
+       return status('dialog_conflict');
+    const options=find(modal,'button').filter(n=>text(n)===spec.label);
+    if(options.length!==1)return status('ambiguous_control');
+    const n=options[0], b=n.getBoundingClientRect();
+    if(n.form || n.disabled || n.closest('[aria-disabled=true]') ||
+       !n.contains(document.elementFromPoint(b.x+b.width/2,b.y+b.height/2)))return status('obstructed');
+    if(!spec.press)return {status:'ready',document:page.document};
+    n.click();
+    return status('dispatched');
+  }
   if (find(document,'dialog[open],[role=alertdialog],[role=dialog],[aria-modal=true]').length)
     return status('dialog_pending');
   if (find(document,'input[type=password],input[autocomplete=one-time-code],iframe[src*="captcha" i]').length)

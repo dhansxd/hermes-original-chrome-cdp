@@ -4,7 +4,7 @@ from dataclasses import dataclass
 import time
 
 from .catalog import Catalog, safe_action, scope
-from .effects import effect
+from .effects import effect, key
 from .harness import EngineError
 from .jobs import workflow
 
@@ -62,6 +62,7 @@ class Router:
         self.catalog = Catalog(identity.workspace)
         self.clock = clock
         self.automations = {}
+        self.dialog_preferences = {}
         self._sequence = {}
 
     def page(self, frame=''):
@@ -118,9 +119,57 @@ class Router:
         except (KeyError, OSError, ValueError, TypeError):
             raise EngineError('package_inactive_or_changed') from None
 
+    def dialog(self, intent, active):
+        # A policy comes only from plugin settings. No inferred permission from page content.
+        prefs = self.dialog_preferences
+        site = prefs.get(intent.origin) if isinstance(prefs, dict) else None
+        rule = site.get(intent.area) if isinstance(site, dict) else None
+        if (
+            rule != {'button': intent.label, 'expect': intent.expect}
+            or not intent.area
+            or intent.role != 'button'
+            or intent.effect != 'navigate'
+            or intent.frame
+            or intent.event
+            or intent.account
+            or intent.object
+        ):
+            return {'status': 'dialog_needs_decision'}
+        spec = dict(
+            mode='dialog', origin=intent.origin, area=intent.area, label=intent.label, expect=intent.expect
+        )
+        first = self.engine.ui(spec)
+        if first['status'] != 'ready':
+            return dict(route='dialog', status=first['status'])
+        spec['document'] = first['document']
+
+        def check():
+            return self.engine.ui(spec)['status']
+
+        def press():
+            if active():
+                self.engine.ui(dict(spec, press=True))
+
+        result = effect(
+            self.identity.workspace,
+            intent.origin,
+            key(self.identity.device, self.identity.profile),
+            'dialog',
+            key(intent.area),
+            key(intent.label, intent.expect, spec['document']),
+            active=active,
+            inspect=check,
+            act=press,
+        )
+        if result['status'] == 'verified' and check() != 'verified':
+            result = {'status': 'unconfirmed'}
+        return dict(route='dialog', **result)
+
     def run(self, intent, *, active=lambda: True):
         if not active():
             return {'status': 'inactive'}
+        if intent.action == 'dialog.choose':
+            return self.dialog(intent, active)
         page = self.page(intent.frame)
         if intent.origin != page['origin']:
             return {'status': 'origin_changed'}
