@@ -76,6 +76,59 @@ class Controls(unittest.TestCase):
         self.assertEqual(self.action('resume', 2), 'reconcile')
         self.assertEqual(self.task.phase, 'paused')
 
+    def test_new_modal_or_popup_while_rechecking_keeps_pause(self):
+        self.assertEqual(self.action('pause', 0), 'paused')
+        for revision, mutation in enumerate(
+            (
+                lambda: self.relay.dialog_sessions.add('late'),
+                lambda: self.relay.owned_pages.add('late'),
+                lambda: self.relay.owned_pages.discard('tab'),
+                lambda: setattr(self.relay, 'disconnected', True),
+                lambda: setattr(self.relay, 'private_phase', True),
+            ),
+            1,
+        ):
+
+            def check():
+                mutation()
+                return [dict(targetId='tab', type='page')]
+
+            self.relay._inventory.side_effect = check
+            self.assertEqual(self.action('resume', revision), 'reconcile')
+            self.assertEqual(self.task.phase, 'paused')
+            self.relay.dialog_sessions.clear()
+            self.relay.owned_pages = {'tab'}
+            self.relay.disconnected = self.relay.private_phase = False
+        self.relay._inventory.side_effect = None
+        self.assertEqual(self.action('resume', 6), 'resumed')
+
+    def test_missing_selected_tab_is_not_replaced_by_a_new_tab(self):
+        self.relay.owned_pages.add('child')
+        before = self.panel.view()
+        self.assertEqual(before['attention'], 'child_pending')
+        slot = next(t['slot'] for t in before['tabs'] if t['child'])
+        self.assertEqual(self.panel.receive('owner', 'select', dict(revision=0, slot=slot)), 'selected')
+        self.relay.owned_pages = {'tab', 'new'}
+        after = self.panel.view()
+        self.assertTrue(after['selection_lost'])
+        self.assertFalse(any(t['view'] or t['slot'] == slot for t in after['tabs']))
+        self.assertEqual(self.task.engine.target, 'tab')
+        self.task.engine.target = 'new'
+        self.assertFalse(self.panel.view()['connected'])
+        self.assertEqual(self.panel.view()['tabs'], [])
+
+    def test_progress_does_not_export_site_content_or_stale_evidence(self):
+        self.task._phase = 'observing'
+        self.relay.private_phase = True
+        self.task.observation_signal = 'private page title'
+        self.assertNotIn('private page title', self.panel.receive('owner', 'status'))
+        self.task.observation_signal = 'verification_pending'
+        self.assertEqual(self.panel.view()['attention'], 'verification_pending')
+        self.assertEqual(self.action('pause', 0), 'paused')
+        self.assertEqual(self.panel.view()['attention'], 'paused')
+        self.assertEqual(self.action('resume', 1), 'resumed')
+        self.assertEqual(self.panel.view()['attention'], 'checking')
+
     def test_wait_success_requires_two_checks_of_same_document(self):
         @contextmanager
         def scope(task):

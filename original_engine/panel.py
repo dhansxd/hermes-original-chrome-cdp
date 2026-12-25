@@ -107,29 +107,55 @@ class Panel:
     def view(self):
         task = self.task
         relay = task.engine.relay
-        with relay.lock:
-            connected = not relay.disconnected and not relay.closed
-            ids = set(relay.owned_pages) if connected else set()
-            hidden = relay.private_phase or bool(relay.dialog_sessions)
-        tabs = []
-        for identifier in sorted(ids):
-            slot = self.slots.setdefault(identifier, len(self.slots) + 1)
-            tabs.append(
-                dict(
-                    slot=slot,
-                    current=identifier == task.engine.target,
-                    child=identifier not in task._tabs,
-                    view=slot == self.selected,
-                )
+        with self.lock, task._state, relay.lock:
+            connected = (
+                not relay.disconnected
+                and not relay.closed
+                and self.target == task.engine.target
+                and self.target in relay.owned_pages
             )
-        return dict(
-            phase=task.phase,
-            remaining=max(0, math.ceil(self.deadline - task.clock())),
-            tabs=tabs,
-            private=hidden,
-            connected=connected and self.target in ids,
-            revision=self.seq,
-        )
+            ids = set(relay.owned_pages) if connected else set()
+            hidden = not connected or relay.private_phase or bool(relay.dialog_sessions)
+            ordinary = task._tabs or {self.target}
+            phase = task.phase
+            if not connected:
+                attention = 'disconnected'
+            elif relay.dialog_sessions:
+                attention = 'dialog_pending'
+            elif ids - ordinary:
+                attention = 'child_pending'
+            elif phase == 'observing':
+                signal = task.observation_signal
+                attention = (
+                    signal
+                    if signal in ('verification_pending', 'dialog_pending', 'not_ready')
+                    else 'checking'
+                )
+            elif phase == 'paused':
+                attention = 'paused'
+            else:
+                attention = 'idle'
+            tabs = []
+            for identifier in sorted(ids):
+                slot = self.slots.setdefault(identifier, len(self.slots) + 1)
+                tabs.append(
+                    dict(
+                        slot=slot,
+                        current=identifier == self.target,
+                        child=identifier not in ordinary,
+                        view=slot == self.selected,
+                    )
+                )
+            return dict(
+                phase=phase,
+                remaining=max(0, math.ceil(self.deadline - task.clock())),
+                tabs=sorted(tabs, key=lambda t: t['slot']),
+                selection_lost=bool(self.selected and not any(t['view'] for t in tabs)),
+                private=hidden,
+                connected=connected,
+                attention=attention,
+                revision=self.seq,
+            )
 
     def receive(self, owner, action, value=None):
         with self.lock:
@@ -166,6 +192,7 @@ class Panel:
                         return 'unavailable'
                     task._prior = task.phase
                     task.pause_epoch += 1
+                    task.observation_signal = None
                     task._phase = 'paused'
                     request = task.pending
                 if request:
@@ -187,14 +214,24 @@ class Panel:
                     return 'reconcile'
             except Exception:
                 return 'reconcile'
-            with task._state:
+            # The inventory query may have overlapped a dialog, child or disconnect.
+            # Commit only while the task and relay still describe this same owner.
+            with task._state, relay.lock:
                 if (
                     task.phase != 'paused'
                     or self.status != 'waiting'
+                    or task.panel is not self
+                    or task.engine.relay is not relay
                     or task.engine.target != self.target
+                    or relay.closed
+                    or relay.disconnected
+                    or relay.dialog_sessions
+                    or self.target not in relay.owned_pages
+                    or relay.owned_pages - (task._tabs or {self.target})
                     or task._prior not in ('active', 'observing')
-                    or (task._prior == 'active' and task.lock.locked())
+                    or (task._prior == 'active' and (task.lock.locked() or relay.private_phase))
                 ):
                     return 'reconcile'
+                task.observation_signal = None
                 task._phase, task._prior = task._prior, None
                 return 'resumed'

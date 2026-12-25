@@ -130,10 +130,15 @@ def run(runtime):
                     start = launch(panel)
                     wait(lambda: js("document.querySelectorAll('section button').length===4"))
                     assert js("document.querySelector('form').hidden")
-                    js("document.querySelector('section button').click()")
+                    js("""Array.from(document.querySelectorAll('section button[data-action=select]'))
+                        .find(button=>!button.textContent.includes('sasaran tugas')).click()""")
                     wait(lambda: panel.selected != 0)
                     assert task.engine.target == target
                     wait(lambda: js("document.querySelectorAll('section button').length===4"))
+                    assert js(
+                        "document.querySelector('button.selected').getAttribute('aria-pressed')==='true'"
+                    )
+                    assert js("document.querySelector('dl').textContent.includes('Pilihan')")
                     js("document.querySelectorAll('section button')[2].click()")
                     wait(lambda: task.phase == 'paused')
                     lab.control.call('Target.closeTarget', dict(targetId=tab))
@@ -157,6 +162,48 @@ def run(runtime):
                     js("document.querySelectorAll('section button')[2].click()")
                     wait(lambda: task.phase == 'active')
                     assert task.engine.target == target
+                    # A selected sibling closes. Do not silently choose a replacement.
+                    (sibling,) = relay.owned_pages - {target}
+                    lab.control.call('Target.closeTarget', dict(targetId=sibling))
+                    wait(lambda: js("document.body.innerText.includes('Tab pilihan ditutup')"))
+                    assert js("document.querySelectorAll('button.selected').length===0")
+                    assert task.engine.target == target
+                    js("document.querySelector('[data-action=pause]').click()")
+                    wait(lambda: task.phase == 'paused')
+                    wait(lambda: js("!!document.querySelector('[data-action=resume]')"))
+                    prior = panel.controller
+
+                    def network(offline):
+                        lab.control.call(
+                            'Network.emulateNetworkConditions',
+                            dict(offline=offline, latency=0, downloadThroughput=-1, uploadThroughput=-1),
+                            sid,
+                        )
+
+                    # Interrupt only the separate local UI target, never the machine network.
+                    lab.control.call('Network.enable', {}, sid)
+                    network(True)
+                    wait(lambda: js("document.body.innerText.includes('Koneksi terputus')"))
+                    assert js(
+                        "!document.querySelector('section button') && document.querySelector('dl').hidden"
+                    )
+                    network(False)
+                    assert task.phase == 'paused' and not prior.released
+                    time.sleep(15.1)
+                    assert task.phase == 'paused' and not prior.released
+                    case.now = int(time.time())
+                    link = origin + '/#' + urlencode({'tgWebAppData': case.launch()})
+                    lab.control.call('Page.navigate', dict(url=link), sid)
+                    wait(lambda: js("!!document.querySelector('[data-action=resume]')"))
+                    assert panel.controller is not prior
+                    assert prior.receive('42', 'resume', dict(revision=panel.seq)) == 'inactive'
+                    lab.control.call('Target.closeTarget', dict(targetId=target))
+                    wait(lambda: js("document.body.innerText.includes('Sasaran terputus')"))
+                    assert js("document.querySelectorAll('section button').length===1")
+                    assert task.phase == 'paused'
+                    js("document.querySelector('[data-action=stop]').click()")
+                    wait(lambda: task.phase == 'stopped')
+                    assert panel.receive('42', 'resume', dict(revision=panel.seq)) == 'inactive'
                     surface.launches.drop(start)
                     assert panel.closed and task.panel is None
                 findings = 0
@@ -180,6 +227,10 @@ def run(runtime):
                             panel=True,
                             disconnected_paused=True,
                             reconnected=True,
+                            ui_network_loss=True,
+                            closed_selection=True,
+                            closed_target=True,
+                            final_stop=True,
                         )
                     )
                 )

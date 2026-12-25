@@ -102,6 +102,7 @@ def observe_attached(task, relay, sid, spec, *, announce=None, interval=0.35):
             raise EngineError('task_cancelled')
         deadline = task.clock() + spec.get('seconds', MAX_WAIT)
         task.observation_end = deadline
+        task.observation_signal = None
         task._phase = 'observing'
     last = None
     notified = False
@@ -124,6 +125,15 @@ def observe_attached(task, relay, sid, spec, *, announce=None, interval=0.35):
                     # A navigation may invalidate the context while it is being queried.
                     # Never treat it as proof or run any page action.
                     state, doc = 'not_ready', None
+                with task._state:
+                    # A reply to an earlier check must not repopulate progress after a pause.
+                    if task._phase == 'observing' and task.pause_epoch == epoch:
+                        task.observation_signal = (
+                            state
+                            if state
+                            in ('dialog_pending', 'child_pending', 'verification_pending', 'not_ready')
+                            else None
+                        )
                 if state in ('wrong_origin', 'account_mismatch', 'ambiguous'):
                     status = state
                     break
@@ -153,6 +163,7 @@ def observe_attached(task, relay, sid, spec, *, announce=None, interval=0.35):
     finally:
         with task._state, relay.lock:
             task.observation_end = None
+            task.observation_signal = None
             if task._phase == 'observing':
                 if status == 'verified' and (
                     task.pause_epoch != epoch

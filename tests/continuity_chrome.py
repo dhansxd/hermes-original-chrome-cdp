@@ -117,6 +117,10 @@ def run(runtime):
                     time.sleep(0.05)
                 denied('child_pending', 'capabilities')
                 (child,) = a.owned_pages - primary._tabs
+                with_popup = panel.view()
+                assert with_popup['attention'] == 'child_pending'
+                assert len(with_popup['tabs']) == 6 and sum(t['child'] for t in with_popup['tabs']) == 1
+                assert child not in json.dumps(with_popup)
                 lab.control.call('Target.closeTarget', dict(targetId=child))
                 seen = []
                 ready = threading.Event()
@@ -130,10 +134,12 @@ def run(runtime):
                 assert ready.wait(5)
                 assert peer.perform('inspect')['success']
                 assert panel.view()['private']
+                assert panel.view()['attention'] == 'dialog_pending'
                 denied('task_observing', 'inspect')
                 test_input("document.querySelector('dialog').remove()")
                 time.sleep(0.4)
                 assert not wait.done()
+                assert panel.view()['attention'] == 'not_ready'
                 assert control('pause', 1) == 'paused' and control('resume', 1) == 'stale'
                 test_input("location.href='/complete'")
                 time.sleep(0.45)

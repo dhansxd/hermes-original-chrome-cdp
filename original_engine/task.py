@@ -56,6 +56,7 @@ class Task:
         self.panel = None
         self.pause_epoch = 0
         self.observation_end = None
+        self.observation_signal = None
 
     @property
     def phase(self):
