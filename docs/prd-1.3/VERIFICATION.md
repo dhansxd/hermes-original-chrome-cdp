@@ -42,7 +42,7 @@ LULUS = bukti pada ruang lingkup skenario di bawah. PARSIAL = ada pengujian teta
 | V36 | PARSIAL | distribution_lifecycle instal ulang offline, rusak, putus dan rollback, empat snapshot host. Update melalui pengelola resmi masih terblokir. |
 | V37 | LULUS | 10 latihan interupsi menggunakan penyimpanan dan peluncur sementara serta uji scheduler terpisah. Ledger terbaru dipertahankan. |
 | V38 | GAGAL | [G5](G5.md): p95 hangat dan reduksi enumerasi memenuhi ambang uji, pilihan native 20/30, cakupan kanal dan corpus nyata belum lengkap. |
-| V39 | PARSIAL | Chrome asli terisolasi, example.com dan situs uji. Windows, paket harian, upload/download, login ponsel dan proyek eksternal tidak diaktifkan. |
+| V39 | PARSIAL | Chrome asli terisolasi, example.com, transfer_chrome unggah dan unduh lokal 1/1, isi cocok. Windows, paket harian, transfer eksternal, login ponsel dan proyek eksternal tidak diaktifkan. |
 | V40 | TERHALANG | Keputusan G5 tahan. [G6](G6.md) membutuhkan izin aktivasi lain dan data observasi; keduanya tidak ada. |
 | V41 | PARSIAL | continuity_chrome preferensi cookie terikat, dialog dan popup anak memblokir, peer tetap berjalan. Belum izin browser dan tumpukan native. |
 | V42 | TERHALANG | Tidak ada uji Save/Update Google, Apple atau ekstensi asli. Penyimpanan lokal bukan pengganti hasil provider. |
