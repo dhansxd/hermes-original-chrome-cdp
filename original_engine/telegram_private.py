@@ -9,11 +9,10 @@ import ssl
 import threading
 import time
 from dataclasses import dataclass
-from http.server import ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qsl, urlsplit
 
-from .private import _Handler
+from .private import _Handler, _PrivateHTTPServer
 from .private_ui import MINI_PAGE
 from .panel import Panel
 
@@ -119,27 +118,18 @@ class Launches:
 class MiniHandler(_Handler):
     def do_GET(self):
         form = self.server.form
-        if self.headers.get('Host') != form.host or self.path.partition('?')[0] != '/':
+        if self.headers.get_all('Host') != [form.host] or self.path.partition('?')[0] != '/':
             return self._reply(404)
         nonce = secrets.token_urlsafe(24)
         self._reply(200, MINI_PAGE.replace('NONCE', nonce), nonce)
 
     def do_POST(self):
         form = self.server.form
-        if (
-            self.headers.get('Host') != form.host
-            or self.headers.get('Origin') != form.origin
-            or self.headers.get('Content-Type') != 'application/json'
-            or self.headers.get('Transfer-Encoding')
-            or self.path != '/input'
-        ):
+        if not self._input_headers(form):
             return self._reply(403)
         access = self.headers.get('X-Private-Request', '')
         try:
-            size = int(self.headers['Content-Length'])
-            if not 0 < size <= 49152:
-                return self._reply(400)
-            body = json.loads(self.rfile.read(size))
+            body = self._input()
             if body == {'action': 'describe'}:
                 return self._reply(200, json.dumps(form.launches.claim(access)))
             request = form.launches.request(access)
@@ -151,15 +141,11 @@ class MiniHandler(_Handler):
             return self._reply(403)
 
 
-class _Server(ThreadingHTTPServer):
+class _Server(_PrivateHTTPServer):
     def get_request(self):
         conn, peer = super().get_request()
         conn.settimeout(4)
         return self.tls.wrap_socket(conn, server_side=True, do_handshake_on_connect=False), peer
-
-    def handle_error(self, *args):
-        # No request headers, client IDs, body or tracebacks to the host.
-        return
 
 
 class MiniApp:

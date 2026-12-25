@@ -1,6 +1,7 @@
 """Opaque markers only. No user profiles, terminals, network listeners outside loopback or vaults."""
 
 import http.client
+from contextlib import closing
 import json
 import os
 import pty
@@ -121,6 +122,55 @@ class PrivateChannels(unittest.TestCase):
             self.assertEqual(post(key, form.origin, data), (200, 'used'))
             self.assertEqual(post(key, form.origin, data), (200, 'inactive'))
             self.assertEqual(self.count, 1)
+
+    def test_private_error_body_does_not_reflect_request(self):
+        with LocalForm(self.r) as form:
+            with closing(http.client.HTTPConnection(form.host, timeout=2)) as conn:
+                conn.request('BAD' + self.marker, '/')
+                reply = conn.getresponse()
+                self.assertTrue(reply.status >= 400)
+                self.assertFalse(self.marker in reply.read().decode())
+                self.assertEqual(reply.headers['Cache-Control'], 'no-store')
+            self.assertEqual(self.r.status, 'waiting')
+
+    def test_duplicate_fields_and_ambiguous_envelope_never_consume(self):
+        with LocalForm(self.r) as form:
+            links = []
+            form.open_private(links.append)
+            access = links[0].partition('#')[2]
+            body = json.dumps(dict(action='use', value=self.marker))
+            for duplicate in [
+                'Origin',
+                'Host',
+                'X-Private-Request',
+                'Content-Length',
+                'Content-Type',
+                'body',
+                'extra',
+            ]:
+                data = body
+                if duplicate == 'body':
+                    data = '{"action":"cancel",' + data[1:]
+                if duplicate == 'extra':
+                    data = '{"task":"other",' + data[1:]
+                with closing(http.client.HTTPConnection(form.host, timeout=2)) as conn:
+                    conn.putrequest('POST', '/input', skip_host=True)
+                    for name, value in [
+                        ('Host', form.host),
+                        ('Origin', form.origin),
+                        ('X-Private-Request', access),
+                        ('Content-Length', str(len(data))),
+                        ('Content-Type', 'application/json'),
+                    ]:
+                        conn.putheader(name, value)
+                        if duplicate == name:
+                            conn.putheader(name, value)
+                    conn.endheaders(data.encode())
+                    reply = conn.getresponse()
+                    self.assertIn(reply.status, (400, 403))
+                    self.assertFalse(self.marker.encode() in reply.read())
+                self.assertEqual(self.r.status, 'waiting')
+            self.assertEqual(self.count, 0)
 
     def test_tty_choice_parity_and_second_request_exclusion(self):
         from dataclasses import replace

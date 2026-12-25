@@ -235,13 +235,19 @@ def _terminal(request, *, fd=None, save=False):
         termios.tcsetattr(fd, termios.TCSAFLUSH, original)
 
 
+class _PrivateHTTPServer(ThreadingHTTPServer):
+    def handle_error(self, *args):
+        # A disconnect must not send request details or tracebacks to host logs.
+        return
+
+
 class LocalForm:
     """A private loopback-only window, never mounted on the browser agent's relay."""
 
     def __init__(self, request):
         self.request = request
         self._key = secrets.token_urlsafe(32)
-        self._srv = ThreadingHTTPServer(('127.0.0.1', 0), _Handler)
+        self._srv = _PrivateHTTPServer(('127.0.0.1', 0), _Handler)
         self._srv.form = self
         self.host = '127.0.0.1:' + str(self._srv.server_port)
         self.origin = 'http://' + self.host
@@ -267,6 +273,45 @@ class _Handler(BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
 
+    def send_error(self, code, message=None, explain=None):
+        # BaseHTTPRequestHandler includes attacker-controlled syntax in error pages.
+        self.close_connection = True
+        self._reply(code)
+
+    def _input_headers(self, form):
+        return (
+            self.path == '/input'
+            and self.headers.get_all('Host') == [form.host]
+            and self.headers.get_all('Origin') == [form.origin]
+            and self.headers.get_all('Content-Type') == ['application/json']
+            and 'Transfer-Encoding' not in self.headers
+            and 'Content-Encoding' not in self.headers
+            and len(self.headers.get_all('X-Private-Request', [])) == 1
+            and len(self.headers.get_all('Content-Length', [])) == 1
+        )
+
+    def _input(self):
+        def unique(pairs):
+            result = dict(pairs)
+            if len(pairs) != len(result):
+                raise ValueError('duplicate')
+            return result
+
+        length = self.headers['Content-Length']
+        if not length.isascii() or not length.isdecimal() or not 0 < int(length) <= 49152:
+            raise ValueError('size')
+        data = self.rfile.read(int(length))
+        if len(data) != int(length):
+            raise ValueError('short')
+        body = json.loads(data.decode('utf8'), object_pairs_hook=unique)
+        if (
+            not isinstance(body, dict)
+            or set(body) - {'action', 'value'}
+            or not isinstance(body.get('action'), str)
+        ):
+            raise ValueError('envelope')
+        return body
+
     def setup(self):
         super().setup()
         self.connection.settimeout(4)
@@ -290,7 +335,7 @@ class _Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         form = self.server.form
-        if self.path != '/' or self.headers.get('Host') != form.host:
+        if self.path != '/' or self.headers.get_all('Host') != [form.host]:
             return self._reply(404)
         nonce = secrets.token_urlsafe(24)
         self._reply(200, LOCAL_PAGE.replace('NONCE', nonce), nonce)
@@ -298,11 +343,7 @@ class _Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         form = self.server.form
         if (
-            self.headers.get('Host') != form.host
-            or self.headers.get('Origin') != form.origin
-            or self.headers.get('Content-Type') != 'application/json'
-            or self.headers.get('Transfer-Encoding')
-            or self.path != '/input'
+            not self._input_headers(form)
             or not form._key
             or not secrets.compare_digest(
                 self.headers.get('X-Private-Request', '').encode(), form._key.encode()
@@ -311,10 +352,7 @@ class _Handler(BaseHTTPRequestHandler):
             return self._reply(403)
         request = form.request
         try:
-            size = int(self.headers['Content-Length'])
-            if not 0 < size <= 49152:
-                raise ValueError
-            body = json.loads(self.rfile.read(size))
+            body = self._input()
             if body == {'action': 'describe'} and request.status == 'waiting':
                 return self._reply(200, json.dumps(request.describe()))
             result = request.receive(request.destination.owner, body['action'], body.get('value'))
