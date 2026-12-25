@@ -29,7 +29,7 @@ LULUS = bukti pada ruang lingkup skenario di bawah. PARSIAL = ada pengujian teta
 | V23 | LULUS | test_site_automation menguji konkurensi binding dan akun; satu ledger lintas eksekutor. |
 | V24 | LULUS | test_job_boundaries dan check_migration memutus proses di batas niat/aksi/hasil; tidak ada replay, revoke berlaku. |
 | V25 | PARSIAL | private_outcome_chrome: sesi yang benar tidak membuka form, akun salah sebelum dan sesudah input ditolak. Google, Apple dan passkey belum diuji dengan akun nyata. |
-| V26 | PARSIAL | Pasangan signup HTTPS, generator dengan store uji, transisi situs dan langkah kedua, tanpa submit plugin. Belum seluruh kombinasi/error akun riil. |
+| V26 | LULUS | [G4](G4.md) signup_chrome dua putaran × 14 kasus pada aplikasi uji HTTPS. Login/daftar bersebelahan, generator, dua langkah, konfirmasi dan auto-submit. Per putaran 5 hasil terverifikasi, 5 POST oleh situs, 0 submit plugin, 8 input ditolak, 1 error situs dan 2 pilihan simpan. |
 | V27 | PARSIAL | Kode privat pada field OTP dan TTL berbeda, tidak disimpan. TOTP, SMS, email dan magic link akun nyata tidak diuji. |
 | V28 | TERHALANG | Tidak ada perbandingan setara (a) macOS (b) CAPTCHA (c) verifikasi pengguna. Observasi hasil situs bukan pengganti pembuktian (a/b). |
 | V29 | PARSIAL | main_channels: dispatcher H1–H4, HTTPS lokal, Mini App bertanda tangan uji, GUI Chrome dan PTY. Uji kegagalan kirim terpisah. Belum ada perangkat Telegram di luar jaringan atau Desktop Hermes nyata. |

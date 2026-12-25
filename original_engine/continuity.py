@@ -95,7 +95,7 @@ def wait_for(task, spec, *, announce=None, interval=0.35):
         return observe_attached(task, relay, sid, spec, announce=announce, interval=interval)
 
 
-def observe_attached(task, relay, sid, spec, *, announce=None, interval=0.35):
+def observe_attached(task, relay, sid, spec, *, announce=None, interval=0.35, rejected=None):
     """Continue on the original private attachment; never reopen the general relay between phases."""
     with task._state:
         if task.phase != 'active':
@@ -119,6 +119,8 @@ def observe_attached(task, relay, sid, spec, *, announce=None, interval=0.35):
             else:
                 try:
                     state, doc = page_status(task, relay, sid, spec)
+                    if state == 'verification_pending' and rejected and rejected():
+                        state = 'site_rejected'
                 except EngineError:
                     raise
                 except Exception:
@@ -137,8 +139,8 @@ def observe_attached(task, relay, sid, spec, *, announce=None, interval=0.35):
                 if state in ('wrong_origin', 'account_mismatch', 'ambiguous'):
                     status = state
                     break
-                if state == 'verified':
-                    sample = (doc, epoch)
+                if state in ('verified', 'site_rejected'):
+                    sample = (state, doc, epoch)
                     if doc and last == sample and not task.popup():
                         with task._state, relay.lock:
                             if relay.closed or relay.disconnected:
@@ -149,7 +151,7 @@ def observe_attached(task, relay, sid, spec, *, announce=None, interval=0.35):
                                 and task._phase == 'observing'
                                 and task.pause_epoch == epoch
                             ):
-                                status = 'verified'
+                                status = state
                                 break
                         last = None
                     else:

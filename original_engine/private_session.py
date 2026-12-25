@@ -2,6 +2,7 @@
 
 import json
 import secrets
+import string
 import time
 from contextlib import contextmanager, suppress
 
@@ -88,24 +89,47 @@ class BoundField:
             if (
                 not self.relay.private_phase
                 or self.relay.closed
+                or self.relay.disconnected
                 or self.target not in self.relay.owned_pages
                 or self.relay.dialog_sessions
             ):
                 raise EngineError('private_target_lost')
         return self.relay.wire.call(method, params or {}, self.sid, timeout=4)
 
-    def check(self, value=None):
+    def _invoke(self, mode, value=None):
         # No generic script accepts this value. Chrome invalidates the handle on a document change.
         result = self._call(
             'Runtime.callFunctionOn',
             dict(
                 objectId=self.handle,
-                functionDeclaration='function(v){return this.applyValue(v)}',
-                arguments=[] if value is None else [dict(value=value)],
+                functionDeclaration='function(mode,v){return this.invoke(mode,v)}',
+                arguments=[dict(value=mode)] + ([] if value is None else [dict(value=value)]),
                 returnByValue=True,
             ),
         )
-        return result.get('result', {}).get('value') is True
+        return result.get('result', {}).get('value')
+
+    def check(self, value=None):
+        return self._invoke('apply', value) is True
+
+    def generate(self):
+        # Only public length bounds come back; test the candidate against both fields
+        # on detached controls before authorizing any storage or changing the page.
+        size = self._invoke('length')
+        if type(size) is not int or not 12 <= size <= 128:
+            return None
+        alphabet = string.ascii_letters + string.digits + '!@_-'
+        chars = [
+            secrets.choice(group)
+            for group in (string.ascii_lowercase, string.ascii_uppercase, string.digits, '!@_-')
+        ]
+        chars.extend(secrets.choice(alphabet) for _ in range(size - 4))
+        secrets.SystemRandom().shuffle(chars)
+        candidate = ''.join(chars)
+        return candidate if self._invoke('validate', candidate) is True else None
+
+    def rejected(self):
+        return self._invoke('rejected') is True
 
 
 def prompt(task, owner, spec, present, *, vault=None, proof=None, announce=None):
@@ -117,7 +141,7 @@ def prompt(task, owner, spec, present, *, vault=None, proof=None, announce=None)
         or not all(isinstance(s, str) and 0 < len(s) <= 160 and s.isprintable() for s in spec.values())
         or not {'origin', 'kind', 'purpose', 'field'} <= spec.keys()
         or spec['kind'] not in _TYPES.get(spec['purpose'], ())
-        or (spec['purpose'] == 'signup') != ('confirmation' in spec)
+        or ('confirmation' in spec and (spec['purpose'] != 'signup' or spec['field'] == spec['confirmation']))
         or ('project' in spec and (spec['purpose'] != 'settings' or 'account' not in spec))
         or (spec['kind'] == 'otp' and 'label' in spec)
     ):
@@ -206,7 +230,12 @@ def prompt(task, owner, spec, present, *, vault=None, proof=None, announce=None)
                 storage = vault.apply(ref, use)
                 return storage == 'used' and attempted
             if action == 'generate' and destination.purpose == 'signup':
-                password = secrets.token_urlsafe(24) + '!5aB'
+                password = field.generate()
+                if not password:
+                    storage = 'policy_unavailable'
+                    return False
+                if current() != destination or request.deadline <= request._clock():
+                    return False
                 storage = vault.save(ref, password)
                 return storage == 'saved' and use(password)
             return False
@@ -256,7 +285,8 @@ def prompt(task, owner, spec, present, *, vault=None, proof=None, announce=None)
                     task._phase == 'active'
                     and status == 'unconfirmed'
                     and not attempted
-                    and storage in ('locked', 'keychain_unavailable', 'not_found', 'label_exists')
+                    and storage
+                    in ('locked', 'keychain_unavailable', 'not_found', 'label_exists', 'policy_unavailable')
                 ):
                     # No value reached the page. A *new* private request may try again
                     # after the user fixes storage. Never reuse a callback or choose another source.
@@ -272,7 +302,7 @@ def prompt(task, owner, spec, present, *, vault=None, proof=None, announce=None)
         if proof is not None and attempted and status in ('used', 'unconfirmed'):
             with task._state:
                 task.pending = None
-            result = observe_attached(task, relay, sid, proof, announce=announce)
+            result = observe_attached(task, relay, sid, proof, announce=announce, rejected=field.rejected)
             return dict(result, storage=storage, input_status='filled' if status == 'used' else status)
     return dict(
         success=status == 'used',
@@ -288,16 +318,34 @@ _BIND = with_surfaces(r"""spec => {
   if(location.origin!==spec.origin || location.protocol!=='https:' || window!==top) return null;
   const href=location.href, visible=n=>n.checkVisibility({opacityProperty:true,visibilityProperty:true})
       && !n.closest('[inert],[hidden],[aria-hidden=true],[aria-disabled=true]');
-  const byName=label=>Array.from(document.querySelectorAll('input')).filter(n=>visible(n)
-      && (n.getAttribute('aria-label')===label || Array.from(n.labels||[]).some(l=>l.textContent.trim()===label)));
+  const tagged=(n,token)=>n.autocomplete.toLowerCase().split(/\s+/).includes(token);
+  const byName=label=>{
+    const hits=Array.from(document.querySelectorAll('input')).filter(n=>visible(n) &&
+      (n.getAttribute('aria-label')===label || Array.from(n.labels||[]).some(l=>l.textContent.trim()===label)));
+    // Shared labels are common on adjacent sign-in and registration forms. Do not
+    // use presentation order, proximity, or a random username as a tie breaker.
+    if(hits.length<2 || !['login','signup'].includes(spec.purpose) ||
+       !hits.every(n=>n.type==='password' && n.form &&
+        tagged(n,'new-password')!==tagged(n,'current-password')))return hits;
+    return hits.filter(n=>tagged(n,spec.purpose==='signup'?'new-password':'current-password'));
+  };
   const fields=spec.confirmation?[spec.field,spec.confirmation]:[spec.field];
-  const nodes=fields.map(label=>byName(label)[0]);
+  const nodes=fields.map(label=>{const all=byName(label);return all.length===1?all[0]:null});
   const first=nodes[0];
   if(!first || nodes.some(n=>!n || n.form!==first.form) || new Set(nodes).size!==fields.length) return null;
   const form=first.form;
+  const endpoint=form?.action;
+  const error=()=>!!form && nodes.some(n=>n.getAttribute('aria-invalid')==='true') &&
+    Array.from(form.querySelectorAll('[role=alert]')).some(n=>visible(n)&&n.textContent.trim().length);
+  let wrote=false, hadError=false;
   const safe=()=>{
     if(location.href!==href || document.prerendering)return false;
-    if(form && (new URL(form.action,href).origin!==spec.origin || form.method.toLowerCase()==='get'))return false;
+    if(form && (!form.isConnected || form.action!==endpoint || new URL(endpoint,href).origin!==spec.origin ||
+        form.method.toLowerCase()!=='post'))return false;
+    const associated=Array.from(document.querySelectorAll('input')).filter(n=>n.form===form);
+    if(spec.purpose==='signup' && !spec.confirmation &&
+       (!form || !tagged(first,'new-password') ||
+        associated.some(n=>n!==first && n.type==='password' && visible(n))))return false;
     const layers=__SURFACES__(document);
     if(layers.nodes.length){
       const modal=layers.front();
@@ -310,7 +358,7 @@ _BIND = with_surfaces(r"""spec => {
        const accounts=Array.from(document.querySelectorAll('[aria-label="Account"],[aria-label="Akun"]')).filter(visible);
        if(projects.length!==1 || accounts.length!==1 || accounts[0].innerText.trim()!==spec.account)return false;
     } else if(spec.account) {
-       const accounts=Array.from((form||document).querySelectorAll('input[autocomplete=username],input[type=email]'));
+       const accounts=associated.filter(n=>tagged(n,'username')||n.type==='email');
        if(accounts.length) {
          if(accounts.length!==1 || accounts[0].value!==spec.account)return false;
        } else {
@@ -321,25 +369,51 @@ _BIND = with_surfaces(r"""spec => {
     return nodes.every((n,i)=>{
        const same=byName(fields[i]);
        if(!n.isConnected || n.ownerDocument!==document || same.length!==1 || same[0]!==n ||
-          n.form!==form || n.disabled || n.readOnly || n.value!=='' || !visible(n)) return false;
+          n.form!==form || n.matches(':disabled') || n.readOnly || n.value!=='' || !visible(n)) return false;
        const box=n.getBoundingClientRect();
        if(!box.width || !box.height || document.elementFromPoint(box.x+box.width/2,box.y+box.height/2)!==n)return false;
-       if(spec.kind==='otp') return n.autocomplete==='one-time-code' && ['text','tel','password'].includes(n.type);
-       if(n.type!=='password' || n.autocomplete==='one-time-code')return false;
-       if(spec.purpose==='signup')return n.autocomplete!=='current-password';
-       return n.autocomplete!=='new-password';
+       if(spec.kind==='otp') return tagged(n,'one-time-code') && ['text','tel','password'].includes(n.type);
+       if(n.type!=='password' || tagged(n,'one-time-code'))return false;
+       if(spec.purpose==='signup')return !tagged(n,'current-password');
+       return !tagged(n,'new-password');
     });
   };
-  return {applyValue(value) {
-    if(!safe())return false;
+  return {invoke(mode,value) {
+    if(mode==='rejected')return wrote && !hadError && location.href===href && form?.isConnected &&
+        nodes.every(n=>n.isConnected&&n.form===form) && error();
+    if(wrote || !safe())return false;
+    if(mode==='length'){
+      const max=Math.min(128,...nodes.map(n=>n.maxLength<0?128:n.maxLength));
+      const min=Math.max(12,...nodes.map(n=>n.minLength));
+      return min<=max?Math.min(max,Math.max(min,36)):0;
+    }
+    if(mode==='validate' || (mode==='apply' && value!==undefined && spec.purpose==='signup')){
+      const valid=nodes.every(n=>{
+        const clone=n.cloneNode(false);
+        clone.value=value;
+        return clone.value===value && value.length>=n.minLength &&
+          (n.maxLength<0 || value.length<=n.maxLength) && clone.validity.valid;
+      });
+      if(!valid || mode==='validate')return valid;
+    }
+    if(mode!=='apply')return false;
     if(value===undefined)return true;
     if(typeof value!=='string'||!value.length || nodes.some(n=>n.maxLength>=0 && value.length>n.maxLength))return false;
+    wrote=true;
+    hadError=error();
     for(const n of nodes) Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(n,value);
-    for(const n of nodes) {
-      if(!n.isConnected || location.href!==href)return false;
-      n.dispatchEvent(new Event('input',{bubbles:true}));
-      n.dispatchEvent(new Event('change',{bubbles:true}));
+    let submitted=false;
+    const record=event=>{if(event.target===form)submitted=true};
+    if(form)document.addEventListener('submit',record,true);
+    try {
+      for(const n of nodes) for(const name of ['input','change']){
+        if(submitted)return true;
+        if(!n.isConnected || n.form!==form || location.href!==href || n.value!==value)return false;
+        n.dispatchEvent(new Event(name,{bubbles:true}));
+      }
+      return submitted || nodes.every(n=>n.isConnected && n.value===value);
+    } finally {
+      if(form)document.removeEventListener('submit',record,true);
     }
-    return nodes.every(n=>n.isConnected && n.value===value);
   }};
 }""")
