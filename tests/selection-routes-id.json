@@ -1,0 +1,38 @@
+{
+  "package": [
+    "Di https://penerbit.example.net/edisi jalankan pekerjaan rekap edisi pagi dan tunjukkan hasilnya.",
+    "Pakai otomasi yang biasa kita pakai untuk mengecek tiket belum selesai di https://layanan.example.com/inbox",
+    "Tolong lihat hasil terakhir dari tugas rutin di https://cuaca.example.org. Cukup lihat, jangan jalankan lagi.",
+    "Aku perlu daftar peminjaman yang jatuh tempo. Gunakan paket di https://pinjam.example.net/daftar?hari=ini",
+    "Buka https://kelas.example.com/rekaman di tab baru, cek apakah alur unduh rekaman tersedia.",
+    "Lewat ekstensi situs di https://produksi.example.org, hitung rekap produksi kemarin.",
+    "Untuk https://survei.example.net/laporan pakai alur laporan mingguan, bagian tanggapan saja.",
+    "Ada resep siap pakai apa saja di https://tim.example.com/board? Jangan ubah apa pun.",
+    "Tolong periksa https://latihan.example.org/sesi lalu kerjakan rekap nilai dengan alur tersimpan.",
+    "Lihat dari tab lain apakah otomasi pencatatan jadwal kita di https://agenda.example.com sudah berhenti."
+  ],
+  "control": [
+    "Buka https://desa.example.com/pengumuman dan pilih filter Terbaru.",
+    "Di situs https://hobi.example.org tolong tekan Jelajahi.",
+    "Aku perlu tampilan malam. Pilih tombol Tema pada https://bacaan.example.net/buku/12",
+    "Klik menu Layanan pada situs https://mitra.example.com. Jangan klik apa pun lagi.",
+    "Coba di https://musim.example.net lihat menu Prakiraan dengan menekan ikon cuaca.",
+    "Tambahkan tab baru untuk https://panitia.example.org/pameran lalu pakai tombol Daftar acara.",
+    "Pada halaman https://dapur.example.com pindah ke kategori Bumbu dasar.",
+    "Aku mau lihat harga satuan. Tolong pilih tampilan Tabel di https://bahan.example.net/cari?q=roti",
+    "Bukakan panel Petunjuk di https://kunjungan.example.org dengan tombol bantuan.",
+    "Di tab baru buka https://cetak.example.net/pratinjau dan tekan Perbesar."
+  ],
+  "dom": [
+    "Kapan penutupan pendaftaran yang tertulis di https://lomba.example.net/info?",
+    "Lihat https://rute.example.org/peta lalu sebutkan tiga halte teratas.",
+    "Ada tanggal terbit di halaman https://buku.example.com ini nggak?",
+    "Jangan tutup halaman sekarang, buka https://pasar.example.net di tab baru dan bacakan jam bukanya.",
+    "Apa yang dimaksud dengan kelas pendamping di https://kursus.example.org/kelas#istilah",
+    "Kunjungi https://bengkel.example.com/ kemudian bandingkan dua paket perawatan yang tertera.",
+    "Tolong hitung berapa tabel yang ada di https://data.example.org/iklim?bulan=mei",
+    "Dari https://galeri.example.com/ruang/2, catat nama pameran yang sedang berlangsung.",
+    "Bisa cek apakah https://majalah.example.net menampilkan kolom pencarian di bagian atas?",
+    "Cari alamat kantor di https://profil.example.org/tentang tanpa meninggalkan tab ini."
+  ]
+}

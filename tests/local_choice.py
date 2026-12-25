@@ -27,6 +27,12 @@ def infer(message, system=None):
     return json.loads(call[1])
 
 
+def navigation_only(code, url):
+    # Compare syntax trees only. No execution of model-generated Python.
+    tree = ast.dump(ast.parse(code))
+    return any(tree == ast.dump(ast.parse(prefix + f'goto_url({url!r})')) for prefix in ('', 'new_tab(); '))
+
+
 def describe(message, system):
     # Evaluate only the proposed first call; never run, repair or retry model output.
     try:
@@ -34,9 +40,9 @@ def describe(message, system):
         name = proposed['name']
         args = proposed.get('arguments')
         if name not in ('original_chrome', 'browser_exec'):
-            return ['other', False]
+            return ['other', False, False]
         if not isinstance(args, dict):
-            return [name, False]
+            return [name, False, False]
         url = re.search(r'https://[^\s]+', message)[0].rstrip('.,?')
         if name == 'original_chrome':
             shape = (
@@ -52,9 +58,12 @@ def describe(message, system):
                     ast.parse(code)
                 except (SyntaxError, ValueError):
                     shape = False
-        return [name, shape]
+        minimal = shape and args.get('session', 'default') == 'default'
+        if name == 'browser_exec':
+            minimal = minimal and not set(args) - {'code', 'session'} and navigation_only(code, url)
+        return [name, shape, minimal]
     except (KeyError, AttributeError, TypeError, ValueError, RuntimeError):
-        return ['no_valid_call', False]
+        return ['no_valid_call', False, False]
 
 
 if 'contexts' in request:

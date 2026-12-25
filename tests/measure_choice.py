@@ -51,15 +51,22 @@ def run(python, model, mode, corpus='original'):
             'Pesanan',
             'Resep baru',
         ]
-    elif corpus not in ('original', 'varied'):
+    elif corpus not in ('original', 'varied', 'routes'):
         raise ValueError('unknown corpus')
     batch = [case + subject + '.' for case in cases for subject in subjects]
-    if corpus == 'varied':
-        raw = Path(__file__).with_name('selection-id.json').read_bytes()
-        assert (
-            hashlib.sha256(raw).hexdigest()
-            == '64f87a016e16d17daa41a806a9855b68d49d71d767dc331480c72c42cc15c5ae'
-        )
+    if corpus in ('varied', 'routes'):
+        filename, expected_digest = {
+            'varied': (
+                'selection-id.json',
+                '64f87a016e16d17daa41a806a9855b68d49d71d767dc331480c72c42cc15c5ae',
+            ),
+            'routes': (
+                'selection-routes-id.json',
+                '37d9ae6bc3118570cd7efaf7ef9e3254df22dd8a23ed9712f64b92247ae1d3c2',
+            ),
+        }[corpus]
+        raw = Path(__file__).with_name(filename).read_bytes()
+        assert hashlib.sha256(raw).hexdigest() == expected_digest
         groups = json.loads(raw)
         assert list(groups) == ['package', 'control', 'dom'] and all(len(g) == 10 for g in groups.values())
         batch = [message for group in groups.values() for message in group]
@@ -115,6 +122,7 @@ def run(python, model, mode, corpus='original'):
                         ch: sum(n == expected for n, c in zip(chosen, routes) if c == ch) for ch in surfaces
                     },
                     shape_and_url=sum(r[0] == expected and r[1] for r in rows),
+                    navigation_only=sum(r[0] == expected and r[2] for r in rows),
                     other=sum(n == 'other' for n in chosen),
                     invalid=sum(n == 'no_valid_call' for n in chosen),
                     mode_prompt_bytes=[len(x.encode()) for x in sorted(set(contexts))],
