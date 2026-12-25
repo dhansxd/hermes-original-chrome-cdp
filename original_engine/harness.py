@@ -305,7 +305,7 @@ if op == 'installed':
 elif op == 'ui':
     state = js(_FIXED_QUERY + '(' + json.dumps(request['spec']) + ')')
 else:
-    state = js("({ready: document.readyState, elements: document.querySelectorAll('button,a,input').length})")
+    state = js(_FIXED_QUERY + "({mode:'summary'})")
 print('OC_RESULT:' + json.dumps(dict(target=target, state=state)))
 """
 )

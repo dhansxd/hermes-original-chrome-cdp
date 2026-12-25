@@ -6,6 +6,7 @@ from urllib.parse import urlsplit
 
 from .harness import EngineError
 from .private_session import private_page
+from .surfaces import with_surfaces
 
 
 def page_status(task, relay, sid, spec):
@@ -179,7 +180,7 @@ def observe_attached(task, relay, sid, spec, *, announce=None, interval=0.35):
     )
 
 
-_PROOF = r"""spec=>{
+_PROOF = with_surfaces(r"""spec=>{
  if(location.origin!==spec.origin || self!==top)return 'wrong_origin';
  if(document.readyState!=='complete'||document.prerendering)return 'not_ready';
  const visible=s=>[...document.querySelectorAll(s)].filter(n=>{
@@ -187,7 +188,7 @@ _PROOF = r"""spec=>{
         n.closest('[inert],[hidden],[aria-hidden=true]'))return false;
     const b=n.getBoundingClientRect();return b.width>0&&b.height>0;
  });
- if(visible('dialog[open],[role=dialog],[role=alertdialog],[aria-modal=true]').length)return 'dialog_pending';
+ if(__SURFACES__(document).nodes.length)return 'dialog_pending';
  if(visible('input[type=password],input[autocomplete=one-time-code],iframe[src*="captcha" i],iframe[title*="challenge" i]').length)
     return 'verification_pending';
  const hits=visible('h1,h2,h3,h4,h5,h6,[role=heading],[role=status]').filter(n=>
@@ -200,4 +201,4 @@ _PROOF = r"""spec=>{
     if(matches.length!==1||matches[0].innerText.trim()!==spec.account)return 'account_mismatch';
  }
  return 'verified';
-}"""
+}""")

@@ -1,6 +1,14 @@
 """Fixed in-page queries. Model input is JSON data, never code or a selector."""
 
-DOM = r"""(spec => {
+from .surfaces import with_surfaces
+
+DOM = with_surfaces(r"""(spec => {
+  const surfaces=__SURFACES__;
+  if(spec.mode==='summary'){
+    const state={ready:document.readyState,elements:document.querySelectorAll('button,a,input').length};
+    if(surfaces(document).nodes.length)state.interruption='dialog_pending';
+    return state;
+  }
   const visible = n => n.checkVisibility({opacityProperty:true,visibilityProperty:true})
       && !n.closest('[hidden],[aria-hidden="true"],[inert]');
   const find = (root,selector) => [...root.querySelectorAll(selector)].filter(visible);
@@ -16,18 +24,25 @@ DOM = r"""(spec => {
     const items=[...document.querySelectorAll('[role=tab],nav a,nav button')];
     page.section=selected.map(n=>items.indexOf(n)).join(',');
   }
+  const layers=surfaces(document);
   if(spec.mode==='dialog'){
     if(location.protocol!=='https:' || location.origin!==spec.origin)return status('origin_changed');
     if(spec.document && page.document!==spec.document)return status('document_changed');
-    const modals=find(document,'dialog[open],[role=dialog],[role=alertdialog],[aria-modal=true]');
+    const modals=layers.nodes;
     const text=n=>(n.getAttribute('aria-label')||n.innerText||'').trim();
-    if(find(document,'input[type=password],input[autocomplete=one-time-code],iframe[src*="captcha" i]').length)
+    if(find(document,'input[type=password],input[autocomplete=one-time-code],iframe[src*="captcha" i],iframe[title*="challenge" i]').length)
       return status('private_or_verification');
     const proof=find(document,'h1,h2,h3,[role=heading],[role=status]').filter(n=>text(n)===spec.expect);
-    if(!modals.length)return status(proof.length===1?'verified':'missing_dialog');
-    if(modals.length!==1 || proof.length)return status('ambiguous_dialog');
-    const modal=modals[0];
-    if(modal.getAttribute('aria-label')!==spec.area || modal.querySelector('input,form,iframe,[contenteditable]'))
+    const modal=layers.front();
+    if(modals.length&&!modal)return status('ambiguous_dialog');
+    const same=modals.filter(n=>layers.title(n)===spec.area);
+    if(!same.length && (!modal || spec.document)){
+      if(proof.length===1 && (!modal||modal.contains(proof[0])) && proof[0].contains(layers.center(proof[0])))
+        return modal?{status:'verified',interruption:'dialog_pending'}:status('verified');
+      return status('missing_dialog');
+    }
+    if(same.length>1 || proof.length)return status('ambiguous_dialog');
+    if(!modal || same[0]!==modal || modal.querySelector('input,form,iframe,[contenteditable]'))
        return status('dialog_conflict');
     const options=find(modal,'button').filter(n=>text(n)===spec.label);
     if(options.length!==1)return status('ambiguous_control');
@@ -38,7 +53,7 @@ DOM = r"""(spec => {
     n.click();
     return status('dispatched');
   }
-  if (find(document,'dialog[open],[role=alertdialog],[role=dialog],[aria-modal=true]').length)
+  if (layers.nodes.length)
     return status('dialog_pending');
   if (find(document,'input[type=password],input[autocomplete=one-time-code],iframe[src*="captcha" i]').length)
     return status('private_or_verification');
@@ -114,7 +129,7 @@ DOM = r"""(spec => {
   };
   if(window!==top)return status('unsupported_page');
   if(!title)return query(document,location,performance,innerWidth);
-  if(find(document,'dialog[open],[aria-modal=true],[role=dialog],[role=alertdialog]').length)
+  if(surfaces(document).nodes.length)
     return status('dialog_pending');
   if(find(document,'input[type=password],input[autocomplete=one-time-code],iframe[src*="captcha" i]').length)
     return status('private_or_verification');
@@ -128,4 +143,4 @@ DOM = r"""(spec => {
   if(!b.width || !b.height || document.elementFromPoint(b.x+b.width/2,b.y+b.height/2)!==f)
     return status('obstructed');
   return query(d,d.location,d.defaultView.performance,d.defaultView.innerWidth);
-})"""
+})""")

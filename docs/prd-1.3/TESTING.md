@@ -29,7 +29,7 @@ main hermes plugins validate "$PWD" --json
 labrun core python scripts/check_migration.py "$lab/old" .
 main python tests/scheduled_main.py "$lab/old"
 labrun core python -c 'import sys;from pathlib import Path;from original_engine.distribution import Distribution; print(Distribution(Path(sys.argv[1])).install())' "$lab/engine"
-for test in standalone_lifecycle page_lifecycle_chrome task_restart late_submit_chrome intent_chrome variant_layout catalog_chrome jobs_chrome transfer_chrome variant_chrome private_chrome private_outcome_chrome private_storage_chrome private_restart mini_chrome continuity_chrome measure_catalog; do
+for test in standalone_lifecycle page_lifecycle_chrome task_restart late_submit_chrome intent_chrome variant_layout catalog_chrome jobs_chrome transfer_chrome variant_chrome private_chrome private_outcome_chrome private_storage_chrome private_restart mini_chrome continuity_chrome overlays_chrome measure_catalog; do
   labrun core python "tests/$test.py" "$lab/engine"
 done
 labrun core python tests/receipt_restart.py

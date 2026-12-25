@@ -9,6 +9,7 @@ from .effects import key
 from .harness import EngineError, Harness
 from .private import Destination, Request
 from .vault import Vault
+from .surfaces import with_surfaces
 
 _TYPES = {
     'login': {'password'},
@@ -281,7 +282,7 @@ def prompt(task, owner, spec, present, *, vault=None, proof=None, announce=None)
     )
 
 
-_BIND = r"""spec => {
+_BIND = with_surfaces(r"""spec => {
   if(location.origin!==spec.origin || location.protocol!=='https:' || window!==top) return null;
   const href=location.href, visible=n=>n.checkVisibility({opacityProperty:true,visibilityProperty:true})
       && !n.closest('[inert],[hidden],[aria-hidden=true],[aria-disabled=true]');
@@ -295,8 +296,12 @@ _BIND = r"""spec => {
   const safe=()=>{
     if(location.href!==href || document.prerendering)return false;
     if(form && (new URL(form.action,href).origin!==spec.origin || form.method.toLowerCase()==='get'))return false;
-    if(Array.from(document.querySelectorAll('dialog[open],[role=dialog],[aria-modal=true]'))
-       .some(n=>visible(n)&&!n.contains(first)))return false;
+    const layers=__SURFACES__(document);
+    if(layers.nodes.length){
+      const modal=layers.front();
+      if(!modal || !modal.matches('dialog[open],[role=dialog],[aria-modal=true]') ||
+         !nodes.every(n=>modal.contains(n)))return false;
+    }
     if(spec.project) {
        const projects=Array.from(document.querySelectorAll('h1,h2,[role=heading]')).filter(n=>visible(n)
                           && n.innerText.trim()===spec.project);
@@ -335,4 +340,4 @@ _BIND = r"""spec => {
     }
     return nodes.every(n=>n.isConnected && n.value===value);
   }};
-}"""
+}""")

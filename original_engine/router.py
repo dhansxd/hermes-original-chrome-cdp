@@ -152,7 +152,7 @@ class Router:
                 self.engine.ui(dict(spec, press=True))
 
         result = effect(
-            self.identity.workspace,
+            self.identity.prepare_workspace(),
             intent.origin,
             key(self.identity.device, self.identity.profile),
             'dialog',
@@ -162,8 +162,12 @@ class Router:
             inspect=check,
             act=press,
         )
-        if result['status'] == 'verified' and check() != 'verified':
-            result = {'status': 'unconfirmed'}
+        if result['status'] == 'verified':
+            final = self.engine.ui(spec)
+            if final['status'] != 'verified':
+                result = {'status': 'unconfirmed'}
+            elif final.get('interruption') == 'dialog_pending':
+                result['interruption'] = 'dialog_pending'
         return dict(route='dialog', **result)
 
     def can_reconcile(self, intent):
