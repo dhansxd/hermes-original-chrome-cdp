@@ -493,11 +493,12 @@ class PackageView:
     Reading a manifest checks the digest but does not import its automation.
     A revoked reference never becomes a cache miss that permits another strategy.
     """
-    def __init__(self, workspace):
+    def __init__(self, workspace, *, binding_home=None):
         workspace = Path(workspace)
         if not workspace.is_absolute():
             raise ValueError('An absolute workspace is required')
         self.root = workspace / 'sites'
+        self.binding_home = Path(binding_home if binding_home is not None else workspace).resolve()
         self.lock = RLock()
         self._snapshot = None
 

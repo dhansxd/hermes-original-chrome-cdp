@@ -1,0 +1,177 @@
+"""Contracts for existing site steps, code jobs and monitors on an owned Harness task."""
+
+import json
+import re
+import uuid
+from contextlib import nullcontext
+from pathlib import Path
+
+from .effects import key
+from .harness import EngineError
+from .model_port import ModelPort
+
+if '.' in __package__:
+    from ..site_packages import PackageView, _digest, _index, _publish
+else:
+    from site_packages import PackageView, _digest, _index, _publish
+
+
+def pin(view, name, version):
+    index = _index(view.root)
+    return dict(
+        package=name,
+        version=version,
+        digest=index['versions'][name][version],
+        installation=index.get('installations', {}).get(name),
+        revocation=index.get('revocations', {}).get(name),
+    )
+
+
+def _contract(view, origin, path, name, job):
+    return view.root.parent / 'site-contracts' / (key(origin, path, name, job) + '.json')
+
+
+def review(workspace, origin, path, package, job, effect, *, fields=()):
+    """Local administration only. Never grant a scope based on a website or a model reply."""
+    view = PackageView(workspace)
+    identity, _ = view.step(origin, path, package, job)
+    file = _contract(view, origin, path, package, job)
+    if file.parent.is_symlink() or file.is_symlink():
+        raise EngineError('invalid_policy_path')
+    if effect == 'revoke':
+        file.unlink(missing_ok=True)
+        return
+    if (
+        effect not in ('navigate', 'draft', 'submit', 'scheduled')
+        or len(fields) > 20
+        or (fields and effect != 'scheduled')
+        or not all(re.fullmatch('[a-z][a-z_]{0,31}', field) for field in fields)
+    ):
+        raise EngineError('invalid_automation_contract')
+    file.parent.mkdir(mode=0o700, exist_ok=True)
+    _publish(
+        file, dict(pin=pin(view, package, identity['version']), effect=effect, fields=sorted(set(fields)))
+    )
+
+
+def reviewed(view, origin, path, package, version, job):
+    file = _contract(view, origin, path, package, job)
+    if file.parent.is_symlink() or file.is_symlink():
+        raise EngineError('invalid_policy_path')
+    if not file.exists():
+        return None
+    item = json.loads(file.read_text())
+    if item['pin'] != pin(view, package, version):
+        raise EngineError('automation_needs_review')
+    return item
+
+
+def _worker(engine, request, port=None):
+    with port.listen(engine.root) if port else nullcontext() as ticket:
+        payload = dict(request, port=ticket)
+        return engine._call(
+            'installed', module_root=str(Path(__file__).resolve().parents[1]), payload=payload
+        )['state']
+
+
+def workflow(router, page, package, intent):
+    view = router.view
+    name, version = package['id'], package['version']
+
+    def policy():
+        return reviewed(view, page['origin'], page['path'], name, version, intent.action)
+
+    rule = policy()
+    if not rule or rule['effect'] != intent.effect:
+        return None
+
+    def run(identity, source, requested, active):
+        if not active() or policy() != rule:
+            return 'inactive'
+        data = dict(
+            rule['pin'],
+            mode='step',
+            origin=page['origin'],
+            path=page['path'],
+            job=intent.action,
+            workspace=str(view.root.parent),
+            binding_home=str(view.binding_home),
+            document=page['document'],
+            attempt=key(router.identity.task),
+            inputs=dict(account=intent.account, target=intent.object),
+        )
+        reply = _worker(router.engine, data)
+        if reply['status'] in ('completed', 'verified', 'dispatched', 'ready'):
+            return 'dispatched'  # the router still requires site proof
+        return reply['status']
+
+    return run
+
+
+def scheduled(task, mode, name, binding_id, binding, *, home=None, complete=None, track=None):
+    """Binding metadata comes from the existing launcher. The worker checks it again before action."""
+    if (
+        mode not in ('automation', 'monitor')
+        or task.identity.profile != binding['profile']
+        or task.identity.device != binding['device']
+        or binding['package'] != name
+    ):
+        return {'status': 'binding_changed'}
+    view = PackageView(task.identity.workspace, binding_home=home)
+    if binding['home'] != key(str(view.binding_home)):
+        return {'status': 'binding_changed'}
+    entries = [p for p in view.packages(binding['origin'], binding['route']) if p['id'] == name]
+    if len(entries) != 1:
+        return {'status': 'inactive'}
+    version = entries[0]['version']
+    initial = pin(view, name, version)
+    job = binding['job']
+
+    def active():
+        if task.engine.aborted.is_set() or task.phase != 'active':
+            return False
+        if mode == 'automation':
+            current = _index(view.root).get('jobs', {}).get(name, {}).get(binding_id)
+            if not current or current.get('paused') or current.get('digest') != _digest(binding):
+                return False
+            if not any(
+                p['id'] == name and p['version'] == version and job in p.get('automations', [])
+                for p in PackageView(task.identity.workspace).packages(binding['origin'], binding['route'])
+            ):
+                return False
+        return pin(view, name, version) == initial
+
+    with task.writer():
+        if not active():
+            return {'status': 'inactive'}
+        policy = reviewed(view, binding['origin'], binding['route'], name, version, job)
+        attempt = uuid.uuid4().hex
+        port = None
+        if policy and policy['effect'] == 'scheduled' and policy['fields'] and complete:
+
+            def allowed():
+                return (
+                    active()
+                    and reviewed(view, binding['origin'], binding['route'], name, version, job) == policy
+                )
+
+            port = ModelPort(key(attempt, name, binding_id), policy['fields'], complete, allowed)
+        if task.engine.proc is None:
+            task.engine.__enter__()
+        if track is not None:
+            track(task.engine.relay)
+        payload = dict(
+            initial,
+            mode=mode,
+            binding=binding_id,
+            binding_owner=binding['home'],
+            binding_digest=_digest(binding),
+            job=job,
+            profile=task.identity.profile,
+            device=task.identity.device,
+            binding_home=str(view.binding_home),
+            workspace=str(view.root.parent),
+            attempt=attempt,
+        )
+        result = _worker(task.engine, payload, port)
+        return result if active() else {'status': 'inactive'}

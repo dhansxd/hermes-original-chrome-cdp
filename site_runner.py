@@ -13,9 +13,14 @@ from urllib.parse import urlsplit
 
 from package_lifecycle import PLUGIN_ID
 from site_observer import _HISTORY_SQL, _collect, _commit, _key
-from site_packages import (_change, _digest, _identifier, _index, _job_files, _step_active,
+from site_packages import (_scope_view, _change, _digest, _identifier, _index, _job_files, _step_active,
                            _origin, _publish, _sites, packages, site_manifests)
 from site_reader import resolve_site
+
+
+def _home():
+    view = _scope_view.get()
+    return view.binding_home if view is not None else Path(os.environ['HERMES_HOME']).resolve()
 
 
 def _catalog(origin, route, package):
@@ -35,7 +40,7 @@ def _binding(package, job, url, account, device, profile):
         raise ValueError('Invalid site account')
     parsed = urlsplit(url)
     origin = _origin(f'{parsed.scheme}://{parsed.netloc}')
-    home = Path(os.environ['HERMES_HOME']).resolve()
+    home = _home()
     return dict(home=_key(str(home)), package=_identifier(package), job=job, url=url, origin=origin,
                 route=parsed.path or '/', account=account, device=device, profile=profile)
 
@@ -57,7 +62,7 @@ def bind_monitor(package, job, *, url, account, device, profile):
 
 
 def _launcher(kind, package, file):
-    home = Path(os.environ['HERMES_HOME']).resolve()
+    home = _home()
     launcher = home / 'scripts' / f'site-{kind}-{file.stem}.py'
     launcher.parent.mkdir(parents=True, exist_ok=True)
     try:
@@ -84,7 +89,7 @@ def _active(package, monitor_id):
         binding = json.loads(_binding_file(package, monitor_id).read_text(encoding='utf-8'))
     except FileNotFoundError:
         return None
-    if binding['home'] != _key(str(Path(os.environ['HERMES_HOME']).resolve())) or binding['package'] != package:
+    if binding['home'] != _key(str(_home())) or binding['package'] != package:
         return None
     spec = _catalog(binding['origin'], binding['route'], package)
     if spec and spec['kind'] == binding['kind']:
@@ -200,6 +205,11 @@ def run_monitor(package, monitor_id, open_task):
     binding = _active(package, monitor_id)
     if not binding:
         return {'status': 'inactive'}
+    handler = getattr(open_task,'__dict__',{}).get('dispatch_job')
+    if handler:
+        report = handler('monitor', package, monitor_id, binding)
+        if report is not None:
+            return report
     with _browser_task(binding, open_task) as (call, attempt, _):
         code = _SCAN.format(plugin=PLUGIN_ID, package=package, monitor_id=monitor_id, attempt=attempt)
         output = call('browser_exec', code=code, timeout_s=60)['output']
@@ -230,7 +240,7 @@ def _create_automation(root, index, binding, rollback):
     rollback.callback(file.unlink, missing_ok=True)
     index.setdefault('jobs', {}).setdefault(package, {})[key] = dict(job=binding['job'], digest=_digest(binding))
     script = _launcher('automation', package, file)
-    rollback.callback((Path(os.environ['HERMES_HOME']) / 'scripts' / script).unlink, missing_ok=True)
+    rollback.callback((_home() / 'scripts' / script).unlink, missing_ok=True)
     return script
 
 
@@ -245,7 +255,7 @@ def bind_automation(package, job, *, url, device, profile, account=None, inputs=
 def _read_binding(root, package, key, expected):
     binding = json.loads(_job_file(root, package, key).read_text(encoding='utf-8'))
     if (_digest(binding) == expected['digest'] and binding['package'] == package and binding['job'] == expected['job']
-            and binding['home'] == _key(str(Path(os.environ['HERMES_HOME']).resolve()))):
+            and binding['home'] == _key(str(_home()))):
         return binding
 
 
@@ -487,6 +497,11 @@ def run_automation(package, key, open_task):
     if not active:
         return {'status': 'inactive'}
     binding, version, source = active
+    handler = getattr(open_task,'__dict__',{}).get('dispatch_job')
+    if handler:
+        report = handler('automation', package, key, binding)
+        if report is not None:
+            return report
     try:
         with _browser_task(binding, open_task) as (call, _, complete):
             context = _Context(call, package, key, version, complete)

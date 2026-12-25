@@ -117,12 +117,18 @@ class Harness:
                     [self.python, '-I', '-B', '-c', self._entry], env=self.env, cwd=self.root,
                     stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
             try:
-                output = client.communicate(source.encode(), timeout=self.timeout)[0]
+                output = client.communicate(source.encode(), timeout=(180 if operation=='installed' else self.timeout))[0]
             except subprocess.TimeoutExpired:
                 client.kill()
                 client.communicate()
                 self.aborted.set()
                 raise EngineError('outcome_unknown') from None
+            except BaseException:
+                self.aborted.set()
+                if client.poll() is None:
+                    client.kill()
+                client.communicate()
+                raise
             finally:
                 with self._state:
                     self._client = None
@@ -188,11 +194,16 @@ if op in ('new', 'open'):
     if nav.get('errorText') or nav.get('isDownload'):
         raise RuntimeError('navigation not confirmed')
     wait_for_load()
-elif op not in ('inspect', 'ui'):
+elif op not in ('inspect', 'ui', 'installed'):
     raise ValueError('unknown action')
 if current_tab()['targetId'] != target:
     raise RuntimeError('target changed')
-if op == 'ui':
+if op == 'installed':
+    import sys
+    sys.path.insert(0,request['module_root'])
+    from original_engine.job_worker import run as installed
+    state=installed(request['payload'],globals())
+elif op == 'ui':
     state = js(_FIXED_QUERY + '(' + json.dumps(request['spec']) + ')')
 else:
     state = js("({ready: document.readyState, elements: document.querySelectorAll('button,a,input').length})")

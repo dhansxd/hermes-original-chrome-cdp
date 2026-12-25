@@ -1,0 +1,124 @@
+import json
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest.mock import Mock
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from original_engine.effects import effect
+from original_engine.model_port import ModelPort
+from site_packages import PackageView, install_site
+from site_runner import bind_automation, run_automation, set_automation_profiles
+
+
+class JobBoundaries(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+
+    def test_crash_boundaries_do_not_release_held_effects(self):
+        code = """
+import sys,os
+from pathlib import Path
+sys.path.insert(0,sys.argv[1])
+from original_engine.effects import effect
+root=Path(sys.argv[2])
+stage=sys.argv[3]
+def act():
+    if stage=='intent':
+        os._exit(29)
+    (root/'acted').touch()
+    if stage=='after':
+        os._exit(29)
+def inspect():
+    if (root/'acted').exists():
+        os._exit(29)
+    return 'ready'
+effect(root,'https://app.example','owner','draft','report','one',active=lambda:True,inspect=inspect,act=act)
+"""
+        for stage in ('intent', 'after', 'before_evidence'):
+            folder = self.root / stage
+            folder.mkdir()
+            result = subprocess.run(
+                [
+                    sys.executable,
+                    '-I',
+                    '-B',
+                    '-c',
+                    code,
+                    str(Path(__file__).resolve().parents[1]),
+                    str(folder),
+                    stage,
+                ],
+                cwd=folder,
+                timeout=10,
+            )
+            self.assertEqual(result.returncode, 29)
+            self.assertEqual((folder / 'acted').exists(), stage != 'intent')
+            act = Mock()
+            args = (folder, 'https://app.example', 'owner', 'draft', 'report')
+            for event in ('one', 'two'):
+                self.assertEqual(
+                    effect(*args, event, active=lambda: True, inspect=lambda: 'ready', act=act)['status'],
+                    'held',
+                )
+            act.assert_not_called()
+            self.assertEqual(
+                effect(*args, 'one', active=lambda: True, inspect=lambda: 'verified', act=act)['status'],
+                'verified',
+            )
+            act.assert_not_called()
+
+    def test_tickets_bound_to_one_active_job(self):
+        now = [0]
+        complete = Mock(return_value='summary')
+        port = ModelPort('a', ['count'], complete, lambda: True, clock=lambda: now[0])
+        request = dict(nonce=port.nonce, owner='a', instructions='summary', data={'count': 2})
+        self.assertEqual(port.process(dict(request, owner='b'))['status'], 'invalid_ticket')
+        self.assertEqual(port.process(request)['status'], 'completed')
+        self.assertEqual(port.process(request)['status'], 'invalid_ticket')
+        self.assertEqual(
+            port.process(dict(request, nonce=port.nonce, data={'unexpected': 1}))['status'], 'invalid_step'
+        )
+        now[0] = 121
+        self.assertEqual(port.process(dict(request, nonce=port.nonce))['status'], 'invalid_ticket')
+        complete.assert_called_once()
+
+    def test_no_empty_draft_or_provider_exception_output(self):
+        for fn in (Mock(return_value='  '), Mock(side_effect=RuntimeError('sensitive-marker'))):
+            port = ModelPort('a', ['count'], fn, lambda: True)
+            reply = port.process(dict(nonce=port.nonce, owner='a', instructions='summary', data={'count': 2}))
+            self.assertEqual(reply, {'status': 'model_unavailable'})
+
+    def test_existing_launcher_switch_and_paused_binding(self):
+        src = self.root / 'src'
+        src.mkdir()
+        (src / 'manifest.json').write_text(
+            json.dumps(
+                dict(format=2, id='feed', version='1', origins=['https://app.example'], automations=['count'])
+            )
+        )
+        (src / 'automation.py').write_text('def count(context, inputs): return 2')
+        routes = []
+
+        def dispatch(kind, package, identifier, binding):
+            routes.append((kind, package, identifier))
+            return dict(status='completed')
+
+        def native(*args):
+            self.fail('unexpected native fallback')
+
+        native.dispatch_job = dispatch
+        opts = dict(url='https://app.example/', device='local')
+        with PackageView(self.root).activate():
+            install_site(lambda _: True, src)
+            script = bind_automation('feed', 'count', profile='Default', **opts)
+            ident = Path(script).stem.split('-')[-1]
+            original = (self.root / 'scripts' / script).read_bytes()
+            self.assertEqual(run_automation('feed', ident, native)['status'], 'completed')
+            inventory = dict(success=True, device='local', profiles=[{'id': 'Default', 'name': 'A'}])
+            set_automation_profiles('feed', 'count', inventory=inventory, profiles=[], url=opts['url'])
+            self.assertEqual(run_automation('feed', ident, native)['status'], 'inactive')
+            self.assertEqual((self.root / 'scripts' / script).read_bytes(), original)
+            self.assertEqual(routes, [('automation', 'feed', ident)])

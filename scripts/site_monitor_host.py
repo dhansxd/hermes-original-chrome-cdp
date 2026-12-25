@@ -62,3 +62,32 @@ def open_task(attempt):
         finally:
             invoke_hook('on_session_end', **context, completed=completed, interrupted=interrupted,
                         failed=not (completed or interrupted))
+
+
+def dispatch_job(kind, package, identifier, binding):
+    """Bridge old launchers in place. Only explicit native mode may take the native path."""
+    from hermes_cli.config import load_config_readonly
+    config = load_config_readonly()
+    plugins = config.get('plugins') or {}
+    entry = (plugins.get('entries') or {}).get(PLUGIN_ID) or {}
+    settings = (entry.get('settings'), entry.get('config'), plugins.get(PLUGIN_ID))
+    mode = next((part['execution_mode'] for part in settings
+                 if isinstance(part, dict) and 'execution_mode' in part), 'native')
+    if mode == 'native':
+        return None
+    if mode != 'independent':
+        return {'status': 'unknown_mode'}
+    from tools.url_safety import is_safe_url
+    if not is_safe_url(binding['url']):
+        return {'status': 'host_url_refused'}
+    from site_runner import _monitor_window
+    attempt = uuid.uuid4().hex
+    with open_task(attempt) as (_, provider, cleanup, complete):
+        if not hasattr(provider, 'run_bound_job'):
+            return {'status': 'independent_unavailable'}
+        report = provider.run_bound_job(kind, package, identifier, binding, attempt, complete,
+                                        lambda session: cleanup.enter_context(_monitor_window(session)))
+        return report if isinstance(report, dict) else {'status': 'unconfirmed'}
+
+
+open_task.dispatch_job = dispatch_job

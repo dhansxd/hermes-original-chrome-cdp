@@ -1,0 +1,174 @@
+"""Inside Harness only. Load installed, digest-checked code, never a program from a tool argument."""
+
+import json
+import time
+from functools import partial
+from pathlib import Path
+from types import SimpleNamespace
+
+from site_packages import PackageView, _step_active, _index
+from site_reader import list_controls, resolve_control
+import site_runner as jobs
+from original_engine.model_port import complete
+
+
+def _visit(helpers, url):
+    helpers['goto_url'](url)
+    helpers['wait_for_load']()
+    if not helpers['js']('location.href===new URL(' + json.dumps(url) + ').href'):
+        raise RuntimeError('binding_changed')
+
+
+class BoundJob(jobs._Context):
+    """The old context.browser snippets are already trusted as part of the verified module."""
+
+    def __init__(self, identity, helpers, request):
+        super().__init__(None, *identity)
+        self.helpers = helpers
+        self.request = request
+
+    def check(self):
+        super().check()
+        _check(self.request)
+
+    def browser(self, code):
+        self.check()
+        package, key, version = self.identity
+        visit = partial(_visit, self.helpers)
+        binding = jobs._page_binding(self.helpers['js'], visit if self.first else None, *self.identity)
+        if not binding or binding['home'] != self.request['binding_owner']:
+            raise jobs._Inactive()
+        self.first = False
+        namespace = {name: value for name, value in self.helpers.items() if not name.startswith('_')}
+        namespace.update(
+            package=package,
+            key=key,
+            version=version,
+            binding=binding,
+            account=binding['account'],
+            inputs=binding['inputs'],
+            visit=visit,
+            list_controls=list_controls,
+            resolve_control=resolve_control,
+            effect=partial(jobs._effect, *self.identity),
+            time=time,
+            json=json,
+            Path=Path,
+        )
+        exec(compile(code, '<installed-site-step>', 'exec'), namespace)
+        self.check()
+        return namespace['result']
+
+    def complete(self, instructions, data):
+        self.check()
+        text = complete(self.request.get('port'), instructions, data)
+        self.check()
+        return text
+
+
+def _check(request):
+    root = Path(request['workspace']) / 'sites'
+    index = _index(root)
+    name = request['package']
+    if (
+        index.get('installations', {}).get(name) != request['installation']
+        or index.get('revocations', {}).get(name) != request['revocation']
+        or index['versions'].get(name, {}).get(request['version']) != request['digest']
+    ):
+        raise jobs._Inactive()
+
+
+def _execute(request, helpers, view):
+    _check(request)
+    name = request['package']
+    version = request['version']
+    job = request['job']
+    mode = request['mode']
+    js = helpers['js']
+    if mode == 'step':
+        identity, source = view.step(request['origin'], request['path'], name, job)
+        if identity['version'] != version or js(
+            '[location.origin,location.pathname,String(performance.timeOrigin)]'
+        ) != [request['origin'], request['path'], request['document']]:
+            raise jobs._Inactive()
+
+        def active():
+            _check(request)
+            return _step_active(view.root, identity)
+
+        context = SimpleNamespace(js=js, active=active, identity=identity, session=request['attempt'])
+        inputs = dict(request['inputs'], cdp=helpers['cdp'])
+        if not active():
+            raise jobs._Inactive()
+        result = jobs._invoke(source, name, version, job, context, inputs)
+        if not active():
+            raise jobs._Inactive()
+        return result
+    key = request['binding']
+    if mode == 'monitor':
+        binding = jobs._active(name, key)
+    elif mode == 'automation':
+        active = jobs._automation(name, key, version)
+        binding = active[0] if active else None
+    else:
+        raise jobs._Inactive()
+    if (
+        not binding
+        or binding['device'] != request['device']
+        or binding['profile'] != request['profile']
+        or binding['home'] != request['binding_owner']
+        or binding['job'] != job
+        or jobs._digest(binding) != request['binding_digest']
+    ):
+        raise jobs._Inactive()
+    if mode == 'monitor':
+        return jobs.scan_monitor(js, partial(_visit, helpers), name, key, request['attempt'])
+    ctx = BoundJob((name, key, version), helpers, request)
+    ctx.check()
+    result = jobs._invoke(active[2], name, version, job, ctx, binding['inputs'])
+    ctx.check()
+    return result
+
+
+def run(request, helpers):
+    view = PackageView(request['workspace'], binding_home=request['binding_home'])
+    try:
+        with view.activate():
+            value = _execute(request, helpers, view)
+    except jobs._Inactive:
+        return {'status': 'inactive'}
+    except RuntimeError as error:
+        if str(error) == 'model_unavailable':
+            return {'status': 'model_unavailable'}
+        return {'status': 'unconfirmed'}
+    # Never surface arbitrary module output, drafts, page content or exceptions.
+    if not isinstance(value, dict):
+        return {'status': 'unconfirmed'}
+    status = value.get('status')
+    if status not in (
+        'verified',
+        'completed',
+        'ready',
+        'held',
+        'inactive',
+        'skipped',
+        'dispatched',
+        'account_mismatch',
+        'model_unavailable',
+        'unconfirmed',
+        'binding_changed',
+        'no_change',
+        'ok',
+        'baseline',
+        'partial',
+        'missing_state',
+    ):
+        status = 'reported' if 'new' in value else 'unconfirmed'
+    return dict(
+        status=status,
+        **{
+            k: value[k]
+            for k in ('new', 'own', 'duplicates', 'pages', 'count')
+            if type(value.get(k)) is int and 0 <= value[k] < 10**8
+        },
+    )

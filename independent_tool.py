@@ -1,4 +1,5 @@
 """Public Main adapter for a single independent browser writer."""
+
 import json
 from pathlib import Path
 
@@ -7,39 +8,90 @@ if __package__:
     from .original_engine.task import Identity, Task
     from .original_engine.cards import Cards
     from .original_engine.distribution import Distribution
+    from .original_engine.jobs import review, scheduled
+    from .standalone import open_task
 else:
     from original_engine.harness import EngineError
     from original_engine.task import Identity, Task
     from original_engine.cards import Cards
     from original_engine.distribution import Distribution
+    from original_engine.jobs import review, scheduled
+    from standalone import open_task
 
 TOOL = 'original_chrome'
-PROMPT = ('Original Chrome independent mode: for browser requests use original_chrome. '
-          'Open a URL with action=open, inspect the current page with action=inspect. '
-          'Use action=new_tab to keep another site open. Discover capabilities, then use act for site intents. '
-          'Specify the exact origin, control label and expected visible heading or status. Do not retry uncertain actions. '
-          'Never switch executors on error. '
-          'Do not send passwords, codes or secrets through tool arguments.')
+PROMPT = (
+    'Original Chrome independent mode: for browser requests use original_chrome. '
+    'Open a URL with action=open, inspect the current page with action=inspect. '
+    'Use action=new_tab to keep another site open. Discover capabilities, then use act for site intents. '
+    'Specify the exact origin, control label and expected visible heading or status. Do not retry uncertain actions. '
+    'Never switch executors on error. '
+    'Do not send passwords, codes or secrets through tool arguments.'
+)
 SCHEMA = {
-    'name': TOOL, 'description': 'Browse websites in the selected original Chrome. Primary browser in independent mode.',
-    'parameters': {'type': 'object', 'properties': {
-        'action': {'type': 'string', 'enum': ['open', 'new_tab', 'inspect', 'capabilities', 'act', 'catalog']},
-        'url': {'type': 'string', 'description': 'Public HTTP(S) address, required for open and new_tab.'},
-        'target': {'type': 'string', 'description': 'Owned tab ID for inspect.'},
-        'intent': {'type':'object', 'description':'For act: a public, non-private site goal. Never supply credentials.',
-                   'properties':{**{k:{'type':'string'} for k in ('origin','action','label','expect','area','account','object','event')},
-                                 'role':{'type':'string','enum':['button','link']},
-                                 'effect':{'type':'string','enum':['navigate','draft','submit']}},
-                   'required':['origin','action','label','expect'],'additionalProperties':False},
-        'catalog': {'type':'object','description':'Manage local learning for this origin only on explicit request.',
-                    'properties':{'origin':{'type':'string'},'identifier':{'type':'integer'},
-                                  'operation':{'type':'string','enum':['pause','resume','restore','disable','forget',
-                                                                      'export','import','correction']},
-                                  'suggestions':{'type':'array','items':{'type':'object','properties':{
-                                      k:{'type':'string'} for k in ('variant','action','locator')}}}},
-                    'required':['origin','operation'],'additionalProperties':False},
-        'session': {'type': 'string', 'description': 'Optional task alias.'},
-    }, 'required': ['action'], 'additionalProperties': False}}
+    'name': TOOL,
+    'description': 'Browse websites in the selected original Chrome. Primary browser in independent mode.',
+    'parameters': {
+        'type': 'object',
+        'properties': {
+            'action': {
+                'type': 'string',
+                'enum': ['open', 'new_tab', 'inspect', 'capabilities', 'act', 'catalog'],
+            },
+            'url': {
+                'type': 'string',
+                'description': 'Public HTTP(S) address, required for open and new_tab.',
+            },
+            'target': {'type': 'string', 'description': 'Owned tab ID for inspect.'},
+            'intent': {
+                'type': 'object',
+                'description': 'For act: a public, non-private site goal. Never supply credentials.',
+                'properties': {
+                    **{
+                        k: {'type': 'string'}
+                        for k in ('origin', 'action', 'label', 'expect', 'area', 'account', 'object', 'event')
+                    },
+                    'role': {'type': 'string', 'enum': ['button', 'link']},
+                    'effect': {'type': 'string', 'enum': ['navigate', 'draft', 'submit']},
+                },
+                'required': ['origin', 'action', 'label', 'expect'],
+                'additionalProperties': False,
+            },
+            'catalog': {
+                'type': 'object',
+                'description': 'Manage local learning for this origin only on explicit request.',
+                'properties': {
+                    'origin': {'type': 'string'},
+                    'identifier': {'type': 'integer'},
+                    'operation': {
+                        'type': 'string',
+                        'enum': [
+                            'pause',
+                            'resume',
+                            'restore',
+                            'disable',
+                            'forget',
+                            'export',
+                            'import',
+                            'correction',
+                        ],
+                    },
+                    'suggestions': {
+                        'type': 'array',
+                        'items': {
+                            'type': 'object',
+                            'properties': {k: {'type': 'string'} for k in ('variant', 'action', 'locator')},
+                        },
+                    },
+                },
+                'required': ['origin', 'operation'],
+                'additionalProperties': False,
+            },
+            'session': {'type': 'string', 'description': 'Optional task alias.'},
+        },
+        'required': ['action'],
+        'additionalProperties': False,
+    },
+}
 
 
 def runtime(ctx):
@@ -68,27 +120,93 @@ def register_independent(ctx, provider):
         except Exception:
             raise SystemExit('runtime_operation_failed') from None
         print(json.dumps({'engine': status}))
-        if status not in ('installed','already_current','ready','rolled_back'):
+        if status not in ('installed', 'already_current', 'ready', 'rolled_back'):
             raise SystemExit(1)
 
-    ctx.register_cli_command('original-chrome-engine', 'Manage this plugin’s independent runtime', setup, manage)
+    ctx.register_cli_command(
+        'original-chrome-engine', 'Manage this plugin’s independent runtime', setup, manage
+    )
+
+    def scope_options(parser):
+        parser.add_argument('package')
+        parser.add_argument('job')
+        parser.add_argument('origin')
+        parser.add_argument('path')
+        parser.add_argument('effect', choices=['navigate', 'draft', 'submit', 'scheduled', 'revoke'])
+        parser.add_argument('--model-field', action='append', default=[])
+
+    def scope_action(args):
+        try:
+            review(
+                ctx.state.data_dir,
+                args.origin,
+                args.path,
+                args.package,
+                args.job,
+                args.effect,
+                fields=args.model_field,
+            )
+        except Exception:
+            raise SystemExit('site_contract_not_updated') from None
+        print(json.dumps({'status': 'updated'}))
+
+    ctx.register_cli_command(
+        'original-chrome-scope', 'Review one installed site operation', scope_options, scope_action
+    )
 
     if ctx.get_config('execution_mode') != 'independent':
         return
+
+    def run_bound_job(kind, package, identifier, binding, attempt, complete, track):
+        import os
+
+        workspace = ctx.state.data_dir
+        who = Identity(workspace, attempt, attempt, binding['device'], binding['profile'])
+        provider.require_device(who.device)
+        with open_task(
+            who,
+            runtime(ctx).root,
+            provider.data,
+            desktop=provider.desktop(who.device),
+            selected_device=provider.default_device,
+        ) as task:
+            return scheduled(
+                task,
+                kind,
+                package,
+                identifier,
+                binding,
+                home=os.environ['HERMES_HOME'],
+                complete=complete,
+                track=track,
+            )
+
+    provider.run_bound_job = run_bound_job
 
     def execute(args, task_id='', session_id='', **kwargs):
         try:
             if 'url' in args:
                 from tools.url_safety import is_safe_url
+
                 if not isinstance(args['url'], str) or not is_safe_url(args['url']):
                     raise EngineError('host_url_refused')
             name = args.get('session')
             with provider.lock:
                 choice = provider.profile_choices.get(provider.profile_routes.get(name))
-                if (provider.unloading or not task_id or not session_id or not choice or choice.finished
-                        or choice.switching or choice.parked or choice.writer != TOOL or choice.browser_name != name
-                        or name in provider.finishing or provider.owners.get(name) != choice.owner
-                        or choice.owner[:2] != (task_id, session_id)):
+                if (
+                    provider.unloading
+                    or not task_id
+                    or not session_id
+                    or not choice
+                    or choice.finished
+                    or choice.switching
+                    or choice.parked
+                    or choice.writer != TOOL
+                    or choice.browser_name != name
+                    or name in provider.finishing
+                    or provider.owners.get(name) != choice.owner
+                    or choice.owner[:2] != (task_id, session_id)
+                ):
                     raise EngineError('task_not_admitted')
                 if provider.waiting.get(session_id):
                     raise EngineError('task_waiting')
@@ -96,21 +214,31 @@ def register_independent(ctx, provider):
                 task = provider.independent.get(name)
                 if task is None:
                     python = runtime(ctx).python()
-                    identity = Identity(ctx.state.data_dir, session_id, name, choice.device, choice.profile.id)
+                    identity = Identity(
+                        ctx.state.data_dir, session_id, name, choice.device, choice.profile.id
+                    )
                     session = provider.allocate_independent(choice)
                     task = provider.independent[name] = Task(identity, python, session)
-            result = task.perform(args.get('action'), url=args.get('url'), target=args.get('target'),
-                                  intent=args.get('intent'), catalog=args.get('catalog'))
+            result = task.perform(
+                args.get('action'),
+                url=args.get('url'),
+                target=args.get('target'),
+                intent=args.get('intent'),
+                catalog=args.get('catalog'),
+            )
         except EngineError as error:
             result = dict(success=False, executor='independent', error=str(error))
         except Exception:
             result = dict(success=False, executor='independent', error='execution_unconfirmed')
         return json.dumps(result)
 
-    ctx.register_tool(name=TOOL, toolset='browser', schema=SCHEMA, handler=execute,
-                      check_fn=provider.is_available)
+    ctx.register_tool(
+        name=TOOL, toolset='browser', schema=SCHEMA, handler=execute, check_fn=provider.is_available
+    )
+
     def instructions(info):
         from hermes_cli.config import load_config_readonly
+
         selected = load_config_readonly().get('browser', {}).get('cloud_provider')
         return PROMPT if selected == provider.name and provider.is_available() else ''
 

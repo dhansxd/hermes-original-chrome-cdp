@@ -1,6 +1,6 @@
 # PRD 1.3 · Development gates
 
-Checked = scope of task delivered, not full live scenario coverage. Gates are separate. G0 frozen, G1 feasibility passed. G2 core delivered, live parity open. G3 checkpoint A; G4–G6 open. No daily activation.
+Checked = scope of task delivered, not full live scenario coverage. Gates are separate. G0 frozen, G1 feasibility passed. G2/G3 runtime and site checkpoints delivered; full live parity open. G4–G6 open. No daily activation.
 
 - [x] **T01** Rekonsiliasi revisi · [G0](G0.md)
 - [x] **T02** Inventaris data dan jadwal · [G0](G0.md)
@@ -16,15 +16,15 @@ Checked = scope of task delivered, not full live scenario coverage. Gates are se
 - [x] **T12** Lifecycle dan pemulihan · [G2](G2.md)
 - [ ] **T13** Kesetaraan native dan adapter resmi
 - [x] **T14** Pertahankan kontrak paket · [G3](G3.md)
-- [ ] **T15** Pengarah tindakan
+- [x] **T15** Pengarah tindakan · [G3](G3.md)
 - [x] **T16** Catatan efek bersama · [G3](G3.md)
 - [x] **T17** Kandidat kontrol otomatis · [G3](G3.md)
 - [ ] **T18** Perbaikan dan varian
 - [x] **T19** Pengelolaan katalog · [G3](G3.md)
-- [ ] **T20** Resep dan otomasi opsional
-- [ ] **T21** Pelaksana seragam
+- [x] **T20** Resep dan otomasi opsional · [G3](G3.md)
+- [x] **T21** Pelaksana seragam · [G3](G3.md)
 - [ ] **T22** Kompatibilitas jadwal lama
-- [ ] **T23** Langkah model opsional
+- [x] **T23** Langkah model opsional · [G3](G3.md)
 - [ ] **T24** Model tujuan dan referensi
 - [ ] **T25** Batas fase privat
 - [ ] **T26** Penyimpanan lokal

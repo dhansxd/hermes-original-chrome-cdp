@@ -6,6 +6,7 @@ import time
 from .catalog import Catalog, safe_action, scope
 from .effects import effect
 from .harness import EngineError
+from .jobs import workflow
 
 if '.' in __package__:
     from ..site_packages import PackageView
@@ -130,6 +131,11 @@ class Router:
             if intent.action in p.get('automations', ())
             and (p['id'], p['version'], intent.action, intent.effect) in self.automations
         ]
+        for item in packages:
+            if intent.action in item.get('automations',()) and not any(entry[0] == item for entry in flows):
+                run = workflow(self, page, item, intent)
+                if run is not None:
+                    flows.append((item,run))
         if len(flows) > 1 or (flows and package and flows[0][0] != package):
             return {'status': 'conflict'}
         if intent.effect != 'navigate' and not ('account' in control and 'target' in control):
