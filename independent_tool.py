@@ -24,22 +24,26 @@ else:
 
 TOOL = 'original_chrome'
 NATIVE_GUIDE = (
-    'Untuk menjelajah dengan Original Chrome, panggil alat browser_exec. '
-    'Semua perintah Python untuk membuka situs, halaman, atau tab dan mencari isinya ditulis di parameter code, bukan nama alat. '
-    'Bentuk pemanggilan: {"name":"browser_exec","arguments":{"code":"# Periksa halaman\\nprint(js(\'document.readyState\'))"}}. '
-    'Gunakan URL permintaan dan periksa hasilnya sebelum melanjutkan. Jangan sertakan kredensial dalam kode atau keluaran.'
+    'Untuk menjelajah dengan Original Chrome, nama alat selalu browser_exec. '
+    'Hanya browser_exec yang menerima perintah. new_tab, goto_url, js dan wait_for_load adalah fungsi '
+    'Python dalam parameter code, bukan alat. Langkah pertama hanya navigasi ke URL pengguna, tanpa langkah lain. Setelah halaman dimuat, gunakan panggilan berikutnya untuk tugas di situs. '
+    'Tulis kode Python satu baris. Masukkan alamat lengkap dari permintaan sebagai string ke goto_url. '
+    'Jika diminta tab lain, jalankan new_tab() lebih dahulu di dalam code yang sama. '
+    'Format: {"name":"browser_exec","arguments":{"code":"# perintah Python"}}. '
+    'Periksa hasil sebelum melanjutkan. Jangan sertakan kredensial dalam kode atau keluaran.'
 )
 PROMPT = (
-    'Original Chrome independent mode: for browser requests use original_chrome. '
-    'If a request includes a website not yet open, first call original_chrome with just action=open '
-    'and its url, even if the user also asks to click or find something. Do not guess UI controls before navigation. '
-    'Inspect an existing page with action=inspect. '
-    'Use action=new_tab to keep another site open. Discover capabilities, then use act for site intents. '
-    'Specify the exact origin, control label and expected visible heading or status. Do not retry uncertain actions. '
-    'Never switch executors on error. '
-    'Use private_input only for a requested empty field in an open HTTPS page. A filled field is not proof of login. '
-    'Do not send passwords, codes or secrets through tool arguments. '
-    'Use wait_for with proof for an expected site result during user verification; do not resubmit.'
+    'Satu alat untuk semua tugas browser di Original Chrome: original_chrome. '
+    'Jika situs belum terbuka, panggil original_chrome untuk membuka URL pengguna dahulu. '
+    'Contoh: {"name":"original_chrome","arguments":{"action":"open","url":"https://docs.example/"}}. '
+    'Salin URL asli secara persis, jangan gunakan alamat contoh. Gunakan action=new_tab jika diminta tab lain. '
+    'Panggilan pertama hanya menyertakan action dan url. Tunggu hasilnya. Tombol, laporan dan pencarian ditangani dalam panggilan berikutnya. '
+    'Untuk halaman yang sudah terbuka gunakan inspect, lalu capabilities. Gunakan act dengan origin, '
+    'label dan bukti hasil yang tepat. Jangan menebak kontrol, mengulangi aksi yang belum pasti '
+    'atau beralih alat saat gagal. Tangani dialog terlebih dahulu sesuai preferensi pengguna. '
+    'Gunakan private_input hanya untuk kolom kosong yang diminta pada halaman HTTPS. '
+    'Kolom terisi belum berarti berhasil masuk. Jangan masukkan nilai privat ke dalam argumen alat. '
+    'Gunakan wait_for dengan proof untuk menunggu hasil verifikasi, tanpa mengirim ulang.'
 )
 SCHEMA = {
     'name': TOOL,
