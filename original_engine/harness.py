@@ -11,7 +11,7 @@ import threading
 import time
 from pathlib import Path
 
-from .dom import DOM
+from .fixed import ACTIONS, FixedClient
 
 
 class EngineError(RuntimeError):
@@ -61,6 +61,7 @@ class Harness:
         self.aborted = threading.Event()
         self._state = threading.Lock()
         self._client = None
+        self.fixed = None
         self.proc = None
         self._tmp = None
         self.name = 'oc-' + secrets.token_hex(10)
@@ -118,7 +119,11 @@ class Harness:
 
     def _check(self, target):
         # A detached task may still validate its owned target after a private step.
-        if self.aborted.is_set() or (self.proc is not None and not self._owns_socket()):
+        if (
+            self.aborted.is_set()
+            or (self.fixed is not None and self.fixed.process.poll() is not None)
+            or (self.proc is not None and not self._owns_socket())
+        ):
             raise EngineError('engine_lost')
         if self.relay.closed or self.relay.disconnected:
             raise EngineError('relay_lost')
@@ -207,6 +212,38 @@ class Harness:
                     raise
                 start = now
 
+    def _fixed_call(self, request, target, new):
+        with self._state:
+            if self.aborted.is_set():
+                raise EngineError('engine_lost')
+            if self.fixed is None:
+                self.fixed = FixedClient([self.python, '-I', '-B', '-c', self._entry], self.root, self.env)
+            self._client = self.fixed.process
+        try:
+            response = self._exchange(self.fixed, request.encode(), self.timeout)
+            reply = json.loads(response)
+            if (
+                not isinstance(reply, dict)
+                or not isinstance(reply.get('target'), str)
+                or not isinstance(reply.get('state'), dict)
+                or (not new and reply['target'] != target)
+            ):
+                raise ValueError('invalid_reply')
+        except (OSError, ValueError, RecursionError, subprocess.TimeoutExpired):
+            self.aborted.set()
+            self.fixed.close()
+            raise EngineError('outcome_unknown') from None
+        except BaseException:
+            self.aborted.set()
+            self.fixed.close()
+            raise
+        finally:
+            with self._state:
+                self._client = None
+        self._check(reply['target'])
+        self.target = reply['target']
+        return reply
+
     def _call(self, operation, *, target=None, **params):
         # Only internal verbs. No Python or JS supplied by the host/user.
         with self.lock:
@@ -221,6 +258,10 @@ class Harness:
             request = json.dumps(dict(operation=operation, target=target, **params), allow_nan=False)
             if len(request) > 65536:
                 raise EngineError('request_too_large')
+            if operation != 'installed' and self._entry == Harness._entry:
+                return self._fixed_call(request, target, operation == 'new')
+            # Installed programs always run in a separate short-lived process. The G1
+            # comparative CLI also keeps its original one-command invocation.
             source = 'import json\nrequest = json.loads(' + repr(request) + ')\n' + _CLIENT
             with self._state:
                 if self.aborted.is_set():
@@ -290,6 +331,9 @@ class Harness:
             if self._client and self._client.poll() is None:
                 self._client.terminate()
         with self.lock:
+            if self.fixed is not None:
+                self.fixed.close()
+                self.fixed = None
             if self.proc and self.proc.poll() is None:
                 self.proc.terminate()
                 try:
@@ -306,35 +350,19 @@ class Harness:
 
 
 _CLIENT = (
-    '_FIXED_QUERY = '
-    + repr(DOM)
-    + '\n'
+    ACTIONS
     + """
-target = request['target']
-switch_tab(target)
-if current_tab()['targetId'] != target:
-    raise RuntimeError('wrong task')
-op = request['operation']
-if op == 'new':
-    target = new_tab()
-if op in ('new', 'open'):
-    nav = goto_url(request['url'])
-    if nav.get('errorText') or nav.get('isDownload'):
-        raise RuntimeError('navigation not confirmed')
-    wait_for_load()
-elif op not in ('inspect', 'ui', 'installed'):
-    raise ValueError('unknown action')
-if current_tab()['targetId'] != target:
-    raise RuntimeError('target changed')
-if op == 'installed':
+if request['operation']=='installed':
     import sys
+    target=request['target']
+    switch_tab(target)
+    if current_tab()['targetId'] != target:
+        raise RuntimeError('wrong task')
     sys.path.insert(0,request['module_root'])
     from original_engine.job_worker import run as installed
-    state=installed(request['payload'],globals())
-elif op == 'ui':
-    state = js(_FIXED_QUERY + '(' + json.dumps(request['spec']) + ')')
+    reply=dict(target=target,state=installed(request['payload'],globals()))
 else:
-    state = js(_FIXED_QUERY + "({mode:'summary'})")
-print('OC_RESULT:' + json.dumps(dict(target=target, state=state)))
+    reply=_oc_step(request)
+print('OC_RESULT:' + json.dumps(reply))
 """
 )

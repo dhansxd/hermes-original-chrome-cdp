@@ -1,0 +1,55 @@
+import json
+import socket
+import subprocess
+import sys
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from original_engine.fixed import FixedClient
+
+
+class FixedPipe(unittest.TestCase):
+    def setUp(self):
+        self.client = FixedClient.__new__(FixedClient)
+        self.client.channel, self.server = socket.socketpair()
+        self.client.sequence = 0
+        self.client.buffer = bytearray()
+        self.addCleanup(self.server.close)
+        self.addCleanup(self.client.channel.close)
+        self.request = json.dumps({'operation': 'inspect', 'target': 'mine'}).encode()
+
+    def test_split_reply_resumes_without_resending(self):
+        self.server.sendall(b'1\t{"result":')
+        with self.assertRaises(subprocess.TimeoutExpired):
+            self.client.communicate(self.request, timeout=0.02)
+        self.assertEqual(self.server.recv(2048), b'1\t' + self.request + b'\n')
+        self.server.sendall(b'true}\n')
+        data, _ = self.client.communicate(None, timeout=0.2)
+        self.assertEqual(json.loads(data), dict(result=True))
+        self.server.setblocking(False)
+        with self.assertRaises(BlockingIOError):
+            self.server.recv(1)
+
+    def test_previous_sequence_cannot_answer_a_later_request(self):
+        self.server.sendall(b'1\t{}\n')
+        self.client.communicate(self.request, timeout=0.2)
+        self.server.sendall(b'1\t{}\n')
+        with self.assertRaises(ValueError):
+            self.client.communicate(self.request, timeout=0.2)
+
+    def test_extra_or_unbounded_reply_stops_channel(self):
+        self.server.sendall(b'1\t{}\n2\t{}\n')
+        with self.assertRaises(ValueError):
+            self.client.communicate(self.request, timeout=0.2)
+
+    def test_oversized_reply_is_rejected_before_decoding(self):
+        self.client.LIMIT = 10
+        self.server.sendall(b'1\t' + b'x' * 15 + b'\n')
+        with self.assertRaises(ValueError):
+            self.client.communicate(self.request, timeout=0.2)
+
+    def test_lost_channel_never_supplies_an_empty_result(self):
+        self.server.shutdown(socket.SHUT_WR)
+        with self.assertRaises(ValueError):
+            self.client.communicate(self.request, timeout=0.2)
