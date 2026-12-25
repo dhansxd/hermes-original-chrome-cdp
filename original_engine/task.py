@@ -190,8 +190,23 @@ class Task:
             if action == 'inspect':
                 result = self.engine.inspect(target)
             else:
+                # The first "new tab" may reuse only our pristine verified seed, never a kept page.
+                relay = self.engine.relay
+                create = action == 'new_tab'
+                if (
+                    create
+                    and not self._tabs
+                    and not relay.kept_target
+                    and self.engine.target == relay.initial_target
+                ):
+                    pages = [p for p in relay._inventory() if p['type'] == 'page']
+                    create = not (
+                        len(pages) == 1
+                        and pages[0]['targetId'] == self.engine.target
+                        and pages[0]['url'] == 'about:blank'
+                    )
                 self._tabs.add(self.engine.target)
-                result = self.engine.navigate(url, new=action == 'new_tab')
+                result = self.engine.navigate(url, new=create)
                 self._tabs.add(result['target'])
             return dict(success=True, executor='independent', **result)
 

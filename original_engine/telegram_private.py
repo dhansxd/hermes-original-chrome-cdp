@@ -155,6 +155,9 @@ if (d.panel) {
 
 _MINI_PAGE = _PAGE.replace(
     'const key = location.hash.slice(1);',
+    # A reused WebView may navigate only the fragment. Destroy the old UI before accepting a fresh launch.
+    "addEventListener('hashchange',()=>{if(new URLSearchParams(location.hash.slice(1)).has('tgWebAppData'))"
+    "{document.querySelector('input').value='';document.querySelector('form').hidden=true;location.reload();}});"
     "let key=new URLSearchParams(location.hash.slice(1)).get('tgWebAppData') || '';",
 ).replace(
     "const d = JSON.parse(await send('describe'));",

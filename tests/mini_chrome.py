@@ -1,0 +1,174 @@
+"""Private surfaces on real disposable Chrome, local TLS + synthetic launch authority only."""
+
+import json
+import secrets
+import socket
+import sys
+import time
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from urllib.parse import urlencode
+from unittest.mock import patch
+
+from isolated_chrome import browser, server
+from private_chrome import local_tls
+from private_window import wait
+from test_private_identity import PrivateIdentity
+from original_engine.private import Request
+from original_engine.distribution import Distribution
+from original_engine.task import Identity, Task
+from original_engine.panel import Panel
+from original_engine.telegram_private import MiniApp, verify
+
+
+def run(runtime):
+    with TemporaryDirectory() as folder:
+        pem = Path(folder) / 'lab.pem'
+        with (
+            local_tls(export=pem) as (_, pin),
+            browser(local_cert_pin=pin) as lab,
+            lab.task() as relay,
+            server() as url,
+        ):
+            with socket.socket() as s:
+                s.bind(('127.0.0.1', 0))
+                port = s.getsockname()[1]
+            origin = f'https://127.0.0.1:{port}'
+            surface = MiniApp(
+                dict(
+                    bot_id='123456',
+                    bot_username='test_bot',
+                    origin=origin,
+                    listen='127.0.0.1',
+                    certificate=str(pem),
+                    private_key=str(pem),
+                )
+            )
+            case = PrivateIdentity()
+            case.setUp()
+            task = Task(
+                Identity(Path(folder), '42', 'view', 'local', 'Default'),
+                Distribution(runtime).python(),
+                relay,
+            )
+            markers = []
+            try:
+                task.perform('open', url=url)
+                task.perform('new_tab', url=url)
+                target = task.engine.target
+                tab = lab.control.call('Target.createTarget', dict(url='about:blank', newWindow=True))[
+                    'targetId'
+                ]
+                sid = lab.control.call('Target.attachToTarget', dict(targetId=tab, flatten=True))['sessionId']
+
+                def js(source):
+                    response = lab.control.call(
+                        'Runtime.evaluate', dict(expression=source, returnByValue=True), sid
+                    )
+                    return response.get('result', {}).get('value')
+
+                def launch(req):
+                    case.start = surface.launches.add(req)
+                    case.now = int(time.time())
+                    link = origin + '/#' + urlencode({'tgWebAppData': case.launch()})
+                    lab.control.call('Page.navigate', dict(url=link), sid)
+                    return case.start
+
+                with patch(
+                    'original_engine.telegram_private.verify',
+                    side_effect=lambda s, b, n: verify(s, b, n, public_key=case.public),
+                ):
+                    for action in ['use', 'cancel', 'save', 'refresh', 'expired', 'other'] * 5:
+                        marker = secrets.token_urlsafe(27)
+                        markers.append(marker.encode())
+                        accepted = []
+
+                        def sink(dest, value, save):
+                            assert value == marker and save == (action == 'save')
+                            accepted.append(1)
+                            return True
+
+                        req = Request(case.d, lambda: case.d, sink, allow_save=True)
+                        start = launch(req)
+                        try:
+                            wait(lambda: js("document.querySelector('form')?.hidden===false"))
+                        except AssertionError:
+                            print(
+                                dict(
+                                    round=len(markers),
+                                    hasHash=js('!!location.hash'),
+                                    state=req.status,
+                                    unavailable=js(
+                                        "document.querySelector('p')?.textContent==='Request unavailable'"
+                                    ),
+                                )
+                            )
+                            raise
+                        assert js('!location.hash && !localStorage.length && !sessionStorage.length')
+                        assert tab not in relay.owned_pages
+                        js("document.querySelector('input').value=" + json.dumps(marker) + ';void(0)')
+                        if action == 'refresh':
+                            lab.control.call('Page.reload', {}, sid)
+                            wait(lambda: req.status == 'cancelled')
+                        else:
+                            if action == 'expired':
+                                req.deadline = time.monotonic() - 1
+                            if action == 'other':
+                                assert req.receive('unrelated', 'use', marker) == 'not_authorized'
+                            submit = (
+                                'cancel' if action == 'other' else 'use' if action == 'expired' else action
+                            )
+                            js("document.querySelector('[value=" + submit + "]').click()")
+                            wait(lambda: req.done.is_set())
+                            assert js(
+                                "document.querySelector('input').value==='' && !localStorage.length && !sessionStorage.length"
+                            )
+                        assert len(accepted) == int(action in ('use', 'save'))
+                        assert req.receive('42', 'use', marker) == 'inactive'
+                        surface.launches.drop(start)
+                    panel = Panel(task, '42')
+                    start = launch(panel)
+                    wait(lambda: js("document.querySelectorAll('section button').length===4"))
+                    assert js("document.querySelector('form').hidden")
+                    js("document.querySelector('section button').click()")
+                    wait(lambda: panel.selected != 0)
+                    assert task.engine.target == target
+                    wait(lambda: js("document.querySelectorAll('section button').length===4"))
+                    js("document.querySelectorAll('section button')[2].click()")
+                    wait(lambda: task.phase == 'paused')
+                    lab.control.call('Target.closeTarget', dict(targetId=tab))
+                    wait(lambda: panel.closed)
+                    assert task.phase == 'paused'
+                    surface.launches.drop(start)
+                findings = 0
+                inspected = 0
+                for f in list(lab.data.rglob('*')) + list(Path(folder).rglob('*')):
+                    if not f.is_file() or f.is_symlink() or f.stat().st_size > 16000000:
+                        continue
+                    try:
+                        data = f.read_bytes()
+                    except OSError:
+                        continue
+                    inspected += 1
+                    findings += int(any(m in data for m in markers))
+                print(
+                    json.dumps(
+                        dict(
+                            markers=len(markers),
+                            interruptions=20,
+                            checked_files=inspected,
+                            raw_marker_files=findings,
+                            panel=True,
+                            disconnected_paused=True,
+                        )
+                    )
+                )
+                assert not findings
+            finally:
+                surface.close()
+                case.doCleanups()
+                task.stop()
+
+
+if __name__ == '__main__':
+    run(Path(sys.argv[1]).resolve())

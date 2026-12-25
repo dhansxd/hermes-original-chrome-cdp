@@ -30,7 +30,8 @@ def run(runtime):
             return relay
 
         with open_task(who, runtime, lab.data, selected_device=lambda: device, session_factory=factory) as task:
-            home = task.perform('open', url=url)
+            home = task.perform('new_tab', url=url)
+            assert task.engine.relay.owned_pages=={home['target']} and lab.pages()==original|{home['target']}
             assert home['state']['elements'] == 1
             wire = lab.control
             sid = wire.call('Target.attachToTarget', dict(targetId=home['target'], flatten=True))['sessionId']
