@@ -1,4 +1,5 @@
 """Execution boundary shared by standalone and the plugin's tool adapter."""
+
 import os
 import time
 from contextlib import contextmanager
@@ -19,7 +20,9 @@ class Identity:
     profile: str
 
     def __post_init__(self):
-        if not (self.workspace.is_absolute() and self.conversation and self.task and self.device and self.profile):
+        if not (
+            self.workspace.is_absolute() and self.conversation and self.task and self.device and self.profile
+        ):
             raise EngineError('invalid_identity')
 
 
@@ -27,11 +30,12 @@ class Task:
     def __init__(self, identity, python, session, *, clock=time.monotonic):
         self.identity = identity
         self.engine = Harness(python, session)
-        self.router = Router(identity,self.engine,clock=clock)
+        self.router = Router(identity, self.engine, clock=clock)
         self.clock = clock
         self.lock = Lock()
         self._state = RLock()
         self._phase = 'active'
+        self.pending = None
         self._target = None
         self._until = None
 
@@ -58,8 +62,11 @@ class Task:
     def resume(self, conversation, reason):
         # Never reacquire by tab order, window focus or an alias from a different owner.
         with self._state:
-            if (conversation != self.identity.conversation or reason not in ('parked','waiting','manual')
-                    or self.phase != reason):
+            if (
+                conversation != self.identity.conversation
+                or reason not in ('parked', 'waiting', 'manual')
+                or self.phase != reason
+            ):
                 return False
             target = self._target
         self.engine._check(target)
@@ -83,7 +90,13 @@ class Task:
         try:
             yield
         except EngineError as error:
-            if str(error) in ('invalid_engine_reply', 'outcome_unknown', 'relay_lost', 'target_lost', 'engine_lost'):
+            if str(error) in (
+                'invalid_engine_reply',
+                'outcome_unknown',
+                'relay_lost',
+                'target_lost',
+                'engine_lost',
+            ):
                 with self._state:
                     if self._phase != 'stopped':
                         self._phase = 'unconfirmed'
@@ -95,6 +108,7 @@ class Task:
     def native_focus(self):
         """Serialize foreground access across cooperating processes in this workspace."""
         import fcntl
+
         with self.writer():
             path = self.identity.workspace / '.chrome-focus'
             fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
@@ -106,30 +120,35 @@ class Task:
                 yield
 
     def perform(self, action, *, url=None, target=None, intent=None, catalog=None):
-        if action in ('act','capabilities','catalog'):
-            with self.writer(read=action=='capabilities'):
+        if action in ('act', 'capabilities', 'catalog'):
+            with self.writer(read=action == 'capabilities'):
                 if self.engine.proc is None or url is not None or target is not None:
                     raise EngineError('open_site_first')
-                if action=='act':
-                    result=self.router.run(Intent.parse(intent))
-                elif action=='capabilities':
-                    result=self.router.capabilities()
-                elif isinstance(catalog,dict):
-                    result=self.router.manage(**catalog)
+                if action == 'act':
+                    result = self.router.run(Intent.parse(intent))
+                elif action == 'capabilities':
+                    result = self.router.capabilities()
+                elif isinstance(catalog, dict):
+                    result = self.router.manage(**catalog)
                 else:
                     raise EngineError('invalid_catalog_operation')
-                if result.get('status')=='unconfirmed':
+                if result.get('status') == 'unconfirmed':
                     with self._state:
-                        if self._phase!='stopped':
-                            self._phase='unconfirmed'
-                return dict(success=result['status'] in ('verified','updated','exported','available'),
-                            executor='independent',**result)
+                        if self._phase != 'stopped':
+                            self._phase = 'unconfirmed'
+                return dict(
+                    success=result['status'] in ('verified', 'updated', 'exported', 'available'),
+                    executor='independent',
+                    **result,
+                )
         with self.writer(read=action == 'inspect'):
             if action not in {'open', 'new_tab', 'inspect'}:
                 raise EngineError('unsupported_action')
             if action != 'inspect' and (not isinstance(url, str) or not url or target is not None):
                 raise EngineError('invalid_navigation')
-            if action == 'inspect' and (url is not None or (target is not None and not isinstance(target, str))):
+            if action == 'inspect' and (
+                url is not None or (target is not None and not isinstance(target, str))
+            ):
                 raise EngineError('invalid_inspection')
             if self.engine.proc is None:
                 self.engine.__enter__()
@@ -142,4 +161,7 @@ class Task:
     def stop(self):
         with self._state:
             self._phase = 'stopped'
+            request = self.pending
+        if request:
+            request.receive(request.destination.owner, 'cancel')
         self.engine.close()

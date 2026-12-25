@@ -56,7 +56,7 @@ class Lab:
 
 
 @contextmanager
-def browser(*, initialized=False, public_example=False):
+def browser(*, initialized=False, public_example=False, local_cert_pin=None):
     if not os.environ.get('OC_DISPOSABLE_TEST') == 'yes':
         raise RuntimeError('Set OC_DISPOSABLE_TEST=yes in a disposable HOME only')
     with tempfile.TemporaryDirectory(prefix='oc-chrome-', dir='/tmp') as directory:
@@ -65,6 +65,7 @@ def browser(*, initialized=False, public_example=False):
         def launch():
             return subprocess.Popen([
                 CHROME, '--user-data-dir=' + str(data), '--headless=new', '--remote-debugging-port=0',
+                *(['--ignore-certificate-errors-spki-list='+local_cert_pin] if local_cert_pin else []),
                 '--no-first-run', '--no-default-browser-check', '--disable-sync', '--disable-extensions',
                 '--disable-background-networking', '--disable-component-update', '--disable-crash-reporter',
                 '--disable-default-apps', '--use-mock-keychain', '--password-store=basic',
@@ -126,12 +127,14 @@ class Handler(BaseHTTPRequestHandler):
 
 
 @contextmanager
-def server(handler=Handler):
+def server(handler=Handler, *, tls=None):
     with ThreadingHTTPServer(('127.0.0.1', 0), handler) as srv:
+        if tls:
+            srv.socket=tls.wrap_socket(srv.socket,server_side=True)
         thread = threading.Thread(target=srv.serve_forever, daemon=True)
         thread.start()
         try:
-            yield 'http://127.0.0.1:' + str(srv.server_port)
+            yield ('https' if tls else 'http')+'://127.0.0.1:' + str(srv.server_port)
         finally:
             srv.shutdown()
             thread.join()

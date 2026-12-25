@@ -7,6 +7,7 @@ if __package__:
     from .original_engine.harness import EngineError
     from .original_engine.task import Identity, Task
     from .original_engine.cards import Cards
+    from .original_engine.channels import Channels
     from .original_engine.distribution import Distribution
     from .original_engine.jobs import review, scheduled
     from .standalone import open_task
@@ -14,6 +15,7 @@ else:
     from original_engine.harness import EngineError
     from original_engine.task import Identity, Task
     from original_engine.cards import Cards
+    from original_engine.channels import Channels
     from original_engine.distribution import Distribution
     from original_engine.jobs import review, scheduled
     from standalone import open_task
@@ -25,6 +27,7 @@ PROMPT = (
     'Use action=new_tab to keep another site open. Discover capabilities, then use act for site intents. '
     'Specify the exact origin, control label and expected visible heading or status. Do not retry uncertain actions. '
     'Never switch executors on error. '
+    'Use private_input only for a requested empty field in an open HTTPS page. A filled field is not proof of login. '
     'Do not send passwords, codes or secrets through tool arguments.'
 )
 SCHEMA = {
@@ -35,13 +38,32 @@ SCHEMA = {
         'properties': {
             'action': {
                 'type': 'string',
-                'enum': ['open', 'new_tab', 'inspect', 'capabilities', 'act', 'catalog'],
+                'enum': ['open', 'new_tab', 'inspect', 'capabilities', 'act', 'catalog', 'private_input'],
             },
             'url': {
                 'type': 'string',
                 'description': 'Public HTTP(S) address, required for open and new_tab.',
             },
             'target': {'type': 'string', 'description': 'Owned tab ID for inspect.'},
+            'private': {
+                'type': 'object',
+                'description': 'Public destination metadata only. Never put a secret value here.',
+                'properties': {
+                    **{
+                        k: {'type': 'string'} for k in ('origin', 'field', 'confirmation', 'account', 'label')
+                    },
+                    'kind': {
+                        'type': 'string',
+                        'enum': ['password', 'otp', 'pin', 'passphrase', 'api_key', 'token'],
+                    },
+                    'purpose': {
+                        'type': 'string',
+                        'enum': ['login', 'signup', 'verification', 'document', 'settings'],
+                    },
+                },
+                'required': ['origin', 'field', 'kind', 'purpose'],
+                'additionalProperties': False,
+            },
             'intent': {
                 'type': 'object',
                 'description': 'For act: a public, non-private site goal. Never supply credentials.',
@@ -183,6 +205,9 @@ def register_independent(ctx, provider):
 
     provider.run_bound_job = run_bound_job
 
+    channels = Channels(lambda: ctx.get_config('private_telegram'), ctx.post_message)
+    ctx.on_unload(channels.close)
+
     def execute(args, task_id='', session_id='', **kwargs):
         try:
             if 'url' in args:
@@ -219,6 +244,21 @@ def register_independent(ctx, provider):
                     )
                     session = provider.allocate_independent(choice)
                     task = provider.independent[name] = Task(identity, python, session)
+            if args.get('action') == 'private_input':
+                from gateway.session_context import get_session_env
+
+                if set(args) - {'action', 'private', 'session'}:
+                    raise EngineError('invalid_private_request')
+                return json.dumps(
+                    channels.run(
+                        task,
+                        args.get('private'),
+                        platform=get_session_env('HERMES_SESSION_PLATFORM', ''),
+                        actor=get_session_env('HERMES_SESSION_ACTOR_ID', ''),
+                        chat_id=get_session_env('HERMES_SESSION_CHAT_ID', ''),
+                        chat_type=get_session_env('HERMES_SESSION_CHAT_TYPE', ''),
+                    )
+                )
             result = task.perform(
                 args.get('action'),
                 url=args.get('url'),

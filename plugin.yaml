@@ -30,6 +30,10 @@ config_schema:
     type: str
     default: ""
     description: Absolute plugin runtime root. Defaults to a private engine directory in the current plugin state.
+  private_telegram:
+    type: dict
+    default: {}
+    description: Optional owner DM and private HTTPS Mini App settings. Disabled unless configured.
   default_device:
     type: str
     default: local

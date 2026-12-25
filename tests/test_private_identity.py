@@ -1,0 +1,204 @@
+import base64
+import json
+import secrets
+import sys
+import tempfile
+import unittest
+from dataclasses import replace
+from pathlib import Path
+from contextlib import ExitStack
+from unittest.mock import Mock, patch
+from urllib.parse import urlencode
+
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from original_engine.channels import Channels
+from original_engine.harness import EngineError
+from original_engine.private import Destination, Request
+from original_engine.vault import Vault, Keychain
+from original_engine.telegram_private import Launches, verify
+
+
+class PrivateIdentity(unittest.TestCase):
+    def setUp(self):
+        self.workspace = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.d = Destination(
+            '42', 'task', 'profile', 'target', 'doc', 'https://example.com', 'document', 'passphrase'
+        )
+        self.r = Request(self.d, lambda: self.d, lambda *_: True)
+        self.now = 1000
+        self.launches = Launches('123456', clock=lambda: self.now)
+        self.start = self.launches.add(self.r)
+        self.signer = Ed25519PrivateKey.generate()
+        self.public = self.signer.public_key().public_bytes_raw()
+
+    def launch(self, owner=42, **extras):
+        fields = {
+            'user': json.dumps({'id': owner}),
+            'auth_date': str(self.now),
+            'start_param': self.start,
+            'query_id': 'test-query',
+            **extras,
+        }
+        message = '123456:WebAppData\n' + '\n'.join(f'{k}={v}' for k, v in sorted(fields.items()))
+        sig = self.signer.sign(message.encode())
+        return urlencode(
+            dict(fields, signature=base64.urlsafe_b64encode(sig).decode().rstrip('='), hash='unused')
+        )
+
+    def test_signed_launch_binding_forwarded_link_and_replay(self):
+        raw = self.launch()
+        self.assertEqual(
+            verify(raw, '123456', self.now, public_key=self.public), ('42', self.start, self.now)
+        )
+        with patch(
+            'original_engine.telegram_private.verify',
+            side_effect=lambda s, b, n: verify(s, b, n, public_key=self.public),
+        ):
+            with self.assertRaises(ValueError):
+                self.launches.claim(self.launch(43))
+            reply = self.launches.claim(raw)
+            self.assertIs(self.launches.request(reply['access']), self.r)
+            self.assertIsNone(self.launches.request(self.start))
+            with self.assertRaises(ValueError):
+                self.launches.claim(raw)
+            self.launches.drop(self.start)
+            self.assertIsNone(self.launches.request(reply['access']))
+            self.assertEqual(self.r.status, 'cancelled')
+
+    def test_signature_checks_fail_closed(self):
+        raw = self.launch()
+        for value, bot, now in [
+            (raw, '654321', self.now),
+            (raw, '123456', self.now + 91),
+            (raw.replace('test-query', 'different'), '123456', self.now),
+            (raw + '&auth_date=1', '123456', self.now),
+            (raw, '123456', self.now - 10),
+        ]:
+            with self.assertRaises(ValueError):
+                verify(value, bot, now, public_key=self.public)
+        # Synthetic test inputs cannot be used against the production key.
+        with self.assertRaises(ValueError):
+            verify(raw, '123456', self.now)
+
+    def test_unconfigured_or_not_owner_never_posts(self):
+        send = Mock()
+        args = dict(platform='telegram', actor='42', chat_id='42', chat_type='dm')
+        with self.assertRaisesRegex(EngineError, 'channel_offline'):
+            Channels(lambda: {}, send).run(None, {}, **args)
+        with self.assertRaisesRegex(EngineError, 'owner_dm_required'):
+            Channels(lambda: {'owner_id': '99'}, send).run(None, {}, **args)
+        with self.assertRaisesRegex(EngineError, 'owner_dm_required'):
+            Channels(lambda: {'owner_id': '42'}, send).run(None, {}, **dict(args, chat_type='group'))
+        send.assert_not_called()
+
+    def test_workspace_origin_account_profile_and_device_bound_reference(self):
+        backend = Mock()
+        vault = Vault(self.workspace, backend)
+        first = vault.reference(self.d, 'local', 'document')
+        for d in [
+            replace(self.d, origin='https://other.example'),
+            replace(self.d, profile='other'),
+            replace(self.d, context='other-account'),
+            replace(self.d, owner='other'),
+        ]:
+            self.assertNotEqual(first, vault.reference(d, 'local', 'document'))
+        self.assertNotEqual(first, vault.reference(self.d, 'remote', 'document'))
+        self.assertNotEqual(
+            first, Vault(self.workspace / 'other', backend).reference(self.d, 'local', 'document')
+        )
+        self.assertEqual(first, vault.reference(replace(self.d, task='new-task'), 'local', 'document'))
+        with self.assertRaises(ValueError):
+            vault.reference(replace(self.d, kind='otp'), 'local', 'otp')
+        marker = secrets.token_urlsafe(18)
+        backend.perform.side_effect = ['saved', 'label_exists', 'locked', 'updated', 'deleted']
+        self.assertEqual(vault.save(first, marker), 'saved')
+        self.assertEqual(vault.save(first, marker), 'label_exists')
+        self.assertEqual(vault.apply(first, Mock()), 'locked')
+        self.assertEqual(vault.save(first, marker, replace=True), 'updated')
+        self.assertEqual(vault.remove(first), 'deleted')
+        self.assertNotIn(marker, repr(first))
+        self.assertEqual(
+            [x.args[0] for x in backend.perform.call_args_list], ['add', 'add', 'apply', 'update', 'delete']
+        )
+
+    @unittest.skipUnless(sys.platform == 'darwin', 'macOS only')
+    def test_security_framework_query_construction_without_calling_users_store(self):
+        backend = Keychain()
+        ref = Vault(self.workspace, backend).reference(self.d, 'local', 'test')
+        for op in ('add', 'apply', 'update', 'delete'):
+            with ExitStack() as stack:
+                query, attrs = backend._query(stack, ref, op, 'test')
+                self.assertTrue(query)
+                self.assertEqual(bool(attrs), op == 'update')
+
+    def test_private_https_transport_cancel_replay_and_forwarding(self):
+        import http.client
+        import socket
+        import ssl
+        from private_chrome import local_tls
+        from original_engine.telegram_private import MiniApp
+
+        pem = self.workspace / 'tls.pem'
+        with local_tls(export=pem), socket.socket() as probe:
+            probe.bind(('127.0.0.1', 0))
+            port = probe.getsockname()[1]
+        origin = f'https://127.0.0.1:{port}'
+        app = MiniApp(
+            dict(
+                bot_id='123456',
+                bot_username='test_bot',
+                origin=origin,
+                listen='127.0.0.1',
+                certificate=str(pem),
+                private_key=str(pem),
+            )
+        )
+        self.addCleanup(app.close)
+        app.launches = self.launches
+        tls = ssl.create_default_context(cafile=str(pem))
+
+        def call(token, action, site=origin, value=None):
+            conn = http.client.HTTPSConnection('127.0.0.1', port, context=tls, timeout=3)
+            try:
+                body = dict(action=action)
+                if value:
+                    body.update(value=value)
+                conn.request(
+                    'POST',
+                    '/input',
+                    json.dumps(body),
+                    {'X-Private-Request': token, 'Content-Type': 'application/json', 'Origin': site},
+                )
+                response = conn.getresponse()
+                self.assertIn('no-store', response.getheader('Cache-Control'))
+                return response.status, response.read().decode()
+            finally:
+                conn.close()
+
+        with patch(
+            'original_engine.telegram_private.verify',
+            side_effect=lambda s, b, n: verify(s, b, n, public_key=self.public),
+        ):
+            for action in ('cancel', 'use'):
+                self.r = Request(self.d, lambda: self.d, lambda *_: True)
+                self.start = self.launches.add(self.r)
+                raw = self.launch()
+                self.assertEqual(call(raw, 'describe', 'https://other.example')[0], 403)
+                self.assertEqual(call(self.launch(43), 'describe')[0], 403)
+                code, reply = call(raw, 'describe')
+                self.assertEqual(code, 200)
+                access = json.loads(reply)['access']
+                self.assertEqual(call(raw, 'describe')[0], 403)
+                marker = secrets.token_urlsafe(23)
+                self.assertEqual(
+                    call(access, action, value=marker), (200, 'cancelled' if action == 'cancel' else 'used')
+                )
+                self.assertEqual(call(access, 'use', value=marker), (200, 'inactive'))
+                self.launches.drop(self.start)
+                self.assertEqual(call(access, 'use', value=marker)[0], 403)
+        self.assertEqual(
+            app.present(Request(self.d, lambda: self.d, lambda *_: True), lambda _: Mock(ok=False)),
+            'channel_offline',
+        )

@@ -1,4 +1,5 @@
 """Pinned Harness process boundary. Never discover Chrome or borrow host daemons."""
+
 import json
 import os
 import re
@@ -20,16 +21,33 @@ class EngineError(RuntimeError):
 def _environment(root, endpoint, owner):
     if not re.fullmatch(r'ws://127\.0\.0\.1:[0-9]{1,5}/devtools/browser/[A-Za-z0-9_-]{32,64}', endpoint):
         raise EngineError('invalid_task_relay')
-    return dict(HOME=str(root), TMPDIR=str(root), PATH=os.defpath, LANG='en_US.UTF-8',
-                BU_NAME=owner, BU_CDP_WS=endpoint, BH_OWNER=owner, BH_OWNER_PID=str(os.getpid()),
-                BH_HOME=str(root), BH_RUNTIME_DIR=str(root), BH_TMP_DIR=str(root),
-                BH_AGENT_WORKSPACE=str(root), BH_REQUIRE_EXISTING_DAEMON='1',
-                BH_RECORD='0', BH_UPDATE_CHECK='0', BH_TELEMETRY='0', BH_TAB_MARKER='0',
-                ANONYMIZED_TELEMETRY='false', DO_NOT_TRACK='1', NO_PROXY='127.0.0.1,localhost')
+    return dict(
+        HOME=str(root),
+        TMPDIR=str(root),
+        PATH=os.defpath,
+        LANG='en_US.UTF-8',
+        BU_NAME=owner,
+        BU_CDP_WS=endpoint,
+        BH_OWNER=owner,
+        BH_OWNER_PID=str(os.getpid()),
+        BH_HOME=str(root),
+        BH_RUNTIME_DIR=str(root),
+        BH_TMP_DIR=str(root),
+        BH_AGENT_WORKSPACE=str(root),
+        BH_REQUIRE_EXISTING_DAEMON='1',
+        BH_RECORD='0',
+        BH_UPDATE_CHECK='0',
+        BH_TELEMETRY='0',
+        BH_TAB_MARKER='0',
+        ANONYMIZED_TELEMETRY='false',
+        DO_NOT_TRACK='1',
+        NO_PROXY='127.0.0.1,localhost',
+    )
 
 
 class Harness:
     """One relay, one daemon child and one serialized CLI. No global daemon registry."""
+
     _entry = 'from browser_harness.run import main; raise SystemExit(main())'
 
     def __init__(self, python, relay, *, timeout=30):
@@ -52,7 +70,7 @@ class Harness:
             if self.aborted.is_set() or self.proc is not None:
                 raise EngineError('invalid_engine_lifecycle')
             self.relay._start()
-            self.target = self.relay.initial_target or self.relay.kept_target
+            self.target = self.target or self.relay.initial_target or self.relay.kept_target
             if not self.target:
                 raise EngineError('no_verified_target')
             # A long workspace path exceeds the macOS Unix socket limit.
@@ -61,13 +79,18 @@ class Harness:
             try:
                 self.env = _environment(self.root, self.relay.url, self.name)
                 self.proc = subprocess.Popen(
-                    [self.python, '-I', '-B', '-m', 'browser_harness.daemon'], cwd=self.root, env=self.env,
-                    stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                    [self.python, '-I', '-B', '-m', 'browser_harness.daemon'],
+                    cwd=self.root,
+                    env=self.env,
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                )
                 until = time.monotonic() + self.timeout
                 while not self._owns_socket():
                     if self.aborted.is_set() or self.proc.poll() is not None or time.monotonic() >= until:
                         raise EngineError('engine_not_ready')
-                    time.sleep(.03)
+                    time.sleep(0.03)
                 return self
             except BaseException:
                 self.close()
@@ -78,13 +101,17 @@ class Harness:
             return False
         try:
             with socket.socket(socket.AF_UNIX) as channel:
-                channel.settimeout(.5)
+                channel.settimeout(0.5)
                 channel.connect(str(self.root / f'bu-{self.name}.sock'))
                 channel.sendall((json.dumps(dict(meta='ping', owner=self.name)) + '\n').encode())
                 with channel.makefile('rb') as msg:
                     reply = json.loads(msg.readline(8192))
-            return (reply.get('pong') is True and reply.get('pid') == self.proc.pid
-                    and reply.get('browser_kind') == 'cdp' and not reply.get('active'))
+            return (
+                reply.get('pong') is True
+                and reply.get('pid') == self.proc.pid
+                and reply.get('browser_kind') == 'cdp'
+                and not reply.get('active')
+            )
         except (OSError, ValueError, AttributeError):
             return False
 
@@ -114,10 +141,17 @@ class Harness:
                 if self.aborted.is_set():
                     raise EngineError('engine_lost')
                 client = self._client = subprocess.Popen(
-                    [self.python, '-I', '-B', '-c', self._entry], env=self.env, cwd=self.root,
-                    stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+                    [self.python, '-I', '-B', '-c', self._entry],
+                    env=self.env,
+                    cwd=self.root,
+                    stdin=subprocess.PIPE,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.DEVNULL,
+                )
             try:
-                output = client.communicate(source.encode(), timeout=(180 if operation=='installed' else self.timeout))[0]
+                output = client.communicate(
+                    source.encode(), timeout=(180 if operation == 'installed' else self.timeout)
+                )[0]
             except subprocess.TimeoutExpired:
                 client.kill()
                 client.communicate()
@@ -146,15 +180,20 @@ class Harness:
 
     def navigate(self, url, *, new=False):
         from urllib.parse import urlsplit
+
         parsed = urlsplit(url)
-        if (parsed.scheme not in ('http', 'https') or not parsed.hostname or parsed.username is not None
-                or any(ord(ch) <= 32 or ch == '\\' for ch in url)):
+        if (
+            parsed.scheme not in ('http', 'https')
+            or not parsed.hostname
+            or parsed.username is not None
+            or any(ord(ch) <= 32 or ch == '\\' for ch in url)
+        ):
             raise EngineError('invalid_navigation')
         return self._call('new' if new else 'open', url=url)
 
     def ui(self, spec):
         if self.relay.dialog_sessions:
-            return {'status':'dialog_pending'}
+            return {'status': 'dialog_pending'}
         return self._call('ui', spec=spec)['state']
 
     def inspect(self, target=None):
@@ -181,7 +220,11 @@ class Harness:
         self.close()
 
 
-_CLIENT = '_FIXED_QUERY = ' + repr(DOM) + '\n' + """
+_CLIENT = (
+    '_FIXED_QUERY = '
+    + repr(DOM)
+    + '\n'
+    + """
 target = request['target']
 switch_tab(target)
 if current_tab()['targetId'] != target:
@@ -209,3 +252,4 @@ else:
     state = js("({ready: document.readyState, elements: document.querySelectorAll('button,a,input').length})")
 print('OC_RESULT:' + json.dumps(dict(target=target, state=state)))
 """
+)

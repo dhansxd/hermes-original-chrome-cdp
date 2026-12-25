@@ -1,6 +1,6 @@
 # PRD 1.3 · Development gates
 
-Checked = scope of task delivered, not full live scenario coverage. Gates are separate. G0 frozen, G1 feasibility passed. G2/G3 runtime and site checkpoints delivered; full live parity open. G4–G6 open. No daily activation.
+Checked = scope of task delivered, not full live scenario coverage. Gates are separate. G0/G1 passed for development. G2/G3 partial live parity. G4 private path under test; G5/G6 open. No daily activation.
 
 - [x] **T01** Rekonsiliasi revisi · [G0](G0.md)
 - [x] **T02** Inventaris data dan jadwal · [G0](G0.md)
@@ -25,7 +25,7 @@ Checked = scope of task delivered, not full live scenario coverage. Gates are se
 - [x] **T21** Pelaksana seragam · [G3](G3.md)
 - [ ] **T22** Kompatibilitas jadwal lama
 - [x] **T23** Langkah model opsional · [G3](G3.md)
-- [ ] **T24** Model tujuan dan referensi
+- [x] **T24** Model tujuan dan referensi · [G4](G4.md)
 - [ ] **T25** Batas fase privat
 - [ ] **T26** Penyimpanan lokal
 - [ ] **T27** Login dan pendaftaran
@@ -33,7 +33,7 @@ Checked = scope of task delivered, not full live scenario coverage. Gates are se
 - [ ] **T29** Telegram Mini App
 - [ ] **T30** Desktop dan CLI
 - [ ] **T31** Resume tanpa perintah lanjutan
-- [ ] **T32** Secret generik
+- [x] **T32** Secret generik · [G4](G4.md)
 - [ ] **T33** Hasil situs ke lokal
 - [ ] **T34** Rekonsiliasi hasil sekali tampil
 - [ ] **T35** Audit integrasi privasi
