@@ -1,4 +1,5 @@
 """Opaque markers only. No user profiles, terminals, network listeners outside loopback or vaults."""
+
 import http.client
 import json
 import os
@@ -18,14 +19,18 @@ from original_engine.private import Destination, Request, LocalForm, terminal
 
 class PrivateChannels(unittest.TestCase):
     def setUp(self):
-        self.d = Destination('owner', 'task', 'profile', 'target', 'doc', 'https://app.example', 'test', 'pin')
+        self.d = Destination(
+            'owner', 'task', 'profile', 'target', 'doc', 'https://app.example', 'test', 'pin'
+        )
         self.now = 10
         self.marker = secrets.token_hex(15)
         self.count = 0
         self.current = self.d
+
         def consume(context, value, save):
             self.count += 1
             return context == self.d and value == self.marker and not save
+
         self.r = Request(self.d, lambda: self.current, consume, clock=lambda: self.now)
 
     def test_cli_no_echo_or_descriptor_leak(self):
@@ -40,9 +45,9 @@ class PrivateChannels(unittest.TestCase):
                 prompt = os.read(master, 2048)
                 self.assertIn(self.d.origin.encode(), prompt)
                 self.assertFalse(termios.tcgetattr(slave)[3] & termios.ECHO)
-                os.write(master, self.marker.encode()+b'\n')
+                os.write(master, self.marker.encode() + b'\n')
                 self.assertEqual(future.result(2), 'used')
-                self.assertFalse(select.select([master], [], [], .03)[0])
+                self.assertFalse(select.select([master], [], [], 0.03)[0])
                 self.assertEqual(termios.tcgetattr(slave), previous)
             finally:
                 self.r.receive('owner', 'cancel')
@@ -74,10 +79,10 @@ class PrivateChannels(unittest.TestCase):
 
     def test_changed_destination_or_error_never_echo(self):
         self.current = None
-        self.assertEqual(self.r.receive('owner','use', self.marker), 'destination_changed')
+        self.assertEqual(self.r.receive('owner', 'use', self.marker), 'destination_changed')
         self.assertEqual(self.count, 0)
         r = Request(self.d, lambda: self.d, Mock(side_effect=RuntimeError(self.marker)))
-        self.assertEqual(r.receive('owner','use', self.marker), 'unconfirmed')
+        self.assertEqual(r.receive('owner', 'use', self.marker), 'unconfirmed')
         self.assertNotIn(self.marker, repr(r))
 
     def test_local_window_closed(self):
@@ -88,11 +93,16 @@ class PrivateChannels(unittest.TestCase):
 
     def test_local_form_no_secret_in_response_or_cache(self):
         with LocalForm(self.r) as form:
+
             def post(key, origin, data):
                 c = http.client.HTTPConnection(form.host, timeout=2)
                 try:
-                    c.request('POST', '/input', json.dumps(data),
-                              {'Origin':origin, 'Content-Type':'application/json', 'X-Private-Request':key})
+                    c.request(
+                        'POST',
+                        '/input',
+                        json.dumps(data),
+                        {'Origin': origin, 'Content-Type': 'application/json', 'X-Private-Request': key},
+                    )
                     res = c.getresponse()
                     body = res.read().decode()
                     self.assertNotIn(self.marker, body)
@@ -100,6 +110,7 @@ class PrivateChannels(unittest.TestCase):
                     return res.status, body
                 finally:
                     c.close()
+
             urls = []
             form.open_private(urls.append)
             key = urls[0].split('#')[1]
@@ -107,6 +118,51 @@ class PrivateChannels(unittest.TestCase):
             self.assertEqual(post('wrong', form.origin, data)[0], 403)
             self.assertEqual(post(key, 'https://other.example', data)[0], 403)
             self.assertEqual(self.count, 0)
-            self.assertEqual(post(key, form.origin, data), (200,'used'))
-            self.assertEqual(post(key, form.origin, data), (200,'inactive'))
+            self.assertEqual(post(key, form.origin, data), (200, 'used'))
+            self.assertEqual(post(key, form.origin, data), (200, 'inactive'))
             self.assertEqual(self.count, 1)
+
+    def test_tty_choice_parity_and_second_request_exclusion(self):
+        from dataclasses import replace
+
+        destination = replace(self.d, purpose='signup', kind='password')
+        for reply, choice in [
+            ('0', 'cancel'),
+            ('1', 'use'),
+            ('2', 'save'),
+            ('3', 'stored'),
+            ('4', 'generate'),
+        ]:
+            with self.subTest(choice=choice), ThreadPoolExecutor(1) as pool:
+                master, slave = pty.openpty()
+                self.addCleanup(os.close, master)
+                self.addCleanup(os.close, slave)
+                original = termios.tcgetattr(slave)
+                consume = Mock(return_value=True)
+                choose = Mock(return_value=True)
+                request = Request(
+                    destination, lambda: destination, consume, allow_save=True, choose=choose, label='local'
+                )
+                job = pool.submit(terminal, request, fd=slave)
+                try:
+                    self.assertTrue(select.select([master], [], [], 2)[0])
+                    self.assertIn(b'generate', os.read(master, 2048))
+                    self.assertEqual(terminal(self.r, fd=slave), 'terminal_busy')
+                    os.write(master, (reply + '\n').encode())
+                    if choice in ('use', 'save'):
+                        self.assertTrue(select.select([master], [], [], 2)[0])
+                        self.assertIn(b'empty cancels', os.read(master, 2048))
+                        self.assertFalse(termios.tcgetattr(slave)[3] & termios.ECHO)
+                        os.write(master, self.marker.encode() + b'\n')
+                    self.assertEqual(job.result(3), 'cancelled' if choice == 'cancel' else 'used')
+                    self.assertEqual(termios.tcgetattr(slave), original)
+                    self.assertFalse(select.select([master], [], [], 0.02)[0])
+                    if choice in ('use', 'save'):
+                        consume.assert_called_once_with(destination, self.marker, choice == 'save')
+                    elif choice != 'cancel':
+                        choose.assert_called_once_with(destination, choice)
+                    else:
+                        consume.assert_not_called()
+                        choose.assert_not_called()
+                finally:
+                    request.receive(destination.owner, 'cancel')

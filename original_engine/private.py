@@ -130,7 +130,20 @@ class Request:
             return self._finish(outcome)
 
 
+_TTY_OWNER = threading.Lock()
+
+
 def terminal(request, *, fd=None, save=False):
+    # The interactive adapter must serialize input even when a second task has a different writer.
+    if not _TTY_OWNER.acquire(blocking=False):
+        return 'terminal_busy'
+    try:
+        return _terminal(request, fd=fd, save=save)
+    finally:
+        _TTY_OWNER.release()
+
+
+def _terminal(request, *, fd=None, save=False):
     """No getpass echo fallback and no reads from redirected stdin."""
     fd = sys.stdin.fileno() if fd is None else fd
     if not os.isatty(fd):
@@ -144,7 +157,9 @@ def terminal(request, *, fd=None, save=False):
     try:
         termios.tcsetattr(fd, termios.TCSAFLUSH, hidden)
         if request.label and request.allow_save:
-            choices = '1 use once; 2 use and save; 3 use stored; 0 cancel'
+            choices = '1 use once; 2 use and save; 0 cancel'
+            if request.describe()['stored']:
+                choices += '; 3 use stored'
             if request.describe()['generate']:
                 choices += '; 4 generate and save'
             os.write(
@@ -168,7 +183,9 @@ def terminal(request, *, fd=None, save=False):
             if request.status != 'waiting':
                 return request.status
             reply = os.read(fd, 16).strip()
-            if reply in (b'3', b'4'):
+            if (reply == b'3' and request.describe()['stored']) or (
+                reply == b'4' and request.describe()['generate']
+            ):
                 return request.receive(request.destination.owner, 'stored' if reply == b'3' else 'generate')
             if reply not in (b'1', b'2'):
                 return request.receive(request.destination.owner, 'cancel')

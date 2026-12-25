@@ -186,6 +186,27 @@ def run(runtime):
                 assert all(marker.encode() not in p.read_bytes() for p in root.rglob('*') if p.is_file())
             finally:
                 task.stop()
+        with lab.task() as relay:
+            cancelled = Task(Identity(root, 'owner', 'cancelled', 'local', 'Default'), python, relay)
+            try:
+                cancelled.perform('open', url=url)
+                callbacks = []
+
+                def cancel(request):
+                    callbacks.append(request)
+                    return request.receive('owner', 'cancel')
+
+                assert prompt(cancelled, 'owner', base, cancel)['status'] == 'cancelled'
+                assert callbacks[0].receive('owner', 'use', marker) == 'inactive'
+                assert cancelled.phase == 'unconfirmed'
+                try:
+                    cancelled.perform('open', url=url)
+                except EngineError as e:
+                    assert str(e) == 'task_unconfirmed'
+                else:
+                    raise AssertionError('action after cancellation')
+            finally:
+                cancelled.stop()
         print(
             json.dumps(
                 dict(

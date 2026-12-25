@@ -183,12 +183,23 @@ def prompt(task, owner, spec, present, *, vault=None):
                 if channel_status in (
                     'channel_offline',
                     'interactive_terminal_required',
+                    'terminal_busy',
                     'unsupported_channel',
                 ):
                     raise EngineError(channel_status)
         finally:
             request.receive(owner, 'cancel')
-        status = request.status
+            # A surface can disconnect while a callback is still in the private sink.
+            if request.status == 'processing':
+                request.done.wait(5)
+            with task._state:
+                status = request.status
+                if task._phase == 'stopped':
+                    status = 'cancelled'
+                elif task._phase == 'active' and status != 'used':
+                    task._phase = 'unconfirmed'
+                    if status == 'processing':
+                        status = 'unconfirmed'
     return dict(
         success=status == 'used',
         executor='independent',
