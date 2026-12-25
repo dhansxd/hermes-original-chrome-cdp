@@ -96,3 +96,25 @@ class IndependentTests(unittest.TestCase):
                 provider.is_available.return_value=True
                 self.assertIn(expected,guide({}))
                 self.assertNotIn(wrong,guide({}))
+
+    def test_private_surface_dispatch_uses_local_source_without_cross_channel_fallback(self):
+        from independent_tool import _delivery_surface
+
+        ctx=Mock()
+        def channel(platform='', source='', surface='', current='job', cron=''):
+            ctx.session_surface.return_value=surface
+            values={'HERMES_SESSION_PLATFORM':platform,'HERMES_SESSION_SOURCE':source,
+                    'HERMES_SESSION_ID':current,'HERMES_CRON_SESSION':cron}
+            return _delivery_surface(ctx,values.get,'job')
+
+        for local in ('desktop','cli','tui'):
+            self.assertEqual(channel(source=local),local)
+            self.assertEqual(channel(platform='local',surface=local),local)
+            self.assertEqual(channel(surface=local),local)
+        self.assertEqual(channel('telegram','desktop','telegram'),'telegram')
+        self.assertEqual(channel('telegram','desktop','cli'),'')
+        self.assertEqual(channel('api_server','desktop','api_server'),'api_server')
+        self.assertEqual(channel('telegram',current='other'),'')
+        self.assertEqual(channel(source='desktop',current=''),'')
+        self.assertEqual(channel('local',surface='desktop',cron='job'),'')
+        self.assertEqual(channel('local','telegram'),'')

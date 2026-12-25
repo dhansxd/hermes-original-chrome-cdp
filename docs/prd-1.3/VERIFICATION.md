@@ -32,7 +32,7 @@ LULUS = bukti pada ruang lingkup skenario di bawah. PARSIAL = ada pengujian teta
 | V26 | PARSIAL | Pasangan signup HTTPS, generator dengan store uji, transisi situs dan langkah kedua, tanpa submit plugin. Belum seluruh kombinasi/error akun riil. |
 | V27 | PARSIAL | Kode privat pada field OTP dan TTL berbeda, tidak disimpan. TOTP, SMS, email dan magic link akun nyata tidak diuji. |
 | V28 | TERHALANG | Tidak ada perbandingan setara (a) macOS (b) CAPTCHA (c) verifikasi pengguna. Observasi hasil situs bukan pengganti pembuktian (a/b). |
-| V29 | PARSIAL | HTTPS lokal, bentuk Mini App, kegagalan pengiriman, GUI Chrome uji dan PTY. Belum ada perangkat Telegram di luar jaringan atau Desktop Hermes nyata. |
+| V29 | PARSIAL | main_channels: dispatcher H3/H4, HTTPS lokal, Mini App bertanda tangan uji, GUI Chrome dan PTY. Uji kegagalan kirim terpisah. Belum ada perangkat Telegram di luar jaringan atau Desktop Hermes nyata. |
 | V30 | LULUS | test_private_identity, test_private_channels, mini_chrome dan private_chrome: TTL, salah pemilik, klaim ulang dan target berubah ditolak. Identitas uji sintetis. |
 | V31 | LULUS | [G4](G4.md) 8 hasil di Chrome; batal, refresh, putus dan TTL. Tiga proses HTTPS dihentikan paksa; satu pengiriman saja, callback lama ditolak. Tidak meneruskan rahasia setelah restart. |
 | V32 | PARSIAL | Field PIN, passphrase, password dokumen dan API key di HTTPS nyata pada situs uji; item lintas scope dan locked diuji di backend uji saja. |

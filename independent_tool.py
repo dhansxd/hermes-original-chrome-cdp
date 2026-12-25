@@ -157,6 +157,24 @@ SCHEMA = {
 }
 
 
+def _delivery_surface(ctx, read, session_id):
+    """Resolve a Main client without using tool arguments or mistaking a chat for the local UI."""
+    platform = read('HERMES_SESSION_PLATFORM', '')
+    source = read('HERMES_SESSION_SOURCE', '')
+    surface = ctx.session_surface()
+    current = read('HERMES_SESSION_ID', '')
+    if (current and current != session_id) or read('HERMES_CRON_SESSION', ''):
+        return ''
+    if platform not in ('', 'local'):
+        return platform if surface in ('', platform) else ''
+    local = ('cli', 'tui', 'desktop')
+    if surface in local:
+        return surface
+    if surface not in ('', 'local') or not current:
+        return ''
+    return source if source in local else ''
+
+
 def runtime(ctx):
     root = ctx.get_config('engine_runtime')
     if not root:
@@ -319,7 +337,7 @@ def register_independent(ctx, provider):
                         proof if observe else args.get(field),
                         observe=observe,
                         proof=None if observe else proof,
-                        platform=get_session_env('HERMES_SESSION_PLATFORM', ''),
+                        platform=_delivery_surface(ctx, get_session_env, session_id),
                         actor=get_session_env('HERMES_SESSION_ACTOR_ID', ''),
                         chat_id=get_session_env('HERMES_SESSION_CHAT_ID', ''),
                         chat_type=get_session_env('HERMES_SESSION_CHAT_TYPE', ''),

@@ -35,6 +35,7 @@ done
 labrun core python tests/private_window.py
 main python tests/main_engine.py "$lab/engine"
 main python tests/main_engine.py "$lab/engine" --mode native
+main python tests/main_channels.py "$lab/engine"
 main python tests/measure_start.py "$lab/engine" "$lab/old" native --count 30
 main python tests/measure_start.py "$lab/engine" . independent --count 30
 ```

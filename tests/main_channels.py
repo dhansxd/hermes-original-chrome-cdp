@@ -1,0 +1,318 @@
+"""Private channels through a real Main dispatcher. No production users, keys, gateway or OS windows."""
+
+import asyncio
+import json
+import os
+import pty
+import secrets
+import select
+import socket
+import sys
+import termios
+import threading
+import time
+import uuid
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
+from pathlib import Path
+from queue import Queue
+from tempfile import TemporaryDirectory
+from types import SimpleNamespace
+from unittest.mock import patch
+from urllib.parse import urlencode
+
+from hermes_agent.compat import install
+
+install()
+
+from isolated_chrome import browser, server, TestSession
+from native_host import Task, test_host
+from private_chrome import local_tls
+from private_outcome_chrome import Site
+from private_window import wait
+from test_private_identity import PrivateIdentity
+from gateway.plugin_messages import bind_live_source
+from gateway.session_context import set_session_vars, clear_session_vars
+from gateway.config import Platform
+from hermes_constants import set_hermes_home_override
+from model_tools import handle_function_call
+
+
+@contextmanager
+def transport(notices):
+    """Only final delivery and the live runner are local doubles, not Hermes's plugin post API."""
+    loop = asyncio.new_event_loop()
+    thread = threading.Thread(target=loop.run_forever, daemon=True)
+    thread.start()
+
+    async def deliver(chat_id, text, metadata):
+        assert chat_id == '42'
+        notices.put(text)
+        return SimpleNamespace(success=True, message_id='1')
+
+    adapter = SimpleNamespace(send=deliver)
+    runner = SimpleNamespace(
+        session_store=SimpleNamespace(lookup_by_session_key=lambda key: None),
+        _session_key_for_source=lambda route: route.key,
+        _plugin_messaging_session_owned=lambda *a, **kw: True,
+        _delivery_adapter_for=lambda source: adapter,
+        _thread_metadata_for_source=lambda source: {},
+    )
+    try:
+        with patch('hermes_cli.plugin_messages._gateway_loop', return_value=(runner, loop)):
+            yield
+    finally:
+        loop.call_soon_threadsafe(loop.stop)
+        thread.join(4)
+        loop.close()
+
+
+def call(client, route, params):
+    with set_hermes_home_override(client.home):
+        bound = set_session_vars(session_key=client.id, session_id=client.id, **route)
+        try:
+            source = SimpleNamespace(platform=Platform.TELEGRAM, chat_id='42', key=client.id)
+            with bind_live_source(source if route.get('platform') == 'telegram' else None):
+                outcome = handle_function_call(
+                    'original_chrome',
+                    {'session': 'work', **params},
+                    task_id=client.id,
+                    session_id=client.id,
+                    turn_id=client.turn_id,
+                    tool_call_id=uuid.uuid4().hex,
+                )
+                return json.loads(outcome) if isinstance(outcome, str) else outcome
+        finally:
+            clear_session_vars(bound)
+
+
+def run(runtime):
+    if os.getenv('OC_DISPOSABLE_TEST') != 'yes':
+        raise RuntimeError('isolated test home required')
+    with TemporaryDirectory() as directory:
+        root = Path(directory)
+        pem = root / 'test.pem'
+        with (
+            local_tls(export=pem) as (tls, pin),
+            browser(initialized=True, local_cert_pin=pin) as lab,
+            server(Site, tls=tls) as origin,
+        ):
+            with socket.socket() as s:
+                s.bind(('127.0.0.1', 0))
+                surface = 'https://127.0.0.1:' + str(s.getsockname()[1])
+            settings = dict(
+                execution_mode='independent',
+                engine_runtime=str(runtime),
+                site_wait_seconds=8,
+                private_telegram=dict(
+                    bot_username='test_bot',
+                    owner_id='42',
+                    bot_id='123456',
+                    origin=surface,
+                    listen='127.0.0.1',
+                    certificate=str(pem),
+                    private_key=str(pem),
+                ),
+            )
+            home = root / 'host'
+            package = Path(__file__).resolve().parents[1]
+            wait(lambda: (lab.data / 'Local State').is_file())
+            notices = Queue()
+            private_windows = Queue()
+            markers = []
+            public = []
+            done = []
+            with test_host(home, package, settings=settings) as provider, transport(notices):
+                provider.data = lab.data
+                adapter = sys.modules[type(provider).__module__]
+
+                def factory(data, profile, *, profile_identity, desktop, check_device):
+                    assert data == lab.data and desktop is None and profile == 'Default'
+                    session = TestSession(lab)
+                    session.profile_identity = profile_identity
+                    session.check_device = check_device
+                    return session
+
+                with (
+                    patch.object(adapter, 'ChromeSession', factory),
+                    ThreadPoolExecutor(max_workers=1) as pool,
+                ):
+                    routes = {
+                        'desktop': dict(source='desktop'),
+                        'cli': dict(source='cli'),
+                        'telegram': dict(platform='telegram', chat_id='42', chat_type='dm', user_id='42'),
+                    }
+                    for name, route in routes.items():
+                        client = Task(home)
+                        auth = PrivateIdentity()
+                        auth.setUp()
+                        marker = secrets.token_urlsafe(23)
+                        markers.append(marker)
+                        master, slave = pty.openpty()
+                        pane = None
+                        try:
+                            state = call(client, route, dict(action='inspect'))
+                            assert state.get('success'), state.get('error')
+                            (task,) = provider.independent.values()
+                            target = state['target']
+                            base = type(task).__module__.rsplit('.', 1)[0]
+                            channels = sys.modules[base + '.channels']
+                            tg = sys.modules[base + '.telegram_private']
+                            check = tg.verify
+                            wire = lab.control
+                            sid = wire.call('Target.attachToTarget', dict(targetId=target, flatten=True))[
+                                'sessionId'
+                            ]
+                            # The test user opens a local test document on their existing tab.
+                            # No changes to the host's URL policy or plugin navigation.
+                            wire.call('Page.navigate', dict(url=origin + '/login'), sid)
+                            wait(
+                                lambda: wire.call(
+                                    'Runtime.evaluate',
+                                    dict(
+                                        expression="!!document.querySelector('form input[type=password]')",
+                                        returnByValue=True,
+                                    ),
+                                    sid,
+                                )['result'].get('value')
+                            )
+                            wire.call('Target.detachFromTarget', dict(sessionId=sid))
+                            args = dict(
+                                action='private_input',
+                                private=dict(
+                                    origin=origin,
+                                    field='Primary',
+                                    kind='password',
+                                    account='Example',
+                                    purpose='login',
+                                ),
+                                proof=dict(origin=origin, account='Example', expect='Dashboard'),
+                            )
+                            if name == 'telegram':
+                                for bad in [dict(route, actor_id='43'), dict(route, chat_type='group')]:
+                                    denied = call(client, bad, args)
+                                    assert denied.get('error') == 'owner_dm_required', denied.get('error')
+                                assert notices.empty()
+                            public.extend([state, args])
+                            with (
+                                os.fdopen(os.dup(slave), 'r') as terminal,
+                                patch.object(sys, 'stdin', terminal),
+                                patch.object(channels, '_open_window', private_windows.put),
+                                patch.object(
+                                    tg,
+                                    'verify',
+                                    side_effect=lambda raw, b, n: check(raw, b, n, public_key=auth.public),
+                                ),
+                            ):
+                                job = pool.submit(call, client, route, args)
+                                until = time.monotonic() + 10
+                                while (
+                                    not job.done()
+                                    and private_windows.empty()
+                                    and notices.empty()
+                                    and not select.select([master], [], [], 0.05)[0]
+                                ):
+                                    assert time.monotonic() < until, 'channel did not open'
+                                if job.done():
+                                    raise AssertionError((name, job.result().get('error', 'ended')))
+                                assert task.engine.relay.private_phase and not task.engine.relay.clients
+                                if name == 'cli':
+                                    assert private_windows.empty() and notices.empty()
+                                    assert not termios.tcgetattr(slave)[3] & termios.ECHO
+                                    public.append(os.read(master, 4096).decode())
+                                    os.write(master, (marker + '\n').encode())
+                                else:
+                                    if name == 'desktop':
+                                        address = private_windows.get(timeout=1)
+                                        assert notices.empty() and address.startswith('http://127.0.0.1:')
+                                    else:
+                                        notice = notices.get(timeout=1)
+                                        assert (
+                                            'https://t.me/test_bot?startapp=' in notice
+                                            and private_windows.empty()
+                                        )
+                                        public.append(notice)
+                                        auth.start = notice.partition('?startapp=')[2].strip()
+                                        auth.now = int(time.time())
+                                        address = surface + '/#' + urlencode({'tgWebAppData': auth.launch()})
+                                    pane = wire.call(
+                                        'Target.createTarget', dict(url=address, newWindow=True)
+                                    )['targetId']
+                                    ui = wire.call(
+                                        'Target.attachToTarget', dict(targetId=pane, flatten=True)
+                                    )['sessionId']
+
+                                    def js(src):
+                                        res = wire.call(
+                                            'Runtime.evaluate', dict(expression=src, returnByValue=True), ui
+                                        )
+                                        return res.get('result', {}).get('value')
+
+                                    wait(lambda: js("document.querySelector('form')?.hidden===false"))
+                                    assert pane not in task.engine.relay.owned
+                                    assert js(
+                                        "document.querySelector('input').type==='password' && !location.hash"
+                                    )
+                                    js(
+                                        "document.querySelector('input').value="
+                                        + json.dumps(marker)
+                                        + ';void 0'
+                                    )
+                                    public.append(js('document.documentElement.outerHTML'))
+                                    js("document.querySelector('[value=use]').click()")
+                                    wait(lambda: js("document.querySelector('input').value===''"))
+                                    assert js('!localStorage.length && !sessionStorage.length')
+                                outcome = job.result(15)
+                                public.append(outcome)
+                                assert outcome.get('site_result') == 'verified' and outcome['submits'] == 0, (
+                                    name,
+                                    outcome.get('error'),
+                                    outcome.get('status'),
+                                )
+                                if name == 'cli':
+                                    assert not select.select([master], [], [], 0.03)[0]
+                                if name == 'telegram':
+                                    assert notices.qsize() <= 1
+                                    if not notices.empty():
+                                        public.append(notices.get())
+                                assert not task.engine.relay.private_phase and task.engine.target == target
+                                done.append(name)
+                        finally:
+                            if pane:
+                                lab.control.call('Target.closeTarget', dict(targetId=pane))
+                            client.end()
+                            auth.doCleanups()
+                            os.close(slave)
+                            os.close(master)
+                        assert not provider.sessions
+            assert Site.submissions == 0 and Site.loaded == 3
+            assert all(value not in json.dumps(public) for value in markers)
+            inspected = 0
+            for file in list(root.rglob('*')) + list(lab.data.rglob('*')):
+                if file.is_symlink() or not file.is_file() or file.stat().st_size > 16000000:
+                    continue
+                try:
+                    content = file.read_bytes()
+                except OSError:
+                    continue
+                inspected += 1
+                assert not any(m.encode() in content for m in markers), (
+                    'raw marker outside input',
+                    file.suffix,
+                )
+            print(
+                json.dumps(
+                    dict(
+                        channels=done,
+                        site_evidence=Site.loaded,
+                        plugin_submits=0,
+                        files_checked=inspected,
+                        raw_markers=0,
+                        real_host_dispatch=True,
+                    )
+                )
+            )
+
+
+if __name__ == '__main__':
+    run(Path(sys.argv[1]).resolve())
