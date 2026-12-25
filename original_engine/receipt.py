@@ -1,0 +1,168 @@
+"""Private delivery of a new result from a trusted, explicitly bound provisioner.
+
+There is deliberately no DOM reader, network client, or model-facing create/read operation.
+A provisioner must obtain the owner's request and implement read-only site reconciliation.
+"""
+
+import sqlite3
+from contextlib import closing
+from dataclasses import dataclass
+
+from .effects import effect, key
+from .private import Destination
+from .vault import Vault
+
+
+@dataclass(frozen=True)
+class Creation:
+    owner: str
+    origin: str
+    account: str
+    project: str
+    event: str
+    label: str
+    field: str
+    kind: str = 'api_key'
+
+    def __post_init__(self):
+        if self.kind not in ('api_key', 'token') or not all(
+            isinstance(v, str) and v.strip() and v.isprintable() and len(v) <= 120
+            for v in vars(self).values()
+        ):
+            raise ValueError('invalid_receipt')
+
+
+def receive_new(identity, target, document, order, source, *, active, vault=None):
+    """Call only inside the private boundary with an owner-authorized provisioning connector.
+
+    source.state(order) returns ready / verified / unavailable for this exact request.
+    source.create_once(order, deliver) synchronously supplies only the newly issued result.
+    No storage retries perform another issuance. The source never gets a vault handle.
+    """
+    workspace = identity.workspace
+    d = Destination(
+        order.owner,
+        identity.task,
+        identity.profile,
+        target,
+        document,
+        order.origin,
+        'settings',
+        order.kind,
+        key(order.account, order.field, order.project),
+    )
+    vault = vault or Vault(workspace)
+    ref = vault.reference(d, identity.device, order.label)
+    ledger = workspace / 'automations.sqlite3'
+    if ledger.is_symlink():
+        raise ValueError('unexpected_ledger')
+    receipt = key(order.origin, order.account, order.project, order.event)
+    bound = key(ref.service, ref.item)
+    with closing(sqlite3.connect(ledger, timeout=8)) as db:
+        db.execute('PRAGMA trusted_schema=OFF')
+        db.execute(
+            'CREATE TABLE IF NOT EXISTS private_receipts (id TEXT PRIMARY KEY, binding TEXT NOT NULL, storage TEXT NOT NULL)'
+        )
+
+        def status():
+            row = db.execute('SELECT binding,storage FROM private_receipts WHERE id=?', (receipt,)).fetchone()
+            if row and row[0] != bound:
+                return 'different_destination'
+            return row[1] if row else 'not_received'
+
+        def record(value):
+            with db:
+                db.execute(
+                    'UPDATE private_receipts SET storage=? WHERE id=? AND binding=?', (value, receipt, bound)
+                )
+
+        def inspect():
+            if status() == 'different_destination':
+                return 'destination_changed'
+            result = source.state(order)
+            return result if result in ('ready', 'verified') else 'unavailable'
+
+        def issue():
+            with db:
+                db.execute("INSERT INTO private_receipts VALUES(?,?,'unconfirmed')", (receipt, bound))
+            supplied = False
+            open_callback = True
+
+            def deliver(event, value, *, masked=False):
+                nonlocal supplied
+                if supplied or not open_callback or event != order.event or not active():
+                    return False
+                supplied = True
+                if (
+                    masked
+                    or not isinstance(value, str)
+                    or not value.strip()
+                    or '…' in value
+                    or '***' in value
+                    or '••' in value
+                ):
+                    record('not_available')
+                    return False
+                try:
+                    result = vault.save(ref, value)
+                    if result == 'locked' and active():
+                        # At most one more add of this exact in-memory result, never a second create.
+                        result = vault.save(ref, value)
+                    if result == 'saved':
+                        result = (
+                            'verified'
+                            if vault.apply(ref, lambda local: local == value) == 'used'
+                            else 'saved_unverified'
+                        )
+                    record(
+                        result
+                        if result in ('verified', 'saved_unverified', 'label_exists', 'locked')
+                        else 'unavailable'
+                    )
+                except Exception:
+                    record('unconfirmed')
+                return status() == 'verified'
+
+            try:
+                source.create_once(order, deliver)
+            finally:
+                open_callback = False
+
+        try:
+            site = effect(
+                workspace,
+                order.origin,
+                order.account,
+                'submit',
+                order.project,
+                order.event,
+                active=active,
+                inspect=inspect,
+                act=issue,
+            )['status']
+        except Exception:
+            site = 'unconfirmed'
+        storage = status()
+        return dict(
+            success=site == 'verified' and storage == 'verified',
+            creation=site,
+            storage=storage,
+            label=order.label,
+        )
+
+
+def provision(task, order, source, *, vault=None):
+    """Standalone integration for trusted site connectors. No default site or account."""
+    from .private_session import private_page
+    from .continuity import page_status
+
+    spec = dict(origin=order.origin, expect=order.project, account=order.account)
+    with private_page(task) as (relay, sid, target):
+        status, document = page_status(task, relay, sid, spec)
+        if status != 'verified' or source.authorized(order, task.identity) is not True:
+            return dict(success=False, creation='not_authorized', storage='not_received')
+
+        def matches():
+            return task.phase == 'active' and page_status(task, relay, sid, spec) == (status, document)
+
+        return receive_new(task.identity, target, key(*document), order, source, active=matches, vault=vault)

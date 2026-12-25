@@ -14,6 +14,10 @@ from original_engine.harness import EngineError
 from original_engine.continuity import wait_for
 from original_engine.distribution import Distribution
 from original_engine.panel import Panel
+from original_engine.receipt import Creation, provision
+from original_engine.vault import Vault
+from test_receipt import Issuer, Store
+from dataclasses import replace
 
 
 class Page(Handler):
@@ -119,6 +123,21 @@ def run(runtime):
                 assert result['success'] and not result['submits'] and len(seen) == 1, (result, seen)
                 assert primary.engine.target == target and primary.phase == 'active'
                 assert primary.perform('capabilities')['success']
+                issuer = Issuer()
+                store = Store()
+                vault = Vault(primary.identity.workspace, store)
+                order = Creation('primary', origin, 'Example', 'Done', 'new request', 'service', 'Key')
+                for bad in [
+                    replace(order, project='Other'),
+                    replace(order, account='Other'),
+                    replace(order, owner='peer'),
+                ]:
+                    assert not provision(primary, bad, issuer, vault=vault)['success']
+                assert issuer.calls == 0
+                for _ in range(2):
+                    receipt = provision(primary, order, issuer, vault=vault)
+                    assert receipt['success'] and issuer.marker not in json.dumps(receipt)
+                assert issuer.calls == store.count == 1
                 wrong = wait_for(primary, dict(spec, account='Other'))
                 assert not wrong['success'] and wrong['status'] == 'account_mismatch'
                 assert primary.phase == 'unconfirmed'
@@ -135,6 +154,7 @@ def run(runtime):
                             stopped=True,
                             wrong_account_denied=True,
                             submits=0,
+                            synthetic_receipts=issuer.calls,
                             auto_resume=True,
                         )
                     )

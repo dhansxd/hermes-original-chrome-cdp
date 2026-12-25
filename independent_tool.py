@@ -69,7 +69,8 @@ SCHEMA = {
                 'description': 'Public destination metadata only. Never put a secret value here.',
                 'properties': {
                     **{
-                        k: {'type': 'string'} for k in ('origin', 'field', 'confirmation', 'account', 'label')
+                        k: {'type': 'string'}
+                        for k in ('origin', 'field', 'confirmation', 'account', 'label', 'project')
                     },
                     'kind': {
                         'type': 'string',

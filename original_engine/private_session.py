@@ -97,11 +97,12 @@ class BoundField:
 def prompt(task, owner, spec, present, *, vault=None):
     if (
         not isinstance(spec, dict)
-        or set(spec) - {'origin', 'kind', 'purpose', 'field', 'confirmation', 'label', 'account'}
+        or set(spec) - {'origin', 'kind', 'purpose', 'field', 'confirmation', 'label', 'account', 'project'}
         or not all(isinstance(s, str) and 0 < len(s) <= 160 and s.isprintable() for s in spec.values())
         or not {'origin', 'kind', 'purpose', 'field'} <= spec.keys()
         or spec['kind'] not in _TYPES.get(spec['purpose'], ())
         or (spec['purpose'] == 'signup') != ('confirmation' in spec)
+        or ('project' in spec and (spec['purpose'] != 'settings' or 'account' not in spec))
         or (spec['kind'] == 'otp' and 'label' in spec)
     ):
         raise EngineError('invalid_private_request')
@@ -118,7 +119,9 @@ def prompt(task, owner, spec, present, *, vault=None):
             spec['origin'],
             spec['purpose'],
             spec['kind'],
-            key(spec.get('account', ''), spec['field']),
+            key(spec['account'], spec['field'], spec['project'])
+            if 'project' in spec
+            else key(spec.get('account', ''), spec['field']),
         )
         if not field.check():
             raise EngineError('private_field_unavailable')
@@ -211,7 +214,12 @@ _BIND = r"""spec => {
     if(form && (new URL(form.action,href).origin!==spec.origin || form.method.toLowerCase()==='get'))return false;
     if(Array.from(document.querySelectorAll('dialog[open],[role=dialog],[aria-modal=true]'))
        .some(n=>visible(n)&&!n.contains(first)))return false;
-    if(spec.account) {
+    if(spec.project) {
+       const projects=Array.from(document.querySelectorAll('h1,h2,[role=heading]')).filter(n=>visible(n)
+                          && n.innerText.trim()===spec.project);
+       const accounts=Array.from(document.querySelectorAll('[aria-label="Account"],[aria-label="Akun"]')).filter(visible);
+       if(projects.length!==1 || accounts.length!==1 || accounts[0].innerText.trim()!==spec.account)return false;
+    } else if(spec.account) {
        const accounts=Array.from((form||document).querySelectorAll('input[autocomplete=username],input[type=email]'));
        if(accounts.length!==1 || accounts[0].value!==spec.account)return false;
     }
