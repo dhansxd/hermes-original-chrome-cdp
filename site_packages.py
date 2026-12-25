@@ -9,6 +9,8 @@ import shutil
 import tempfile
 import uuid
 from contextlib import contextmanager
+from contextvars import ContextVar
+from threading import RLock
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -18,7 +20,13 @@ else:
     from package_lifecycle import STATE_DIRECTORY
 
 
+_scope_view = ContextVar('site_package_view', default=None)
+
+
 def _sites():
+    view = _scope_view.get()
+    if view is not None:
+        return view.root
     return Path(os.environ['HERMES_HOME']) / 'plugin-data' / STATE_DIRECTORY / 'sites'
 
 
@@ -202,6 +210,8 @@ def _bindings(origins, origin):
 
 def _index(root):
     file = root / 'index.json'
+    if file.is_symlink():
+        raise ValueError('Unexpected site index link')
     if file.exists():
         index = json.loads(file.read_text(encoding='utf-8'))
         if not isinstance(index, dict) or not all(isinstance(index.get(k), dict)
@@ -245,6 +255,8 @@ def _change():
     root.mkdir(parents=True, exist_ok=True)
     if root.is_symlink():
         raise ValueError('Unexpected link in site directory')
+    if (root / '.install.lock').is_symlink():
+        raise ValueError('Unexpected package lock link')
     with (root / '.install.lock').open('a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         index = _index(root)
@@ -376,6 +388,7 @@ def disable_site(name):
     """Keep all saved versions and immediately stop selecting this id."""
     with _change() as (_, index):
         _unbind(index, name)
+        index.setdefault('revocations', {})[name] = uuid.uuid4().hex
     return {'package': name, 'enabled': False}
 
 
@@ -403,17 +416,26 @@ def list_sites():
             for name, versions in index['versions'].items() for version in versions]
 
 
-def restore_site(js, name, version):
+def restore_site(js, name, version, *, origins=None):
     """Recheck and activate an installed version."""
     with _change() as (root, index):
         package = _installed(root, index, name, version)
         _check_selectors(js, package)
         _unbind(index, name)
+        if origins is not None:
+            allowed = {_origin(item) for item in origins}
+            if not allowed or not allowed <= {_origin(item) for item in package['origins']}:
+                raise ValueError('Restore scope is not present in this version')
+            package = dict(package, origins=sorted(allowed))
+            index.setdefault('revocations', {})[name] = uuid.uuid4().hex
         _bind(index, package, index['versions'][name][version])
     return {'package': name, 'version': version, 'enabled': True}
 
 
 def _task_bindings(index, origin):
+    view = _scope_view.get()
+    if view is not None:
+        return view.bindings(index, origin)
     # Native calls run in fresh interpreters. The provider prefix is shared by task aliases.
     current = index['origins']
     task = re.fullmatch(r'(hc-[0-9a-f]{20})-[0-9a-f]{20}', os.environ.get('BU_NAME', ''))
@@ -463,3 +485,78 @@ def packages(origin):
         if 'simulation' in package:
             spec = dict(spec, simulation=package['simulation'])
         yield package['id'], package['version'], _validate(package), package.get('paths'), spec
+
+
+class PackageView:
+    """An explicit task snapshot, shared by aliases, independent of daemon names.
+
+    Reading a manifest checks the digest but does not import its automation.
+    A revoked reference never becomes a cache miss that permits another strategy.
+    """
+    def __init__(self, workspace):
+        workspace = Path(workspace)
+        if not workspace.is_absolute():
+            raise ValueError('An absolute workspace is required')
+        self.root = workspace / 'sites'
+        self.lock = RLock()
+        self._snapshot = None
+
+    @contextmanager
+    def activate(self):
+        if self.root.is_symlink():
+            raise ValueError('Unexpected link in site directory')
+        token = _scope_view.set(self)
+        try:
+            yield self
+        finally:
+            _scope_view.reset(token)
+
+    def bindings(self, index, origin):
+        with self.lock:
+            if self._snapshot is None:
+                # Snapshot on the first package lookup; do not copy any job inputs.
+                self._snapshot = json.loads(json.dumps({
+                    key: index.get(key, {}) for key in ('origins', 'installations', 'revocations', 'versions')}))
+            saved = self._snapshot
+        enabled = {p for pairs in index['origins'].values() for p, _ in pairs}
+        result = []
+        for name, version in _bindings(saved['origins'], origin):
+            if (name not in enabled or any(saved[key].get(name) != index.get(key, {}).get(name)
+                                           for key in ('installations', 'revocations'))
+                    or saved['versions'].get(name, {}).get(version) != index['versions'].get(name, {}).get(version)):
+                raise ValueError('Package revoked during task')
+            result.append((name, version))
+        return result
+
+    def packages(self, origin, path):
+        origin = _origin(origin)
+        with self.activate():
+            index = _index(self.root)
+            result = []
+            for name, version in self.bindings(index, origin):
+                package = _installed(self.root, index, name, version)
+                if origin not in map(_origin, package['origins']):
+                    raise ValueError('Invalid package activation')
+                if 'paths' not in package or path in package['paths']:
+                    result.append(package)
+            return result
+
+    def step(self, origin, path, package, name):
+        """Resolve a declared job only when both the pinned and currently active versions agree."""
+        matches = [p for p in self.packages(origin, path)
+                   if p['id'] == package and name in p.get('automations', ())]
+        if len(matches) != 1:
+            raise ValueError('Missing or conflicting automation')
+        version = matches[0]['version']
+        identity = dict(origin=_origin(origin), route=path, package=package, job=name, version=version,
+                        installation=self._snapshot['installations'].get(package))
+        current = _index(self.root)
+        files = _job_files(self.root, current, identity)
+        if (not files or files[0] != version or not identity['installation']
+                or current.get('installations', {}).get(package) != identity['installation']):
+            raise ValueError('Inactive package step')
+        return identity, files[1]
+
+    def restore(self, js, name, version, *, origins):
+        with self.activate():
+            return restore_site(js, name, version, origins=origins)

@@ -1,0 +1,78 @@
+"""Fixed in-page queries. Model input is JSON data, never code or a selector."""
+
+DOM = r"""(spec => {
+  const visible = n => n.checkVisibility({opacityProperty:true,visibilityProperty:true})
+      && !n.closest('[hidden],[aria-hidden="true"],[inert]');
+  const find = (root,selector) => [...root.querySelectorAll(selector)].filter(visible);
+  const status = status => ({status});
+  const page = {origin:location.origin,path:location.pathname,document:String(performance.timeOrigin),
+                language:document.documentElement.lang.slice(0,24),layout:innerWidth<720?'compact':'wide',
+                frame:window===top?'main':'other'};
+  if (find(document,'dialog[open],[role=alertdialog],[role=dialog],[aria-modal=true]').length)
+    return status('dialog_pending');
+  if (find(document,'input[type=password],input[autocomplete=one-time-code],iframe[src*="captcha" i]').length)
+    return status('private_or_verification');
+  if (spec.mode==='page') return {status:'page',page};
+  const previous=spec.page;
+  if (page.origin!==previous.origin || page.frame!=='main') return status('origin_changed');
+  if (spec.mode!=='proof' && Object.keys(page).some(k=>page[k]!==previous[k])) return status('document_changed');
+  const name = n => (n.getAttribute('aria-label') || n.innerText || '').trim().replace(/\s+/g,' ');
+  const control=spec.control || {};
+  let root = document;
+  if (control.account) {
+    const accounts=find(document,control.account.selector);
+    if (accounts.length!==1 || accounts[0].getAttribute(control.account.attribute)!==spec.account)
+      return status('account_mismatch');
+  }
+  if (control.target) {
+    const items=find(document,control.target.selector).filter(n=>n.getAttribute(control.target.attribute)===spec.object);
+    if (items.length!==1) return status(items.length?'ambiguous_target':'missing_target');
+    root=items[0];
+  }
+  if (spec.area) {
+    const areas=find(root,'section,main,form,nav,[role=region]').filter(n=>n.getAttribute('aria-label')===spec.area);
+    if (areas.length!==1) return status(areas.length?'ambiguous_area':'missing_area');
+    root=areas[0];
+  }
+  if (spec.mode==='proof') {
+    const found=find(root,'h1,h2,h3,h4,h5,h6,[role=heading],[role=status]').filter(n=>name(n)===spec.expect);
+    return status(found.length>1?'ambiguous_result':found.length===1?'verified':'ready');
+  }
+  const role = spec.role === 'link' ? 'a[href],[role=link]' : 'button,[role=button]';
+  let options;
+  if (spec.locator) {
+    const candidate = document.querySelector(spec.locator);
+    options=candidate && root.contains(candidate) && visible(candidate) ? [candidate] : [];
+  } else if (control.selectors?.length && !spec.discover) {
+    options=[...new Set(control.selectors.flatMap(selector=>find(root,selector)))];
+  } else {
+    options=find(root,role).filter(n=>name(n)===spec.label);
+  }
+  if (!options.length) return status('no_control');
+  if (options.length!==1) return status('ambiguous_control');
+  const n=options[0];
+  if (!n.matches(role) || name(n)!==spec.label)
+    return status(spec.locator?'stale':'semantic_conflict');
+  if (n.closest('[inert],:disabled,[aria-disabled=true],[contenteditable=true]')) return status('disabled');
+  if (n.closest('form') && !spec.area && !spec.object) return status('form_scope_required');
+  if (n.closest('form') && spec.effect==='navigate' && n.type==='submit') return status('effect_conflict');
+  if (n.matches('a[href]') && (n.origin!==page.origin || n.hasAttribute('download'))) return status('link_scope_changed');
+  const steps=[];
+  for(let v=n; v && v!==document.body; v=v.parentElement) {
+    const siblings=[...v.parentElement.children].filter(x=>x.localName===v.localName);
+    steps.unshift(v.localName+':nth-of-type('+(1+siblings.indexOf(v))+')');
+  }
+  const locator=steps.join('>');
+  if (spec.mode==='act') {
+    if (spec.locator && find(root,role).filter(v=>name(v)===spec.label).length!==1)
+      return status('ambiguous_control');
+    if (find(root,'h1,h2,h3,h4,h5,h6,[role=heading],[role=status]').some(v=>name(v)===spec.expect))
+      return status('state_changed');
+    if (locator!==spec.resolved) return status('document_changed');
+    const b=n.getBoundingClientRect(), hit=document.elementFromPoint(b.x+b.width/2,b.y+b.height/2);
+    if (!hit || !n.contains(hit)) return status('obstructed');
+    n.click();
+    return status('dispatched');
+  }
+  return {status:'matched',locator};
+})"""

@@ -1,0 +1,252 @@
+"""One decision per site intent. A miss is the only reason to widen a search."""
+
+from dataclasses import dataclass
+import time
+
+from .catalog import Catalog, safe_action, scope
+from .effects import effect
+from .harness import EngineError
+
+if '.' in __package__:
+    from ..site_packages import PackageView
+else:
+    from site_packages import PackageView
+
+
+@dataclass(frozen=True)
+class Intent:
+    origin: str
+    action: str
+    label: str
+    expect: str
+    role: str = 'button'
+    area: str = ''
+    effect: str = 'navigate'
+    account: str = ''
+    object: str = ''
+    event: str = ''
+
+    @classmethod
+    def parse(cls, values):
+        try:
+            item = cls(**values)
+        except TypeError:
+            raise EngineError('invalid_intent') from None
+        if (
+            not all(
+                isinstance(v, str) and len(v) <= 512 and (not v or v.isprintable())
+                for v in vars(item).values()
+            )
+            or not safe_action(item.action)
+            or not all(v.strip() for v in (item.origin, item.label, item.expect))
+            or item.role not in ('button', 'link')
+            or item.effect not in ('navigate', 'draft', 'submit')
+        ):
+            raise EngineError('invalid_intent')
+        if item.effect != 'navigate' and not all(v.strip() for v in (item.account, item.object, item.event)):
+            raise EngineError('missing_effect_scope')
+        return item
+
+
+class Router:
+    def __init__(self, identity, engine, *, clock=time.monotonic):
+        self.identity = identity
+        self.engine = engine
+        self.view = PackageView(identity.workspace)
+        self.catalog = Catalog(identity.workspace)
+        self.clock = clock
+        self.automations = {}
+        self._sequence = {}
+
+    def page(self):
+        state = self.engine.ui({'mode': 'page'})
+        if state.get('status') != 'page':
+            raise EngineError(state['status'])
+        page = state['page']
+        if page['frame'] != 'main' or not page['origin'].startswith(('https://', 'http://')):
+            raise EngineError('unsupported_page')
+        return page
+
+    def capabilities(self):
+        page = self.page()
+        entries = self.view.packages(page['origin'], page['path'])
+        return dict(
+            status='available',
+            packages=[
+                dict(
+                    id=p['id'],
+                    version=p['version'],
+                    format=p['format'],
+                    controls=list(p.get('controls', {})),
+                    automations=p.get('automations', []),
+                )
+                for p in entries
+            ],
+            learned=self.catalog.list(page['origin']),
+            drafts=self.catalog.drafts(page['origin']),
+        )
+
+    def manage(self, operation, origin, identifier=None, suggestions=None):
+        if self.page()['origin'] != origin:
+            raise EngineError('origin_changed')
+        if operation in ('pause', 'resume', 'forget'):
+            self.catalog.configure(origin, operation)
+            self._sequence.pop(origin, None)
+        elif operation == 'export':
+            return dict(status='exported', controls=self.catalog.export(origin))
+        elif operation in ('import', 'correction'):
+            self.catalog.suggest(origin, suggestions, source=operation)
+        elif operation == 'restore':
+            self.catalog.restore(origin, identifier)
+        elif operation == 'disable':
+            self.catalog.mark(origin, identifier, 'disabled')
+        else:
+            raise EngineError('unknown_catalog_operation')
+        return dict(status='updated')
+
+    def _packages(self, page):
+        try:
+            return self.view.packages(page['origin'], page['path'])
+        except (KeyError, OSError, ValueError, TypeError):
+            raise EngineError('package_inactive_or_changed') from None
+
+    def run(self, intent, *, active=lambda: True):
+        if not active():
+            return {'status': 'inactive'}
+        page = self.page()
+        if intent.origin != page['origin']:
+            return {'status': 'origin_changed'}
+        packages = self._packages(page)
+        controls = [
+            (p, p['controls'][intent.action]) for p in packages if intent.action in p.get('controls', {})
+        ]
+        if len(controls) > 1:
+            return {'status': 'conflict'}
+        package, control = controls[0] if controls else (None, {})
+        # Only locally reviewed, exact-scope workflows are eligible. No import on lookup.
+        flows = [
+            (p, self.automations[(p['id'], p['version'], intent.action, intent.effect)])
+            for p in packages
+            if intent.action in p.get('automations', ())
+            and (p['id'], p['version'], intent.action, intent.effect) in self.automations
+        ]
+        if len(flows) > 1 or (flows and package and flows[0][0] != package):
+            return {'status': 'conflict'}
+        if intent.effect != 'navigate' and not ('account' in control and 'target' in control):
+            return {'status': 'unverified_scope'}
+        for field, value in (('account', intent.account), ('target', intent.object)):
+            if bool(value) != (field in control):
+                return {'status': field + '_scope_mismatch'}
+        site = page['origin']
+        variant = scope(page, intent.action, intent.role, intent.label, intent.area)
+        learn = not package and not flows and not intent.account and intent.effect == 'navigate'
+        paused, generation = self.catalog.policy(site)
+        candidate = self.catalog.lookup(site, variant) if learn else None
+        if candidate is None and learn and self.catalog.blocked(site, variant):
+            learn = False
+        spec = dict(
+            page=page,
+            control=control,
+            role=intent.role,
+            label=intent.label,
+            area=intent.area,
+            effect=intent.effect,
+            account=intent.account,
+            object=intent.object,
+            expect=intent.expect,
+        )
+        route = 'automation' if flows else 'control' if control else 'learned' if candidate else 'dom'
+        result = {'route': route}
+        if package or flows:
+            source = package or flows[0][0]
+            result.update(package=source['id'], version=source['version'])
+
+        def valid():
+            if not active() or self._packages(page) != packages:
+                return False
+            if candidate and not spec.get('discover'):
+                return self.catalog.lookup(site, variant) == candidate
+            return True
+
+        def proof():
+            return self.engine.ui(dict(spec, mode='proof'))['status']
+
+        before = proof()
+        if before not in ('ready', 'verified'):
+            return dict(result, status=before)
+        if not valid():
+            return dict(result, status='inactive')
+        match = None
+        if before != 'verified' and not flows:
+            if candidate:
+                spec['locator'] = candidate['locator']
+            match = self.engine.ui(dict(spec, mode='resolve'))
+            if match['status'] in ('no_control', 'stale') and (candidate or control):
+                if candidate:
+                    self.catalog.mark(site, candidate['id'], 'stale')
+                spec.pop('locator', None)
+                spec['discover'] = True
+                result['route'] = 'dom_repair'
+                match = self.engine.ui(dict(spec, mode='resolve'))
+            if match['status'] != 'matched':
+                if candidate and match['status'] in ('ambiguous_control', 'semantic_conflict'):
+                    self.catalog.mark(site, candidate['id'], 'quarantined')
+                return dict(result, status=match['status'])
+            spec['resolved'] = match['locator']
+
+        dispatched = False
+        last = None
+
+        def act():
+            nonlocal dispatched, last
+            if not valid():
+                last = 'inactive'
+                return
+            if flows:
+                p, flow = flows[0]
+                identity, source = self.view.step(site, page['path'], p['id'], intent.action)
+                last = flow(identity, source, intent, valid)
+            else:
+                last = self.engine.ui(dict(spec, mode='act'))['status']
+            dispatched = last == 'dispatched'
+
+        def inspect():
+            status = proof()
+            if dispatched:
+                until = self.clock() + 1.5
+                while status == 'ready' and self.clock() < until:
+                    time.sleep(0.08)
+                    status = proof()
+            return status
+
+        if intent.effect != 'navigate':
+            status = effect(
+                self.identity.workspace,
+                site,
+                intent.account,
+                intent.effect,
+                intent.object,
+                intent.event,
+                active=valid,
+                inspect=inspect,
+                act=act,
+            )['status']
+        elif before == 'verified':
+            status = 'verified'
+        else:
+            act()
+            status = inspect() if dispatched else last
+            if candidate and status == 'ambiguous_control':
+                self.catalog.mark(site, candidate['id'], 'quarantined')
+            if status == 'ready':
+                status = 'unconfirmed'
+        if dispatched and status == 'verified' and valid() and learn and not paused:
+            learned = self.catalog.record(
+                site, variant, intent.action, match['locator'], page['document'], generation
+            )
+            if learned:
+                result['learning'] = learned
+                names = self._sequence.setdefault(site, [])
+                names.append(intent.action)
+                self.catalog.sequence(site, self.identity.task, names)
+        return dict(result, status=status)

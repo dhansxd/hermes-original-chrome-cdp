@@ -10,6 +10,8 @@ import threading
 import time
 from pathlib import Path
 
+from .dom import DOM
+
 
 class EngineError(RuntimeError):
     """Errors crossing the adapter carry a status only, never page or process output."""
@@ -144,6 +146,11 @@ class Harness:
             raise EngineError('invalid_navigation')
         return self._call('new' if new else 'open', url=url)
 
+    def ui(self, spec):
+        if self.relay.dialog_sessions:
+            return {'status':'dialog_pending'}
+        return self._call('ui', spec=spec)['state']
+
     def inspect(self, target=None):
         return self._call('inspect', target=target)
 
@@ -168,7 +175,7 @@ class Harness:
         self.close()
 
 
-_CLIENT = """
+_CLIENT = '_FIXED_QUERY = ' + repr(DOM) + '\n' + """
 target = request['target']
 switch_tab(target)
 if current_tab()['targetId'] != target:
@@ -181,10 +188,13 @@ if op in ('new', 'open'):
     if nav.get('errorText') or nav.get('isDownload'):
         raise RuntimeError('navigation not confirmed')
     wait_for_load()
-elif op != 'inspect':
+elif op not in ('inspect', 'ui'):
     raise ValueError('unknown action')
 if current_tab()['targetId'] != target:
     raise RuntimeError('target changed')
-state = js("({ready: document.readyState, elements: document.querySelectorAll('button,a,input').length})")
+if op == 'ui':
+    state = js(_FIXED_QUERY + '(' + json.dumps(request['spec']) + ')')
+else:
+    state = js("({ready: document.readyState, elements: document.querySelectorAll('button,a,input').length})")
 print('OC_RESULT:' + json.dumps(dict(target=target, state=state)))
 """

@@ -1,0 +1,48 @@
+"""Shared crash-safe effect barrier. The key and table match original site_runner jobs."""
+
+import hashlib
+import json
+import sqlite3
+from contextlib import closing
+
+
+def key(*parts):
+    return hashlib.sha256(json.dumps(parts).encode()).hexdigest()
+
+
+def effect(workspace, origin, account, kind, target, event, *, active, inspect, act):
+    if not all(isinstance(v, str) and v.strip() for v in (kind, target, event)):
+        raise ValueError('Expected an effect, target and event id')
+    scope = key(origin, account, kind, target)
+    identity = key(scope, event)
+    if not active():
+        return {'status': 'inactive'}
+    state = inspect()
+    if not active():
+        return {'status': 'inactive'}
+    if state not in ('ready', 'verified'):
+        return {'status': state}
+    path = workspace / 'automations.sqlite3'
+    if path.is_symlink():
+        raise ValueError('Unexpected ledger link')
+    with closing(sqlite3.connect(path, timeout=8)) as db:
+        db.execute('PRAGMA trusted_schema=OFF')
+        db.execute('CREATE TABLE IF NOT EXISTS effects (id TEXT PRIMARY KEY, scope TEXT, verified INTEGER)')
+        with db:
+            db.execute('BEGIN IMMEDIATE')
+            if state == 'verified':
+                db.execute('INSERT OR REPLACE INTO effects VALUES (?,?,1)', (identity, scope))
+                return {'status': 'verified'}
+            if db.execute('SELECT 1 FROM effects WHERE id=? AND verified=1', (identity,)).fetchone():
+                return {'status': 'verified'}
+            if db.execute('SELECT 1 FROM effects WHERE scope=? AND verified=0', (scope,)).fetchone():
+                return {'status': 'held'}
+            db.execute('INSERT INTO effects VALUES (?,?,0)', (identity, scope))
+        if not active():
+            return {'status': 'inactive'}
+        act()
+        if inspect() != 'verified':
+            return {'status': 'held'}
+        with db:
+            db.execute('UPDATE effects SET verified=1 WHERE id=?', (identity,))
+        return {'status': 'verified'}

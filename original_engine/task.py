@@ -7,6 +7,7 @@ from pathlib import Path
 from threading import Lock, RLock
 
 from .harness import EngineError, Harness
+from .router import Router, Intent
 
 
 @dataclass(frozen=True)
@@ -26,6 +27,7 @@ class Task:
     def __init__(self, identity, python, session, *, clock=time.monotonic):
         self.identity = identity
         self.engine = Harness(python, session)
+        self.router = Router(identity,self.engine,clock=clock)
         self.clock = clock
         self.lock = Lock()
         self._state = RLock()
@@ -103,7 +105,25 @@ class Task:
                     raise EngineError('focus_busy') from None
                 yield
 
-    def perform(self, action, *, url=None, target=None):
+    def perform(self, action, *, url=None, target=None, intent=None, catalog=None):
+        if action in ('act','capabilities','catalog'):
+            with self.writer(read=action=='capabilities'):
+                if self.engine.proc is None or url is not None or target is not None:
+                    raise EngineError('open_site_first')
+                if action=='act':
+                    result=self.router.run(Intent.parse(intent))
+                elif action=='capabilities':
+                    result=self.router.capabilities()
+                elif isinstance(catalog,dict):
+                    result=self.router.manage(**catalog)
+                else:
+                    raise EngineError('invalid_catalog_operation')
+                if result.get('status')=='unconfirmed':
+                    with self._state:
+                        if self._phase!='stopped':
+                            self._phase='unconfirmed'
+                return dict(success=result['status'] in ('verified','updated','exported','available'),
+                            executor='independent',**result)
         with self.writer(read=action == 'inspect'):
             if action not in {'open', 'new_tab', 'inspect'}:
                 raise EngineError('unsupported_action')

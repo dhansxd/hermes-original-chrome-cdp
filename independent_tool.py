@@ -16,14 +16,28 @@ else:
 TOOL = 'original_chrome'
 PROMPT = ('Original Chrome independent mode: for browser requests use original_chrome. '
           'Open a URL with action=open, inspect the current page with action=inspect. '
-          'Use action=new_tab to keep another site open. Never switch executors on error. '
+          'Use action=new_tab to keep another site open. Discover capabilities, then use act for site intents. '
+          'Specify the exact origin, control label and expected visible heading or status. Do not retry uncertain actions. '
+          'Never switch executors on error. '
           'Do not send passwords, codes or secrets through tool arguments.')
 SCHEMA = {
     'name': TOOL, 'description': 'Browse websites in the selected original Chrome. Primary browser in independent mode.',
     'parameters': {'type': 'object', 'properties': {
-        'action': {'type': 'string', 'enum': ['open', 'new_tab', 'inspect']},
+        'action': {'type': 'string', 'enum': ['open', 'new_tab', 'inspect', 'capabilities', 'act', 'catalog']},
         'url': {'type': 'string', 'description': 'Public HTTP(S) address, required for open and new_tab.'},
         'target': {'type': 'string', 'description': 'Owned tab ID for inspect.'},
+        'intent': {'type':'object', 'description':'For act: a public, non-private site goal. Never supply credentials.',
+                   'properties':{**{k:{'type':'string'} for k in ('origin','action','label','expect','area','account','object','event')},
+                                 'role':{'type':'string','enum':['button','link']},
+                                 'effect':{'type':'string','enum':['navigate','draft','submit']}},
+                   'required':['origin','action','label','expect'],'additionalProperties':False},
+        'catalog': {'type':'object','description':'Manage local learning for this origin only on explicit request.',
+                    'properties':{'origin':{'type':'string'},'identifier':{'type':'integer'},
+                                  'operation':{'type':'string','enum':['pause','resume','restore','disable','forget',
+                                                                      'export','import','correction']},
+                                  'suggestions':{'type':'array','items':{'type':'object','properties':{
+                                      k:{'type':'string'} for k in ('variant','action','locator')}}}},
+                    'required':['origin','operation'],'additionalProperties':False},
         'session': {'type': 'string', 'description': 'Optional task alias.'},
     }, 'required': ['action'], 'additionalProperties': False}}
 
@@ -85,7 +99,8 @@ def register_independent(ctx, provider):
                     identity = Identity(ctx.state.data_dir, session_id, name, choice.device, choice.profile.id)
                     session = provider.allocate_independent(choice)
                     task = provider.independent[name] = Task(identity, python, session)
-            result = task.perform(args.get('action'), url=args.get('url'), target=args.get('target'))
+            result = task.perform(args.get('action'), url=args.get('url'), target=args.get('target'),
+                                  intent=args.get('intent'), catalog=args.get('catalog'))
         except EngineError as error:
             result = dict(success=False, executor='independent', error=str(error))
         except Exception:

@@ -1,0 +1,250 @@
+"""Local learning overlay. Stores structural positions and hashes, never DOM text or values."""
+
+import json
+import re
+import sqlite3
+import time
+from contextlib import closing, contextmanager
+
+from .effects import key
+
+_LOCATOR = re.compile(
+    r'(?:[a-z]{1,18}:nth-of-type\([1-9][0-9]{0,3}\)>){0,16}[a-z]{1,18}:nth-of-type\([1-9][0-9]{0,3}\)'
+)
+_ACTION = re.compile(r'[a-z][a-z_.-]{1,47}')
+_AGE = 90 * 86400
+
+
+def safe_action(name):
+    return (
+        isinstance(name, str)
+        and bool(_ACTION.fullmatch(name))
+        and not re.search('password|secret|token|auth|captcha|otp|passkey|sandi|credential', name)
+    )
+
+
+def scope(page, action, role, label, area):
+    # Paths are never reconstructed; route parameters and account data cannot enter selectors.
+    return key(
+        page['origin'],
+        page['path'],
+        page['language'],
+        page['layout'],
+        page['frame'],
+        action,
+        role,
+        label,
+        area,
+    )
+
+
+class Catalog:
+    def __init__(self, workspace, *, clock=time.time):
+        self.path = workspace / 'catalog.sqlite3'
+        self.clock = clock
+
+    @contextmanager
+    def db(self):
+        self.path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        if self.path.is_symlink():
+            raise ValueError('Unexpected catalog link')
+        with closing(sqlite3.connect(self.path, timeout=6)) as db, db:
+            db.row_factory = sqlite3.Row
+            db.execute('PRAGMA trusted_schema=OFF')
+            db.executescript("""
+                CREATE TABLE IF NOT EXISTS policy (
+                    site TEXT PRIMARY KEY, paused INTEGER NOT NULL, generation INTEGER NOT NULL);
+                CREATE TABLE IF NOT EXISTS controls (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT, site TEXT, variant TEXT, action TEXT, locator TEXT,
+                    state TEXT, first_document TEXT, successes INTEGER, last_seen INTEGER, source TEXT);
+                CREATE INDEX IF NOT EXISTS by_variant ON controls(site,variant,state);
+                CREATE TABLE IF NOT EXISTS recipes (
+                    site TEXT, fingerprint TEXT, steps TEXT, first_task TEXT, state TEXT,
+                    PRIMARY KEY(site,fingerprint));
+            """)
+            db.execute('BEGIN IMMEDIATE')
+            yield db
+
+    @staticmethod
+    def _policy(db, site):
+        row = db.execute('SELECT paused,generation FROM policy WHERE site=?', (site,)).fetchone()
+        return tuple(row) if row else (0, 0)
+
+    def policy(self, site):
+        with self.db() as db:
+            return self._policy(db, site)
+
+    def configure(self, site, operation):
+        with self.db() as db:
+            paused, generation = self._policy(db, site)
+            if operation == 'forget':
+                db.execute('DELETE FROM controls WHERE site=?', (site,))
+                db.execute('DELETE FROM recipes WHERE site=?', (site,))
+                paused = 1
+            elif operation in ('pause', 'resume'):
+                paused = int(operation == 'pause')
+            else:
+                raise ValueError('Unknown catalog operation')
+            db.execute('INSERT OR REPLACE INTO policy VALUES (?,?,?)', (site, paused, generation + 1))
+
+    def lookup(self, site, variant):
+        with self.db() as db:
+            db.execute(
+                "UPDATE controls SET state='stale' WHERE site=? AND variant=? "
+                "AND state IN ('active','candidate') AND last_seen<?",
+                (site, variant, self.clock() - _AGE),
+            )
+            row = db.execute(
+                'SELECT * FROM controls WHERE site=? AND variant=? '
+                "AND state IN ('active','candidate') ORDER BY id DESC LIMIT 1",
+                (site, variant),
+            ).fetchone()
+            if row and _LOCATOR.fullmatch(row['locator']):
+                return dict(row)
+
+    def blocked(self, site, variant):
+        with self.db() as db:
+            row = db.execute(
+                "SELECT state FROM controls WHERE site=? AND variant=? AND state!='inactive' "
+                'ORDER BY id DESC LIMIT 1',
+                (site, variant),
+            ).fetchone()
+            return row is not None and row['state'] in ('disabled', 'quarantined')
+
+    def mark(self, site, identifier, status):
+        if status not in ('quarantined', 'stale', 'disabled'):
+            raise ValueError('Invalid control state')
+        with self.db() as db:
+            count = db.execute(
+                'UPDATE controls SET state=? WHERE site=? AND id=?', (status, site, identifier)
+            ).rowcount
+            if count != 1:
+                raise ValueError('Unknown control')
+            if status == 'disabled':
+                paused, generation = self._policy(db, site)
+                db.execute('INSERT OR REPLACE INTO policy VALUES (?,?,?)', (site, paused, generation + 1))
+
+    def restore(self, site, identifier):
+        with self.db() as db:
+            prior = db.execute('SELECT * FROM controls WHERE site=? AND id=?', (site, identifier)).fetchone()
+            if not prior or not _LOCATOR.fullmatch(prior['locator']):
+                raise ValueError('Unknown control')
+            db.execute(
+                "UPDATE controls SET state='stale' WHERE site=? AND variant=? "
+                "AND state IN ('active','candidate')",
+                (site, prior['variant']),
+            )
+            # Restore to a candidate; the next use still requires full in-page validation.
+            db.execute(
+                "UPDATE controls SET state='candidate', last_seen=? WHERE id=?",
+                (int(self.clock()), identifier),
+            )
+            db.execute(
+                'INSERT OR REPLACE INTO policy VALUES (?,?,?)',
+                (site, self._policy(db, site)[0], self._policy(db, site)[1] + 1),
+            )
+
+    def record(self, site, variant, action, locator, document, generation):
+        if not safe_action(action) or not isinstance(locator, str) or not _LOCATOR.fullmatch(locator):
+            return
+        with self.db() as db:
+            if self._policy(db, site) != (0, generation):
+                return
+            row = db.execute(
+                'SELECT * FROM controls WHERE site=? AND variant=? '
+                "AND state IN ('active','candidate') ORDER BY id DESC LIMIT 1",
+                (site, variant),
+            ).fetchone()
+            if row and row['locator'] == locator:
+                state = (
+                    'active'
+                    if row['first_document'] and key(document) != row['first_document']
+                    else row['state']
+                )
+                db.execute(
+                    'UPDATE controls SET state=?, successes=successes+1, last_seen=?, '
+                    'first_document=coalesce(first_document,?) WHERE id=?',
+                    (state, int(self.clock()), key(document), row['id']),
+                )
+                return state
+            if row:
+                db.execute("UPDATE controls SET state='stale' WHERE id=?", (row['id'],))
+            db.execute(
+                'INSERT INTO controls VALUES(NULL,?,?,?,?,?,?,?,?,?)',
+                (site, variant, action, locator, 'candidate', key(document), 1, int(self.clock()), 'local'),
+            )
+            return 'candidate'
+
+    def list(self, site):
+        with self.db() as db:
+            return [
+                dict(r)
+                for r in db.execute(
+                    'SELECT id,action,state,successes,last_seen,source FROM controls '
+                    'WHERE site=? ORDER BY id',
+                    (site,),
+                )
+            ]
+
+    def export(self, site):
+        with self.db() as db:
+            return [
+                dict(r)
+                for r in db.execute(
+                    'SELECT variant,action,locator FROM controls WHERE site=? '
+                    "AND state='active' AND source='local'",
+                    (site,),
+                )
+            ]
+
+    def suggest(self, site, items, *, source='import'):
+        if source not in ('import', 'correction') or not isinstance(items, list) or len(items) > 256:
+            raise ValueError('Invalid suggestion batch')
+        with self.db() as db:
+            for item in items:
+                if (
+                    not isinstance(item, dict)
+                    or set(item) != {'variant', 'action', 'locator'}
+                    or not safe_action(item['action'])
+                    or not re.fullmatch('[a-f0-9]{64}', item['variant'])
+                    or not _LOCATOR.fullmatch(item['locator'])
+                ):
+                    raise ValueError('Invalid suggestion')
+                db.execute(
+                    'INSERT INTO controls VALUES(NULL,?,?,?,?,?,?,?,?,?)',
+                    (
+                        site,
+                        item['variant'],
+                        item['action'],
+                        item['locator'],
+                        'inactive',
+                        None,
+                        0,
+                        int(self.clock()),
+                        source,
+                    ),
+                )
+
+    def sequence(self, site, task, names):
+        """Two independent successful tasks propose a draft; never an active job."""
+        if not 2 <= len(names) <= 16 or not all(safe_action(n) for n in names):
+            return
+        fingerprint = key(names)
+        with self.db() as db:
+            if self._policy(db, site)[0]:
+                return
+            db.execute(
+                'INSERT OR IGNORE INTO recipes VALUES(?,?,?,?,?)',
+                (site, fingerprint, json.dumps(names), key(task), 'observed'),
+            )
+            db.execute(
+                "UPDATE recipes SET state='draft' WHERE site=? AND fingerprint=? AND first_task<>?",
+                (site, fingerprint, key(task)),
+            )
+
+    def drafts(self, site):
+        with self.db() as db:
+            return [
+                [dict(action=name, parameter='step_' + str(i)) for i, name in enumerate(json.loads(r[0]))]
+                for r in db.execute("SELECT steps FROM recipes WHERE site=? AND state='draft'", (site,))
+            ]

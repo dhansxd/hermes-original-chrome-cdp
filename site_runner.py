@@ -349,36 +349,10 @@ def _effect(package, key, version, kind, target, event, inspect, act):
     active = _automation(package, key, version)
     if not active:
         return {'status': 'inactive'}
-    if not all(isinstance(v, str) and v.strip() for v in (kind, target, event)):
-        raise ValueError('Expected an effect, target and event id')
+    from original_engine.effects import effect
     binding = active[0]
-    scope = _key(binding['origin'], binding['account'], kind, target)
-    identity = _key(scope, event)
-    state = inspect()
-    if not _automation(package, key, version):
-        return {'status': 'inactive'}
-    if state not in ('ready', 'verified'):
-        return {'status': state}
-    with closing(sqlite3.connect(_sites().parent / 'automations.sqlite3')) as db:
-        db.execute('CREATE TABLE IF NOT EXISTS effects (id TEXT PRIMARY KEY, scope TEXT, verified INTEGER)')
-        with db:
-            db.execute('BEGIN IMMEDIATE')
-            if state == 'verified':
-                db.execute('INSERT OR REPLACE INTO effects VALUES (?,?,1)', (identity, scope))
-                return {'status': 'verified'}
-            if db.execute('SELECT 1 FROM effects WHERE id=? AND verified=1', (identity,)).fetchone():
-                return {'status': 'verified'}
-            if db.execute('SELECT 1 FROM effects WHERE scope=? AND verified=0', (scope,)).fetchone():
-                return {'status': 'held'}
-            db.execute('INSERT INTO effects VALUES (?,?,0)', (identity, scope))
-        if not _automation(package, key, version):
-            return {'status': 'inactive'}
-        act()
-        if inspect() != 'verified':
-            return {'status': 'held'}
-        with db:
-            db.execute('UPDATE effects SET verified=1 WHERE id=?', (identity,))
-        return {'status': 'verified'}
+    return effect(_sites().parent, binding['origin'], binding['account'], kind, target, event,
+                  active=lambda: bool(_automation(package, key, version)), inspect=inspect, act=act)
 
 
 def _page_binding(js, visit, package, key, version):
