@@ -1,0 +1,7 @@
+mode,corpus,calls,correct,package,control,dom,desktop,cli,telegram,shape_and_url,other_mode,unknown_tool,invalid
+native,original,30,29,10,10,9,10,10,9,28,0,0,1
+native,holdout,30,30,10,10,10,10,10,10,30,0,0,0
+native,varied,30,28,9,10,9,10,9,9,20,0,0,2
+independent,original,30,30,10,10,10,10,10,10,20,0,0,0
+independent,holdout,30,30,10,10,10,10,10,10,10,0,0,0
+independent,varied,30,30,10,10,10,10,10,10,14,0,0,0
