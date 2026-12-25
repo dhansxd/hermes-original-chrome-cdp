@@ -7,7 +7,7 @@ LULUS = bukti pada ruang lingkup skenario di bawah. PARSIAL = ada pengujian teta
 | V01 | LULUS | [G0](G0.md) SHA, 18 path delta, 530 tes GitHub, 550 lokal; 550/550 nama tetap ada. |
 | V02 | LULUS | standalone_lifecycle, catalog_chrome, jobs_chrome tanpa modul maupun environment Hermes, satu job kode tanpa model. |
 | V03 | GAGAL | [G5](G5.md) validasi 15 cek; pemasangan standar Git lokal diblokir. Enable, restart CLI, disable dan remove dari salinan G2 tidak menghapus penanda data. Update lengkap belum lulus. |
-| V04 | PARSIAL | main_engine dua mode berhasil pada perintah buka situs. measure_choice mandiri 30/30 dan native 20/30. Tidak ada bukti semua kanal. |
+| V04 | PARSIAL | main_engine dua mode berhasil pada perintah buka situs. measure_choice original 30/30 di kedua mode; korpus kedua mandiri 27/30 dan native 21/30. Tidak ada bukti semua kanal. |
 | V05 | PARSIAL | Google Chrome terpasang, direktori data sementara, startup dan pemeriksaan profil; launch/consent interaktif dan profil berakun tidak diuji. |
 | V06 | LULUS | owned_engine 5 origin, 5 tab, 1 jendela, kembali tab kedua. standalone_lifecycle juga memeriksa aksi pertama new_tab tanpa sisa seed. |
 | V07 | PARSIAL | Popup asli milik tugas dan tab tanpa opener selamat, hilangnya modal bukan bukti. Tidak ada login popup riil. |
@@ -41,7 +41,7 @@ LULUS = bukti pada ruang lingkup skenario di bawah. PARSIAL = ada pengujian teta
 | V35 | PARSIAL | [G4](G4.md): 30 penanda, 20 interupsi pada permukaan Mini App, pemeriksaan sebagian berkas, workspace, keluaran alat, argumen dan terminal. Belum seluruh sink termasuk gambar, crash dan native. |
 | V36 | PARSIAL | distribution_lifecycle instal ulang offline, rusak, putus dan rollback, empat snapshot host. Update melalui pengelola resmi masih terblokir. |
 | V37 | LULUS | 10 latihan interupsi menggunakan penyimpanan dan peluncur sementara serta uji scheduler terpisah. Ledger terbaru dipertahankan. |
-| V38 | GAGAL | [G5](G5.md): p95 hangat dan reduksi enumerasi memenuhi ambang uji, pilihan native 20/30, cakupan kanal dan corpus nyata belum lengkap. |
+| V38 | GAGAL | [G5](G5.md): p95 hangat dan reduksi enumerasi memenuhi ambang uji, korpus baru native 21/30 dan mandiri 27/30, cakupan kanal dan corpus nyata belum lengkap. |
 | V39 | PARSIAL | Chrome asli terisolasi, example.com, transfer_chrome unggah dan unduh lokal 1/1, isi cocok. Windows, paket harian, transfer eksternal, login ponsel dan proyek eksternal tidak diaktifkan. |
 | V40 | TERHALANG | Keputusan G5 tahan. [G6](G6.md) membutuhkan izin aktivasi lain dan data observasi; keduanya tidak ada. |
 | V41 | PARSIAL | continuity_chrome preferensi cookie terikat, dialog dan popup anak memblokir, peer tetap berjalan. Belum izin browser dan tumpukan native. |

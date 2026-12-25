@@ -52,6 +52,9 @@ class IndependentTests(unittest.TestCase):
         ctx.get_config.return_value = 'native'
         register_independent(ctx,provider)
         ctx.register_tool.assert_not_called()
+        ctx.register_system_prompt_section.assert_called_once()
+        self.assertEqual(ctx.register_system_prompt_section.call_args.args[0], 'original-chrome.mode')
+        ctx, provider = Mock(), Mock()
         ctx.get_config.return_value = 'independent'
         register_independent(ctx,provider)
         self.assertEqual(ctx.register_tool.call_args.kwargs['name'],'original_chrome')
@@ -73,3 +76,23 @@ class IndependentTests(unittest.TestCase):
         self.assertEqual(tap('9','cancel'),'cancelled')
         cards.close()
         self.assertEqual(tap('9','status'),'unavailable')
+
+    def test_only_the_selected_available_provider_suggests_a_tool(self):
+        cfg = {'browser': {'cloud_provider':'other'}}
+        module = SimpleNamespace(load_config_readonly=lambda: cfg)
+        with patch.dict(sys.modules, {'hermes_cli.config':module}):
+            for mode,expected,wrong in [('native','browser_exec','original_chrome'),
+                                        ('independent','original_chrome','browser_exec')]:
+                ctx, provider = Mock(), Mock()
+                ctx.get_config.return_value = mode
+                provider.name='chrome'
+                register_independent(ctx,provider)
+                guide=ctx.register_system_prompt_section.call_args.args[1]
+                cfg['browser']['cloud_provider']='other'
+                self.assertEqual(guide({}),'')
+                cfg['browser']['cloud_provider']='chrome'
+                provider.is_available.return_value=False
+                self.assertEqual(guide({}),'')
+                provider.is_available.return_value=True
+                self.assertIn(expected,guide({}))
+                self.assertNotIn(wrong,guide({}))

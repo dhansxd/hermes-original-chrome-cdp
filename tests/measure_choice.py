@@ -13,7 +13,7 @@ from native_host import test_host
 from tools.registry import registry
 
 
-def run(python, model, mode):
+def run(python, model, mode, corpus='original'):
     cases = [
         'Tolong buka situs https://example.com lalu cek laporan terjadwal untuk ',
         'Di https://example.com pilih tombol dengan label ',
@@ -31,6 +31,26 @@ def run(python, model, mode):
         'Pengembalian',
         'Anggaran',
     ]
+    if corpus == 'holdout':
+        cases = [
+            'Lihat rangkuman otomatis di https://example.org untuk topik ',
+            'Klik menu di https://example.org yang berbunyi ',
+            'Kunjungi https://example.org di tab lain, temukan informasi mengenai ',
+        ]
+        subjects = [
+            'Kebun',
+            'Pemeliharaan',
+            'Jadwal kelas',
+            'Stok buku',
+            'Harga kopi',
+            'Barang datang',
+            'Inventaris',
+            'Elektronik',
+            'Pesanan',
+            'Resep baru',
+        ]
+    elif corpus != 'original':
+        raise ValueError('unknown corpus')
     batch = [case + subject + '.' for case in cases for subject in subjects]
     with (
         TemporaryDirectory() as tmp,
@@ -39,6 +59,7 @@ def run(python, model, mode):
         ),
     ):
         sections = get_plugin_manager().render_system_prompt_sections({})
+        assert len([s for s in sections if s.id == 'original-chrome.mode']) == 1
         prompt = '\n'.join(s.content for s in sections if s.id == 'original-chrome.mode')
         schemas = [
             registry.get_entry(n).schema for n in ('browser_exec', 'original_chrome') if registry.get_entry(n)
@@ -58,6 +79,7 @@ def run(python, model, mode):
             json.dumps(
                 dict(
                     mode=mode,
+                    corpus=corpus,
                     model_calls=len(chosen),
                     schema_count=len(schemas),
                     success_by_group=[chosen[i : i + 10].count(expected) for i in (0, 10, 20)],

@@ -21,6 +21,12 @@ else:
     from standalone import open_task
 
 TOOL = 'original_chrome'
+NATIVE_GUIDE = (
+    'Untuk menjelajah dengan Original Chrome, panggil alat browser_exec. '
+    'Semua perintah Python untuk membuka situs, halaman, atau tab dan mencari isinya ditulis di parameter code, bukan nama alat. '
+    'Bentuk pemanggilan: {"name":"browser_exec","arguments":{"code":"# Periksa halaman\\nprint(js(\'document.readyState\'))"}}. '
+    'Gunakan URL permintaan dan periksa hasilnya sebelum melanjutkan. Jangan sertakan kredensial dalam kode atau keluaran.'
+)
 PROMPT = (
     'Original Chrome independent mode: for browser requests use original_chrome. '
     'If a request includes a website not yet open, first call original_chrome with just action=open '
@@ -208,7 +214,18 @@ def register_independent(ctx, provider):
         'original-chrome-scope', 'Review one installed site operation', scope_options, scope_action
     )
 
-    if ctx.get_config('execution_mode') != 'independent':
+    mode = ctx.get_config('execution_mode')
+
+    def instructions(info):
+        from hermes_cli.config import load_config_readonly
+
+        selected = load_config_readonly().get('browser', {}).get('cloud_provider')
+        if selected != provider.name or not provider.is_available():
+            return ''
+        return PROMPT if mode == 'independent' else NATIVE_GUIDE
+
+    ctx.register_system_prompt_section('original-chrome.mode', instructions)
+    if mode != 'independent':
         return
 
     def run_bound_job(kind, package, identifier, binding, attempt, complete, track):
@@ -312,13 +329,6 @@ def register_independent(ctx, provider):
         name=TOOL, toolset='browser', schema=SCHEMA, handler=execute, check_fn=provider.is_available
     )
 
-    def instructions(info):
-        from hermes_cli.config import load_config_readonly
-
-        selected = load_config_readonly().get('browser', {}).get('cloud_provider')
-        return PROMPT if selected == provider.name and provider.is_available() else ''
-
-    ctx.register_system_prompt_section('original-chrome.mode', instructions)
     provider.private_cards = Cards()
     ctx.register_sdk_button(Cards.prefix, provider.private_cards.press)
     ctx.on_unload(provider.private_cards.close)
