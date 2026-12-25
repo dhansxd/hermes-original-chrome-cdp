@@ -29,7 +29,7 @@ config_schema:
   engine_runtime:
     type: str
     default: ""
-    description: Absolute path to the plugin-managed isolated Harness environment.
+    description: Absolute plugin runtime root. Defaults to a private engine directory in the current plugin state.
   default_device:
     type: str
     default: local

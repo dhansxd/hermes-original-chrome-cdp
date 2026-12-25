@@ -1,5 +1,6 @@
 """Original Chrome as a native Hermes browser provider, with task-owned sessions."""
 import atexit
+from contextlib import nullcontext
 from contextvars import copy_context
 import hashlib
 import json
@@ -471,6 +472,14 @@ class ChromeProvider(BrowserProvider):
                         return {'action': 'block', 'message': str(error)}
                     self.owners[choice.browser_name] = owner
                 if resume:
+                    independent = self.independent.get(choice.browser_name)
+                    if independent is not None:
+                        try:
+                            resumed = independent.resume(session_id, 'parked')
+                        except (RuntimeError, OSError, ValueError):
+                            resumed = False
+                        if not resumed:
+                            return {'action': 'block', 'message': 'The original Chrome target could not be resumed.'}
                     # A list or an earlier selection in this turn can have reserved
                     # this alias without opening a window. Release only that reservation.
                     for key, item in list(self.profile_choices.items()):
@@ -573,10 +582,14 @@ class ChromeProvider(BrowserProvider):
                             and choice.device == 'local' and session.desktop is None and session.ready
                             and not session.closed and not session.disconnected
                             and (bool(session.owned) if target is None else target in session.owned))
-            return auth_prompt(session, target, owns_target, account, password_manager, choice_ref,
-                               focus=focus, wait_for_prompt=wait_for_prompt, wait_for_verification=wait_for_verification,
-                               verification_secret=verification_secret,
-                               verification_keychain=verification_keychain)
+            task = self.independent.get(name)
+            if task is not None and system_action:
+                raise ValueError('Complete personal verification on the selected device.')
+            with task.native_focus() if task is not None else nullcontext():
+                return auth_prompt(session, target, owns_target, account, password_manager, choice_ref,
+                                   focus=focus, wait_for_prompt=wait_for_prompt, wait_for_verification=wait_for_verification,
+                                   verification_secret=verification_secret,
+                                   verification_keychain=verification_keychain)
         if action == 'close_window':
             if choice.kept_title is None:
                 raise ValueError('Only a kept Chrome window can be closed with this action.')
@@ -585,6 +598,8 @@ class ChromeProvider(BrowserProvider):
                 if name in self.owners:
                     raise RuntimeError('Chrome window cleanup is pending. Try close_window again.')
             return {'success': True, 'status': 'ok', 'session': name, 'state': 'closed'}
+        if target is None and name in self.independent:
+            target = self.independent[name].engine.target
         requested_target = target
         if target is None:
             target, title = session.owned_window()
@@ -835,7 +850,11 @@ class ChromeProvider(BrowserProvider):
                         or (turn_id is not None and choice.turn_id != turn_id) or choice.parked):
                     continue
                 if park and choice.kept_title is not None and not choice.finished:
-                    choice.parked = True
+                    task = self.independent.get(choice.browser_name)
+                    if task is None or task.hold('parked', target=choice.requested_target):
+                        choice.parked = True
+                    else:
+                        turns.append((base, choice.turn_id))
                 else:
                     turns.append((base, choice.turn_id))
         for base, expected in turns:
@@ -859,10 +878,20 @@ class ChromeProvider(BrowserProvider):
     def human_wait(self, session_id=None, request_id='pending', **kwargs):
         with self.lock:
             self.waiting.setdefault(session_id, set()).add(request_id)
+            for task in self.independent.values():
+                if task.identity.conversation == session_id:
+                    task.hold('waiting')
 
     def human_resume(self, session_id=None, request_id='pending', **kwargs):
         with self.lock:
             self.waiting.get(session_id, set()).discard(request_id)
+            if not self.waiting.get(session_id):
+                for task in self.independent.values():
+                    if task.identity.conversation == session_id and task.phase == 'waiting':
+                        try:
+                            task.resume(session_id, 'waiting')
+                        except (OSError, RuntimeError, ValueError):
+                            pass  # Stay held until target ownership can be confirmed.
 
 
 def private_session_name(alias, task_id, session_id='', turn_id='', provider_id=''):

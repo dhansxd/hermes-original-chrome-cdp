@@ -73,10 +73,34 @@ def run(options):
                         assert len(provider.independent) == 1 and len(provider.sessions) == 1
                         independent = next(iter(provider.independent.values()))
                         assert result['target'] == independent.engine.target
+                        assert any(page['url'].rstrip('/') == url for page in independent.engine.relay._inventory())
                         alias = action.get('session', 'work')
                         denied = client.call('browser_exec', session=alias, code='print(1)', expect_success=False)
                         assert not denied.get('success') and 'writer' in str(denied), denied
                         assert client.call('original_chrome', action='inspect', session=alias) == result
+                        provider.human_wait(client.id, 'first')
+                        provider.human_wait(client.id, 'second')
+                        provider.human_resume(client.id, 'first')
+                        denied = client.call('original_chrome', action='inspect', session=alias, expect_success=False)
+                        assert denied['error'] == 'task_waiting'
+                        provider.human_resume(client.id, 'second')
+                        assert client.call('original_chrome', action='inspect', session=alias) == result
+                        kept = client.call('chrome_profiles',action='keep_window',session=alias)
+                        client.end()
+                        assert independent.phase == 'parked'
+                        foreign = Task(home)
+                        try:
+                            denied = foreign.call('original_chrome',action='inspect',session=kept['session'],
+                                                  expect_success=False)
+                            assert not denied.get('success')
+                        finally:
+                            foreign.end()
+                        client.turn_id += '-resume'
+                        assert client.call('original_chrome', action='inspect', session=kept['session']) == result
+                        assert independent.phase == 'active'
+                        client.call('chrome_profiles',action='close_window',session=kept['session'])
+                        assert independent.phase == 'stopped'
+                        assert independent.engine.proc.poll() is not None
                     else:
                         if selected:
                             assert selected['name'] == 'browser_exec'
@@ -97,8 +121,8 @@ def run(options):
                             finally:
                                 set_approval_callback(None)
                         assert len(provider.sessions) == 1
-                    session = next(iter(provider.sessions.values()))
-                    assert any(page['url'].rstrip('/') == url for page in session._inventory())
+                        session = next(iter(provider.sessions.values()))
+                        assert any(page['url'].rstrip('/') == url for page in session._inventory())
                 finally:
                     client.end()
                 assert not provider.sessions and not provider.independent and lab.pages() == before

@@ -6,10 +6,12 @@ if __package__:
     from .original_engine.harness import EngineError
     from .original_engine.task import Identity, Task
     from .original_engine.cards import Cards
+    from .original_engine.distribution import Distribution
 else:
     from original_engine.harness import EngineError
     from original_engine.task import Identity, Task
     from original_engine.cards import Cards
+    from original_engine.distribution import Distribution
 
 TOOL = 'original_chrome'
 PROMPT = ('Original Chrome independent mode: for browser requests use original_chrome. '
@@ -26,7 +28,37 @@ SCHEMA = {
     }, 'required': ['action'], 'additionalProperties': False}}
 
 
+def runtime(ctx):
+    root = ctx.get_config('engine_runtime')
+    if not root:
+        root = ctx.state.data_dir / 'engine'
+    return Distribution(root)
+
+
 def register_independent(ctx, provider):
+    def setup(parser):
+        parser.add_argument('operation', choices=['install', 'status', 'rebuild', 'rollback'])
+        parser.add_argument('--wheelhouse', type=Path, help='Offline pinned wheels only')
+
+    def manage(args):
+        try:
+            release = runtime(ctx)
+            if args.operation in ('install', 'rebuild'):
+                status = release.install(offline=args.wheelhouse, rebuild=args.operation == 'rebuild')
+            elif args.operation == 'rollback':
+                status = release.rollback()
+            else:
+                status = release.status()
+        except EngineError as error:
+            raise SystemExit(str(error)) from None
+        except Exception:
+            raise SystemExit('runtime_operation_failed') from None
+        print(json.dumps({'engine': status}))
+        if status not in ('installed','already_current','ready','rolled_back'):
+            raise SystemExit(1)
+
+    ctx.register_cli_command('original-chrome-engine', 'Manage this plugin’s independent runtime', setup, manage)
+
     if ctx.get_config('execution_mode') != 'independent':
         return
 
@@ -44,15 +76,12 @@ def register_independent(ctx, provider):
                         or name in provider.finishing or provider.owners.get(name) != choice.owner
                         or choice.owner[:2] != (task_id, session_id)):
                     raise EngineError('task_not_admitted')
+                if provider.waiting.get(session_id):
+                    raise EngineError('task_waiting')
                 provider.require_device(choice.device)
                 task = provider.independent.get(name)
                 if task is None:
-                    runtime = ctx.get_config('engine_runtime')
-                    if not isinstance(runtime, str) or not Path(runtime).is_absolute():
-                        raise EngineError('engine_not_installed')
-                    python = Path(runtime) / 'bin' / 'python'
-                    if not python.is_file():
-                        raise EngineError('engine_not_installed')
+                    python = runtime(ctx).python()
                     identity = Identity(ctx.state.data_dir, session_id, name, choice.device, choice.profile.id)
                     session = provider.allocate_independent(choice)
                     task = provider.independent[name] = Task(identity, python, session)

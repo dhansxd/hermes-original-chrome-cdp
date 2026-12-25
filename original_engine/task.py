@@ -1,7 +1,10 @@
 """Execution boundary shared by standalone and the plugin's tool adapter."""
+import os
+import time
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from threading import Lock
+from threading import Lock, RLock
 
 from .harness import EngineError, Harness
 
@@ -20,15 +23,88 @@ class Identity:
 
 
 class Task:
-    def __init__(self, identity, python, session):
+    def __init__(self, identity, python, session, *, clock=time.monotonic):
         self.identity = identity
         self.engine = Harness(python, session)
+        self.clock = clock
         self.lock = Lock()
+        self._state = RLock()
+        self._phase = 'active'
+        self._target = None
+        self._until = None
+
+    @property
+    def phase(self):
+        with self._state:
+            if self._phase == 'waiting' and self._until is not None and self.clock() >= self._until:
+                self._phase = 'expired'
+            return self._phase
+
+    def hold(self, reason, *, target=None, ttl=None):
+        with self._state:
+            if self.phase != 'active' or reason not in ('parked', 'waiting', 'manual'):
+                return False
+            if self.lock.locked():
+                return False
+            self._target = target or self.engine.target
+            if not self._target:
+                return False
+            self._until = self.clock() + ttl if ttl is not None else None
+            self._phase = reason
+            return True
+
+    def resume(self, conversation, reason):
+        # Never reacquire by tab order, window focus or an alias from a different owner.
+        with self._state:
+            if (conversation != self.identity.conversation or reason not in ('parked','waiting','manual')
+                    or self.phase != reason):
+                return False
+            target = self._target
+        self.engine._check(target)
+        with self._state:
+            if self.phase != reason or self._target != target:
+                return False
+            self.engine.target = target
+            self._phase = 'active'
+            self._target = self._until = None
+            return True
+
+    @contextmanager
+    def writer(self, *, read=False):
+        with self._state:
+            if self.phase == 'stopped':
+                raise EngineError('invalid_engine_lifecycle')
+            if self.phase != 'active' and not (read and self.phase == 'unconfirmed'):
+                raise EngineError('task_' + self.phase)
+            if not self.lock.acquire(blocking=False):
+                raise EngineError('writer_busy')
+        try:
+            yield
+        except EngineError as error:
+            if str(error) in ('invalid_engine_reply', 'outcome_unknown', 'relay_lost', 'target_lost', 'engine_lost'):
+                with self._state:
+                    if self._phase != 'stopped':
+                        self._phase = 'unconfirmed'
+            raise
+        finally:
+            self.lock.release()
+
+    @contextmanager
+    def native_focus(self):
+        """Serialize foreground access across cooperating processes in this workspace."""
+        import fcntl
+        with self.writer():
+            path = self.identity.workspace / '.chrome-focus'
+            fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+            with os.fdopen(fd, 'r+') as stream:
+                try:
+                    fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except BlockingIOError:
+                    raise EngineError('focus_busy') from None
+                yield
 
     def perform(self, action, *, url=None, target=None):
-        if not self.lock.acquire(blocking=False):
-            raise EngineError('writer_busy')
-        try:
+        with self.writer(read=action == 'inspect'):
             if action not in {'open', 'new_tab', 'inspect'}:
                 raise EngineError('unsupported_action')
             if action != 'inspect' and (not isinstance(url, str) or not url or target is not None):
@@ -42,8 +118,8 @@ class Task:
             else:
                 result = self.engine.navigate(url, new=action == 'new_tab')
             return dict(success=True, executor='independent', **result)
-        finally:
-            self.lock.release()
 
     def stop(self):
+        with self._state:
+            self._phase = 'stopped'
         self.engine.close()

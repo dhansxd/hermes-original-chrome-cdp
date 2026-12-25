@@ -1,6 +1,6 @@
 # PRD 1.3 · Development gates
 
-Checked = scope of task delivered, not full live scenario coverage. Gates are separate. G0 frozen. G1 technical feasibility demonstrated; external channel and live coverage remain open. G2–G6 open. No daily activation.
+Checked = scope of task delivered, not full live scenario coverage. Gates are separate. G0 frozen, G1 feasibility passed. G2 core delivered, live parity open. G3–G6 open. No daily activation.
 
 - [x] **T01** Rekonsiliasi revisi · [G0](G0.md)
 - [x] **T02** Inventaris data dan jadwal · [G0](G0.md)
@@ -11,9 +11,9 @@ Checked = scope of task delivered, not full live scenario coverage. Gates are se
 - [x] **T07** Buktikan ownership dan relay · [G1](G1.md)
 - [x] **T08** Buktikan integrasi satu pintu · [G1](G1.md)
 - [x] **T09** Buktikan kanal privat tanpa data asli · [G1](G1.md)
-- [ ] **T10** Kontrak inti dan distribusi
+- [x] **T10** Kontrak inti dan distribusi · [G2](G2.md)
 - [ ] **T11** Profil, perangkat dan jendela
-- [ ] **T12** Lifecycle dan pemulihan
+- [x] **T12** Lifecycle dan pemulihan · [G2](G2.md)
 - [ ] **T13** Kesetaraan native dan adapter resmi
 - [ ] **T14** Pertahankan kontrak paket
 - [ ] **T15** Pengarah tindakan
