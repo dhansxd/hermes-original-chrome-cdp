@@ -5,16 +5,24 @@ DOM = r"""(spec => {
       && !n.closest('[hidden],[aria-hidden="true"],[inert]');
   const find = (root,selector) => [...root.querySelectorAll(selector)].filter(visible);
   const status = status => ({status});
+  const title=spec.frame||'';
+  const query=(document,location,performance,innerWidth)=>{
   const page = {origin:location.origin,path:location.pathname,document:String(performance.timeOrigin),
                 language:document.documentElement.lang.slice(0,24),layout:innerWidth<720?'compact':'wide',
-                frame:window===top?'main':'other'};
+                frame:title?'same:'+title:'main'};
+  if(title) page.parent=top.location.pathname;
+  const selected=[...document.querySelectorAll('[aria-current=page],[role=tab][aria-selected=true]')];
+  if(selected.length){
+    const items=[...document.querySelectorAll('[role=tab],nav a,nav button')];
+    page.section=selected.map(n=>items.indexOf(n)).join(',');
+  }
   if (find(document,'dialog[open],[role=alertdialog],[role=dialog],[aria-modal=true]').length)
     return status('dialog_pending');
   if (find(document,'input[type=password],input[autocomplete=one-time-code],iframe[src*="captcha" i]').length)
     return status('private_or_verification');
   if (spec.mode==='page') return {status:'page',page};
   const previous=spec.page;
-  if (page.origin!==previous.origin || page.frame!=='main') return status('origin_changed');
+  if (page.origin!==previous.origin || page.frame!==previous.frame || page.parent!==previous.parent) return status('origin_changed');
   if (spec.mode!=='proof' && Object.keys(page).some(k=>page[k]!==previous[k])) return status('document_changed');
   const name = n => (n.getAttribute('aria-label') || n.innerText || '').trim().replace(/\s+/g,' ');
   const control=spec.control || {};
@@ -41,7 +49,7 @@ DOM = r"""(spec => {
   const role = spec.role === 'link' ? 'a[href],[role=link]' : 'button,[role=button]';
   let options;
   if (spec.locator) {
-    const candidate = document.querySelector(spec.locator);
+    const candidate = document.querySelector('body>'+spec.locator);
     options=candidate && root.contains(candidate) && visible(candidate) ? [candidate] : [];
   } else if (control.selectors?.length && !spec.discover) {
     options=[...new Set(control.selectors.flatMap(selector=>find(root,selector)))];
@@ -71,8 +79,31 @@ DOM = r"""(spec => {
     if (locator!==spec.resolved) return status('document_changed');
     const b=n.getBoundingClientRect(), hit=document.elementFromPoint(b.x+b.width/2,b.y+b.height/2);
     if (!hit || !n.contains(hit)) return status('obstructed');
+    if(title){
+      const f=document.defaultView.frameElement;
+      const frame=f.getBoundingClientRect();
+      if(top.document.elementFromPoint(frame.x+f.clientLeft+b.x+b.width/2,
+          frame.y+f.clientTop+b.y+b.height/2)!==f)return status('obstructed');
+    }
     n.click();
     return status('dispatched');
   }
   return {status:'matched',locator};
+  };
+  if(window!==top)return status('unsupported_page');
+  if(!title)return query(document,location,performance,innerWidth);
+  if(find(document,'dialog[open],[aria-modal=true],[role=dialog],[role=alertdialog]').length)
+    return status('dialog_pending');
+  if(find(document,'input[type=password],input[autocomplete=one-time-code],iframe[src*="captcha" i]').length)
+    return status('private_or_verification');
+  const frames=find(document,'iframe[title]').filter(n=>n.title===title);
+  if(frames.length!==1)return status('frame_unavailable');
+  const f=frames[0], d=f.contentDocument;
+  if(!d || !d.defaultView || d.readyState!=='complete' || d.location.origin!==location.origin ||
+     f.hasAttribute('sandbox') || f.hasAttribute('srcdoc') || !/^https?:$/.test(d.location.protocol))
+    return status('frame_unavailable');
+  const b=f.getBoundingClientRect();
+  if(!b.width || !b.height || document.elementFromPoint(b.x+b.width/2,b.y+b.height/2)!==f)
+    return status('obstructed');
+  return query(d,d.location,d.defaultView.performance,d.defaultView.innerWidth);
 })"""

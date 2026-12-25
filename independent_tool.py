@@ -23,7 +23,9 @@ else:
 TOOL = 'original_chrome'
 PROMPT = (
     'Original Chrome independent mode: for browser requests use original_chrome. '
-    'Open a URL with action=open, inspect the current page with action=inspect. '
+    'If a request includes a website not yet open, first call original_chrome with just action=open '
+    'and its url, even if the user also asks to click or find something. Do not guess UI controls before navigation. '
+    'Inspect an existing page with action=inspect. '
     'Use action=new_tab to keep another site open. Discover capabilities, then use act for site intents. '
     'Specify the exact origin, control label and expected visible heading or status. Do not retry uncertain actions. '
     'Never switch executors on error. '
@@ -90,7 +92,17 @@ SCHEMA = {
                 'properties': {
                     **{
                         k: {'type': 'string'}
-                        for k in ('origin', 'action', 'label', 'expect', 'area', 'account', 'object', 'event')
+                        for k in (
+                            'origin',
+                            'action',
+                            'label',
+                            'expect',
+                            'area',
+                            'account',
+                            'object',
+                            'event',
+                            'frame',
+                        )
                     },
                     'role': {'type': 'string', 'enum': ['button', 'link']},
                     'effect': {'type': 'string', 'enum': ['navigate', 'draft', 'submit']},

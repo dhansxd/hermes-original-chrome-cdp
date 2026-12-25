@@ -31,6 +31,7 @@ def scope(page, action, role, label, area):
         page['language'],
         page['layout'],
         page['frame'],
+        *([page.get('parent'), page.get('section')] if 'parent' in page or 'section' in page else []),
         action,
         role,
         label,

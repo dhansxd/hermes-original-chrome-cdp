@@ -26,6 +26,7 @@ class Intent:
     account: str = ''
     object: str = ''
     event: str = ''
+    frame: str = ''
 
     @classmethod
     def parse(cls, values):
@@ -40,6 +41,10 @@ class Intent:
             )
             or not safe_action(item.action)
             or not all(v.strip() for v in (item.origin, item.label, item.expect))
+            or (
+                item.frame
+                and (not item.frame.strip() or item.effect != 'navigate' or item.account or item.object)
+            )
             or item.role not in ('button', 'link')
             or item.effect not in ('navigate', 'draft', 'submit')
         ):
@@ -59,12 +64,14 @@ class Router:
         self.automations = {}
         self._sequence = {}
 
-    def page(self):
-        state = self.engine.ui({'mode': 'page'})
+    def page(self, frame=''):
+        state = self.engine.ui({'mode': 'page', 'frame': frame} if frame else {'mode': 'page'})
         if state.get('status') != 'page':
             raise EngineError(state['status'])
         page = state['page']
-        if page['frame'] != 'main' or not page['origin'].startswith(('https://', 'http://')):
+        if page['frame'] != ('same:' + frame if frame else 'main') or not page['origin'].startswith(
+            ('https://', 'http://')
+        ):
             raise EngineError('unsupported_page')
         return page
 
@@ -114,10 +121,13 @@ class Router:
     def run(self, intent, *, active=lambda: True):
         if not active():
             return {'status': 'inactive'}
-        page = self.page()
+        page = self.page(intent.frame)
         if intent.origin != page['origin']:
             return {'status': 'origin_changed'}
         packages = self._packages(page)
+        # Existing package contracts describe top-level routes, not embedded documents.
+        if intent.frame and packages:
+            return {'status': 'frame_contract_required'}
         controls = [
             (p, p['controls'][intent.action]) for p in packages if intent.action in p.get('controls', {})
         ]
@@ -132,10 +142,10 @@ class Router:
             and (p['id'], p['version'], intent.action, intent.effect) in self.automations
         ]
         for item in packages:
-            if intent.action in item.get('automations',()) and not any(entry[0] == item for entry in flows):
+            if intent.action in item.get('automations', ()) and not any(entry[0] == item for entry in flows):
                 run = workflow(self, page, item, intent)
                 if run is not None:
-                    flows.append((item,run))
+                    flows.append((item, run))
         if len(flows) > 1 or (flows and package and flows[0][0] != package):
             return {'status': 'conflict'}
         if intent.effect != 'navigate' and not ('account' in control and 'target' in control):
@@ -152,6 +162,7 @@ class Router:
             learn = False
         spec = dict(
             page=page,
+            frame=intent.frame,
             control=control,
             role=intent.role,
             label=intent.label,
