@@ -156,6 +156,7 @@ def prompt(task, owner, spec, present, *, vault=None, proof=None, announce=None)
             raise EngineError('private_proof_mismatch')
     storage = 'not_requested'
     attempted = False
+    managing = False
     with private_page(task) as (relay, sid, target):
         task.guard()
         if proof is not None:
@@ -197,7 +198,7 @@ def prompt(task, owner, spec, present, *, vault=None, proof=None, announce=None)
 
         def current():
             task.guard()
-            return d if task.phase == 'active' and field.check() else None
+            return d if task.phase == 'active' and task.engine.target == target and field.check() else None
 
         def use(value):
             nonlocal attempted
@@ -240,6 +241,24 @@ def prompt(task, owner, spec, present, *, vault=None, proof=None, announce=None)
                 return storage == 'saved' and use(password)
             return False
 
+        def manage(destination, action, replacement):
+            # Only the private operator surface can issue this second, explicit choice.
+            # Neither operation consumes a site field, triggers proof nor implicitly creates an item.
+            nonlocal storage, managing
+            if (
+                current() != destination
+                or request.deadline <= request._clock()
+                or request.status != 'processing'
+            ):
+                return 'unconfirmed'
+            managing = True
+            storage = 'unconfirmed'
+            if action == 'update':
+                storage = vault.save(ref, replacement, replace=True)
+            elif action == 'delete':
+                storage = vault.remove(ref)
+            return storage
+
         request = Request(
             d,
             current,
@@ -247,6 +266,8 @@ def prompt(task, owner, spec, present, *, vault=None, proof=None, announce=None)
             ttl=90 if spec['kind'] == 'otp' else 300,
             allow_save=bool(label),
             choose=choose if label else None,
+            manage=manage if label else None,
+            device=task.identity.device,
             label=label,
             field=spec['field'],
             project=spec.get('project'),
@@ -281,6 +302,15 @@ def prompt(task, owner, spec, present, *, vault=None, proof=None, announce=None)
                     status = 'cancelled'
                 elif task._phase == 'active' and not returned:
                     task._phase = 'unconfirmed'
+                elif managing and status in (
+                    'updated',
+                    'deleted',
+                    'locked',
+                    'not_found',
+                    'keychain_unavailable',
+                ):
+                    # Only storage was requested. This is not a login result or permission to retry.
+                    pass
                 elif (
                     task._phase == 'active'
                     and status == 'unconfirmed'
@@ -299,6 +329,16 @@ def prompt(task, owner, spec, present, *, vault=None, proof=None, announce=None)
                     task._phase = 'unconfirmed'
                     if status == 'processing':
                         status = 'unconfirmed'
+        if managing:
+            return dict(
+                success=False,
+                executor='independent',
+                status='storage_only',
+                input_status='not_requested',
+                storage=storage,
+                site_result='not_attempted',
+                submits=0,
+            )
         if proof is not None and attempted and status in ('used', 'unconfirmed'):
             with task._state:
                 task.pending = None

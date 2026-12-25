@@ -59,6 +59,12 @@ stroke-width="2" aria-hidden="true"><rect x="4" y="10" width="16" height="12" rx
 <button value="save" hidden>Pakai dan simpan</button>
 <button value="stored" hidden formnovalidate>Pakai yang tersimpan</button>
 <button value="generate" hidden formnovalidate>Buat sandi dan simpan</button>
+<button value="manage" type="button" hidden>Kelola item lokal</button>
+<button value="prepare_update" type="button" hidden>Perbarui di Mac</button>
+<button value="prepare_delete" type="button" hidden class="danger">Hapus dari Mac</button>
+<button value="update" hidden class="primary">Konfirmasi pembaruan</button>
+<button value="delete" hidden class="danger" formnovalidate>Ya, hapus item ini</button>
+<button value="back" type="button" hidden>Kembali</button>
 <button class="cancel" value="cancel" formnovalidate>Batal</button>
 </div></form>
 </main>
@@ -67,6 +73,7 @@ stroke-width="2" aria-hidden="true"><rect x="4" y="10" width="16" height="12" rx
  const form=document.querySelector('form'), field=document.querySelector('input');
  const scope=document.getElementById('scope'), heading=document.querySelector('h1');
  const details=document.querySelector('dl'), clock=document.querySelector('time');
+ let approval=null;
  __LAUNCH__
  history.replaceState(null,'','/');
  function remaining(s){
@@ -75,7 +82,7 @@ stroke-width="2" aria-hidden="true"><rect x="4" y="10" width="16" height="12" rx
    clock.textContent=Math.floor(s/60)+':'+String(s%60).padStart(2,'0');
  }
  function clear(){
-   field.value=''; form.hidden=true; details.replaceChildren(); details.hidden=true;
+   field.value=''; approval=null; form.hidden=true; details.replaceChildren(); details.hidden=true;
    clock.hidden=true; key='';
  }
  function row(label,value){
@@ -105,10 +112,32 @@ stroke-width="2" aria-hidden="true"><rect x="4" y="10" width="16" height="12" rx
                 document:'Buka dokumen',settings:'Pengaturan'};
  heading.textContent=purpose[d.purpose]||'Input privat';
  scope.textContent='Periksa tujuan. Nilai tidak dikirim ke chat.';
- row('Situs',d.origin);row('Profil Chrome',d.profile);row('Akun',d.account_hint);
+ row('Situs',d.origin);row('Perangkat',d.device==='local'?'Mac ini':d.device);
+ row('Profil Chrome',d.profile);row('Akun',d.account_hint);
+ row('Penyimpanan',d.storage_location);
  row('Proyek',d.project);row('Kolom',d.field);row('Label lokal',d.label);
  document.getElementById('label').textContent=names[d.kind]||'Nilai privat';
- for(const action of ['save','stored','generate'])form.querySelector('[value='+action+']').hidden=!d[action];
+ const headingText=heading.textContent,scopeText=scope.textContent;
+ const label=document.getElementById('label'),fieldText=label.textContent;
+ const button=name=>form.querySelector('[value='+name+']');
+ const first=['use',...['save','stored','generate','manage'].filter(a=>d[a])];
+ let stage='input',changing=false;
+ function show(where){
+   stage=where;
+   const actions=where==='input'?first:
+     where==='manage'?['prepare_update','prepare_delete','back']:[where,'back'];
+   for(const el of form.querySelectorAll('button')){
+     el.disabled=el.hidden=el.value!=='cancel'&&!actions.includes(el.value);
+   }
+   field.value='';
+   field.disabled=field.closest('label').hidden=!['input','update'].includes(where);
+   label.textContent=where==='update'?'Nilai baru untuk item lokal':fieldText;
+   heading.textContent=({manage:'Kelola item lokal',update:'Perbarui item ini?',delete:'Hapus item ini?'})[where]||headingText;
+   scope.textContent=where==='input'?scopeText:
+     where==='delete'?'Item dengan label di bawah akan dihapus dari Keychain Mac. Situs tidak diubah.':
+     'Perubahan hanya berlaku di Keychain Mac. Formulir situs tidak akan diisi atau dikirim.';
+ }
+ show('input');
  let active=true, polling=false;
  const end=Date.now()+1000*d.seconds;
  function close(message){
@@ -137,13 +166,44 @@ stroke-width="2" aria-hidden="true"><rect x="4" y="10" width="16" height="12" rx
    if(active)send('cancel',undefined,true).catch(()=>{});
    close('Formulir ditutup.');
  });
+ if(d.manage){
+   button('manage').onclick=()=>{if(active&&!changing)show('manage')};
+   for(const action of ['prepare_update','prepare_delete','back'])button(action).onclick=async()=>{
+     if(!active||changing)return;
+     changing=true;
+     field.value='';
+     try{
+       if(action==='back'){
+         if(approval && await send('back')!=='waiting')throw Error();
+         approval=null;
+         if(active)show('input');
+       }else{
+         const reply=await send(action);
+         if(!active)return;
+         if(!reply.startsWith('confirm:'))throw Error();
+         approval=reply.slice(8);
+         show(action.slice(8));
+       }
+     }catch{if(active)close('Konfirmasi tidak tersedia. Tidak ada tindakan baru.')}
+     finally{changing=false}
+   };
+ }
  form.onsubmit=async event=>{
    event.preventDefault();
    if(!active)return;
    const action=event.submitter?.value||'use';
-   const response=send(action,['use','save'].includes(action)?field.value:undefined);
+   if(action!=='cancel'&&(changing||button(action)?.disabled||
+       (stage!=='input'&&(action!==stage||!approval))))return;
+   const data=action==='update'?{confirmation:approval,replacement:field.value}:
+      action==='delete'?{confirmation:approval}:['use','save'].includes(action)?field.value:undefined;
+   const response=send(action,data);
    close('Memeriksa hasil…');
    const status={used:'Input telah digunakan. Hasil situs diperiksa terpisah.',
+     updated:'Item di Keychain Mac diperbarui. Situs tidak diubah.',
+     deleted:'Item di Keychain Mac dihapus. Situs tidak diubah.',
+     locked:'Keychain Mac terkunci. Situs tidak diubah.',
+     not_found:'Item lokal tidak ditemukan. Situs tidak diubah.',
+     keychain_unavailable:'Keychain Mac tidak tersedia. Situs tidak diubah.',
      cancelled:'Dibatalkan.',expired:'Waktu habis.',inactive:'Permintaan sudah berakhir.',
      destination_changed:'Tujuan berubah. Nilai tidak digunakan.'};
    try{scope.textContent=status[await response]||'Hasil belum terkonfirmasi. Periksa status tugas.'}

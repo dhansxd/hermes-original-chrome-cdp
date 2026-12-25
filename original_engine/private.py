@@ -53,6 +53,8 @@ class Request:
         clock=time.monotonic,
         allow_save=False,
         choose=None,
+        manage=None,
+        device='local',
         label=None,
         field=None,
         account=None,
@@ -68,8 +70,15 @@ class Request:
         self.done = threading.Event()
         self.allow_save = allow_save
         self._choose = choose
+        if manage is not None and (
+            not label or not allow_save or destination.kind in ('otp', 'device', 'captcha', 'passkey')
+        ):
+            raise ValueError('invalid_management_scope')
+        self._manage = manage
+        self._approval = None
+        self.device = device
         self.label = label
-        for text in (field, project, account, label):
+        for text in (field, project, account, label, device):
             if text is not None and (not isinstance(text, str) or not text.isprintable() or len(text) > 160):
                 raise ValueError('invalid_description')
         self.field = field
@@ -87,12 +96,14 @@ class Request:
             for x in (
                 'Original Chrome',
                 d.origin,
+                self.device,
                 d.profile,
                 d.purpose,
                 self.project,
                 self.hint,
                 self.field,
                 d.kind,
+                'Keychain Mac (local)' if self.label else None,
                 self.label,
                 str(self.describe()['seconds']) + 's',
             )
@@ -109,6 +120,9 @@ class Request:
             project=self.project,
             account_hint=self.hint,
             profile=d.profile,
+            device=self.device,
+            storage_location='Keychain Mac · lokal' if self.label else None,
+            manage=self._manage is not None,
             save=self.allow_save,
             label=self.label,
             stored=self._choose is not None,
@@ -117,6 +131,7 @@ class Request:
         )
 
     def _finish(self, status):
+        self._approval = None
         self._status = status
         self.done.set()
         return status
@@ -140,7 +155,34 @@ class Request:
                 return self._status
             if action == 'cancel':
                 return self._finish('cancelled')
-            if action in ('stored', 'generate'):
+            if action in ('prepare_update', 'prepare_delete'):
+                if not self._manage or value not in (None, '') or self._approval:
+                    return 'invalid_action'
+                nonce = secrets.token_urlsafe(24)
+                self._approval = (action.removeprefix('prepare_'), nonce)
+                return 'confirm:' + nonce
+            if action == 'back' and self._approval:
+                self._approval = None
+                return 'waiting'
+            if action in ('update', 'delete'):
+                if (
+                    not self._approval
+                    or self._approval[0] != action
+                    or not isinstance(value, dict)
+                    or set(value)
+                    != ({'confirmation', 'replacement'} if action == 'update' else {'confirmation'})
+                    or not isinstance(value.get('confirmation'), str)
+                    or not value['confirmation'].isascii()
+                    or not secrets.compare_digest(value['confirmation'], self._approval[1])
+                ):
+                    return 'invalid_action'
+                value = value.get('replacement')
+                if action == 'update' and (not isinstance(value, str) or not 1 <= len(value) <= 8192):
+                    return 'invalid_value'
+                self._approval = None
+            elif self._approval:
+                return 'invalid_action'
+            elif action in ('stored', 'generate'):
                 if self._choose is None or (action == 'generate' and self.destination.purpose != 'signup'):
                     return 'invalid_action'
                 value = None
@@ -154,6 +196,15 @@ class Request:
                 outcome = 'destination_changed'
             elif self.deadline <= self._clock():
                 outcome = 'expired'
+            elif action in ('update', 'delete'):
+                result = self._manage(self.destination, action, value)
+                expected = 'updated' if action == 'update' else 'deleted'
+                outcome = (
+                    result
+                    if type(result) is str
+                    and result in (expected, 'locked', 'not_found', 'keychain_unavailable', 'cancelled')
+                    else 'unconfirmed'
+                )
             else:
                 accepted = (
                     self._choose(self.destination, action)
@@ -195,6 +246,7 @@ def _terminal(request, *, fd=None, save=False):
     hidden[0] = (hidden[0] | termios.ICRNL) & ~(termios.INLCR | termios.IGNCR)
     hidden[3] = (hidden[3] | termios.ICANON) & ~(termios.ECHO | termios.ECHONL)
     data = bytearray()
+    approval = None
     try:
         termios.tcsetattr(fd, termios.TCSAFLUSH, hidden)
         if request.label and request.allow_save:
@@ -203,6 +255,8 @@ def _terminal(request, *, fd=None, save=False):
                 choices += '; 3 use stored'
             if request.describe()['generate']:
                 choices += '; 4 generate and save'
+            if request.describe()['manage']:
+                choices += '; 5 update local only; 6 delete local only'
             os.write(fd, (request.summary() + '\n' + choices + ': ').encode())
             while request.status == 'waiting' and not select.select([fd], [], [], 0.1)[0]:
                 pass
@@ -213,10 +267,27 @@ def _terminal(request, *, fd=None, save=False):
                 reply == b'4' and request.describe()['generate']
             ):
                 return request.receive(request.destination.owner, 'stored' if reply == b'3' else 'generate')
-            if reply not in (b'1', b'2'):
+            if reply in (b'5', b'6') and request.describe()['manage']:
+                action = 'update' if reply == b'5' else 'delete'
+                token = request.receive(request.destination.owner, 'prepare_' + action)
+                if not token.startswith('confirm:'):
+                    return request.receive(request.destination.owner, 'cancel')
+                approval = {'confirmation': token.partition(':')[2]}
+                word = action.upper().encode()
+                os.write(fd, b'Keychain Mac only; no site input. Type ' + word + b' to confirm: ')
+                while request.status == 'waiting' and not select.select([fd], [], [], 0.1)[0]:
+                    pass
+                if request.status != 'waiting':
+                    return request.status
+                if os.read(fd, 32) != word + b'\n':
+                    return request.receive(request.destination.owner, 'cancel')
+                if action == 'delete':
+                    return request.receive(request.destination.owner, 'delete', approval)
+            elif reply not in (b'1', b'2'):
                 return request.receive(request.destination.owner, 'cancel')
             save = reply == b'2'
-        os.write(fd, (request.summary() + ' (empty cancels): ').encode())
+        hint = ' · new value for local update' if approval else ''
+        os.write(fd, (request.summary() + hint + ' (empty cancels): ').encode())
         while request.status == 'waiting':
             if select.select([fd], [], [], 0.1)[0]:
                 data.extend(os.read(fd, 8193))
@@ -224,6 +295,12 @@ def _terminal(request, *, fd=None, save=False):
                     return request.receive(request.destination.owner, 'cancel')
                 if not data.endswith(b'\n') or any(byte in data for byte in (0, 3, 4, 27)):
                     return request.receive(request.destination.owner, 'cancel')
+                if approval:
+                    return request.receive(
+                        request.destination.owner,
+                        'update',
+                        dict(approval, replacement=data[:-1].decode('utf8')),
+                    )
                 return request.receive(
                     request.destination.owner, 'save' if save else 'use', data[:-1].decode('utf8')
                 )

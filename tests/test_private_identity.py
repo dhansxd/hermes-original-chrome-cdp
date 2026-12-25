@@ -177,13 +177,39 @@ class PrivateIdentity(unittest.TestCase):
 
     @unittest.skipUnless(sys.platform == 'darwin', 'macOS only')
     def test_security_framework_query_construction_without_calling_users_store(self):
+        import ctypes as c
+
         backend = Keychain()
         ref = Vault(self.workspace, backend).reference(self.d, 'local', 'test')
+        get = backend.cf.CFDictionaryGetValue
+        get.argtypes = [c.c_void_p, c.c_void_p]
+        get.restype = c.c_void_p
+        equal = backend.cf.CFEqual
+        equal.argtypes = [c.c_void_p, c.c_void_p]
+        equal.restype = c.c_ubyte
+        symbol = backend._symbol
         for op in ('add', 'apply', 'update', 'delete'):
             with ExitStack() as stack:
                 query, attrs = backend._query(stack, ref, op, 'test')
                 self.assertTrue(query)
                 self.assertEqual(bool(attrs), op == 'update')
+                self.assertEqual(get(query, symbol('kSecClass')), symbol('kSecClassGenericPassword'))
+                self.assertEqual(get(query, symbol('kSecAttrSynchronizable')), symbol('kCFBooleanFalse'))
+                for name, value in [('kSecAttrAccount', ref.item), ('kSecAttrService', ref.service)]:
+                    expected = backend.cf.CFStringCreateWithCString(None, value.encode(), 0x08000100)
+                    self.assertTrue(expected)
+                    stack.callback(backend.cf.CFRelease, expected)
+                    actual = get(query, symbol(name))
+                    self.assertTrue(actual)
+                    self.assertTrue(equal(actual, expected))
+                if op != 'add':
+                    self.assertEqual(get(query, symbol('kSecUseAuthenticationUI')), symbol('kSecUseAuthenticationUIFail'))
+                if op == 'update':
+                    self.assertTrue(get(attrs, symbol('kSecValueData')))
+                    self.assertFalse(get(attrs, symbol('kSecAttrService')))
+                    self.assertFalse(get(attrs, symbol('kSecAttrAccount')))
+                self.assertEqual(bool(get(query, symbol('kSecValueData'))), op == 'add')
+                self.assertEqual(bool(get(query, symbol('kSecReturnData'))), op == 'apply')
 
     def test_private_https_transport_cancel_replay_and_forwarding(self):
         import http.client
