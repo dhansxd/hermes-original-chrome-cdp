@@ -38,6 +38,9 @@ class Task:
         self.pending = None
         self._target = None
         self._until = None
+        self._prior = None
+        self._tabs = set()
+        self.panel = None
 
     @property
     def phase(self):
@@ -45,6 +48,21 @@ class Task:
             if self._phase == 'waiting' and self._until is not None and self.clock() >= self._until:
                 self._phase = 'expired'
             return self._phase
+
+    def popup(self):
+        relay = self.engine.relay
+        owned = {p['targetId'] for p in relay._inventory() if p['type'] == 'page'}
+        if self.engine.target not in owned:
+            raise EngineError('target_lost')
+        return bool(owned - (self._tabs or {self.engine.target}))
+
+    def guard(self):
+        if self.engine.target is None:
+            raise EngineError('open_site_first')
+        if self.engine.relay.dialog_sessions:
+            raise EngineError('dialog_pending')
+        if self.popup():
+            raise EngineError('child_pending')
 
     def hold(self, reason, *, target=None, ttl=None):
         with self._state:
@@ -122,10 +140,23 @@ class Task:
     def perform(self, action, *, url=None, target=None, intent=None, catalog=None):
         if action in ('act', 'capabilities', 'catalog'):
             with self.writer(read=action == 'capabilities'):
-                if self.engine.proc is None or url is not None or target is not None:
+                if self.engine.target is None or url is not None or target is not None:
                     raise EngineError('open_site_first')
+                self.guard()
+                if self.engine.proc is None:
+                    self.engine.__enter__()
                 if action == 'act':
-                    result = self.router.run(Intent.parse(intent))
+
+                    def active():
+                        return (
+                            self.phase == 'active'
+                            and not self.engine.relay.dialog_sessions
+                            and not self.popup()
+                        )
+
+                    result = self.router.run(Intent.parse(intent), active=active)
+                    if result.get('status') == 'verified' and not active():
+                        result['status'] = 'unconfirmed'
                 elif action == 'capabilities':
                     result = self.router.capabilities()
                 elif isinstance(catalog, dict):
@@ -152,10 +183,16 @@ class Task:
                 raise EngineError('invalid_inspection')
             if self.engine.proc is None:
                 self.engine.__enter__()
+            if action != 'inspect' and self._tabs:
+                self.guard()
+                if self.engine.ui({'mode': 'page'})['status'] == 'dialog_pending':
+                    raise EngineError('dialog_pending')
             if action == 'inspect':
                 result = self.engine.inspect(target)
             else:
+                self._tabs.add(self.engine.target)
                 result = self.engine.navigate(url, new=action == 'new_tab')
+                self._tabs.add(result['target'])
             return dict(success=True, executor='independent', **result)
 
     def stop(self):

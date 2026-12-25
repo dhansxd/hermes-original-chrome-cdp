@@ -28,16 +28,7 @@ def private_page(task):
         target = old.target
         if not target:
             raise EngineError('open_site_first')
-        if old.proc is not None:
-            old._check(target)
-        else:
-            relay.check_device()
-            if (
-                old.aborted.is_set()
-                or relay.disconnected
-                or not any(p['type'] == 'page' and p['targetId'] == target for p in relay._inventory())
-            ):
-                raise EngineError('target_lost')
+        old._check(target)
         with relay.lock:
             if relay.private_phase or relay.dialog_sessions or relay.closed:
                 raise EngineError('private_unavailable')
@@ -116,6 +107,7 @@ def prompt(task, owner, spec, present, *, vault=None):
         raise EngineError('invalid_private_request')
     storage = 'not_requested'
     with private_page(task) as (relay, sid, target):
+        task.guard()
         field = BoundField(relay, sid, target, spec)
         d = Destination(
             owner,
@@ -136,11 +128,13 @@ def prompt(task, owner, spec, present, *, vault=None):
             ref = vault.reference(d, task.identity.device, label)
 
         def current():
+            task.guard()
             return d if task.phase == 'active' and field.check() else None
 
         def use(value):
             if task.phase != 'active' or request.deadline <= request._clock():
                 return False
+            task.guard()
             return field.check(value)
 
         def consume(destination, value, save):

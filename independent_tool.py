@@ -28,7 +28,8 @@ PROMPT = (
     'Specify the exact origin, control label and expected visible heading or status. Do not retry uncertain actions. '
     'Never switch executors on error. '
     'Use private_input only for a requested empty field in an open HTTPS page. A filled field is not proof of login. '
-    'Do not send passwords, codes or secrets through tool arguments.'
+    'Do not send passwords, codes or secrets through tool arguments. '
+    'Use wait_for with proof for an expected site result during user verification; do not resubmit.'
 )
 SCHEMA = {
     'name': TOOL,
@@ -38,13 +39,31 @@ SCHEMA = {
         'properties': {
             'action': {
                 'type': 'string',
-                'enum': ['open', 'new_tab', 'inspect', 'capabilities', 'act', 'catalog', 'private_input'],
+                'enum': [
+                    'open',
+                    'new_tab',
+                    'inspect',
+                    'capabilities',
+                    'act',
+                    'catalog',
+                    'private_input',
+                    'wait_for',
+                ],
             },
             'url': {
                 'type': 'string',
                 'description': 'Public HTTP(S) address, required for open and new_tab.',
             },
             'target': {'type': 'string', 'description': 'Owned tab ID for inspect.'},
+            'proof': {
+                'type': 'object',
+                'properties': {
+                    **{k: {'type': 'string'} for k in ('origin', 'expect', 'account')},
+                    'seconds': {'type': 'integer', 'minimum': 1, 'maximum': 300},
+                },
+                'required': ['origin', 'expect'],
+                'additionalProperties': False,
+            },
             'private': {
                 'type': 'object',
                 'description': 'Public destination metadata only. Never put a secret value here.',
@@ -244,15 +263,18 @@ def register_independent(ctx, provider):
                     )
                     session = provider.allocate_independent(choice)
                     task = provider.independent[name] = Task(identity, python, session)
-            if args.get('action') == 'private_input':
+            if args.get('action') in ('private_input', 'wait_for'):
                 from gateway.session_context import get_session_env
 
-                if set(args) - {'action', 'private', 'session'}:
+                observe = args['action'] == 'wait_for'
+                field = 'proof' if observe else 'private'
+                if set(args) - {'action', field, 'session'}:
                     raise EngineError('invalid_private_request')
                 return json.dumps(
                     channels.run(
                         task,
-                        args.get('private'),
+                        args.get(field),
+                        observe=observe,
                         platform=get_session_env('HERMES_SESSION_PLATFORM', ''),
                         actor=get_session_env('HERMES_SESSION_ACTOR_ID', ''),
                         chat_id=get_session_env('HERMES_SESSION_CHAT_ID', ''),

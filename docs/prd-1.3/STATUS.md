@@ -1,6 +1,6 @@
 # PRD 1.3 · Development gates
 
-Checked = scope of task delivered, not full live scenario coverage. Gates are separate. G0/G1 passed for development. G2/G3 partial live parity. G4 private path under test; G5/G6 open. No daily activation.
+Checked = scope of task delivered, not full live scenario coverage. Gates are separate. G0/G1 passed for development. G2–G4 implemented in part; compatibility and real-device gates open. G5/G6 open. No daily activation.
 
 - [x] **T01** Rekonsiliasi revisi · [G0](G0.md)
 - [x] **T02** Inventaris data dan jadwal · [G0](G0.md)

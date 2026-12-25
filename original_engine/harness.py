@@ -116,7 +116,8 @@ class Harness:
             return False
 
     def _check(self, target):
-        if self.aborted.is_set() or self.proc is None or not self._owns_socket():
+        # A detached task may still validate its owned target after a private step.
+        if self.aborted.is_set() or (self.proc is not None and not self._owns_socket()):
             raise EngineError('engine_lost')
         if self.relay.closed or self.relay.disconnected:
             raise EngineError('relay_lost')
@@ -131,6 +132,8 @@ class Harness:
     def _call(self, operation, *, target=None, **params):
         # Only internal verbs. No Python or JS supplied by the host/user.
         with self.lock:
+            if self.proc is None:
+                raise EngineError('engine_lost')
             target = target or self.target
             self._check(target)
             request = json.dumps(dict(operation=operation, target=target, **params), allow_nan=False)

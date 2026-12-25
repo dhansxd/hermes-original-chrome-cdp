@@ -1,0 +1,148 @@
+"""Read-only verification and owner progress in two actual, non-personal Chrome tasks."""
+
+import json
+import sys
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from isolated_chrome import Handler, browser, server
+from private_chrome import local_tls
+from original_engine.task import Identity, Task
+from original_engine.harness import EngineError
+from original_engine.continuity import wait_for
+from original_engine.distribution import Distribution
+from original_engine.panel import Panel
+
+
+class Page(Handler):
+    def do_GET(self):
+        body = b'<!doctype html><title>Private label</title><p aria-label="Account">Example</p>'
+        if self.path == '/complete':
+            body += b'<h1>Done</h1>'
+        else:
+            body += b'<dialog open>Cookie options</dialog><h1>Pending</h1>'
+        self.send_response(200)
+        self.send_header('Content-Type', 'text/html')
+        self.send_header('Content-Length', str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+
+def run(runtime):
+    python = Distribution(runtime).python()
+    with (
+        TemporaryDirectory() as space,
+        local_tls() as (tls, pin),
+        browser(local_cert_pin=pin) as lab,
+        server(Page, tls=tls) as origin,
+    ):
+
+        def new(name, relay):
+            return Task(Identity(Path(space), name, name, 'local', 'Default'), python, relay)
+
+        with lab.task() as a, lab.task() as b, ThreadPoolExecutor(1) as pool:
+            primary, peer = new('primary', a), new('peer', b)
+
+            def test_input(expr):
+                client = lab.control
+                sid = client.call(
+                    'Target.attachToTarget', dict(targetId=primary.engine.target, flatten=True)
+                )['sessionId']
+                try:
+                    client.call('Runtime.evaluate', dict(expression=expr, userGesture=True), sid)
+                finally:
+                    client.call('Target.detachFromTarget', dict(sessionId=sid))
+
+            try:
+                peer.perform('open', url=origin + '/complete')
+                for i in range(5):
+                    primary.perform('new_tab' if i else 'open', url=origin + ('/complete' if i < 4 else ''))
+                target = primary.engine.target
+                panel = Panel(primary, 'owner')
+                try:
+                    Panel(primary, 'owner')
+                except EngineError as e:
+                    assert str(e) == 'controller_busy'
+                else:
+                    raise AssertionError('parallel controllers')
+                assert panel.receive('other', 'status') == 'not_authorized'
+                view = panel.receive('owner', 'status')
+                assert len(json.loads(view)['tabs']) == 5 and not any(
+                    item in view for item in (target, peer.engine.target, 'Private label', origin)
+                )
+
+                def control(action, seq, **kwargs):
+                    return panel.receive('owner', action, dict(revision=seq, **kwargs))
+
+                assert control('select', 0, slot=1) == 'selected' and primary.engine.target == target
+
+                def denied(status, action, **args):
+                    try:
+                        primary.perform(action, **args)
+                    except EngineError as exc:
+                        assert str(exc) == status, str(exc)
+                    else:
+                        raise AssertionError('action should have waited')
+
+                denied('dialog_pending', 'open', url=origin + '/complete')
+                test_input("window.open('/complete','_blank','popup')")
+                deadline = time.monotonic() + 3
+                while not primary.popup() and time.monotonic() < deadline:
+                    time.sleep(0.05)
+                denied('child_pending', 'capabilities')
+                (child,) = a.owned_pages - primary._tabs
+                lab.control.call('Target.closeTarget', dict(targetId=child))
+                seen = []
+                ready = threading.Event()
+
+                def announce(state):
+                    seen.append(state)
+                    ready.set()
+
+                spec = dict(origin=origin, account='Example', expect='Done', seconds=12)
+                wait = pool.submit(wait_for, primary, spec, announce=announce, interval=0.1)
+                assert ready.wait(5)
+                assert peer.perform('inspect')['success']
+                assert panel.view()['private']
+                denied('task_observing', 'inspect')
+                test_input("document.querySelector('dialog').remove()")
+                time.sleep(0.4)
+                assert not wait.done()
+                assert control('pause', 1) == 'paused' and control('resume', 1) == 'stale'
+                test_input("location.href='/complete'")
+                time.sleep(0.45)
+                assert primary.phase == 'paused' and not wait.done()
+                assert control('resume', 2) == 'resumed'
+                result = wait.result(4)
+                assert result['success'] and not result['submits'] and len(seen) == 1, (result, seen)
+                assert primary.engine.target == target and primary.phase == 'active'
+                assert primary.perform('capabilities')['success']
+                wrong = wait_for(primary, dict(spec, account='Other'))
+                assert not wrong['success'] and wrong['status'] == 'account_mismatch'
+                assert primary.phase == 'unconfirmed'
+                assert control('stop', 3) == 'stopped' and control('resume', 4) == 'inactive'
+                assert peer.perform('inspect')['success']
+                print(
+                    json.dumps(
+                        dict(
+                            tabs=5,
+                            peer=1,
+                            popup=True,
+                            modal=True,
+                            notifications=1,
+                            stopped=True,
+                            wrong_account_denied=True,
+                            submits=0,
+                            auto_resume=True,
+                        )
+                    )
+                )
+            finally:
+                primary.stop()
+                peer.stop()
+
+
+if __name__ == '__main__':
+    run(Path(sys.argv[1]).resolve())

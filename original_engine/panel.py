@@ -1,0 +1,140 @@
+"""Task-scoped progress and local handoff; no keyboard, image, navigation or desktop bridge."""
+
+import json
+import threading
+from dataclasses import dataclass
+
+from .harness import EngineError
+
+
+@dataclass(frozen=True)
+class Owner:
+    owner: str
+
+
+class Panel:
+    def __init__(self, task, owner, ttl=300):
+        self.task = task
+        self.destination = Owner(owner)
+        self.deadline = task.clock() + min(ttl, 300)
+        self.closed = False
+        self.lock = threading.RLock()
+        self.slots = {}
+        self.selected = 0
+        self.seq = 0
+        self.target = task.engine.target
+        with task._state:
+            if not self.target or not owner or task.phase not in ('active', 'observing'):
+                raise EngineError('controls_unavailable')
+            if task.panel and not task.panel.closed and task.panel.deadline > task.clock():
+                raise EngineError('controller_busy')
+            task.panel = self
+
+    @property
+    def status(self):
+        if self.closed or self.task.phase == 'stopped' or self.task.clock() >= self.deadline:
+            return 'inactive'
+        return 'waiting'
+
+    def describe(self):
+        return dict(panel=True)
+
+    def close(self):
+        with self.lock, self.task._state:
+            self.closed = True
+            if self.task.panel is self:
+                self.task.panel = None
+        # Disconnection never releases a pause, activates a tab or replays an action.
+
+    def view(self):
+        task = self.task
+        relay = task.engine.relay
+        with relay.lock:
+            connected = not relay.disconnected and not relay.closed
+            ids = set(relay.owned_pages) if connected else set()
+            hidden = relay.private_phase or bool(relay.dialog_sessions)
+        tabs = []
+        for identifier in sorted(ids):
+            slot = self.slots.setdefault(identifier, len(self.slots) + 1)
+            tabs.append(
+                dict(
+                    slot=slot,
+                    current=identifier == task.engine.target,
+                    child=identifier not in task._tabs,
+                    view=slot == self.selected,
+                )
+            )
+        return dict(
+            phase=task.phase,
+            tabs=tabs,
+            private=hidden,
+            connected=connected and self.target in ids,
+            revision=self.seq,
+        )
+
+    def receive(self, owner, action, value=None):
+        with self.lock:
+            if owner != self.destination.owner:
+                return 'not_authorized'
+            if action == 'cancel':
+                self.close()
+                return 'closed'
+            if self.status != 'waiting' or self.task.panel is not self:
+                return 'inactive'
+            if action == 'status':
+                return json.dumps(self.view())
+            if (
+                not isinstance(value, dict)
+                or type(value.get('revision')) is not int
+                or value['revision'] != self.seq
+            ):
+                return 'stale'
+            self.seq += 1
+            task = self.task
+            if action == 'stop':
+                task.stop()
+                self.close()
+                return 'stopped'
+            if action == 'select':
+                slot = value.get('slot')
+                if type(slot) is not int or not any(item['slot'] == slot for item in self.view()['tabs']):
+                    return 'unknown_tab'
+                self.selected = slot
+                return 'selected'
+            if action == 'pause':
+                with task._state:
+                    if task.phase not in ('active', 'observing'):
+                        return 'unavailable'
+                    task._prior = task.phase
+                    task._phase = 'paused'
+                    request = task.pending
+                if request:
+                    request.receive(owner, 'cancel')
+                return 'paused'
+            if action != 'resume' or task.phase != 'paused':
+                return 'unavailable'
+            relay = task.engine.relay
+            if (
+                task.engine.target != self.target
+                or relay.disconnected
+                or relay.closed
+                or relay.dialog_sessions
+            ):
+                return 'reconcile'
+            try:
+                relay.check_device()
+                if task.popup():
+                    return 'reconcile'
+            except Exception:
+                return 'reconcile'
+            with task._state:
+                if (
+                    task.phase != 'paused'
+                    or self.status != 'waiting'
+                    or task.engine.target != self.target
+                    or task._prior not in ('active', 'observing')
+                    or (task._prior == 'active' and task.lock.locked())
+                ):
+                    return 'reconcile'
+                task._phase, task._prior = task._prior, None
+                return 'resumed'

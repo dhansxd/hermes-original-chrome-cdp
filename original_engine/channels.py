@@ -7,6 +7,8 @@ import sys
 import threading
 
 from .harness import EngineError
+from .panel import Panel
+from .continuity import wait_for
 from .private import LocalForm, terminal
 from .private_session import prompt
 from .telegram_private import MiniApp
@@ -48,9 +50,11 @@ class Channels:
                 self._app.close()
                 self._app = None
 
-    def run(self, task, spec, *, platform, actor, chat_id, chat_type):
+    def run(self, task, spec, *, platform, actor, chat_id, chat_type, observe=False):
         if self.closed:
             raise EngineError('channel_offline')
+        if observe and platform != 'telegram':
+            return wait_for(task, spec)
         if platform == 'telegram':
             config = self.settings()
             if not config or not isinstance(config, dict):
@@ -71,6 +75,24 @@ class Channels:
                     except Exception:
                         raise EngineError('channel_offline') from None
                 app = self._app
+            if observe:
+                launch = None
+
+                def notify(state):
+                    nonlocal launch
+                    panel = Panel(task, actor)
+                    launch = app.launches.add(panel)
+                    link = 'https://t.me/' + app.bot + '?startapp=' + launch
+                    if not self.post(
+                        'Original Chrome · Menunggu hasil di situs. Status dan jeda:\n' + link
+                    ).ok:
+                        raise EngineError('channel_offline')
+
+                try:
+                    return wait_for(task, spec, announce=notify)
+                finally:
+                    if launch:
+                        app.launches.drop(launch)
             return prompt(task, actor, spec, lambda r: app.present(r, self.post))
         if platform in ('cli', 'tui', 'desktop'):
             if platform != 'desktop' and (not sys.stdin or not sys.stdin.isatty()):
