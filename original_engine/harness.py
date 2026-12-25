@@ -18,6 +18,10 @@ class EngineError(RuntimeError):
     """Errors crossing the adapter carry a status only, never page or process output."""
 
 
+class SelectionRejected(EngineError):
+    """No command dispatched; the prior tab is still in the owned inventory."""
+
+
 def _environment(root, endpoint, owner):
     if not re.fullmatch(r'ws://127\.0\.0\.1:[0-9]{1,5}/devtools/browser/[A-Za-z0-9_-]{32,64}', endpoint):
         raise EngineError('invalid_task_relay')
@@ -119,7 +123,7 @@ class Harness:
         except (OSError, ValueError, AttributeError):
             return False
 
-    def _check(self, target):
+    def _check(self, target, *, selecting=False):
         # A detached task may still validate its owned target after a private step.
         if (
             self.aborted.is_set()
@@ -135,6 +139,9 @@ class Harness:
         except Exception:
             raise EngineError('relay_lost') from None
         if not any(page['targetId'] == target and page['type'] == 'page' for page in pages):
+            if selecting and any(p['type'] == 'page' and p['targetId'] == self.target for p in pages):
+                # Same public refusal for missing and out-of-scope IDs. No fallback to another tab.
+                raise SelectionRejected('target_lost')
             raise EngineError('target_lost')
 
     def resumable(self, target):
@@ -256,7 +263,7 @@ class Harness:
                 # command timeout and incorrectly poison the only writer.
                 raise EngineError('dialog_pending')
             target = target or self.target
-            self._check(target)
+            self._check(target, selecting=operation == 'inspect' and target != self.target)
             request = json.dumps(dict(operation=operation, target=target, **params), allow_nan=False)
             if len(request) > 65536:
                 raise EngineError('request_too_large')

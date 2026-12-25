@@ -41,6 +41,7 @@ main python tests/main_engine.py "$lab/engine"
 for parent in Default "Profile 1"; do
   for peer in Default "Profile 1"; do
     main python tests/main_family.py "$lab/engine" "$parent" "$peer"
+    main python tests/main_family.py "$lab/engine" "$parent" "$peer" shared
   done
 done
 main python tests/main_engine.py "$lab/engine" --mode native

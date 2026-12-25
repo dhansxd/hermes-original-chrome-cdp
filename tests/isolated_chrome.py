@@ -56,7 +56,10 @@ class Lab:
 
 
 @contextmanager
-def browser(*, initialized=False, public_example=False, public_iana=False, local_cert_pin=None, profile=None):
+def browser(*, initialized=False, public_example=False, public_iana=False, local_cert_pin=None, profile=None,
+            paired=False):
+    if paired and (initialized or profile):
+        raise ValueError('Paired test requires two fresh test profiles')
     if profile not in (None, 'Default', 'Profile 1'):
         raise ValueError('Unexpected test profile')
     if not os.environ.get('OC_DISPOSABLE_TEST') == 'yes':
@@ -64,10 +67,10 @@ def browser(*, initialized=False, public_example=False, public_iana=False, local
     with tempfile.TemporaryDirectory(prefix='oc-chrome-', dir='/tmp') as directory:
         home = Path(directory).resolve()
         data = home / 'data'
-        def launch():
+        def launch(current=profile, *, restore=False):
             return subprocess.Popen([
                 CHROME, '--user-data-dir=' + str(data), '--headless=new', '--remote-debugging-port=0',
-                *(['--profile-directory='+profile] if profile else []),
+                *(['--profile-directory='+current] if current else []),
                 *(['--ignore-certificate-errors-spki-list='+local_cert_pin] if local_cert_pin else []),
                 '--no-first-run', '--no-default-browser-check', '--disable-sync', '--disable-extensions',
                 '--disable-background-networking', '--disable-component-update', '--disable-crash-reporter',
@@ -75,10 +78,11 @@ def browser(*, initialized=False, public_example=False, public_iana=False, local
                 '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1'
                 + (', EXCLUDE example.com' if public_example else '')
                 + (', EXCLUDE www.iana.org' if public_iana else ''),
-                'about:blank'], env=dict(HOME=directory, TMPDIR=directory, PATH=os.defpath),
+                '--restore-last-session' if restore else 'about:blank'], env=dict(HOME=directory, TMPDIR=directory, PATH=os.defpath),
                 start_new_session=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        if initialized:
-            seed = launch()
+        profiles = ('Default', 'Profile 1') if paired else ((profile,) if initialized else ())
+        for initial in profiles:
+            seed = launch(initial)
             try:
                 deadline = time.monotonic() + 15
                 while not (data / 'DevToolsActivePort').is_file() and time.monotonic() < deadline:
@@ -92,7 +96,18 @@ def browser(*, initialized=False, public_example=False, public_iana=False, local
                     seed.kill()
                     seed.wait()
             (data / 'DevToolsActivePort').unlink(missing_ok=True)
-        proc = launch()
+        if paired:
+            # No second invocation against a live SingletonLock. Chrome restores both
+            # test-only profiles from this same new data root on the next launch.
+            local = data / 'Local State'
+            if data.resolve().parent != home or local.is_symlink():
+                raise RuntimeError('Unexpected test data root')
+            state = json.loads(local.read_text())
+            if set(state['profile']['info_cache']) != set(profiles):
+                raise RuntimeError('Chrome did not initialize both test profiles')
+            state['profile'].update(last_active_profiles=list(profiles), show_picker_on_startup=False)
+            local.write_text(json.dumps(state))
+        proc = launch(restore=paired)
         try:
             until = time.monotonic() + 20
             port_file = data / 'DevToolsActivePort'

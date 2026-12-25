@@ -17,21 +17,27 @@ from hermes_cli.plugins import invoke_hook
 from private_chrome import local_tls
 from private_outcome_chrome import Site
 from private_window import wait
+from profile_windows import discover, SharedSession, FamilySite, check_inputs, changed_during_request
 
 
-def run(runtime, profile, peer_profile=None):
+def run(runtime, profile, peer_profile=None, layout='separate'):
+    assert layout in ('separate', 'shared')
+    shared = layout == 'shared'
     peer_profile = peer_profile or profile
     settings = dict(execution_mode='independent', engine_runtime=str(runtime.resolve()))
     source = Path(__file__).resolve().parents[1]
     with (
         TemporaryDirectory() as folder,
         local_tls() as (tls, pin),
-        browser(initialized=True, profile=profile, local_cert_pin=pin) as lab,
+        browser(
+            initialized=not shared, profile=None if shared else profile, paired=shared, local_cert_pin=pin
+        ) as lab,
         ExitStack() as stack,
-        server(Site, tls=tls) as origin,
+        server(FamilySite if shared else Site, tls=tls) as origin,
     ):
-        labs = {profile: lab}
-        if peer_profile != profile:
+        labs = discover(lab) if shared else {profile: lab}
+        lab = labs[profile]
+        if not shared and peer_profile != profile:
             labs[peer_profile] = stack.enter_context(
                 browser(initialized=True, profile=peer_profile, local_cert_pin=pin)
             )
@@ -50,7 +56,7 @@ def run(runtime, profile, peer_profile=None):
             # Chrome headless cannot start a second process on a locked data root.
             # Bind *only the host test* to a union of real inventories. Use the original
             # lookup, ownership and identity checks in the exact corresponding data root.
-            if len(labs) > 1:
+            if not shared and len(labs) > 1:
                 inventory, lookup, verify = adapter.list_profiles, adapter.get_profile, adapter.verify_profile
 
                 def all_profiles(data):
@@ -72,7 +78,7 @@ def run(runtime, profile, peer_profile=None):
 
             def factory(data, selected, *, profile_identity, desktop, check_device):
                 assert data == lab.data and selected in labs and desktop is None
-                relay = TestSession(labs[selected])
+                relay = (SharedSession if shared else TestSession)(labs[selected])
                 relay.profile = selected
                 relay.profile_identity = profile_identity
                 relay.check_device = check_device
@@ -138,8 +144,30 @@ def run(runtime, profile, peer_profile=None):
                     three = start(child)
                     targets = [t.engine.target for t in (one, two, three)]
                     assert len(set(targets)) == 3 and pages() == before | set(targets)
-                    for target, instance in zip(targets, (lab, peer_lab, lab), strict=True):
-                        visit(target, '/done', instance)
+                    instances = (lab, peer_lab, lab)
+                    if shared:
+                        assert before == {v.anchor for v in labs.values()}
+                        windows = {
+                            lab.control.call('Browser.getWindowForTarget', dict(targetId=t))['windowId']
+                            for t in pages()
+                        }
+                        assert len(windows) == 5
+                        for task, instance in zip((one, two, three), instances, strict=True):
+                            assert task.engine.relay.context == instance.context
+                            assert task.engine.relay.owned_pages == {task.engine.target}
+                        for client, target in (
+                            (parent, targets[1]),
+                            (peer, targets[0]),
+                            (child, targets[0]),
+                            (parent, lab.anchor),
+                        ):
+                            denied = client.call(
+                                'original_chrome', action='inspect', target=target, expect_success=False
+                            )
+                            assert not denied['success'] and denied['error'] == 'target_lost', denied
+                        assert [t.engine.target for t in (one, two, three)] == targets
+                    for index, (target, instance) in enumerate(zip(targets, instances, strict=True)):
+                        visit(target, f'/entry/{index}' if shared else '/done', instance)
                     # Focus in the peer window cannot retarget the child.
                     peer_lab.control.call('Target.activateTarget', dict(targetId=targets[1]))
                     with one.native_focus():
@@ -157,6 +185,8 @@ def run(runtime, profile, peer_profile=None):
                         assert (
                             client.call('original_chrome', action='inspect')['target'] == task.engine.target
                         )
+                    if shared:
+                        check_inputs((one, two, three), lab.control, origin)
                     proof = dict(origin=origin, account='Example', expect='Dashboard', seconds=5)
                     assert (
                         child.call('original_chrome', action='wait_for', proof=proof)['site_result']
@@ -191,6 +221,10 @@ def run(runtime, profile, peer_profile=None):
                     assert pages() == before | set(targets[:2]) and child.id not in provider.parents
                     assert parent.call('original_chrome', action='inspect')['target'] == targets[0]
                     assert peer.call('original_chrome', action='inspect')['target'] == targets[1]
+                    if shared:
+                        visit(targets[0], '/entry/0')
+                        changed_during_request(one, lab.control, origin)
+                        assert peer.call('original_chrome', action='inspect')['target'] == targets[1]
                 finally:
                     for client in (child, parent, peer):
                         client.end()
@@ -201,7 +235,12 @@ def run(runtime, profile, peer_profile=None):
                         dict(
                             profile=profile,
                             peer_profile=peer_profile,
-                            chrome_instances=len(labs),
+                            chrome_instances=1 if shared else len(labs),
+                            shared_data_root=shared,
+                            concurrent_fields=3 if shared else 0,
+                            cross_target_denials=4 if shared else 0,
+                            changed_during_request_denied=shared,
+                            non_task_tabs=len(before),
                             tasks=3,
                             parent_rule=True,
                             focus_denials=2,

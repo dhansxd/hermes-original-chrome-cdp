@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from threading import Lock, RLock
 
-from .harness import EngineError, Harness
+from .harness import EngineError, Harness, SelectionRejected
 from .router import Router, Intent
 
 
@@ -136,6 +136,9 @@ class Task:
                 raise EngineError('writer_busy')
         try:
             yield
+        except SelectionRejected:
+            # The requested inspection never ran; keep the existing phase unchanged.
+            raise
         except EngineError as error:
             if str(error) in (
                 'invalid_engine_reply',
