@@ -286,6 +286,30 @@ class Controls(unittest.TestCase):
             self.assertEqual(result['status'], 'verified')
             self.assertEqual(len(attempts), 4)
 
+    def test_cancelled_probe_cannot_end_the_new_observation_or_emit_an_alert(self):
+        from original_engine.continuity import observe_attached
+
+        for stale in ('wrong_origin', 'account_mismatch', 'ambiguous', 'verification_pending'):
+            with self.subTest(stale=stale):
+                probes = []
+
+                def probe(*_):
+                    probes.append(self.task.pause_epoch)
+                    if len(probes) == 1:
+                        self.assertEqual(self.action('pause', self.panel.seq), 'paused')
+                        self.assertEqual(self.action('resume', self.panel.seq), 'resumed')
+                        return stale, 'old'
+                    return 'verified', 'current'
+
+                announced = Mock()
+                with patch('original_engine.continuity.page_status', side_effect=probe):
+                    result = observe_attached(
+                        self.task, self.relay, 'sid', {'seconds': 1}, announce=announced, interval=0
+                    )
+                self.assertTrue(result['success'], result['status'])
+                self.assertEqual(len(probes), 3)
+                announced.assert_not_called()
+
     def test_private_modal_without_general_clients_and_engine_removal(self):
         import relay
         from original_engine.private_session import private_page
@@ -342,6 +366,62 @@ class Controls(unittest.TestCase):
         self.assertEqual(self.action('resume', 1), 'inactive')
         self.assertEqual(self.task.phase, 'unconfirmed')
         self.assertIsNone(self.task.observation_end)
+
+    def test_late_heartbeat_or_command_cannot_revive_a_paused_controller(self):
+        first = self.panel.bind(200, 200)
+        self.assertEqual(first.receive('owner', 'pause', dict(revision=0)), 'paused')
+        self.now = 15
+        for op in ('status', 'resume', 'select', 'stop', 'cancel'):
+            self.assertEqual(first.receive('owner', op, dict(revision=1)), 'inactive')
+        self.assertEqual((self.task.phase, self.panel.seq), ('paused', 1))
+        later = self.panel.bind(215, 215)
+        self.assertEqual(later.receive('owner', 'resume', dict(revision=2)), 'resumed')
+        self.assertEqual(self.panel.deadline, 30)
+
+    def test_stale_or_unauthorized_commands_do_not_extend_controller_lifetime(self):
+        first = self.panel.bind(10, 10)
+        self.assertEqual(first.receive('owner', 'pause', dict(revision=0)), 'paused')
+        self.now = 14
+        self.assertEqual(first.receive('owner', 'resume', dict(revision=0)), 'stale')
+        self.assertEqual(first.receive('other', 'status'), 'not_authorized')
+        self.now = 15
+        self.assertEqual(first.receive('owner', 'resume', dict(revision=1)), 'inactive')
+        self.assertEqual(self.task.phase, 'paused')
+
+    def test_slow_resume_cannot_outlive_the_last_heartbeat(self):
+        first = self.panel.bind(10, 10)
+        self.assertEqual(first.receive('owner', 'pause', dict(revision=0)), 'paused')
+
+        def slow():
+            self.now = 16
+            return [dict(targetId='tab', type='page')]
+
+        self.now = 13
+        self.relay._inventory.side_effect = slow
+        self.assertEqual(first.receive('owner', 'resume', dict(revision=1)), 'inactive')
+        self.assertEqual(self.task.phase, 'paused')
+        self.assertEqual(self.panel.seq, 2)
+        second = self.panel.bind(26, 26)
+        self.assertEqual(second.receive('owner', 'resume', dict(revision=3)), 'resumed')
+
+    def test_live_heartbeat_preserves_a_control_but_not_past_the_wait_deadline(self):
+        first = self.panel.bind(100, 100)
+        for now in (13, 26):
+            self.now = now
+            self.assertTrue(json.loads(first.receive('owner', 'status'))['connected'])
+            with self.assertRaises(ValueError):
+                self.panel.bind(100 + now, 100 + now)
+        self.now = 30
+        self.assertEqual(first.receive('owner', 'status'), 'inactive')
+
+    def test_fresh_signed_view_can_recover_after_unannounced_idle_without_resuming(self):
+        first = self.panel.bind(100, 100)
+        self.now = 16
+        self.assertEqual(first.receive('owner', 'status'), 'inactive')
+        second = self.panel.bind(116, 116)
+        self.assertEqual(first.receive('owner', 'pause', dict(revision=1)), 'inactive')
+        self.assertEqual(self.task.phase, 'active')
+        self.assertEqual(second.receive('owner', 'pause', dict(revision=1)), 'paused')
 
     def test_control_reopen_requires_new_signed_owner_and_revokes_stale_inflight_requests(self):
         from test_private_identity import PrivateIdentity

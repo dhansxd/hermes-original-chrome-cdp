@@ -11,7 +11,8 @@ from isolated_chrome import Handler, browser, server
 from private_chrome import local_tls
 from original_engine.task import Identity, Task
 from original_engine.harness import EngineError
-from original_engine.continuity import wait_for
+from original_engine.continuity import page_status, wait_for
+from unittest.mock import patch
 from original_engine.distribution import Distribution
 from original_engine.panel import Panel
 from original_engine.receipt import Creation, provision
@@ -170,10 +171,38 @@ def run(runtime):
                 assert stale['creation'] == stale['storage'] == 'verified'
                 assert issuer.marker not in json.dumps(stale)
                 assert issuer.calls == store.count == 1
+                # Hold one real negative site observation across a manual pause. The
+                # owner corrects the test account before the old reply can be applied.
+                test_input("document.querySelector('p').textContent='Other'")
+                reading, release = threading.Event(), threading.Event()
+                samples = []
+
+                def delay(*args):
+                    observed = page_status(*args)
+                    samples.append(observed[0])
+                    if len(samples) == 1:
+                        reading.set()
+                        release.wait(5)
+                    return observed
+
+                with patch('original_engine.continuity.page_status', side_effect=delay):
+                    pending = pool.submit(wait_for, primary, spec, announce=announce, interval=0.1)
+                    try:
+                        assert reading.wait(4) and samples == ['account_mismatch'], samples
+                        assert control('pause', 3) == 'paused'
+                        test_input("document.querySelector('p').textContent='Example'")
+                        assert peer.perform('inspect')['success']
+                        assert control('resume', 4) == 'resumed'
+                    finally:
+                        release.set()
+                    recovered = pending.result(4)
+                    assert recovered['success'] and recovered['submits'] == 0, recovered
+                    assert samples == ['account_mismatch', 'verified', 'verified'], samples
+                    assert len(seen) == 1 and primary.engine.target == target
                 wrong = wait_for(primary, dict(spec, account='Other'))
                 assert not wrong['success'] and wrong['status'] == 'account_mismatch'
                 assert primary.phase == 'unconfirmed'
-                assert control('stop', 3) == 'stopped' and control('resume', 4) == 'inactive'
+                assert control('stop', 5) == 'stopped' and control('resume', 6) == 'inactive'
                 assert peer.perform('inspect')['success']
                 print(
                     json.dumps(
@@ -188,6 +217,7 @@ def run(runtime):
                             submits=0,
                             synthetic_receipts=issuer.calls,
                             stale_delivery_denied=True,
+                            stale_account_result_ignored=True,
                             auto_resume=True,
                         )
                     )

@@ -1,6 +1,8 @@
 """Private surfaces on real disposable Chrome, local TLS + synthetic launch authority only."""
 
+import http.client
 import json
+import ssl
 import secrets
 import socket
 import sys
@@ -173,6 +175,59 @@ def run(runtime):
                     wait(lambda: js("!!document.querySelector('[data-action=resume]')"))
                     prior = panel.controller
 
+                    # Enter a genuine hidden state in another operator tab. A paused
+                    # task and its target must survive, but no stale buttons or profile.
+                    prior_pages = lab.pages()
+                    lab.control.call('Target.activateTarget', dict(targetId=tab))
+                    lab.control.call(
+                        'Runtime.evaluate',
+                        dict(
+                            expression="window.open('about:blank#oc-other-tab','_blank','noopener');void 0",
+                            userGesture=True,
+                        ),
+                        sid,
+                    )
+                    wait(lambda: len(lab.pages() - prior_pages) == 1)
+                    (cover,) = lab.pages() - prior_pages
+                    lab.control.call('Target.activateTarget', dict(targetId=cover))
+                    wait(
+                        lambda: js(
+                            "document.hidden && document.querySelector('dl').hidden && !document.querySelector('section button')"
+                        )
+                    )
+                    assert not js("document.querySelector('dl').textContent")
+                    assert js("document.querySelector('time').hidden")
+                    assert task.phase == 'paused' and task.engine.target == target
+                    lab.control.call('Target.closeTarget', dict(targetId=cover))
+                    lab.control.call('Target.activateTarget', dict(targetId=tab))
+                    wait(lambda: js("!document.hidden && !!document.querySelector('[data-action=resume]')"))
+                    assert panel.controller is prior and task.phase == 'paused'
+
+                    # Preserve only this test panel's old callback capability in memory.
+                    # Replay it over its real local HTTPS route after missing all heartbeats.
+                    prior_access = start + '.' + surface.launches.pending[start].session
+                    prior_revision = panel.seq
+
+                    def delayed(action):
+                        conn = http.client.HTTPSConnection(
+                            '127.0.0.1', port, context=ssl.create_default_context(cafile=str(pem)), timeout=3
+                        )
+                        try:
+                            conn.request(
+                                'POST',
+                                '/input',
+                                json.dumps(dict(action=action, value=dict(revision=prior_revision))),
+                                {
+                                    'X-Private-Request': prior_access,
+                                    'Origin': origin,
+                                    'Content-Type': 'application/json',
+                                },
+                            )
+                            response = conn.getresponse()
+                            return response.status, response.read()
+                        finally:
+                            conn.close()
+
                     def network(offline):
                         lab.control.call(
                             'Network.emulateNetworkConditions',
@@ -190,12 +245,15 @@ def run(runtime):
                     network(False)
                     assert task.phase == 'paused' and not prior.released
                     time.sleep(15.1)
-                    assert task.phase == 'paused' and not prior.released
+                    for action in ('status', 'resume', 'stop'):
+                        assert delayed(action) == (200, b'inactive')
+                    assert panel.seq == prior_revision and task.phase == 'paused' and not prior.released
                     case.now = int(time.time())
                     link = origin + '/#' + urlencode({'tgWebAppData': case.launch()})
                     lab.control.call('Page.navigate', dict(url=link), sid)
                     wait(lambda: js("!!document.querySelector('[data-action=resume]')"))
                     assert panel.controller is not prior
+                    assert delayed('resume')[0] == 403
                     assert prior.receive('42', 'resume', dict(revision=panel.seq)) == 'inactive'
                     lab.control.call('Target.closeTarget', dict(targetId=target))
                     wait(lambda: js("document.body.innerText.includes('Sasaran terputus')"))
@@ -228,6 +286,9 @@ def run(runtime):
                             disconnected_paused=True,
                             reconnected=True,
                             ui_network_loss=True,
+                            hidden_view_cleared=True,
+                            expired_callbacks_rejected=3,
+                            superseded_token_denied=True,
                             closed_selection=True,
                             closed_target=True,
                             final_stop=True,

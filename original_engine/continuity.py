@@ -134,17 +134,19 @@ def observe_attached(task, relay, sid, spec, *, announce=None, interval=0.35, re
                     # Never treat it as proof or run any page action.
                     state, doc = 'not_ready', None
                 with task._state:
-                    # A reply to an earlier check must not repopulate progress after a pause.
-                    if task._phase == 'observing' and task.pause_epoch == epoch:
-                        task.observation_signal = (
-                            state
-                            if state
-                            in ('dialog_pending', 'child_pending', 'verification_pending', 'not_ready')
-                            else None
-                        )
-                if state in ('wrong_origin', 'account_mismatch', 'ambiguous'):
-                    status = state
-                    break
+                    # Pause invalidates the entire in-flight observation, not just
+                    # positive evidence. Recheck the current account before deciding.
+                    if task._phase != 'observing' or task.pause_epoch != epoch:
+                        last = None
+                        continue
+                    task.observation_signal = (
+                        state
+                        if state in ('dialog_pending', 'child_pending', 'verification_pending', 'not_ready')
+                        else None
+                    )
+                    if state in ('wrong_origin', 'account_mismatch', 'ambiguous'):
+                        status = state
+                        break
                 if state in ('verified', 'site_rejected'):
                     sample = (state, doc, epoch)
                     if doc and last == sample and not task.popup():

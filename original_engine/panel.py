@@ -8,6 +8,8 @@ from dataclasses import dataclass
 from .harness import EngineError
 from .continuity import MAX_WAIT
 
+CONTROL_IDLE_SECONDS = 15
+
 
 @dataclass(frozen=True)
 class Owner:
@@ -24,18 +26,26 @@ class _Control:
         self.seen = panel.task.clock()
         self.released = False
 
+    @property
+    def expired(self):
+        return self.panel.task.clock() - self.seen >= CONTROL_IDLE_SECONDS
+
     def receive(self, owner, action, value=None):
         panel = self.panel
         with panel.lock:
             if owner != self.destination.owner:
                 return 'not_authorized'
-            if self.released or panel.controller is not self or panel.status != 'waiting':
+            if self.released or self.expired or panel.controller is not self or panel.status != 'waiting':
                 return 'inactive'
             if action == 'cancel':
                 self.released = True
                 return 'closed'
-            self.seen = panel.task.clock()
-            return panel.receive(owner, action, value)
+            started = panel.task.clock()
+            result = panel.receive(owner, action, value, controller=self)
+            # Old revisions and failed attempts must not keep a lost session alive.
+            if (action == 'status' and result != 'inactive') or result in ('paused', 'resumed', 'selected'):
+                self.seen = started
+            return result
 
 
 class Panel:
@@ -70,12 +80,7 @@ class Panel:
                 raise ValueError('unavailable')
             old = self.controller
             if old is not None:
-                inactive = self.task.clock() - old.seen >= 15
-                if (
-                    issued <= old.issued
-                    or now - issued > 5
-                    or not (old.released or (inactive and self.task.phase == 'paused'))
-                ):
+                if issued <= old.issued or now - issued > 5 or not (old.released or old.expired):
                     raise ValueError('unavailable')
                 self.seq += 1
             self.controller = _Control(self, issued)
@@ -162,7 +167,7 @@ class Panel:
                 revision=self.seq,
             )
 
-    def receive(self, owner, action, value=None):
+    def receive(self, owner, action, value=None, *, controller=None):
         with self.lock:
             if owner != self.destination.owner:
                 return 'not_authorized'
@@ -222,6 +227,12 @@ class Panel:
             # The inventory query may have overlapped a dialog, child or disconnect.
             # Commit only while the task and relay still describe this same owner.
             with task._state, relay.lock:
+                # Revalidation can be slower than the panel lease. Never hand back
+                # a writer on the strength of a request from a vanished operator.
+                if controller is not None and (
+                    controller is not self.controller or controller.released or controller.expired
+                ):
+                    return 'inactive'
                 if (
                     task.phase != 'paused'
                     or self.status != 'waiting'

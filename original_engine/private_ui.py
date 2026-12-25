@@ -230,7 +230,13 @@ if(d.panel){
  const progress={checking:'Memeriksa hasil',not_ready:'Menunggu hasil situs',
     verification_pending:'Menunggu verifikasi di situs',child_pending:'Ada jendela popup',
     dialog_pending:'Ada dialog terbuka',paused:'Dijeda',idle:'Aktif',disconnected:'Sasaran tidak tersedia'};
- let busy=false, ended=false, notice='', snapshot='';
+ let busy=false, ended=false, notice='', snapshot='', viewEpoch=0;
+ const expired='Akses panel berakhir. Buka lagi tautan status jika tugas masih berjalan.';
+ function hideView(){
+    viewEpoch++; snapshot=''; notice='';
+    box.replaceChildren(); details.replaceChildren(); details.hidden=true; clock.hidden=true;
+    scope.textContent='Menunggu status terbaru…';
+ }
  function finish(message){
     if(ended)return;
     ended=true;clear();box.replaceChildren();scope.textContent=message;
@@ -240,12 +246,12 @@ if(d.panel){
    el.textContent=label; el.dataset.action=action;el.className=style;el.type='button';box.append(el);
    if(action==='select')el.setAttribute('aria-pressed',String(style==='selected'));
    el.onclick=async()=>{
-     if(busy||ended)return;
+     if(busy||ended||document.hidden||!el.isConnected)return;
      busy=true;box.replaceChildren();notice='';snapshot='';
      try{
        const result=await send(action,data);
        if(result==='stopped')finish('Tugas dihentikan.');
-       else if(result==='inactive')finish('Sesi berakhir.');
+       else if(result==='inactive')finish(expired);
        else if(result==='reconcile')notice='Masih dijeda. Periksa tab tugas, popup, dan dialog di Chrome.';
        else if(['unavailable','unknown_tab','stale'].includes(result))
           notice='Status berubah. Periksa lagi sebelum memilih tindakan.';
@@ -255,11 +261,14 @@ if(d.panel){
    };
  }
  async function refresh(){
-   if(ended||busy)return;
+   if(ended||busy||document.hidden)return;
    busy=true;
+   const updating=viewEpoch;
    try{
-     const r=JSON.parse(await send('status'));
-     if(ended)return;
+     const raw=await send('status');
+     if(ended||document.hidden||updating!==viewEpoch)return;
+     if(raw==='inactive'){finish(expired);return}
+     const r=JSON.parse(raw);
      remaining(r.remaining);
      const next=JSON.stringify({...r,remaining:0});
      if(snapshot===next)return;
@@ -284,6 +293,11 @@ if(d.panel){
    }catch{finish('Koneksi terputus atau tugas selesai. Buka lagi tautan status jika tugas dijeda.')}
    finally{busy=false}
  }
+ document.addEventListener('visibilitychange',()=>{
+   if(ended)return;
+   hideView();
+   if(!document.hidden)refresh();
+ });
  addEventListener('offline',()=>finish('Koneksi terputus. Buka kembali tautan status jika tugas dijeda.'));
  addEventListener('pagehide',()=>{
    if(!ended)send('cancel',undefined,true).catch(()=>{});
