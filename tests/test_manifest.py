@@ -13,6 +13,7 @@ class ManifestTests(unittest.TestCase):
             'gateway.session_context': {'get_session_env'},
             'hermes_cli.config': {'load_config_readonly'},
             'tools.browser_supervisor': {'SUPERVISOR_REGISTRY'},
+            'tools.url_safety': {'is_safe_url'},
         }
         core = {'agent', 'gateway', 'hermes_cli', 'hermes_constants', 'tools', 'utils', 'pm', 'browser_harness'}
         root = Path(__file__).resolve().parents[1]

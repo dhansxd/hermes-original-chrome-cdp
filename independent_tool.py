@@ -1,0 +1,76 @@
+"""Public Main adapter for a single independent browser writer."""
+import json
+from pathlib import Path
+
+if __package__:
+    from .original_engine.harness import EngineError
+    from .original_engine.task import Identity, Task
+    from .original_engine.cards import Cards
+else:
+    from original_engine.harness import EngineError
+    from original_engine.task import Identity, Task
+    from original_engine.cards import Cards
+
+TOOL = 'original_chrome'
+PROMPT = ('Original Chrome independent mode: for browser requests use original_chrome. '
+          'Open a URL with action=open, inspect the current page with action=inspect. '
+          'Use action=new_tab to keep another site open. Never switch executors on error. '
+          'Do not send passwords, codes or secrets through tool arguments.')
+SCHEMA = {
+    'name': TOOL, 'description': 'Browse websites in the selected original Chrome. Primary browser in independent mode.',
+    'parameters': {'type': 'object', 'properties': {
+        'action': {'type': 'string', 'enum': ['open', 'new_tab', 'inspect']},
+        'url': {'type': 'string', 'description': 'Public HTTP(S) address, required for open and new_tab.'},
+        'target': {'type': 'string', 'description': 'Owned tab ID for inspect.'},
+        'session': {'type': 'string', 'description': 'Optional task alias.'},
+    }, 'required': ['action'], 'additionalProperties': False}}
+
+
+def register_independent(ctx, provider):
+    if ctx.get_config('execution_mode') != 'independent':
+        return
+
+    def execute(args, task_id='', session_id='', **kwargs):
+        try:
+            if 'url' in args:
+                from tools.url_safety import is_safe_url
+                if not isinstance(args['url'], str) or not is_safe_url(args['url']):
+                    raise EngineError('host_url_refused')
+            name = args.get('session')
+            with provider.lock:
+                choice = provider.profile_choices.get(provider.profile_routes.get(name))
+                if (provider.unloading or not task_id or not session_id or not choice or choice.finished
+                        or choice.switching or choice.parked or choice.writer != TOOL or choice.browser_name != name
+                        or name in provider.finishing or provider.owners.get(name) != choice.owner
+                        or choice.owner[:2] != (task_id, session_id)):
+                    raise EngineError('task_not_admitted')
+                provider.require_device(choice.device)
+                task = provider.independent.get(name)
+                if task is None:
+                    runtime = ctx.get_config('engine_runtime')
+                    if not isinstance(runtime, str) or not Path(runtime).is_absolute():
+                        raise EngineError('engine_not_installed')
+                    python = Path(runtime) / 'bin' / 'python'
+                    if not python.is_file():
+                        raise EngineError('engine_not_installed')
+                    identity = Identity(ctx.state.data_dir, session_id, name, choice.device, choice.profile.id)
+                    session = provider.allocate_independent(choice)
+                    task = provider.independent[name] = Task(identity, python, session)
+            result = task.perform(args.get('action'), url=args.get('url'), target=args.get('target'))
+        except EngineError as error:
+            result = dict(success=False, executor='independent', error=str(error))
+        except Exception:
+            result = dict(success=False, executor='independent', error='execution_unconfirmed')
+        return json.dumps(result)
+
+    ctx.register_tool(name=TOOL, toolset='browser', schema=SCHEMA, handler=execute,
+                      check_fn=provider.is_available)
+    def instructions(info):
+        from hermes_cli.config import load_config_readonly
+        selected = load_config_readonly().get('browser', {}).get('cloud_provider')
+        return PROMPT if selected == provider.name and provider.is_available() else ''
+
+    ctx.register_system_prompt_section('original-chrome.mode', instructions)
+    provider.private_cards = Cards()
+    ctx.register_sdk_button(Cards.prefix, provider.private_cards.press)
+    ctx.on_unload(provider.private_cards.close)

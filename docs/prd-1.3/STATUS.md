@@ -1,16 +1,16 @@
 # PRD 1.3 · Development gates
 
-Checked = scope of task delivered, not full live scenario coverage. Gates are separate. G0: baseline frozen. G1–G6: open. No daily activation.
+Checked = scope of task delivered, not full live scenario coverage. Gates are separate. G0 frozen. G1 technical feasibility demonstrated; external channel and live coverage remain open. G2–G6 open. No daily activation.
 
 - [x] **T01** Rekonsiliasi revisi · [G0](G0.md)
 - [x] **T02** Inventaris data dan jadwal · [G0](G0.md)
 - [x] **T03** Selaraskan kontrak · [G0](G0.md)
 - [x] **T04** Bekukan bukti lama · [G0](G0.md)
-- [ ] **T05** Peta kemampuan Hermes Main
-- [ ] **T06** Bandingkan distribusi engine
-- [ ] **T07** Buktikan ownership dan relay
-- [ ] **T08** Buktikan integrasi satu pintu
-- [ ] **T09** Buktikan kanal privat tanpa data asli
+- [x] **T05** Peta kemampuan Hermes Main · [G1](G1.md)
+- [x] **T06** Bandingkan distribusi engine · [G1](G1.md)
+- [x] **T07** Buktikan ownership dan relay · [G1](G1.md)
+- [x] **T08** Buktikan integrasi satu pintu · [G1](G1.md)
+- [x] **T09** Buktikan kanal privat tanpa data asli · [G1](G1.md)
 - [ ] **T10** Kontrak inti dan distribusi
 - [ ] **T11** Profil, perangkat dan jendela
 - [ ] **T12** Lifecycle dan pemulihan

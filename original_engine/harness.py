@@ -1,0 +1,190 @@
+"""Pinned Harness process boundary. Never discover Chrome or borrow host daemons."""
+import json
+import os
+import re
+import secrets
+import socket
+import subprocess
+import tempfile
+import threading
+import time
+from pathlib import Path
+
+
+class EngineError(RuntimeError):
+    """Errors crossing the adapter carry a status only, never page or process output."""
+
+
+def _environment(root, endpoint, owner):
+    if not re.fullmatch(r'ws://127\.0\.0\.1:[0-9]{1,5}/devtools/browser/[A-Za-z0-9_-]{32,64}', endpoint):
+        raise EngineError('invalid_task_relay')
+    return dict(HOME=str(root), TMPDIR=str(root), PATH=os.defpath, LANG='en_US.UTF-8',
+                BU_NAME=owner, BU_CDP_WS=endpoint, BH_OWNER=owner, BH_OWNER_PID=str(os.getpid()),
+                BH_HOME=str(root), BH_RUNTIME_DIR=str(root), BH_TMP_DIR=str(root),
+                BH_AGENT_WORKSPACE=str(root), BH_REQUIRE_EXISTING_DAEMON='1',
+                BH_RECORD='0', BH_UPDATE_CHECK='0', BH_TELEMETRY='0', BH_TAB_MARKER='0',
+                ANONYMIZED_TELEMETRY='false', DO_NOT_TRACK='1', NO_PROXY='127.0.0.1,localhost')
+
+
+class Harness:
+    """One relay, one daemon child and one serialized CLI. No global daemon registry."""
+    _entry = 'from browser_harness.run import main; raise SystemExit(main())'
+
+    def __init__(self, python, relay, *, timeout=30):
+        self.python = Path(python)
+        if not self.python.is_absolute() or not self.python.is_file():
+            raise EngineError('engine_not_installed')
+        self.relay = relay
+        self.timeout = timeout
+        self.lock = threading.RLock()
+        self.aborted = threading.Event()
+        self._state = threading.Lock()
+        self._client = None
+        self.proc = None
+        self._tmp = None
+        self.name = 'oc-' + secrets.token_hex(10)
+        self.target = None
+
+    def __enter__(self):
+        with self.lock:
+            if self.aborted.is_set() or self.proc is not None:
+                raise EngineError('invalid_engine_lifecycle')
+            self.relay._start()
+            self.target = self.relay.initial_target or self.relay.kept_target
+            if not self.target:
+                raise EngineError('no_verified_target')
+            # A long workspace path exceeds the macOS Unix socket limit.
+            self._tmp = tempfile.TemporaryDirectory(prefix='oc-', dir='/tmp')
+            self.root = Path(self._tmp.name).resolve()
+            try:
+                self.env = _environment(self.root, self.relay.url, self.name)
+                self.proc = subprocess.Popen(
+                    [self.python, '-I', '-B', '-m', 'browser_harness.daemon'], cwd=self.root, env=self.env,
+                    stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                until = time.monotonic() + self.timeout
+                while not self._owns_socket():
+                    if self.aborted.is_set() or self.proc.poll() is not None or time.monotonic() >= until:
+                        raise EngineError('engine_not_ready')
+                    time.sleep(.03)
+                return self
+            except BaseException:
+                self.close()
+                raise
+
+    def _owns_socket(self):
+        if self.proc.poll() is not None:
+            return False
+        try:
+            with socket.socket(socket.AF_UNIX) as channel:
+                channel.settimeout(.5)
+                channel.connect(str(self.root / f'bu-{self.name}.sock'))
+                channel.sendall((json.dumps(dict(meta='ping', owner=self.name)) + '\n').encode())
+                with channel.makefile('rb') as msg:
+                    reply = json.loads(msg.readline(8192))
+            return (reply.get('pong') is True and reply.get('pid') == self.proc.pid
+                    and reply.get('browser_kind') == 'cdp' and not reply.get('active'))
+        except (OSError, ValueError, AttributeError):
+            return False
+
+    def _check(self, target):
+        if self.aborted.is_set() or self.proc is None or not self._owns_socket():
+            raise EngineError('engine_lost')
+        if self.relay.closed or self.relay.disconnected:
+            raise EngineError('relay_lost')
+        self.relay.check_device()
+        try:
+            pages = self.relay._inventory()
+        except Exception:
+            raise EngineError('relay_lost') from None
+        if not any(page['targetId'] == target and page['type'] == 'page' for page in pages):
+            raise EngineError('target_lost')
+
+    def _call(self, operation, *, target=None, **params):
+        # Only internal verbs. No Python or JS supplied by the host/user.
+        with self.lock:
+            target = target or self.target
+            self._check(target)
+            request = json.dumps(dict(operation=operation, target=target, **params), allow_nan=False)
+            if len(request) > 65536:
+                raise EngineError('request_too_large')
+            source = 'import json\nrequest = json.loads(' + repr(request) + ')\n' + _CLIENT
+            with self._state:
+                if self.aborted.is_set():
+                    raise EngineError('engine_lost')
+                client = self._client = subprocess.Popen(
+                    [self.python, '-I', '-B', '-c', self._entry], env=self.env, cwd=self.root,
+                    stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+            try:
+                output = client.communicate(source.encode(), timeout=self.timeout)[0]
+            except subprocess.TimeoutExpired:
+                client.kill()
+                client.communicate()
+                self.aborted.set()
+                raise EngineError('outcome_unknown') from None
+            finally:
+                with self._state:
+                    self._client = None
+            if self.aborted.is_set() or client.returncode or len(output) > 1024 * 1024:
+                raise EngineError('outcome_unknown')
+            try:
+                result = json.loads(output.rsplit(b'OC_RESULT:', 1)[1])
+                if not isinstance(result, dict) or 'target' not in result:
+                    raise ValueError
+            except (ValueError, IndexError):
+                raise EngineError('invalid_engine_reply') from None
+            self._check(result['target'])
+            self.target = result['target']
+            return result
+
+    def navigate(self, url, *, new=False):
+        from urllib.parse import urlsplit
+        parsed = urlsplit(url)
+        if (parsed.scheme not in ('http', 'https') or not parsed.hostname or parsed.username is not None
+                or any(ord(ch) <= 32 or ch == '\\' for ch in url)):
+            raise EngineError('invalid_navigation')
+        return self._call('new' if new else 'open', url=url)
+
+    def inspect(self, target=None):
+        return self._call('inspect', target=target)
+
+    def close(self):
+        self.aborted.set()
+        with self._state:
+            if self._client and self._client.poll() is None:
+                self._client.terminate()
+        with self.lock:
+            if self.proc and self.proc.poll() is None:
+                self.proc.terminate()
+                try:
+                    self.proc.wait(3)
+                except subprocess.TimeoutExpired:
+                    self.proc.kill()
+                    self.proc.wait()
+            if self._tmp:
+                self._tmp.cleanup()
+                self._tmp = None
+
+    def __exit__(self, *exc):
+        self.close()
+
+
+_CLIENT = """
+target = request['target']
+switch_tab(target)
+if current_tab()['targetId'] != target:
+    raise RuntimeError('wrong task')
+op = request['operation']
+if op == 'new':
+    target = new_tab()
+if op in ('new', 'open'):
+    nav = goto_url(request['url'])
+    if nav.get('errorText') or nav.get('isDownload'):
+        raise RuntimeError('navigation not confirmed')
+    wait_for_load()
+elif op != 'inspect':
+    raise ValueError('unknown action')
+if current_tab()['targetId'] != target:
+    raise RuntimeError('target changed')
+state = js("({ready: document.readyState, elements: document.querySelectorAll('button,a,input').length})")
+print('OC_RESULT:' + json.dumps(dict(target=target, state=state)))
+"""

@@ -12,6 +12,7 @@ provides_browser_providers:
 provides_tools:
   - chrome_profiles
   - site_model
+  - original_chrome
 provides_hooks:
   - pre_tool_call
   - agent_loop_stopped
@@ -21,6 +22,14 @@ provides_hooks:
   - on_human_input_request
   - on_human_input_resolved
 config_schema:
+  execution_mode:
+    type: str
+    default: native
+    description: Opt into independent execution with independent; native retains upstream tools.
+  engine_runtime:
+    type: str
+    default: ""
+    description: Absolute path to the plugin-managed isolated Harness environment.
   default_device:
     type: str
     default: local

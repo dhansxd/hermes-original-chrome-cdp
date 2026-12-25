@@ -1,0 +1,144 @@
+"""Integration-only: installed Chrome binary, disposable data, no desktop or existing profile."""
+import json
+import os
+import secrets
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+from contextlib import contextmanager
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+from websockets.sync.client import connect
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from relay import ChromeSession, Connection, close_task_targets
+
+CHROME = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
+
+
+class TestSession(ChromeSession):
+    def __init__(self, lab):
+        super().__init__(lab.data, 'Default')
+        self.lab = lab
+
+    def _open_seed(self):
+        self.seed_url = 'about:blank#' + secrets.token_hex(18)
+        self.lab.control.call('Target.createTarget', dict(url=self.seed_url, newWindow=True))
+        return connect(self.lab.ws, proxy=None, logger=self.logger, max_size=64*1024*1024)
+
+    def _identity(self):
+        return None
+
+    def _recover_mac_cleanup(self):
+        return not close_task_targets(self.lab.control, lambda: self._inventory(self.lab.control))
+
+
+class Lab:
+    def __init__(self, data, ws):
+        self.data, self.ws = data, ws
+        self.control = Connection(connect(ws, proxy=None), lambda e: None)
+
+    def pages(self):
+        return {t['targetId'] for t in self.control.call('Target.getTargets')['targetInfos']
+                if t['type'] == 'page'}
+
+    @contextmanager
+    def task(self):
+        session = TestSession(self)
+        try:
+            yield session
+        finally:
+            if not session.close():
+                raise RuntimeError('task cleanup failed')
+
+
+@contextmanager
+def browser(*, initialized=False, public_example=False):
+    if not os.environ.get('OC_DISPOSABLE_TEST') == 'yes':
+        raise RuntimeError('Set OC_DISPOSABLE_TEST=yes in a disposable HOME only')
+    with tempfile.TemporaryDirectory(prefix='oc-chrome-', dir='/tmp') as directory:
+        home = Path(directory).resolve()
+        data = home / 'data'
+        def launch():
+            return subprocess.Popen([
+                CHROME, '--user-data-dir=' + str(data), '--headless=new', '--remote-debugging-port=0',
+                '--no-first-run', '--no-default-browser-check', '--disable-sync', '--disable-extensions',
+                '--disable-background-networking', '--disable-component-update', '--disable-crash-reporter',
+                '--disable-default-apps', '--use-mock-keychain', '--password-store=basic',
+                '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1'
+                + (', EXCLUDE example.com' if public_example else ''),
+                'about:blank'], env=dict(HOME=directory, TMPDIR=directory, PATH=os.defpath),
+                start_new_session=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        if initialized:
+            seed = launch()
+            try:
+                deadline = time.monotonic() + 15
+                while not (data / 'DevToolsActivePort').is_file() and time.monotonic() < deadline:
+                    time.sleep(.05)
+                time.sleep(.5)
+            finally:
+                seed.terminate()
+                try:
+                    seed.wait(timeout=10)
+                except subprocess.TimeoutExpired:
+                    seed.kill()
+                    seed.wait()
+            (data / 'DevToolsActivePort').unlink(missing_ok=True)
+        proc = launch()
+        try:
+            until = time.monotonic() + 20
+            port_file = data / 'DevToolsActivePort'
+            while not port_file.is_file():
+                if proc.poll() is not None or time.monotonic() > until:
+                    raise RuntimeError('disposable Chrome did not start')
+                time.sleep(.05)
+            port, path = port_file.read_text().splitlines()[:2]
+            lab = Lab(data, 'ws://127.0.0.1:' + str(int(port)) + path)
+            try:
+                yield lab
+            finally:
+                lab.control.close()
+        finally:
+            if proc.poll() is None:
+                proc.terminate()
+                try:
+                    proc.wait(timeout=10)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                    proc.wait()
+
+
+class Handler(BaseHTTPRequestHandler):
+    def do_GET(self):
+        body = (b'<!DOCTYPE html><title>Local report</title>'
+                b'<button id="summary" onclick="this.dataset.done=1">Summary</button>')
+        self.send_response(200)
+        self.send_header('Content-Type','text/html')
+        self.send_header('Content-Length', str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *args):
+        pass
+
+
+@contextmanager
+def server(handler=Handler):
+    with ThreadingHTTPServer(('127.0.0.1', 0), handler) as srv:
+        thread = threading.Thread(target=srv.serve_forever, daemon=True)
+        thread.start()
+        try:
+            yield 'http://127.0.0.1:' + str(srv.server_port)
+        finally:
+            srv.shutdown()
+            thread.join()
+
+
+if __name__ == '__main__':
+    with browser() as lab, lab.task() as session:
+        session._start()
+        print(json.dumps({'chrome': lab.control.call('Browser.getVersion')['product'],
+                          'owned': len(session._inventory()), 'other': len(lab.pages()-session.owned_pages)}))

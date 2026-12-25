@@ -1,0 +1,76 @@
+import os
+import sys
+import threading
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from original_engine.cards import Cards
+from original_engine.harness import EngineError, Harness, _environment
+from original_engine.private import Destination, Request
+from original_engine.task import Identity, Task
+from independent_tool import register_independent
+
+
+class IndependentTests(unittest.TestCase):
+    def test_environment_is_closed_and_relay_mandatory(self):
+        with patch.dict(os.environ, {'BU_NAME':'peer', 'BU_AUTOSPAWN':'1', 'API_KEY':'secret',
+                                     'BH_OWNS_BROWSER':'1', 'BU_CDP_URL':'http://peer'}):
+            root = Path('/tmp')
+            env = _environment(root, 'ws://127.0.0.1:4000/devtools/browser/'+'a'*43, 'new-owner')
+            self.assertEqual(env['BU_NAME'],'new-owner')
+            self.assertFalse(set(env) & {'BU_CDP_URL','BU_AUTOSPAWN','API_KEY','BH_OWNS_BROWSER'})
+            for key in ('BH_TELEMETRY','BH_RECORD','BH_UPDATE_CHECK'):
+                self.assertEqual(env[key], '0')
+            with self.assertRaisesRegex(EngineError,'invalid_task_relay'):
+                _environment(root,'ws://localhost:9222/devtools/browser/discovery','new-owner')
+
+    def test_engine_no_implicit_runtime_or_ambient_browser(self):
+        with self.assertRaisesRegex(EngineError,'engine_not_installed'):
+            Harness('python', Mock())
+        with self.assertRaisesRegex(EngineError,'invalid_identity'):
+            Identity(Path('relative'),'chat','task','local','Default')
+        engine = Harness(sys.executable, Mock())
+        for url in ('file:///tmp/page', 'https://user:password@app.example/', 'javascript:foo',
+                    'https://host.invalid\\x', 'https://host.invalid/\n'):
+            with self.subTest(url=url), self.assertRaisesRegex(EngineError,'invalid_navigation'):
+                engine.navigate(url)
+
+    def test_single_writer_and_stop_before_start(self):
+        session = Mock()
+        task = Task(Identity(Path('/tmp'),'chat','task','local','Default'),sys.executable,session)
+        with task.lock, self.assertRaisesRegex(EngineError,'writer_busy'):
+            task.perform('inspect')
+        task.stop()
+        with self.assertRaisesRegex(EngineError,'invalid_engine_lifecycle'):
+            task.perform('inspect')
+        session._start.assert_not_called()
+
+    def test_registration_is_additive_only(self):
+        ctx, provider = Mock(), Mock()
+        ctx.get_config.return_value = 'native'
+        register_independent(ctx,provider)
+        ctx.register_tool.assert_not_called()
+        ctx.get_config.return_value = 'independent'
+        register_independent(ctx,provider)
+        self.assertEqual(ctx.register_tool.call_args.kwargs['name'],'original_chrome')
+        self.assertNotIn('override',ctx.register_tool.call_args.kwargs)
+        ctx.register_system_prompt_section.assert_called_once()
+
+    def test_button_owner_dm_only_and_retire(self):
+        cards = Cards()
+        d = Destination('9','task','profile','target','doc','https://app.example','report','pin')
+        request = Request(d,lambda:d,Mock())
+        with self.assertRaisesRegex(ValueError,'owner_dm_required'):
+            cards.attach(request,user_id='9',chat_id='7')
+        buttons = cards.attach(request,user_id='9',chat_id='9')
+        def tap(user,action):
+            payload = buttons[action].split(':',1)[1]
+            return cards.press(SimpleNamespace(platform='telegram',user_id=user,chat_id=user,payload=payload))
+        self.assertEqual(tap('8','cancel'),'unavailable')
+        self.assertEqual(tap('9','status'),'waiting')
+        self.assertEqual(tap('9','cancel'),'cancelled')
+        cards.close()
+        self.assertEqual(tap('9','status'),'unavailable')

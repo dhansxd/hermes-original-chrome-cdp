@@ -1,0 +1,112 @@
+"""Opaque markers only. No user profiles, terminals, network listeners outside loopback or vaults."""
+import http.client
+import json
+import os
+import pty
+import secrets
+import select
+import sys
+import termios
+import unittest
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from unittest.mock import Mock
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from original_engine.private import Destination, Request, LocalForm, terminal
+
+
+class PrivateChannels(unittest.TestCase):
+    def setUp(self):
+        self.d = Destination('owner', 'task', 'profile', 'target', 'doc', 'https://app.example', 'test', 'pin')
+        self.now = 10
+        self.marker = secrets.token_hex(15)
+        self.count = 0
+        self.current = self.d
+        def consume(context, value, save):
+            self.count += 1
+            return context == self.d and value == self.marker and not save
+        self.r = Request(self.d, lambda: self.current, consume, clock=lambda: self.now)
+
+    def test_cli_no_echo_or_descriptor_leak(self):
+        master, slave = pty.openpty()
+        self.addCleanup(os.close, master)
+        self.addCleanup(os.close, slave)
+        previous = termios.tcgetattr(slave)
+        with ThreadPoolExecutor(1) as pool:
+            future = pool.submit(terminal, self.r, fd=slave)
+            try:
+                self.assertTrue(select.select([master], [], [], 2)[0])
+                prompt = os.read(master, 2048)
+                self.assertIn(self.d.origin.encode(), prompt)
+                self.assertFalse(termios.tcgetattr(slave)[3] & termios.ECHO)
+                os.write(master, self.marker.encode()+b'\n')
+                self.assertEqual(future.result(2), 'used')
+                self.assertFalse(select.select([master], [], [], .03)[0])
+                self.assertEqual(termios.tcgetattr(slave), previous)
+            finally:
+                self.r.receive('owner', 'cancel')
+
+    def test_non_terminal_no_plaintext(self):
+        read, write = os.pipe()
+        try:
+            os.write(write, self.marker.encode())
+            self.assertEqual(terminal(self.r, fd=read), 'interactive_terminal_required')
+            self.assertEqual(os.read(read, 256), self.marker.encode())
+        finally:
+            os.close(read)
+            os.close(write)
+
+    def test_wrong_owner_expiry_and_save(self):
+        self.assertEqual(self.r.receive('other', 'use', self.marker), 'not_authorized')
+        self.assertEqual(self.r.receive('owner', 'save', self.marker), 'invalid_action')
+        self.now += 301
+        self.assertEqual(self.r.receive('owner', 'use', self.marker), 'expired')
+        self.assertEqual(self.count, 0)
+
+    def test_cancel_and_simultaneous_calls(self):
+        with ThreadPoolExecutor(4) as pool:
+            results = list(pool.map(lambda _: self.r.receive('owner', 'use', self.marker), range(16)))
+        self.assertEqual(results.count('used'), 1)
+        self.assertEqual(results.count('inactive'), 15)
+        self.assertEqual(self.count, 1)
+        self.assertEqual(self.r.receive('owner', 'cancel'), 'inactive')
+
+    def test_changed_destination_or_error_never_echo(self):
+        self.current = None
+        self.assertEqual(self.r.receive('owner','use', self.marker), 'destination_changed')
+        self.assertEqual(self.count, 0)
+        r = Request(self.d, lambda: self.d, Mock(side_effect=RuntimeError(self.marker)))
+        self.assertEqual(r.receive('owner','use', self.marker), 'unconfirmed')
+        self.assertNotIn(self.marker, repr(r))
+
+    def test_local_window_closed(self):
+        with LocalForm(self.r):
+            self.assertEqual(self.r.status, 'waiting')
+        self.assertEqual(self.r.status, 'cancelled')
+        self.assertEqual(self.r.receive('owner', 'use', self.marker), 'inactive')
+
+    def test_local_form_no_secret_in_response_or_cache(self):
+        with LocalForm(self.r) as form:
+            def post(key, origin, data):
+                c = http.client.HTTPConnection(form.host, timeout=2)
+                try:
+                    c.request('POST', '/input', json.dumps(data),
+                              {'Origin':origin, 'Content-Type':'application/json', 'X-Private-Request':key})
+                    res = c.getresponse()
+                    body = res.read().decode()
+                    self.assertNotIn(self.marker, body)
+                    self.assertEqual(res.headers['Cache-Control'], 'no-store')
+                    return res.status, body
+                finally:
+                    c.close()
+            urls = []
+            form.open_private(urls.append)
+            key = urls[0].split('#')[1]
+            data = dict(action='use', value=self.marker)
+            self.assertEqual(post('wrong', form.origin, data)[0], 403)
+            self.assertEqual(post(key, 'https://other.example', data)[0], 403)
+            self.assertEqual(self.count, 0)
+            self.assertEqual(post(key, form.origin, data), (200,'used'))
+            self.assertEqual(post(key, form.origin, data), (200,'inactive'))
+            self.assertEqual(self.count, 1)

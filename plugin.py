@@ -17,6 +17,7 @@ from weakref import WeakSet
 from agent.browser_provider import BrowserProvider
 
 if __package__:
+    from .independent_tool import TOOL, register_independent
     from .native_auth import auth_prompt
     from .relay import ChromeSession, DISCONNECTED
     from .startup import CHROME, PERSONAL
@@ -24,6 +25,7 @@ if __package__:
     from .profile_rules import ProfileRules
     from .windows_chrome import WindowsChrome
 else:
+    from independent_tool import TOOL, register_independent
     from native_auth import auth_prompt
     from relay import ChromeSession, DISCONNECTED
     from startup import CHROME, PERSONAL
@@ -49,6 +51,7 @@ class SessionProfile:
     platform: str = ''
     kept_title: str | None = None
     parked: bool = False
+    writer: str | None = None
     device: str = 'local'
     requested_target: str | None = None
     draft_directory: Path | None = None
@@ -71,6 +74,8 @@ class ChromeProvider(BrowserProvider):
         self.set_setting = set_setting
         self.cleanup_directory = cleanup_directory
         self.sessions = {}
+        self.independent = {}
+        self.independent_names = {}
         self.owners = {}
         self.waiting = {}
         self.finishing = set()
@@ -153,7 +158,7 @@ class ChromeProvider(BrowserProvider):
     def _browser_sessions(self, name):
         key = 'bu-named-' + name
         return [(ident, session) for ident, session in self.sessions.items()
-                if session.cache_key.split('@', 1)[0] == key]
+                if self.independent_names.get(ident) == name or session.cache_key.split('@', 1)[0] == key]
 
     def _task_owns_window(self, name, choice, session):
         if (self.unloading or name in self.finishing or choice is None or choice.finished
@@ -178,12 +183,41 @@ class ChromeProvider(BrowserProvider):
                 'cdp_url': 'ws://original-chrome-provider-unloaded.invalid/devtools/browser/unloaded',
                 'features': {'original_chrome': True}}
 
+    def _allocate(self, identifier, name, device, choice):
+        desktop = self.desktop(device)
+        profile = choice.profile if choice and choice.browser_name == name else None
+        if profile is None and desktop:
+            profile = self.profile_at(device, None)
+        directory = profile.id if profile else profile_directory(self.get_setting('profile_directory'))
+        cleanup_file = (self.cleanup_directory() / desktop.guard_key.name / (identifier + '.json')
+                        if desktop and self.cleanup_directory is not None else None)
+        settings_context = copy_context()
+        session = ChromeSession(self.data, directory, profile_identity=profile.identity if profile else None,
+                                desktop=desktop,
+                                check_device=lambda: settings_context.copy().run(self.require_device, device))
+        session.cleanup_file = cleanup_file
+        return session
+
+    def allocate_independent(self, choice):
+        # Called under the admission lock; no entry in the native supervisor registry.
+        name = choice.browser_name
+        if self._browser_sessions(name):
+            raise RuntimeError('The task already has a browser writer.')
+        identifier = uuid.uuid4().hex
+        session = self._allocate(identifier, name, choice.device, choice)
+        session.cache_key = 'independent:' + identifier
+        self.sessions[identifier] = session
+        self.independent_names[identifier] = name
+        return session
+
     def create_session(self, task_id):
         # Startup failures stay on this provider's CDP endpoint. A create_session
         # exception would make Hermes fall back to packaged Chromium.
         with self.lock:
             name = task_id.removeprefix('bu-named-').split('@', 1)[0]
             choice = self.profile_choices.get(self.profile_routes.get(name))
+            if choice and choice.writer == TOOL:
+                return self._unavailable_session()
             device = choice.device if choice else self.default_device()
             try:
                 self.require_device(device)
@@ -198,22 +232,12 @@ class ChromeProvider(BrowserProvider):
                 return self._unavailable_session()
             identifier = uuid.uuid4().hex
             try:
-                desktop = self.desktop(device)
-                profile = choice.profile if choice and choice.browser_name == name else None
-                if profile is None and desktop:
-                    profile = self.profile_at(device, None)
-                directory = profile.id if profile else profile_directory(self.get_setting('profile_directory'))
-                cleanup_file = (self.cleanup_directory() / desktop.guard_key.name / (identifier + '.json')
-                                if desktop and self.cleanup_directory is not None else None)
-                settings_context = copy_context()
-                session = ChromeSession(self.data, directory, profile_identity=profile.identity if profile else None,
-                                        desktop=desktop,
-                                        check_device=lambda: settings_context.copy().run(self.require_device, device))
+                session = self._allocate(identifier, name, device, choice)
+                desktop = session.desktop
             except (KeyError, OSError, RuntimeError, ValueError) as error:
                 logging.getLogger(__name__).warning('Original Chrome could not open the selected device: %s', error)
                 return self._unavailable_session()
             session.cache_key = task_id
-            session.cleanup_file = cleanup_file
             self.sessions[identifier] = session
         if desktop:
             # SSH and Windows desktop startup can exceed the native driver's
@@ -230,7 +254,8 @@ class ChromeProvider(BrowserProvider):
             session = self.sessions.get(session_id)
             if session is None:
                 return True
-            name = session.cache_key.removeprefix('bu-named-').split('@', 1)[0]
+            independent = self.independent_names.get(session_id)
+            name = independent or session.cache_key.removeprefix('bu-named-').split('@', 1)[0]
             owner = self.owners.get(name)
             choice = self.profile_choices.get(self.profile_routes.get(name))
             # Hermes may release its idle cache entry between two calls of the same turn.
@@ -242,24 +267,29 @@ class ChromeProvider(BrowserProvider):
             peers = list(self.sessions.values())
         supervisor_stopped = True
         try:
-            from tools.browser_supervisor import SUPERVISOR_REGISTRY
-            SUPERVISOR_REGISTRY.stop(session.cache_key)
-            # Native browser_exec also supervises this relay under its Hermes task ID.
-            # Another window of the task may already have replaced that connection.
-            if owner and owner[0] and owner[0] != session.cache_key:
-                task_id = owner[0]
-                current = SUPERVISOR_REGISTRY.get(task_id)
-                if current is not None and current.cdp_url == session.url:
-                    current.stop()  # Stop this connection even if a peer replaces the registry entry.
-                    with self.lock:
-                        self.retired_supervisors.add(current)
-                with self.lock:
+            if independent:
+                task = self.independent.get(independent)
+                if task is not None:
+                    task.stop()
+            else:
+                from tools.browser_supervisor import SUPERVISOR_REGISTRY
+                SUPERVISOR_REGISTRY.stop(session.cache_key)
+                # Native browser_exec also supervises this relay under its Hermes task ID.
+                # Another window of the task may already have replaced that connection.
+                if owner and owner[0] and owner[0] != session.cache_key:
+                    task_id = owner[0]
                     current = SUPERVISOR_REGISTRY.get(task_id)
-                    if current in self.retired_supervisors and not any(
-                        key != name and other[0] == task_id
-                        for key, other in self.owners.items() if key not in self.finishing
-                    ):
-                        SUPERVISOR_REGISTRY.stop(task_id)
+                    if current is not None and current.cdp_url == session.url:
+                        current.stop()  # Stop this connection even if a peer replaces the registry entry.
+                        with self.lock:
+                            self.retired_supervisors.add(current)
+                    with self.lock:
+                        current = SUPERVISOR_REGISTRY.get(task_id)
+                        if current in self.retired_supervisors and not any(
+                            key != name and other[0] == task_id
+                            for key, other in self.owners.items() if key not in self.finishing
+                        ):
+                            SUPERVISOR_REGISTRY.stop(task_id)
         except Exception:
             supervisor_stopped = False
         try:
@@ -272,6 +302,9 @@ class ChromeProvider(BrowserProvider):
         if success:
             with self.lock:
                 self.sessions.pop(session_id, None)
+                if independent:
+                    self.independent.pop(independent, None)
+                    self.independent_names.pop(session_id, None)
         else:
             logging.getLogger(__name__).warning('Original Chrome session cleanup is not confirmed.')
         return success
@@ -348,14 +381,18 @@ class ChromeProvider(BrowserProvider):
             self.finish(session_name=key, expected_turn=turn, completed=True)
 
     def prepare_call(self, tool_name, args, task_id, session_id='', session_key='', **kwargs):
-        if tool_name not in {'browser_exec', PROFILE_TOOL}:
+        if tool_name not in {'browser_exec', PROFILE_TOOL, TOOL}:
             return None
-        if tool_name == 'browser_exec':
+        if tool_name == TOOL and self.get_setting('execution_mode') != 'independent':
+            return {'action': 'block', 'message': 'Independent browser mode is not enabled.'}
+        if tool_name in {'browser_exec', TOOL}:
             config = kwargs.get('config')
             if config is None:
                 from hermes_cli.config import load_config_readonly
                 config = load_config_readonly()
             if config.get('browser', {}).get('cloud_provider') != NAME:
+                if tool_name == TOOL:
+                    return {'action': 'block', 'message': 'Original Chrome is not the selected browser.'}
                 return None
             kwargs['config'] = config
         if tool_name == PROFILE_TOOL and args.get('action') in WINDOW_ACTIONS:
@@ -378,12 +415,14 @@ class ChromeProvider(BrowserProvider):
                 alias = args.get('session') or 'default'
                 owner = (task_id, session_id, route)
                 turn = kwargs.get('turn_id', '')
-                browse = tool_name == 'browser_exec'
+                browse = tool_name in {'browser_exec', TOOL}
                 selection = args.get('profile') if not browse and args.get('action') == 'select' else None
                 device = chrome_device or self.default_device()
                 base = self._resolve_choice(alias, owner, turn, named=bool(args.get('session')),
                                             browse=browse, selection=selection, device=device)
                 existing = self.profile_choices.get(base)
+                if browse and existing and existing.writer not in (None, tool_name):
+                    raise ValueError('This Chrome task already has a different browser writer.')
                 resume = existing is not None and existing.parked
                 if resume:
                     if existing.owner[1:] != owner[1:] or not session_id or existing.turn_id == turn:
@@ -395,7 +434,7 @@ class ChromeProvider(BrowserProvider):
                 # A newly opened window gets a fresh native cache key even if its
                 # predecessor was closed and reopened by alias in this very turn.
                 namespace = base or uuid.uuid4().hex
-                if tool_name == PROFILE_TOOL:
+                if tool_name in {PROFILE_TOOL, TOOL}:
                     name = private_session_name(alias, task_id, session_id, kwargs.get('turn_id', ''), namespace)
                     result = {'action': 'modify', 'args': {'session': name}}
                 else:
@@ -412,7 +451,7 @@ class ChromeProvider(BrowserProvider):
                 if choice.finished or choice.switching:
                     return {'action': 'block', 'message': 'This browser session is finishing or changing Chrome profile.'}
                 choice.platform = get_session_env('HERMES_SESSION_PLATFORM', '')
-                if tool_name == 'browser_exec':
+                if browse:
                     try:
                         self.require_device(choice.device)
                         if choice.profile is None:
@@ -445,11 +484,14 @@ class ChromeProvider(BrowserProvider):
                     result['args']['session'] = base
                     return result
                 if not any(session.disconnected for _, session in self._browser_sessions(name)):
+                    choice.writer = tool_name
                     self.owners[name] = owner
                     result['args']['session'] = name
                     if alias == 'site-observe' and self.observation_context:
                         self.observation_context(name, choice)
                     return result
+                if tool_name == TOOL:
+                    return {'action': 'block', 'message': 'Independent Chrome lost connection. No action replayed.'}
                 choice.switching = True
             else:
                 return result
@@ -1027,6 +1069,7 @@ def register(ctx):
                                        'and may reuse an alias used by other agents.'},
         }},
     })
+    register_independent(ctx, provider)
     ctx.register_hook('pre_tool_call', provider.prepare_call)
     ctx.register_hook('agent_loop_stopped', provider.stopped)
     ctx.register_hook('on_session_finalize', provider.finalize)
