@@ -26,13 +26,11 @@ TOOL = 'original_chrome'
 NATIVE_GUIDE = (
     'Untuk menjelajah dengan Original Chrome, nama alat selalu browser_exec. '
     'Hanya browser_exec yang menerima perintah. new_tab, goto_url, js dan wait_for_load adalah fungsi '
-    'Python dalam parameter code, bukan alat. Tab tugas sudah disediakan oleh provider. '
-    'Navigasi pertama ke situs yang belum terbuka harus memakai goto_url di tab tugas. '
-    'Salin URL publik yang diminta secara persis. Jangan menambahkan langkah situs sebelum hasil navigasi diperiksa. '
-    'Jika pengguna meminta tab lain, jalankan new_tab() dahulu di dalam code yang sama. '
-    'Jangan sertakan kredensial dalam kode atau keluaran.\n'
-    """Bentuk panggilan: {"name":"browser_exec","arguments":{"code":"# Buka situs\\ngoto_url('https://situs.invalid')"}}. """
-    'Ganti alamat contoh dengan URL dari permintaan.'
+    'Python dalam parameter code, bukan alat. Langkah pertama hanya navigasi ke URL pengguna, tanpa langkah lain. Setelah halaman dimuat, gunakan panggilan berikutnya untuk tugas di situs. '
+    'Tulis kode Python satu baris. Masukkan alamat lengkap dari permintaan sebagai string ke goto_url. '
+    'Jika diminta tab lain, jalankan new_tab() lebih dahulu di dalam code yang sama. '
+    'Format: {"name":"browser_exec","arguments":{"code":"# perintah Python"}}. '
+    'Periksa hasil sebelum melanjutkan. Jangan sertakan kredensial dalam kode atau keluaran.'
 )
 PROMPT = (
     'Satu alat untuk semua tugas browser di Original Chrome: original_chrome. '

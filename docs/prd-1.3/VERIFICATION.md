@@ -7,7 +7,7 @@ LULUS = bukti pada ruang lingkup skenario di bawah. PARSIAL = ada pengujian teta
 | V01 | LULUS | [G0](G0.md) SHA, 18 path delta, 530 tes GitHub, 550 lokal; 550/550 nama tetap ada. |
 | V02 | LULUS | standalone_lifecycle, catalog_chrome, jobs_chrome tanpa modul maupun environment Hermes, satu job kode tanpa model. |
 | V03 | GAGAL | [G5](G5.md) validasi 15 cek; pemasangan standar Git lokal diblokir. Enable, restart CLI, disable dan remove dari salinan G2 tidak menghapus penanda data. Update lengkap belum lulus. |
-| V04 | PARSIAL | main_engine dua mode membuka situs publik. [Uji pilihan](SELECTION.csv) di H3: mandiri 90/90, native 87/90, 3 panggilan tidak valid. Belum semua argumen tepat atau semua kanal fisik teruji. |
+| V04 | PARSIAL | H3: main_engine dua mode membuka situs publik setelah rollback. [Sebelumnya](SELECTION.csv) dan [rute baru](SELECTION-ROUTES.csv): belum semua pilihan, argumen atau kanal fisik terverifikasi. |
 | V05 | PARSIAL | Google Chrome terpasang, direktori data sementara, startup dan pemeriksaan profil; launch/consent interaktif dan profil berakun tidak diuji. |
 | V06 | LULUS | owned_engine 5 origin, 5 tab, 1 jendela, kembali tab kedua. standalone_lifecycle juga memeriksa aksi pertama new_tab tanpa sisa seed. |
 | V07 | LULUS | [G2](G2.md) popup_chrome 3/3, dua origin HTTPS uji dan dua tugas. Per putaran: popup batal bukan sukses, satu login terverifikasi di induk, tab manual dalam jendela tugas selamat. Bukan penyedia akun eksternal. |
@@ -41,7 +41,7 @@ LULUS = bukti pada ruang lingkup skenario di bawah. PARSIAL = ada pengujian teta
 | V35 | PARSIAL | [G4](G4.md) 4 kondisi × 3 kanal di H1–H4. Per putaran: 12 penanda, 44 hasil hook, 12 replay, 219 berkas dan 12 akses pesaing ditolak. H3 tambahan: 12 panggilan model lokal. Nol temuan; masih ada sampel proses luput dan sink crash, telemetry, WebView, ekstensi dan native yang belum terukur. |
 | V36 | PARSIAL | [G2](G2.md) publikasi runtime dihentikan paksa di dua batas, dependency hilang, rebuild, tiga rollback dan wheel rusak. Empat snapshot host. Update host dan plugin melalui pengelola resmi belum lulus. |
 | V37 | LULUS | 10 latihan interupsi menggunakan penyimpanan dan peluncur sementara serta uji scheduler terpisah. Ledger terbaru dipertahankan. |
-| V38 | GAGAL | [G5](G5.md): p95 hangat dan reduksi enumerasi memenuhi ambang, 300/300 draf dibatalkan. Korpus baru: native 28/30 dan mandiri 30/30 menurut nama alat, belum 30/30 keduanya. Format dan URL sesuai hanya untuk 20 dan 14. |
+| V38 | GAGAL | [G5](G5.md): p95 hangat dan reduksi enumerasi memenuhi ambang, 300/300 draf dibatalkan. Set routes, setelah rollback: native 26/30 dan mandiri 29/30 menurut nama alat. Bentuk dan URL sesuai hanya untuk 11 dan 14. Perubahan native d232866 gagal saat dispatch dan dibatalkan. |
 | V39 | PARSIAL | Chrome asli terisolasi, example.com, transfer_chrome unggah dan unduh lokal 1/1, isi cocok. Windows, paket harian, transfer eksternal, login ponsel dan proyek eksternal tidak diaktifkan. |
 | V40 | TERHALANG | Keputusan G5 tahan. [G6](G6.md) membutuhkan izin aktivasi lain dan data observasi; keduanya tidak ada. |
 | V41 | PARSIAL | [G4](G4.md): banner cookie dan popup anak, dua modal HTML bertumpuk, dialog sejajar, notifikasi pasif dan dua konfirmasi JavaScript aktual saat tugas lain tetap berjalan. Belum izin atau tumpukan UI Chrome/OS nyata. |

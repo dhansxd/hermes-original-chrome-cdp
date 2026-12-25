@@ -49,7 +49,7 @@ main python tests/measure_start.py "$lab/engine" "$lab/old" native --count 30
 main python tests/measure_start.py "$lab/engine" . independent --count 30
 ```
 
-Ini memakai titik masuk uji yang sama dengan root sementara baru. Ulangi untuk arsip dan pin host lainnya. Pengukuran waktu di G5 memakai H1. Untuk uji pemilihan alat, jalankan tests/measure_choice.py melalui main python dengan tiga argumen: interpreter terisolasi berisi mlx-lm, direktori model lokal, lalu native atau independent. Kode hasil model tidak dijalankan. Jangan jalankan live_* sebagai bagian dari rangkaian ini. Pemeriksaan [G6](G6.md) berdiri sendiri tanpa Hermes dan tidak menulis status.
+Ini memakai titik masuk uji yang sama dengan root sementara baru. Ulangi untuk arsip dan pin host lainnya. Pengukuran waktu di G5 memakai H1. Untuk uji pemilihan alat, jalankan tests/measure_choice.py melalui main python dengan tiga argumen: interpreter terisolasi berisi mlx-lm, direktori model lokal, lalu native atau independent. Argumen keempat memilih original, holdout, varied atau routes. Untuk routes gunakan H3 dan bandingkan 91eecb6 dengan d232866 di salinan terpisah. Ukuran navigation_only memeriksa bentuk AST, bukan hasil eksekusi. Kode hasil model tidak dijalankan. Jangan jalankan live_* sebagai bagian dari rangkaian ini. Pemeriksaan [G6](G6.md) berdiri sendiri tanpa Hermes dan tidak menulis status.
 
 T43: ulangi pengujian host dari root tiap arsip, tetap di dalam lingkungan di atas. Paket uji diletakkan di luar instalasi host.
 
