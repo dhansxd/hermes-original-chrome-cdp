@@ -1,0 +1,53 @@
+# PRD 1.3 · 47 skenario
+
+LULUS = bukti pada ruang lingkup skenario di bawah. PARSIAL = ada pengujian tetapi ada kriteria yang belum dibuktikan. TERHALANG = lingkungan atau otorisasi terpisah tidak tersedia. GAGAL = terdapat hasil negatif yang belum dipulihkan. Hanya LULUS yang dapat dihitung untuk rilis. Bukti tereduksi; tidak menyimpan log pengguna.
+
+| ID | Status | Bukti dan batas |
+|---|---|---|
+| V01 | LULUS | [G0](G0.md) SHA, 18 path delta, 530 tes GitHub, 550 lokal; 550/550 nama tetap ada. |
+| V02 | LULUS | standalone_lifecycle, catalog_chrome, jobs_chrome tanpa modul maupun environment Hermes, satu job kode tanpa model. |
+| V03 | GAGAL | [G5](G5.md) validasi 15 cek; pemasangan standar Git lokal diblokir. Enable, restart CLI, disable dan remove dari salinan G2 tidak menghapus penanda data. Update lengkap belum lulus. |
+| V04 | PARSIAL | main_engine dua mode berhasil pada perintah buka situs. measure_choice mandiri 30/30 dan native 20/30. Tidak ada bukti semua kanal. |
+| V05 | PARSIAL | Google Chrome terpasang, direktori data sementara, startup dan pemeriksaan profil; launch/consent interaktif dan profil berakun tidak diuji. |
+| V06 | LULUS | owned_engine 5 origin, 5 tab, 1 jendela, kembali tab kedua. standalone_lifecycle juga memeriksa aksi pertama new_tab tanpa sisa seed. |
+| V07 | PARSIAL | Popup asli milik tugas dan tab tanpa opener selamat, hilangnya modal bukan bukti. Tidak ada login popup riil. |
+| V08 | PARSIAL | Dua tugas, konflik fokus, profil dan akun berbeda pada tes; subagent multiakun nyata belum diuji. |
+| V09 | PARSIAL | Keep dan resume percakapan tepat melalui Main; pemilik lain ditolak, relay putus, browser hilang. Freeze/discard lengkap belum diuji. |
+| V10 | TERHALANG | Unit Windows tidak menggantikan SSH, reconnect dan cleanup perangkat nyata. |
+| V11 | PARSIAL | jobs_chrome dan catalog_chrome: automation, kontrol, DOM, draf. Belum semua konflik cakupan paket nyata. |
+| V12 | LULUS | catalog_chrome kontrol berpindah → dom_repair, verifikasi hasil tanpa memulai ulang workflow. |
+| V13 | LULUS | catalog_chrome duplikat dan salah akun; variant_chrome menolak frame asing/ambigu; private_chrome konfirmasi dan label ganda, target hilang. |
+| V14 | PARSIAL | test_site_automation dan test_job_boundaries menahan aksi kedaluwarsa, tes bukti terlambat. Belum timeout host pada submit situs nyata. |
+| V15 | LULUS | Kandidat pertama dan promosi dokumen berikutnya; 30/30 pemakaian ulang cocok, tanpa menyimpan nilai periode. |
+| V16 | PARSIAL | variant_chrome locale, rute, tab SPA, embed; test_catalog_router untuk varian dan restore. Belum seluruh kombinasi layout dan ikon di situs berbeda. |
+| V17 | LULUS | test_catalog_router kebijakan pause/forget mendahului aksi tertunda, impor tidak aktif, data efek terpisah. Tidak merekam tab di luar tugas. |
+| V18 | LULUS | Snapshot di test_catalog_router dan test_site_automation: update, revoke, hapus, instalasi ulang dan restore. |
+| V19 | LULUS | Kedua format di jobs_chrome; digest, lookup tanpa import, restore dan paket baru di suite katalog. |
+| V20 | PARSIAL | Draf urutan tereduksi dan pelaksanaan job tanpa model teruji, parameterisasi resep lintas tugas nyata belum lengkap. |
+| V21 | LULUS | test_job_boundaries tiket tunggal dan pemilik; jobs_chrome satu pemanggilan model uji, nol pada jalur kode, outage ditahan. |
+| V22 | LULUS | test_site_automation pilihan profil dan ganti akun; scheduled_main 8 kombinasi, pause dan ID penjadwalan tetap. |
+| V23 | LULUS | test_site_automation menguji konkurensi binding dan akun; satu ledger lintas eksekutor. |
+| V24 | LULUS | test_job_boundaries dan check_migration memutus proses di batas niat/aksi/hasil; tidak ada replay, revoke berlaku. |
+| V25 | TERHALANG | Google Password Manager, Apple Passwords dan passkey akun nyata tidak diakses. Pemilih native dipertahankan, bukan bukti login. |
+| V26 | PARSIAL | Dua kolom signup HTTPS terikat, tidak ada submit dari prompt. Generator, auto-submit dan alur akun dua langkah nyata belum dilalui. |
+| V27 | PARSIAL | Kode privat pada field OTP dan TTL berbeda, tidak disimpan. TOTP, SMS, email dan magic link akun nyata tidak diuji. |
+| V28 | TERHALANG | Tidak ada perbandingan setara (a) macOS (b) CAPTCHA (c) verifikasi pengguna. Observasi hasil situs bukan pengganti pembuktian (a/b). |
+| V29 | PARSIAL | HTTPS lokal, bentuk Mini App, kegagalan pengiriman, GUI Chrome uji dan PTY. Belum ada perangkat Telegram di luar jaringan atau Desktop Hermes nyata. |
+| V30 | LULUS | test_private_identity, test_private_channels, mini_chrome dan private_chrome: TTL, salah pemilik, klaim ulang dan target berubah ditolak. Identitas uji sintetis. |
+| V31 | PARSIAL | wait_for bukti ganda, pause saat reload, pembatalan, penolakan replay dan kegagalan. Belum ada kelanjutan lintas restart gateway. |
+| V32 | PARSIAL | Field PIN, passphrase, password dokumen dan API key di HTTPS nyata pada situs uji; item lintas scope dan locked diuji di backend uji saja. |
+| V33 | PARSIAL | provision mengikat identitas dan bukti proyek di Chrome; 1 penerbitan uji berulang 2 kali, bukan proyek eksternal atau penyimpanan sistem sungguhan. |
+| V34 | PARSIAL | test_receipt bentrok, mask, kegagalan simpan, callback terlambat, no replay. Penyedia langsung sekali tampil belum tersedia. |
+| V35 | PARSIAL | [G4](G4.md): 30 penanda, 20 interupsi pada permukaan Mini App, pemeriksaan sebagian berkas, workspace, keluaran alat, argumen dan terminal. Belum seluruh sink termasuk gambar, crash dan native. |
+| V36 | PARSIAL | distribution_lifecycle instal ulang offline, rusak, putus dan rollback, empat snapshot host. Update melalui pengelola resmi masih terblokir. |
+| V37 | LULUS | 10 latihan interupsi menggunakan penyimpanan dan peluncur sementara serta uji scheduler terpisah. Ledger terbaru dipertahankan. |
+| V38 | GAGAL | [G5](G5.md): p95 hangat dan reduksi enumerasi memenuhi ambang uji, pilihan native 20/30, cakupan kanal dan corpus nyata belum lengkap. |
+| V39 | PARSIAL | Chrome asli terisolasi, example.com dan situs uji. Windows, paket harian, upload/download, login ponsel dan proyek eksternal tidak diaktifkan. |
+| V40 | TERHALANG | Keputusan G5 tahan. [G6](G6.md) membutuhkan izin aktivasi lain dan data observasi; keduanya tidak ada. |
+| V41 | PARSIAL | continuity_chrome preferensi cookie terikat, dialog dan popup anak memblokir, peer tetap berjalan. Belum izin browser dan tumpukan native. |
+| V42 | TERHALANG | Tidak ada uji Save/Update Google, Apple atau ekstensi asli. Penyimpanan lokal bukan pengganti hasil provider. |
+| V43 | PARSIAL | Tugas lain bergerak selama wait, TTL teruji. Tidak mengandalkan fitur OTP fork. Belum konfirmasi OTP native di berbagai kanal. |
+| V44 | LULUS | test_continuity pause ketika penulis aktif, pending dibatalkan, callback ganda ditolak, stop final. continuity_chrome jeda melewati reload. |
+| V45 | PARSIAL | Lima slot tab, pilihan tampilan tidak memindah sasaran, tampilan privat disamarkan, tanpa streaming piksel atau ponsel asli. |
+| V46 | PARSIAL | Panel pemilik tunggal, jeda, aksi lokal dan pengembalian pemeriksaan. Bukan kendali interaktif dari ponsel. |
+| V47 | PARSIAL | Panel ditutup ketika jeda, target hilang, dialog dan Stop tidak mengaktifkan ulang. Belum putus jaringan ponsel atau UI native nyata. |

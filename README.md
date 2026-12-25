@@ -2,6 +2,8 @@
 
 > **dev/prd-1.3** — [Branch contract](docs/prd-1.3/CONTRACT.md) supersedes native-only, no-learning and storage restrictions **only for explicitly selected independent tasks**. The original instructions below describe native compatibility, not a fallback within a task. Historical tests are not evidence for the new mode.
 
+> [Development tasks](docs/prd-1.3/STATUS.md) · [47 scenarios](docs/prd-1.3/VERIFICATION.md) · [Test commands](docs/prd-1.3/TESTING.md) · [Release on hold](docs/prd-1.3/G5.md)
+
 Use your installed, signed-in Google Chrome as the browser backend for Hermes Agent.
 The stable plugin supplies device and profile selection, connection to Chrome, and
 isolated task windows. Hermes registers and runs its own `browser_exec` tool.

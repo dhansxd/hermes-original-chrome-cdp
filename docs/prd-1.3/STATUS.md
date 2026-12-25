@@ -1,6 +1,6 @@
 # PRD 1.3 · Development gates
 
-Checked = scope of task delivered, not full live scenario coverage. Gates are separate. G0/G1 passed for development. G2–G4 implemented in part; compatibility and real-device gates open. G5/G6 open. No daily activation.
+Checked = scope of task delivered, not full live scenario coverage. Gates are separate. G0/G1 development checks passed. G2–G4 partial live coverage. G5 NO-GO · G6 withheld. See [47 cases](VERIFICATION.md) and [release decision](G5.md). No daily activation.
 
 - [x] **T01** Rekonsiliasi revisi · [G0](G0.md)
 - [x] **T02** Inventaris data dan jadwal · [G0](G0.md)
@@ -19,11 +19,11 @@ Checked = scope of task delivered, not full live scenario coverage. Gates are se
 - [x] **T15** Pengarah tindakan · [G3](G3.md)
 - [x] **T16** Catatan efek bersama · [G3](G3.md)
 - [x] **T17** Kandidat kontrol otomatis · [G3](G3.md)
-- [ ] **T18** Perbaikan dan varian
+- [x] **T18** Perbaikan dan varian · [G3](G3.md)
 - [x] **T19** Pengelolaan katalog · [G3](G3.md)
 - [x] **T20** Resep dan otomasi opsional · [G3](G3.md)
 - [x] **T21** Pelaksana seragam · [G3](G3.md)
-- [ ] **T22** Kompatibilitas jadwal lama
+- [x] **T22** Kompatibilitas jadwal lama · [G3](G3.md)
 - [x] **T23** Langkah model opsional · [G3](G3.md)
 - [x] **T24** Model tujuan dan referensi · [G4](G4.md)
 - [ ] **T25** Batas fase privat
@@ -31,7 +31,7 @@ Checked = scope of task delivered, not full live scenario coverage. Gates are se
 - [ ] **T27** Login dan pendaftaran
 - [ ] **T28** OTP, dialog macOS dan CAPTCHA
 - [ ] **T29** Telegram Mini App
-- [ ] **T30** Desktop dan CLI
+- [x] **T30** Desktop dan CLI · [G4](G4.md)
 - [ ] **T31** Resume tanpa perintah lanjutan
 - [x] **T32** Secret generik · [G4](G4.md)
 - [ ] **T33** Hasil situs ke lokal
@@ -41,8 +41,8 @@ Checked = scope of task delivered, not full live scenario coverage. Gates are se
 - [ ] **T43** Jeda nonblokir dan kontrol tugas
 - [ ] **T44** Tampilan langsung dan daftar tab
 - [ ] **T45** Take Over dan pengembalian kendali
-- [ ] **T36** Matriks kompatibilitas
-- [ ] **T37** Latihan migrasi dan rollback
+- [x] **T36** Matriks kompatibilitas · [G5](G5.md)
+- [x] **T37** Latihan migrasi dan rollback · [G5](G5.md)
 - [ ] **T38** Ukur manfaat dan regresi
 - [ ] **T39** Uji nyata terbatas
 - [ ] **T40** Berkas rilis dan keputusan G5

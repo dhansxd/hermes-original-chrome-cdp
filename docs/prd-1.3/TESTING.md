@@ -1,0 +1,42 @@
+# Uji pengembangan terisolasi
+
+Jalankan dari root salinan pengembangan. Alat di bawah ini hanya untuk pengujian, bukan instruksi mengganti instalasi harian. Pin [G5](G5.md), kedua arsip [G0](G0.md), mesin [G2](G2.md). Host uji macOS arm64, Chrome di /Applications, Python 3.14, uv. Semua perintah berikut dipakai dalam shell Bash dengan direktori uji privat. Buat lingkungan baru; jangan arahkan HOME, Chrome atau HERMES_HOME ke instalasi aktif.
+
+```bash
+set -euo pipefail
+umask 077
+lab=$(mktemp -d /tmp/oc-lab.XXXXXXXX)
+mkdir -p "$lab"/{old,run,host,cache,home,tmp}
+git archive baseline/installed-f923cc99 | tar -xf - -C "$lab/old"
+pin=d790f951673bc420ee17a1b6800f20334223b5e2
+curl -qfsSL "https://codeload.github.com/NousResearch/hermes-agent/tar.gz/$pin" |
+  tar -xf - -C "$lab/host" --strip-components=1
+export UV_CACHE_DIR="$lab/cache"
+(cd "$lab/host" && UV_PROJECT_ENVIRONMENT="$lab/main" uv sync --frozen --no-dev --extra telegram --python 3.14)
+uv venv --python 3.14 "$lab/core"
+uv pip install --python "$lab/core/bin/python" 'psutil>=5.9,<8' 'websockets>=15,<17' PyYAML 'cryptography==50.0.2'
+labrun() {
+  local kind=$1; shift
+  local home="$lab/home/$kind"
+  mkdir -p "$home/.hermes"
+  env -i HOME="$home" XDG_CACHE_HOME="$home/cache" XDG_CONFIG_HOME="$home/config" TMPDIR="$lab/tmp" \
+    PATH="$lab/$kind/bin:/usr/bin:/bin:/usr/sbin:/sbin" LANG=en_US.UTF-8 PYTHONDONTWRITEBYTECODE=1 \
+    VIRTUAL_ENV="$lab/$kind" OC_DISPOSABLE_TEST=yes DO_NOT_TRACK=1 ANONYMIZED_TELEMETRY=false "$@"
+}
+main() { labrun main env HERMES_HOME="$lab/home/main/.hermes" "$@"; }
+main python -c 'from hermes_agent.compat import install; install(); import unittest; unittest.main(module=None,argv=["unittest","discover","-s","tests","-p","test_*.py"])'
+main hermes plugins validate "$PWD" --json
+labrun core python scripts/check_migration.py "$lab/old" .
+main python tests/scheduled_main.py "$lab/old"
+labrun core python -c 'import sys;from pathlib import Path;from original_engine.distribution import Distribution; print(Distribution(Path(sys.argv[1])).install())' "$lab/engine"
+for test in standalone_lifecycle catalog_chrome jobs_chrome variant_chrome private_chrome mini_chrome continuity_chrome measure_catalog; do
+  labrun core python "tests/$test.py" "$lab/engine"
+done
+labrun core python tests/private_window.py
+main python tests/main_engine.py "$lab/engine"
+main python tests/main_engine.py "$lab/engine" --mode native
+main python tests/measure_start.py "$lab/engine" "$lab/old" native --count 30
+main python tests/measure_start.py "$lab/engine" . independent --count 30
+```
+
+Ini memakai titik masuk uji yang sama dengan root sementara baru. Ulangi untuk arsip dan pin host lainnya. Pengukuran waktu di G5 memakai H1. Untuk uji pemilihan alat, jalankan tests/measure_choice.py melalui main python dengan tiga argumen: interpreter terisolasi berisi mlx-lm, direktori model lokal, lalu native atau independent. Kode hasil model tidak dijalankan. Jangan jalankan live_* sebagai bagian dari rangkaian ini. Pemeriksaan [G6](G6.md) berdiri sendiri tanpa Hermes dan tidak menulis status.
