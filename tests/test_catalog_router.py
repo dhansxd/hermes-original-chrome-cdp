@@ -183,3 +183,64 @@ class Cases(unittest.TestCase):
         ):
             with self.assertRaises(RuntimeError):
                 Intent.parse(invalid)
+
+    def test_reconciliation_never_creates_intent_or_changes_another_event(self):
+        from original_engine.effects import confirm_existing
+
+        args = (self.home, self.origin, 'team', 'submit', 'item', 'event')
+        self.assertFalse(confirm_existing(*args))
+        self.assertFalse((self.home / 'automations.sqlite3').exists())
+        act = Mock()
+
+        def attempt():
+            return effect(*args, active=lambda: True, inspect=lambda: 'ready', act=act)['status']
+
+        self.assertEqual(attempt(), 'held')
+        for index in (1, 2, 3, 4, 5):
+            changed = list(args)
+            changed[index] = 'other'
+            self.assertFalse(confirm_existing(*changed))
+        self.assertEqual(attempt(), 'held')
+        self.assertTrue(confirm_existing(*args))
+        self.assertEqual(attempt(), 'verified')
+        act.assert_called_once()
+
+    def test_reconciliation_checks_current_document_and_package_without_acting(self):
+        from original_engine.effects import key
+
+        engine = Mock(target='tab')
+        router = Router(Identity(self.home, 'chat', 'job', 'local', 'Default'), engine)
+        intent = Intent(
+            self.origin,
+            'report',
+            'Report',
+            'Saved',
+            effect='submit',
+            account='team',
+            object='item',
+            event='one',
+        )
+        args = (self.home, self.origin, 'team', 'submit', 'item', 'one')
+        self.assertEqual(
+            effect(*args, active=lambda: True, inspect=lambda: 'ready', act=Mock())['status'], 'held'
+        )
+        router.outstanding = (key(engine.target, vars(intent)), self.page, [], {'mode': 'proof'})
+        changed = False
+
+        def inspect(spec):
+            nonlocal changed
+            if spec['mode'] == 'page':
+                return dict(status='page', page=dict(self.page, document='other') if changed else self.page)
+            self.assertEqual(spec['mode'], 'proof')
+            changed = True
+            return dict(status='verified')
+
+        engine.ui.side_effect = inspect
+        self.assertEqual(router.reconcile(intent, lambda: True), 'held')
+        self.install()
+        router._packages = Mock(return_value=[self.package])
+        self.assertEqual(router.reconcile(intent, lambda: True), 'held')
+        self.assertFalse(router.can_reconcile(Intent(self.origin, 'report', 'Report', 'Other')))
+        self.assertEqual(
+            effect(*args, active=lambda: True, inspect=lambda: 'ready', act=Mock())['status'], 'held'
+        )

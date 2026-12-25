@@ -17,7 +17,7 @@ LULUS = bukti pada ruang lingkup skenario di bawah. PARSIAL = ada pengujian teta
 | V11 | PARSIAL | jobs_chrome dan catalog_chrome: automation, kontrol, DOM, draf. Belum semua konflik cakupan paket nyata. |
 | V12 | LULUS | catalog_chrome kontrol berpindah → dom_repair, verifikasi hasil tanpa memulai ulang workflow. |
 | V13 | LULUS | catalog_chrome duplikat dan salah akun; variant_chrome menolak frame asing/ambigu; private_chrome konfirmasi dan label ganda, target hilang. |
-| V14 | PARSIAL | test_site_automation dan test_job_boundaries menahan aksi kedaluwarsa, tes bukti terlambat. Belum timeout host pada submit situs nyata. |
+| V14 | LULUS | [G3](G3.md) late_submit_chrome: client habis waktu setelah POST, pemeriksaan lintas tugas, bukti terlambat. Enam perubahan ditolak. Tepat satu POST di situs lokal. |
 | V15 | LULUS | Kandidat pertama dan promosi dokumen berikutnya; 30/30 pemakaian ulang cocok, tanpa menyimpan nilai periode. |
 | V16 | PARSIAL | variant_chrome locale, rute, tab SPA, embed; test_catalog_router untuk varian dan restore. Belum seluruh kombinasi layout dan ikon di situs berbeda. |
 | V17 | LULUS | test_catalog_router kebijakan pause/forget mendahului aksi tertunda, impor tidak aktif, data efek terpisah. Tidak merekam tab di luar tugas. |

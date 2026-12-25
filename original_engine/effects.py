@@ -46,3 +46,20 @@ def effect(workspace, origin, account, kind, target, event, *, active, inspect, 
         with db:
             db.execute('UPDATE effects SET verified=1 WHERE id=?', (identity,))
         return {'status': 'verified'}
+
+
+def confirm_existing(workspace, origin, account, kind, target, event):
+    """Record fresh evidence for an already committed intent. No insert, callback or new event."""
+    scope = key(origin, account, kind, target)
+    path = workspace / 'automations.sqlite3'
+    if path.is_symlink() or not path.is_file():
+        return False
+    with closing(sqlite3.connect(path.as_uri() + '?mode=rw', uri=True, timeout=8)) as db, db:
+        db.execute('PRAGMA trusted_schema=OFF')
+        return (
+            db.execute(
+                'UPDATE effects SET verified=1 WHERE id=? AND scope=?',
+                (key(scope, event), scope),
+            ).rowcount
+            == 1
+        )

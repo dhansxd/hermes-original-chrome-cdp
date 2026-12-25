@@ -4,7 +4,7 @@ from dataclasses import dataclass
 import time
 
 from .catalog import Catalog, safe_action, scope
-from .effects import effect, key
+from .effects import confirm_existing, effect, key
 from .harness import EngineError
 from .jobs import workflow
 
@@ -64,6 +64,7 @@ class Router:
         self.automations = {}
         self.dialog_preferences = {}
         self._sequence = {}
+        self.outstanding = None
 
     def page(self, frame=''):
         state = self.engine.ui({'mode': 'page', 'frame': frame} if frame else {'mode': 'page'})
@@ -164,6 +165,39 @@ class Router:
         if result['status'] == 'verified' and check() != 'verified':
             result = {'status': 'unconfirmed'}
         return dict(route='dialog', **result)
+
+    def can_reconcile(self, intent):
+        return self.outstanding is not None and self.outstanding[0] == key(self.engine.target, vars(intent))
+
+    def reconcile(self, intent, active):
+        # A failed write admits *only* its original read-only predicate. Never go through workflow/resolve.
+        if not self.can_reconcile(intent):
+            raise EngineError('task_unconfirmed')
+        _, page, packages, spec = self.outstanding
+        if not active():
+            return 'held'
+        observed = self.page()
+        if (observed['origin'], observed['path']) != (page['origin'], page['path']):
+            return 'held'
+
+        def current():
+            if not active() or not self.can_reconcile(intent):
+                return False
+            return self.page() == observed and self._packages(observed) == packages
+
+        if not current():
+            return 'held'
+        state = self.engine.ui(spec)['status']
+        if state != 'verified':
+            return 'held' if state == 'ready' else state
+        if not current() or self.engine.ui(spec)['status'] != 'verified' or not current():
+            return 'held'
+        if not confirm_existing(
+            self.identity.workspace, intent.origin, intent.account, intent.effect, intent.object, intent.event
+        ):
+            return 'held'
+        self.outstanding = None
+        return 'verified'
 
     def run(self, intent, *, active=lambda: True):
         if not active():
@@ -268,6 +302,14 @@ class Router:
             if not valid():
                 last = 'inactive'
                 return
+            if intent.effect != 'navigate':
+                # This callback is entered only after effect() has durably recorded the intent.
+                self.outstanding = (
+                    key(self.engine.target, vars(intent)),
+                    page,
+                    packages,
+                    dict(spec, mode='proof'),
+                )
             if flows:
                 p, flow = flows[0]
                 identity, source = self.view.step(site, page['path'], p['id'], intent.action)
@@ -286,17 +328,24 @@ class Router:
             return status
 
         if intent.effect != 'navigate':
-            status = effect(
-                self.identity.workspace,
-                site,
-                intent.account,
-                intent.effect,
-                intent.object,
-                intent.event,
-                active=valid,
-                inspect=inspect,
-                act=act,
-            )['status']
+            self.outstanding = None
+            try:
+                status = effect(
+                    self.identity.workspace,
+                    site,
+                    intent.account,
+                    intent.effect,
+                    intent.object,
+                    intent.event,
+                    active=valid,
+                    inspect=inspect,
+                    act=act,
+                )['status']
+            except Exception:
+                if self.outstanding is not None:
+                    raise EngineError('outcome_unknown') from None
+                raise
+            self.outstanding = None
         elif before == 'verified':
             status = 'verified'
         else:

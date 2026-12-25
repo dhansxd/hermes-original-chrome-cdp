@@ -147,7 +147,55 @@ class Task:
                     raise EngineError('focus_busy') from None
                 yield
 
+    def _reconcile(self, intent):
+        with self.writer(read=True):
+            if self.phase != 'unconfirmed' or not self.router.can_reconcile(intent):
+                raise EngineError('task_unconfirmed')
+            old = self.engine
+            self.guard()
+            if old.aborted.is_set():
+                # Retire the timed-out worker. The new process only checks the original receipt.
+                old.close()
+                fresh = Harness(old.python, old.relay, timeout=old.timeout)
+                fresh.target = old.target
+                with self._state:
+                    if self.phase != 'unconfirmed':
+                        raise EngineError('task_cancelled')
+                    self.engine = self.router.engine = fresh
+            if not self.engine.resumable(self.engine.target):
+                raise EngineError('task_unconfirmed')
+            if self.engine.proc is None:
+                self.engine.__enter__()
+
+            def pending():
+                return (
+                    self.phase == 'unconfirmed' and not self.engine.relay.dialog_sessions and not self.popup()
+                )
+
+            status = self.router.reconcile(intent, pending)
+            with self._state:
+                if self.phase != 'unconfirmed':
+                    raise EngineError('task_cancelled')
+                if status == 'verified':
+                    self._phase = 'active'
+            return dict(
+                success=status == 'verified',
+                executor='independent',
+                route='reconcile',
+                status=status,
+                submits=0,
+            )
+
     def perform(self, action, *, url=None, target=None, intent=None, catalog=None):
+        if (
+            action == 'act'
+            and self.phase == 'unconfirmed'
+            and self.router.outstanding is not None
+            and url is None
+            and target is None
+            and catalog is None
+        ):
+            return self._reconcile(Intent.parse(intent))
         if action in ('act', 'capabilities', 'catalog'):
             with self.writer(read=action == 'capabilities'):
                 if self.engine.target is None or url is not None or target is not None:
@@ -192,6 +240,14 @@ class Task:
                 or (target is not None and (not isinstance(target, str) or not target.strip()))
             ):
                 raise EngineError('invalid_inspection')
+            if (
+                action == 'inspect'
+                and self.phase == 'unconfirmed'
+                and self.router.outstanding is not None
+                and target is not None
+                and target != self.engine.target
+            ):
+                raise EngineError('task_unconfirmed')
             if action == 'inspect' and target is not None and self.engine.target is None:
                 # A supplied target is not a grant. A fresh process has no window to resume.
                 raise EngineError('open_site_first')
