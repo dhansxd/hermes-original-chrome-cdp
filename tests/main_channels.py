@@ -12,6 +12,7 @@ import termios
 import threading
 import time
 import uuid
+from itertools import product
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from pathlib import Path
@@ -68,14 +69,14 @@ def transport(notices):
         loop.close()
 
 
-def call(client, route, params):
+def call(client, route, params, tool='original_chrome'):
     with set_hermes_home_override(client.home):
         bound = set_session_vars(session_key=client.id, session_id=client.id, **route)
         try:
             source = SimpleNamespace(platform=Platform.TELEGRAM, chat_id='42', key=client.id)
             with bind_live_source(source if route.get('platform') == 'telegram' else None):
                 outcome = handle_function_call(
-                    'original_chrome',
+                    tool,
                     {'session': 'work', **params},
                     task_id=client.id,
                     session_id=client.id,
@@ -87,7 +88,7 @@ def call(client, route, params):
             clear_session_vars(bound)
 
 
-def run(runtime, local_model=()):
+def run(runtime, local_model=(), *, interruptions=False):
     if os.getenv('OC_DISPOSABLE_TEST') != 'yes':
         raise RuntimeError('isolated test home required')
     with TemporaryDirectory() as directory:
@@ -123,6 +124,10 @@ def run(runtime, local_model=()):
             markers = []
             public = []
             done = []
+            cases = {'verified': '/login'}
+            if interruptions:
+                cases.update(cancelled='/idle', account_mismatch='/changed', expired='/idle')
+            denials = 0
             audit = Audit(markers)
             with (
                 test_host(home, package, settings=settings) as provider,
@@ -148,7 +153,7 @@ def run(runtime, local_model=()):
                         'cli': dict(source='cli'),
                         'telegram': dict(platform='telegram', chat_id='42', chat_type='dm', user_id='42'),
                     }
-                    for name, route in routes.items():
+                    for (expected, path), (name, route) in product(cases.items(), routes.items()):
                         client = Task(home)
                         auth = PrivateIdentity()
                         auth.setUp()
@@ -173,7 +178,7 @@ def run(runtime, local_model=()):
                             ]
                             # The test user opens a local test document on their existing tab.
                             # No changes to the host's URL policy or plugin navigation.
-                            wire.call('Page.navigate', dict(url=origin + '/login'), sid)
+                            wire.call('Page.navigate', dict(url=origin + path), sid)
                             wait(
                                 lambda: wire.call(
                                     'Runtime.evaluate',
@@ -196,6 +201,8 @@ def run(runtime, local_model=()):
                                 ),
                                 proof=dict(origin=origin, account='Example', expect='Dashboard'),
                             )
+                            if expected == 'expired':
+                                args['proof']['seconds'] = 1
                             if name == 'telegram':
                                 for bad in [dict(route, actor_id='43'), dict(route, chat_type='group')]:
                                     denied = call(client, bad, args)
@@ -230,7 +237,11 @@ def run(runtime, local_model=()):
                                     assert private_windows.empty() and notices.empty()
                                     assert not termios.tcgetattr(slave)[3] & termios.ECHO
                                     public.append(os.read(master, 4096).decode())
-                                    os.write(master, (marker + '\n').encode())
+                                    # EOF on a partial line must cancel; no value is delivered.
+                                    os.write(
+                                        master,
+                                        (marker + ('\x04' if expected == 'cancelled' else '\n')).encode(),
+                                    )
                                 else:
                                     if name == 'desktop':
                                         address = private_windows.get(timeout=1)
@@ -269,16 +280,29 @@ def run(runtime, local_model=()):
                                         + ';void 0'
                                     )
                                     public.append(js('document.documentElement.outerHTML'))
-                                    js("document.querySelector('[value=use]').click()")
+                                    submit = 'cancel' if expected == 'cancelled' else 'use'
+                                    js(f"document.querySelector('[value={submit}]').click()")
                                     wait(lambda: js("document.querySelector('input').value===''"))
                                     assert js('!localStorage.length && !sessionStorage.length')
                                 outcome = job.result(15)
                                 public.append(outcome)
-                                assert outcome.get('site_result') == 'verified' and outcome['submits'] == 0, (
+                                assert outcome.get('status') == expected and outcome.get('submits', 0) == 0, (
                                     name,
                                     outcome.get('error'),
                                     outcome.get('status'),
                                 )
+                                assert outcome['success'] == (expected == 'verified')
+                                if expected in ('expired', 'account_mismatch'):
+                                    assert task.phase == 'unconfirmed' and task.engine.relay.private_residue
+                                    state = call(client, route, dict(action='inspect'))
+                                    assert state['state'] == dict(interruption='private_pending')
+                                    blocked = call(client, route, dict(action='capabilities'))
+                                    assert blocked.get('error') == 'private_pending'
+                                    refused = call(client, route, dict(code='print(1)'), tool='browser_exec')
+                                    assert not refused.get('success') and 'writer' in str(refused)
+                                    assert not task.engine.relay.clients and task.engine.proc is None
+                                    public.extend((state, blocked, refused))
+                                    denials += 1
                                 if name == 'cli':
                                     assert not select.select([master], [], [], 0.03)[0]
                                 if name == 'telegram':
@@ -286,7 +310,7 @@ def run(runtime, local_model=()):
                                     if not notices.empty():
                                         public.append(notices.get())
                                 assert not task.engine.relay.private_phase and task.engine.target == target
-                                audit.capture(client, name)
+                                audit.capture(client, name, expected)
                                 audit.sample()
                                 done.append(name)
                         finally:
@@ -297,14 +321,18 @@ def run(runtime, local_model=()):
                             os.close(slave)
                             os.close(master)
                         assert not provider.sessions
-            assert Site.submissions == 0 and Site.loaded == 3
+            assert Site.submissions == 0 and Site.loaded == (6 if interruptions else 3)
+            assert denials == (6 if interruptions else 0)
             assert all(value not in json.dumps(public) for value in markers)
             files = file_scan((root, lab.data), markers)
-            results = audit.finish(local_model)
+            results = audit.finish(local_model, cases=3 * len(cases), events=8 * len(cases) + 2 * denials)
             print(
                 json.dumps(
                     dict(
-                        channels=done,
+                        channels=sorted(set(done)),
+                        cases=list(cases),
+                        native_denials=denials,
+                        independent_denials=denials,
                         site_evidence=Site.loaded,
                         plugin_submits=0,
                         **files,
@@ -317,4 +345,8 @@ def run(runtime, local_model=()):
 
 
 if __name__ == '__main__':
-    run(Path(sys.argv[1]).resolve(), sys.argv[2:])
+    args = sys.argv[2:]
+    interruptions = '--interruptions' in args
+    if interruptions:
+        args.remove('--interruptions')
+    run(Path(sys.argv[1]).resolve(), args, interruptions=interruptions)

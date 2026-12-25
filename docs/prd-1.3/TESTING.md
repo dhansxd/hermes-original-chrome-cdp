@@ -105,3 +105,14 @@ main python tests/main_channels.py "$lab/engine" "$lab/envs/inference/bin/python
 ```
 
 Mode ini menjalankan model lokal setelah pemeriksaan argumen, hasil dispatcher dan replay ketiga percakapan melalui SessionDB. Tidak menggunakan provider model dari akun host. Lingkungan host harus menyediakan psutil. Hasil dan batas pengamatan tercatat di [G4](G4.md).
+
+### V35 · Matriks interupsi dari dispatcher
+
+Setiap pengujian berjalan dalam satu proses host baru, dengan profil Chrome dan data Hermes uji sementara. Jalankan perintah pertama di H1–H4; perintah kedua hanya di H3 bila model lokal tersedia.
+
+```bash
+main python tests/main_channels.py "$lab/engine" --interruptions
+main python tests/main_channels.py "$lab/engine" --interruptions "$lab/envs/inference/bin/python" "$lab/models/qwen"
+```
+
+Empat hasil per kanal: terverifikasi, dibatalkan, akun berbeda dan waktu habis. Termasuk pengujian akses pesaing pada hasil belum pasti. Periksa juga jumlah proses yang luput dari sampel; tidak ada klaim atas sink yang tidak bisa diperiksa.

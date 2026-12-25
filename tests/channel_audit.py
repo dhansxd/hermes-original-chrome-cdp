@@ -119,7 +119,7 @@ class Audit(logging.Handler):
         finally:
             self.db.close()
 
-    def capture(self, client, channel):
+    def capture(self, client, channel, expected='verified'):
         # Persist a replay of the *actual dispatcher results* to a new host store.
         # This is not a claim about unrelated agent-loop or remote gateway logs.
         assert not self.found
@@ -151,12 +151,12 @@ class Audit(logging.Handler):
         assert len(conversation) == 2 * len(events) + 1
         text = json.dumps(conversation, default=str)
         check(text, self.markers)
-        assert 'verified' in text
+        assert expected in text
         self.transcripts.append(conversation)
 
-    def finish(self, local_model):
-        assert not self.found and self.logs > 0 and self.args > 0 and len(self.transcripts) == 3
-        assert len(self.events) == 8
+    def finish(self, local_model, *, cases=3, events=8):
+        assert not self.found and self.logs > 0 and self.args > 0 and len(self.transcripts) == cases
+        assert len(self.events) == events
         check(json.dumps(self.events, default=str), self.markers)
         check(json.dumps(self.transcripts, default=str), self.markers)
         calls = 0
@@ -173,7 +173,7 @@ class Audit(logging.Handler):
             check(result.stdout, self.markers)
             check(result.stderr, self.markers)
             replies = json.loads(result.stdout)
-            assert len(replies) == 3 and all(r['tokens'] > 0 and r['rendered'] for r in replies)
+            assert len(replies) == cases and all(r['tokens'] > 0 and r['rendered'] for r in replies)
             calls = len(replies)
         return dict(
             hook_results=len(self.events),
