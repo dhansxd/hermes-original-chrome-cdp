@@ -42,6 +42,9 @@ def private_page(task):
             if relay.clients or relay.closed or target not in relay.owned_pages:
                 raise EngineError('private_not_isolated')
             sid = relay.wire.call('Target.attachToTarget', dict(targetId=target, flatten=True))['sessionId']
+            with relay.lock:
+                relay.private_observer = sid
+            relay.wire.call('Page.enable', {}, sid, timeout=2)
             yield relay, sid, target
         finally:
             if sid:
@@ -49,11 +52,19 @@ def private_page(task):
                     relay.wire.call('Target.detachFromTarget', dict(sessionId=sid), timeout=2)
             with task._state, relay.lock:
                 task.pending = None
-                if task._phase != 'stopped' and not relay.closed:
-                    fresh = Harness(old.python, relay, timeout=old.timeout)
-                    fresh.target = target
-                    task.engine = task.router.engine = fresh
-                relay.private_phase = False
+                relay.private_observer = None
+                if sid:
+                    relay.dialog_sessions.discard(sid)
+                try:
+                    if task._phase != 'stopped' and not relay.closed:
+                        fresh = Harness(old.python, relay, timeout=old.timeout)
+                        fresh.target = target
+                        task.engine = task.router.engine = fresh
+                except EngineError:
+                    task._phase = 'stopped'
+                    raise
+                finally:
+                    relay.private_phase = False
 
 
 class BoundField:
@@ -94,7 +105,9 @@ class BoundField:
         return result.get('result', {}).get('value') is True
 
 
-def prompt(task, owner, spec, present, *, vault=None):
+def prompt(task, owner, spec, present, *, vault=None, proof=None, announce=None):
+    from .continuity import page_status, validate_proof, observe_attached
+
     if (
         not isinstance(spec, dict)
         or set(spec) - {'origin', 'kind', 'purpose', 'field', 'confirmation', 'label', 'account', 'project'}
@@ -106,9 +119,32 @@ def prompt(task, owner, spec, present, *, vault=None):
         or (spec['kind'] == 'otp' and 'label' in spec)
     ):
         raise EngineError('invalid_private_request')
+    if proof is not None:
+        validate_proof(proof)
+        if (
+            proof['origin'] != spec['origin']
+            or ('account' in spec and spec['account'] != proof.get('account'))
+            or (spec['purpose'] in ('login', 'signup') and not spec.get('account'))
+        ):
+            raise EngineError('private_proof_mismatch')
     storage = 'not_requested'
+    attempted = False
     with private_page(task) as (relay, sid, target):
         task.guard()
+        if proof is not None:
+            state, _ = page_status(task, relay, sid, proof)
+            if state in ('verified', 'wrong_origin', 'account_mismatch', 'ambiguous'):
+                # Recheck a positive result; never open a form for the wrong session.
+                if state == 'verified':
+                    result = observe_attached(task, relay, sid, proof, announce=announce)
+                else:
+                    with task._state:
+                        if task._phase == 'active':
+                            task._phase = 'unconfirmed'
+                    result = dict(
+                        success=False, executor='independent', status=state, site_result=state, submits=0
+                    )
+                return dict(result, storage=storage, input_status='not_requested')
         field = BoundField(relay, sid, target, spec)
         d = Destination(
             owner,
@@ -135,9 +171,11 @@ def prompt(task, owner, spec, present, *, vault=None):
             return d if task.phase == 'active' and field.check() else None
 
         def use(value):
+            nonlocal attempted
             if task.phase != 'active' or request.deadline <= request._clock():
                 return False
             task.guard()
+            attempted = True
             return field.check(value)
 
         def consume(destination, value, save):
@@ -176,8 +214,10 @@ def prompt(task, owner, spec, present, *, vault=None):
             if task.phase != 'active':
                 raise EngineError('task_cancelled')
             task.pending = request
+        returned = False
         try:
             channel_status = present(request)
+            returned = True
             if request.status == 'waiting':
                 request.receive(owner, 'cancel')
                 if channel_status in (
@@ -196,10 +236,21 @@ def prompt(task, owner, spec, present, *, vault=None):
                 status = request.status
                 if task._phase == 'stopped':
                     status = 'cancelled'
-                elif task._phase == 'active' and status != 'used':
+                elif task._phase == 'active' and not returned:
+                    task._phase = 'unconfirmed'
+                elif (
+                    task._phase == 'active'
+                    and status != 'used'
+                    and not (proof is not None and attempted and status == 'unconfirmed')
+                ):
                     task._phase = 'unconfirmed'
                     if status == 'processing':
                         status = 'unconfirmed'
+        if proof is not None and attempted and status in ('used', 'unconfirmed'):
+            with task._state:
+                task.pending = None
+            result = observe_attached(task, relay, sid, proof, announce=announce)
+            return dict(result, storage=storage, input_status='filled' if status == 'used' else status)
     return dict(
         success=status == 'used',
         executor='independent',
@@ -232,7 +283,12 @@ _BIND = r"""spec => {
        if(projects.length!==1 || accounts.length!==1 || accounts[0].innerText.trim()!==spec.account)return false;
     } else if(spec.account) {
        const accounts=Array.from((form||document).querySelectorAll('input[autocomplete=username],input[type=email]'));
-       if(accounts.length!==1 || accounts[0].value!==spec.account)return false;
+       if(accounts.length) {
+         if(accounts.length!==1 || accounts[0].value!==spec.account)return false;
+       } else {
+         const current=Array.from(document.querySelectorAll('[aria-label="Account"],[aria-label="Akun"]')).filter(visible);
+         if(current.length!==1 || current[0].innerText.trim()!==spec.account)return false;
+       }
     }
     return nodes.every((n,i)=>{
        const same=byName(fields[i]);

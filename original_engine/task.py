@@ -41,6 +41,7 @@ class Task:
         self._prior = None
         self._tabs = set()
         self.panel = None
+        self.pause_epoch = 0
 
     @property
     def phase(self):

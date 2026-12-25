@@ -50,7 +50,7 @@ class Channels:
                 self._app.close()
                 self._app = None
 
-    def run(self, task, spec, *, platform, actor, chat_id, chat_type, observe=False):
+    def run(self, task, spec, *, platform, actor, chat_id, chat_type, observe=False, proof=None):
         if self.closed:
             raise EngineError('channel_offline')
         if observe and platform != 'telegram':
@@ -75,7 +75,7 @@ class Channels:
                     except Exception:
                         raise EngineError('channel_offline') from None
                 app = self._app
-            if observe:
+            if observe or proof is not None:
                 launch = None
 
                 def notify(state):
@@ -89,7 +89,11 @@ class Channels:
                         raise EngineError('channel_offline')
 
                 try:
-                    return wait_for(task, spec, announce=notify)
+                    if observe:
+                        return wait_for(task, spec, announce=notify)
+                    return prompt(
+                        task, actor, spec, lambda r: app.present(r, self.post), proof=proof, announce=notify
+                    )
                 finally:
                     if launch:
                         app.launches.drop(launch)
@@ -98,6 +102,10 @@ class Channels:
             if platform != 'desktop' and (not sys.stdin or not sys.stdin.isatty()):
                 raise EngineError('interactive_terminal_required')
             return prompt(
-                task, 'local:' + str(os.getuid()), spec, desktop if platform == 'desktop' else terminal
+                task,
+                'local:' + str(os.getuid()),
+                spec,
+                desktop if platform == 'desktop' else terminal,
+                proof=proof,
             )
         raise EngineError('unsupported_channel')

@@ -65,6 +65,7 @@ SCHEMA = {
             'target': {'type': 'string', 'description': 'Owned tab ID for inspect.'},
             'proof': {
                 'type': 'object',
+                'description': 'For wait_for or automatic verification after private_input. Same HTTPS site and account; match an expected heading or status.',
                 'properties': {
                     **{k: {'type': 'string'} for k in ('origin', 'expect', 'account')},
                     'seconds': {'type': 'integer', 'minimum': 1, 'maximum': 300},
@@ -299,13 +300,16 @@ def register_independent(ctx, provider):
 
                 observe = args['action'] == 'wait_for'
                 field = 'proof' if observe else 'private'
-                if set(args) - {'action', field, 'session'}:
+                if set(args) - {'action', field, 'session', 'proof'} or (
+                    'proof' in args and not isinstance(args['proof'], dict)
+                ):
                     raise EngineError('invalid_private_request')
                 return json.dumps(
                     channels.run(
                         task,
                         args.get(field),
                         observe=observe,
+                        proof=None if observe else args.get('proof'),
                         platform=get_session_env('HERMES_SESSION_PLATFORM', ''),
                         actor=get_session_env('HERMES_SESSION_ACTOR_ID', ''),
                         chat_id=get_session_env('HERMES_SESSION_CHAT_ID', ''),

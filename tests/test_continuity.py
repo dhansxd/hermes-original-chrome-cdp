@@ -113,3 +113,84 @@ class Controls(unittest.TestCase):
         self.assertEqual(self.task.phase, 'unconfirmed')
         with self.assertRaisesRegex(EngineError, 'task_unconfirmed'), self.task.writer():
             self.fail()
+
+    def test_private_proof_rejected_before_launch(self):
+        from original_engine.private_session import prompt
+
+        present = Mock()
+        spec = dict(origin='https://example.org', kind='password', purpose='login', field='Password')
+        proof = dict(origin=spec['origin'], expect='Home', account='Example')
+        for request, receipt in [
+            (spec, proof),
+            (dict(spec, account='Another'), proof),
+            (dict(spec, account='Example'), dict(proof, origin='https://wrong.example')),
+        ]:
+            with self.assertRaisesRegex(EngineError, 'private_proof_mismatch'):
+                prompt(self.task, 'owner', request, present, proof=receipt)
+        present.assert_not_called()
+        self.relay._inventory.assert_not_called()
+
+    def test_channel_passes_proof_through_without_chat_fallback(self):
+        from original_engine.channels import Channels, desktop
+
+        channels = Channels(lambda: {}, Mock())
+        spec = dict(origin='https://example.org', kind='password', purpose='document', field='Document')
+        proof = dict(origin=spec['origin'], expect='Open')
+        with patch('original_engine.channels.prompt', return_value={'site_result': 'verified'}) as submit:
+            out = channels.run(
+                self.task, spec, platform='desktop', actor='', chat_id='', chat_type='', proof=proof
+            )
+        self.assertEqual(out['site_result'], 'verified')
+        self.assertIs(submit.call_args.args[3], desktop)
+        self.assertEqual(submit.call_args.kwargs['proof'], proof)
+        channels.post.assert_not_called()
+
+    def test_interruption_invalidates_prior_success_sample(self):
+        from original_engine.continuity import observe_attached
+
+        for cause in ('pause', 'dialog'):
+            attempts = []
+
+            def probe(*_):
+                attempts.append(True)
+                if len(attempts) == 2:
+                    if cause == 'pause':
+                        self.assertEqual(self.action('pause', 0), 'paused')
+                        self.assertEqual(self.action('resume', 1), 'resumed')
+                    else:
+                        self.relay.dialog_sessions.add('sid')
+                if len(attempts) == 3:
+                    self.relay.dialog_sessions.clear()
+                return 'verified', 'same'
+
+            with patch('original_engine.continuity.page_status', side_effect=probe):
+                result = observe_attached(self.task, self.relay, 'sid', {'seconds': 1}, interval=0)
+            self.assertEqual(result['status'], 'verified')
+            self.assertEqual(len(attempts), 4)
+
+    def test_private_modal_without_general_clients_and_engine_removal(self):
+        import relay
+        from original_engine.private_session import private_page
+
+        self.relay.clients = {}
+        self.relay.wire.call.return_value = dict(sessionId='sid')
+        self.relay.owned = {'tab'}
+
+        def event(sid, verb):
+            relay.ChromeSession._event(self.relay, dict(method='Page.javascriptDialog' + verb, sessionId=sid))
+
+        with self.assertRaisesRegex(EngineError, 'engine_not_installed'):
+            with private_page(self.task):
+                self.assertTrue(self.relay.private_phase)
+                event('peer', 'Opening')
+                self.assertFalse(self.relay.dialog_sessions)
+                event('sid', 'Opening')
+                self.assertEqual(self.relay.dialog_sessions, {'sid'})
+                event('sid', 'Closed')
+                self.assertFalse(self.relay.dialog_sessions)
+                event('sid', 'Opening')
+                self.task.engine.python = self.task.identity.workspace / 'removed'
+        self.assertFalse(self.relay.dialog_sessions)
+        self.assertIsNone(self.relay.private_observer)
+        self.assertFalse(self.relay.private_phase)
+        self.assertEqual(self.task.phase, 'stopped')

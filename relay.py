@@ -455,6 +455,13 @@ class ChromeSession:
                     and info.get('browserContextId') == self.context and info.get('openerId') in self.owned):
                 self.owned.add(target)
                 self.owned_pages.add(target)
+            # The private attachment has no websocket client. Track only its modal state.
+            if sid and sid == getattr(self, 'private_observer', None):
+                if method == 'Page.javascriptDialogOpening':
+                    self.dialog_sessions.add(sid)
+                    self.dialog_changed.notify_all()
+                elif method == 'Page.javascriptDialogClosed':
+                    self.dialog_sessions.discard(sid)
             clients = list(self.clients.items())
             for ws, sessions in clients:
                 if sid in sessions and method == 'Target.attachedToTarget':

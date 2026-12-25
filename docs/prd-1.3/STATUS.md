@@ -32,7 +32,7 @@ Checked = scope of task delivered, not full live scenario coverage. Gates are se
 - [ ] **T28** OTP, dialog macOS dan CAPTCHA
 - [ ] **T29** Telegram Mini App
 - [x] **T30** Desktop dan CLI · [G4](G4.md)
-- [ ] **T31** Resume tanpa perintah lanjutan
+- [x] **T31** Resume tanpa perintah lanjutan · [G4](G4.md)
 - [x] **T32** Secret generik · [G4](G4.md)
 - [ ] **T33** Hasil situs ke lokal
 - [ ] **T34** Rekonsiliasi hasil sekali tampil

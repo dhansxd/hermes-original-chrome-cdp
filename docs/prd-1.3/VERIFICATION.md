@@ -28,13 +28,13 @@ LULUS = bukti pada ruang lingkup skenario di bawah. PARSIAL = ada pengujian teta
 | V22 | LULUS | test_site_automation pilihan profil dan ganti akun; scheduled_main 8 kombinasi, pause dan ID penjadwalan tetap. |
 | V23 | LULUS | test_site_automation menguji konkurensi binding dan akun; satu ledger lintas eksekutor. |
 | V24 | LULUS | test_job_boundaries dan check_migration memutus proses di batas niat/aksi/hasil; tidak ada replay, revoke berlaku. |
-| V25 | TERHALANG | Google Password Manager, Apple Passwords dan passkey akun nyata tidak diakses. Pemilih native dipertahankan, bukan bukti login. |
-| V26 | PARSIAL | Dua kolom signup HTTPS terikat, tidak ada submit dari prompt. Generator, auto-submit dan alur akun dua langkah nyata belum dilalui. |
+| V25 | PARSIAL | private_outcome_chrome: sesi yang benar tidak membuka form, akun salah sebelum dan sesudah input ditolak. Google, Apple dan passkey belum diuji dengan akun nyata. |
+| V26 | PARSIAL | Pasangan signup HTTPS, generator dengan store uji, transisi situs dan langkah kedua, tanpa submit plugin. Belum seluruh kombinasi/error akun riil. |
 | V27 | PARSIAL | Kode privat pada field OTP dan TTL berbeda, tidak disimpan. TOTP, SMS, email dan magic link akun nyata tidak diuji. |
 | V28 | TERHALANG | Tidak ada perbandingan setara (a) macOS (b) CAPTCHA (c) verifikasi pengguna. Observasi hasil situs bukan pengganti pembuktian (a/b). |
 | V29 | PARSIAL | HTTPS lokal, bentuk Mini App, kegagalan pengiriman, GUI Chrome uji dan PTY. Belum ada perangkat Telegram di luar jaringan atau Desktop Hermes nyata. |
 | V30 | LULUS | test_private_identity, test_private_channels, mini_chrome dan private_chrome: TTL, salah pemilik, klaim ulang dan target berubah ditolak. Identitas uji sintetis. |
-| V31 | PARSIAL | wait_for bukti ganda, pause saat reload, pembatalan, penolakan replay dan kegagalan. Belum ada kelanjutan lintas restart gateway. |
+| V31 | LULUS | [G4](G4.md) 8 hasil di Chrome; batal, refresh, putus dan TTL. Tiga proses HTTPS dihentikan paksa; satu pengiriman saja, callback lama ditolak. Tidak meneruskan rahasia setelah restart. |
 | V32 | PARSIAL | Field PIN, passphrase, password dokumen dan API key di HTTPS nyata pada situs uji; item lintas scope dan locked diuji di backend uji saja. |
 | V33 | PARSIAL | provision mengikat identitas dan bukti proyek di Chrome; 1 penerbitan uji berulang 2 kali, bukan proyek eksternal atau penyimpanan sistem sungguhan. |
 | V34 | PARSIAL | test_receipt bentrok, mask, kegagalan simpan, callback terlambat, no replay. Penyedia langsung sekali tampil belum tersedia. |

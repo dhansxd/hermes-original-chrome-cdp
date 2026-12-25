@@ -25,7 +25,7 @@ def page_status(task, relay, sid, spec):
         return relay.wire.call(method, params or {}, sid, timeout=2)
 
     frame = call('Page.getFrameTree')['frameTree']['frame']
-    world = call('Page.createIsolatedWorld', dict(frameId=frame['id']))
+    world = call('Page.createIsolatedWorld', dict(frameId=frame['id'], worldName='original-chrome-outcome'))
     reply = call(
         'Runtime.evaluate',
         dict(
@@ -46,10 +46,14 @@ def page_status(task, relay, sid, spec):
         'account_mismatch',
     ):
         raise EngineError('verification_unavailable')
+    if status == 'verified':
+        current = call('Page.getFrameTree')['frameTree']['frame']
+        if (frame['id'], frame['loaderId']) != (current['id'], current['loaderId']):
+            return 'not_ready', None
     return status, (frame['id'], frame['loaderId'])
 
 
-def wait_for(task, spec, *, announce=None, interval=0.35):
+def validate_proof(spec):
     if (
         not isinstance(spec, dict)
         or set(spec) - {'origin', 'expect', 'account', 'seconds'}
@@ -70,62 +74,92 @@ def wait_for(task, spec, *, announce=None, interval=0.35):
         or '\\' in parsed.netloc
     ):
         raise EngineError('invalid_wait')
+
+
+def wait_for(task, spec, *, announce=None, interval=0.35):
+    validate_proof(spec)
     with private_page(task) as (relay, sid, target):
-        with task._state:
-            if task.phase != 'active':
-                raise EngineError('task_cancelled')
-            task._phase = 'observing'
-        last = None
-        notified = False
-        status = 'expired'
-        deadline = task.clock() + spec.get('seconds', 90)
-        try:
-            while task.clock() < deadline:
-                phase = task.phase
-                if phase == 'paused':
-                    last = None
-                elif phase != 'observing':
-                    status = phase
-                    break
-                else:
-                    try:
-                        state, doc = page_status(task, relay, sid, spec)
-                    except EngineError:
-                        raise
-                    except Exception:
-                        # A navigation may invalidate the context while it is being queried.
-                        # Never treat it as proof or run any page action.
-                        state, doc = 'not_ready', None
-                    if state in ('wrong_origin', 'account_mismatch', 'ambiguous'):
-                        status = state
-                        break
-                    if state == 'verified':
-                        if last == doc and doc and task.clock() < deadline and not task.popup():
-                            status = 'verified'
-                            break
-                        last = doc
-                    else:
-                        last = None
-                        if not notified and announce:
-                            notified = True
-                            announce(state)
-                time.sleep(min(interval, max(0, deadline - task.clock())))
-        finally:
+        return observe_attached(task, relay, sid, spec, announce=announce, interval=interval)
+
+
+def observe_attached(task, relay, sid, spec, *, announce=None, interval=0.35):
+    """Continue on the original private attachment; never reopen the general relay between phases."""
+    with task._state:
+        if task.phase != 'active':
+            raise EngineError('task_cancelled')
+        task._phase = 'observing'
+    last = None
+    notified = False
+    status = 'expired'
+    deadline = task.clock() + spec.get('seconds', 90)
+    try:
+        while task.clock() < deadline:
             with task._state:
-                if task._phase == 'observing':
-                    task._phase = 'active' if status == 'verified' else 'unconfirmed'
+                phase, epoch = task.phase, task.pause_epoch
+            if phase == 'paused':
+                last = None
+            elif phase != 'observing':
+                status = phase
+                break
+            else:
+                try:
+                    state, doc = page_status(task, relay, sid, spec)
+                except EngineError:
+                    raise
+                except Exception:
+                    # A navigation may invalidate the context while it is being queried.
+                    # Never treat it as proof or run any page action.
+                    state, doc = 'not_ready', None
+                if state in ('wrong_origin', 'account_mismatch', 'ambiguous'):
+                    status = state
+                    break
+                if state == 'verified':
+                    sample = (doc, epoch)
+                    if doc and last == sample and not task.popup():
+                        with task._state, relay.lock:
+                            if relay.closed or relay.disconnected:
+                                raise EngineError('relay_lost')
+                            if (
+                                not relay.dialog_sessions
+                                and task.clock() < deadline
+                                and task._phase == 'observing'
+                                and task.pause_epoch == epoch
+                            ):
+                                status = 'verified'
+                                break
+                        last = None
+                    else:
+                        last = sample
                 else:
-                    if task._phase == 'paused':
-                        task._prior = 'unconfirmed'
-                    status = task._phase
-        return dict(
-            success=status == 'verified',
-            executor='independent',
-            status=status,
-            site_result=status,
-            notified=notified,
-            submits=0,
-        )
+                    last = None
+                    if not notified and announce:
+                        notified = True
+                        announce(state)
+            time.sleep(min(interval, max(0, deadline - task.clock())))
+    finally:
+        with task._state, relay.lock:
+            if task._phase == 'observing':
+                if status == 'verified' and (
+                    task.pause_epoch != epoch
+                    or relay.dialog_sessions
+                    or relay.disconnected
+                    or relay.closed
+                    or task.clock() >= deadline
+                ):
+                    status = 'unconfirmed'
+                task._phase = 'active' if status == 'verified' else 'unconfirmed'
+            else:
+                if task._phase == 'paused':
+                    task._prior = 'unconfirmed'
+                status = task._phase
+    return dict(
+        success=status == 'verified',
+        executor='independent',
+        status=status,
+        site_result=status,
+        notified=notified,
+        submits=0,
+    )
 
 
 _PROOF = r"""spec=>{

@@ -106,6 +106,7 @@ class Panel:
                     if task.phase not in ('active', 'observing'):
                         return 'unavailable'
                     task._prior = task.phase
+                    task.pause_epoch += 1
                     task._phase = 'paused'
                     request = task.pending
                 if request:
