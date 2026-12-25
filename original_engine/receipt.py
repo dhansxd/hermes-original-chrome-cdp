@@ -52,6 +52,8 @@ def receive_new(identity, target, document, order, source, *, active, vault=None
         key(order.account, order.field, order.project),
     )
     vault = vault or Vault(workspace)
+    if vault.workspace != workspace.resolve():
+        return dict(success=False, creation='not_attempted', storage='unavailable', label=order.label)
     ref = vault.reference(d, identity.device, order.label)
     ledger = workspace / 'automations.sqlite3'
     if ledger.is_symlink():
@@ -68,7 +70,18 @@ def receive_new(identity, target, document, order, source, *, active, vault=None
             row = db.execute('SELECT binding,storage FROM private_receipts WHERE id=?', (receipt,)).fetchone()
             if row and row[0] != bound:
                 return 'different_destination'
-            return row[1] if row else 'not_received'
+            if row is None:
+                return 'not_received'
+            known = (
+                'verified',
+                'unconfirmed',
+                'not_available',
+                'saved_unverified',
+                'label_exists',
+                'locked',
+                'unavailable',
+            )
+            return row[1] if row[1] in known else 'unconfirmed'
 
         def record(value):
             with db:
@@ -79,7 +92,11 @@ def receive_new(identity, target, document, order, source, *, active, vault=None
         def inspect():
             if status() == 'different_destination':
                 return 'destination_changed'
+            if not active():
+                return 'inactive'
             result = source.state(order)
+            if vault.backend is None and result == 'ready':
+                return 'not_attempted' if status() == 'not_received' else 'held'
             return result if result in ('ready', 'verified') else 'unavailable'
 
         def issue():
@@ -143,6 +160,8 @@ def receive_new(identity, target, document, order, source, *, active, vault=None
         except Exception:
             site = 'unconfirmed'
         storage = status()
+        if site == 'not_attempted':
+            storage = 'unavailable'
         return dict(
             success=site == 'verified' and storage == 'verified',
             creation=site,

@@ -123,6 +123,58 @@ class PrivateIdentity(unittest.TestCase):
             [x.args[0] for x in backend.perform.call_args_list], ['add', 'add', 'apply', 'update', 'delete']
         )
 
+    def test_foreign_or_malformed_reference_never_reaches_backend(self):
+        backend = Mock()
+        vault = Vault(self.workspace, backend)
+        first = vault.reference(self.d, 'local', 'label')
+        foreign = Vault(self.workspace / 'elsewhere', backend).reference(self.d, 'local', 'label')
+        for ref in (
+            foreign,
+            replace(first, item='0' * 64),
+            replace(first, service=first.service + '\0suffix'),
+            replace(first, item='*'),
+            replace(first, scope=''),
+            replace(first, item=1234),
+            None,
+        ):
+            self.assertEqual(vault.apply(ref, Mock()), 'invalid_reference')
+            self.assertEqual(vault.save(ref, 'test'), 'invalid_reference')
+            self.assertEqual(vault.save(ref, 'test', replace=True), 'invalid_reference')
+            self.assertEqual(vault.remove(ref), 'invalid_reference')
+        self.assertEqual(vault.save(first, 'test', replace='false'), 'invalid_action')
+        backend.perform.assert_not_called()
+
+    def test_backend_diagnostics_or_late_callbacks_never_delivered(self):
+        marker = secrets.token_urlsafe(18)
+        backend = Mock()
+        vault = Vault(self.workspace, backend)
+        ref = vault.reference(self.d, 'local', 'label')
+        sink = Mock(return_value=True)
+        backend.perform.side_effect = [marker, RuntimeError(marker), {'message': marker}, 'used']
+        self.assertEqual(vault.save(ref, marker), 'unconfirmed')
+        self.assertEqual(vault.apply(ref, sink), 'unconfirmed')
+        self.assertEqual(vault.remove(ref), 'unconfirmed')
+        self.assertEqual(vault.apply(ref, sink), 'unconfirmed')
+        self.assertFalse(backend.perform.call_args.kwargs['consume'](marker))
+        sink.assert_not_called()
+
+        def deliver(*args, consume):
+            self.assertTrue(consume(marker))
+            self.assertFalse(consume(marker))
+            return 'used'
+
+        backend.perform.side_effect = deliver
+        self.assertEqual(vault.apply(ref, sink), 'used')
+        sink.assert_called_once_with(marker)
+
+    def test_unavailable_backend_does_not_disable_use_once(self):
+        with patch('original_engine.vault.Keychain', side_effect=OSError('unavailable')):
+            vault = Vault(self.workspace)
+        ref = vault.reference(self.d, 'local', 'label')
+        self.assertEqual(vault.save(ref, 'test'), 'keychain_unavailable')
+        self.assertEqual(vault.apply(ref, Mock()), 'keychain_unavailable')
+        self.assertEqual(vault.remove(ref), 'keychain_unavailable')
+
     @unittest.skipUnless(sys.platform == 'darwin', 'macOS only')
     def test_security_framework_query_construction_without_calling_users_store(self):
         backend = Keychain()

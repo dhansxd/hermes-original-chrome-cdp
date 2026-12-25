@@ -164,6 +164,8 @@ def prompt(task, owner, spec, present, *, vault=None, proof=None, announce=None)
         label = spec.get('label')
         if label:
             vault = vault or Vault(task.identity.workspace)
+            if vault.workspace != task.identity.workspace.resolve():
+                raise EngineError('invalid_storage_scope')
             ref = vault.reference(d, task.identity.device, label)
 
         def current():
@@ -172,7 +174,12 @@ def prompt(task, owner, spec, present, *, vault=None, proof=None, announce=None)
 
         def use(value):
             nonlocal attempted
-            if task.phase != 'active' or request.deadline <= request._clock():
+            if (
+                attempted
+                or task.phase != 'active'
+                or request.status != 'processing'
+                or request.deadline <= request._clock()
+            ):
                 return False
             task.guard()
             attempted = True
@@ -183,7 +190,7 @@ def prompt(task, owner, spec, present, *, vault=None, proof=None, announce=None)
             if current() != destination:
                 return False
             ok = use(value)
-            if ok and save:
+            if ok and save and task.phase == 'active':
                 try:
                     storage = vault.save(ref, value)
                 except Exception:
@@ -194,7 +201,7 @@ def prompt(task, owner, spec, present, *, vault=None, proof=None, announce=None)
             nonlocal storage
             if action == 'stored':
                 storage = vault.apply(ref, use)
-                return storage == 'used'
+                return storage == 'used' and attempted
             if action == 'generate' and destination.purpose == 'signup':
                 password = secrets.token_urlsafe(24) + '!5aB'
                 storage = vault.save(ref, password)
@@ -218,6 +225,7 @@ def prompt(task, owner, spec, present, *, vault=None, proof=None, announce=None)
                 raise EngineError('task_cancelled')
             task.pending = request
         returned = False
+        retryable = False
         try:
             channel_status = present(request)
             returned = True
@@ -243,6 +251,15 @@ def prompt(task, owner, spec, present, *, vault=None, proof=None, announce=None)
                     task._phase = 'unconfirmed'
                 elif (
                     task._phase == 'active'
+                    and status == 'unconfirmed'
+                    and not attempted
+                    and storage in ('locked', 'keychain_unavailable', 'not_found', 'label_exists')
+                ):
+                    # No value reached the page. A *new* private request may try again
+                    # after the user fixes storage. Never reuse a callback or choose another source.
+                    retryable = True
+                elif (
+                    task._phase == 'active'
                     and status != 'used'
                     and not (proof is not None and attempted and status == 'unconfirmed')
                 ):
@@ -260,6 +277,7 @@ def prompt(task, owner, spec, present, *, vault=None, proof=None, announce=None)
         status='filled' if status == 'used' else status,
         storage=storage,
         site_result='not_verified',
+        **({'retry': 'new_private_request'} if retryable else {}),
     )
 
 

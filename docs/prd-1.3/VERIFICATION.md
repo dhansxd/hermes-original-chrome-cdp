@@ -35,7 +35,7 @@ LULUS = bukti pada ruang lingkup skenario di bawah. PARSIAL = ada pengujian teta
 | V29 | PARSIAL | main_channels: dispatcher H1–H4, HTTPS lokal, Mini App bertanda tangan uji, GUI Chrome dan PTY. Uji kegagalan kirim terpisah. Belum ada perangkat Telegram di luar jaringan atau Desktop Hermes nyata. |
 | V30 | LULUS | test_private_identity, test_private_channels, mini_chrome dan private_chrome: TTL, salah pemilik, klaim ulang dan target berubah ditolak. Identitas uji sintetis. |
 | V31 | LULUS | [G4](G4.md) 8 hasil di Chrome; batal, refresh, putus dan TTL. Tiga proses HTTPS dihentikan paksa; satu pengiriman saja, callback lama ditolak. Tidak meneruskan rahasia setelah restart. |
-| V32 | PARSIAL | Field PIN, passphrase, password dokumen dan API key di HTTPS nyata pada situs uji; item lintas scope dan locked diuji di backend uji saja. |
+| V32 | PARSIAL | Field PIN, passphrase, password dokumen dan API key di HTTPS nyata pada situs uji; private_storage_chrome: 7 permintaan, 3 kegagalan sebelum pengisian, 4 bukti situs dan 0 submit. Penyimpanan di memori uji, bukan Keychain harian. |
 | V33 | PARSIAL | provision mengikat identitas dan bukti proyek di Chrome; 1 penerbitan uji berulang 2 kali, bukan proyek eksternal atau penyimpanan sistem sungguhan. |
 | V34 | PARSIAL | test_receipt bentrok, mask, kegagalan simpan, callback terlambat, no replay. Penyedia langsung sekali tampil belum tersedia. |
 | V35 | PARSIAL | [G4](G4.md): 30 penanda, 20 interupsi pada permukaan Mini App, pemeriksaan sebagian berkas, workspace, keluaran alat, argumen dan terminal. Tiga akses bersaing ditolak H3/H4. 3 gambar UI terisolasi diperiksa visual; belum seluruh sink crash, telemetry, WebView dan native. |

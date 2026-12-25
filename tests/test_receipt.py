@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from dataclasses import replace
 from pathlib import Path
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from original_engine.receipt import Creation, receive_new
@@ -79,6 +79,24 @@ class Receipts(unittest.TestCase):
             if f.is_file():
                 self.assertNotIn(issuer.marker.encode(), f.read_bytes())
         return result
+
+    def test_no_new_issuance_without_bound_workspace_storage(self):
+        issuer = Issuer()
+        with patch('original_engine.vault.Keychain', side_effect=OSError('unavailable')):
+            for vault in (Vault(self.root), Vault(self.root / 'other', Store())):
+                result = receive_new(
+                    self.identity, 'tab', 'doc', self.order, issuer, active=lambda: True, vault=vault
+                )
+                self.assertEqual((result['creation'], result['storage']), ('not_attempted', 'unavailable'))
+        self.assertEqual(issuer.calls, 0)
+
+    def test_reconciliation_when_storage_offline_keeps_creation_result(self):
+        issuer = Issuer()
+        self.assertTrue(self.issue(issuer, Store())['success'])
+        with patch('original_engine.vault.Keychain', side_effect=OSError('unavailable')):
+            result = receive_new(self.identity, 'tab', 'doc', self.order, issuer, active=lambda: True)
+        self.assertEqual((result['creation'], result['storage']), ('verified', 'verified'))
+        self.assertEqual(issuer.calls, 1)
 
     def test_retry_add_only_never_create_twice(self):
         issuer = Issuer()

@@ -1,6 +1,7 @@
 """Purpose-bound Keychain storage. No global search, listing or plaintext tool API."""
 
 import ctypes as c
+import re
 import sys
 from contextlib import ExitStack
 from dataclasses import dataclass
@@ -8,20 +9,52 @@ from dataclasses import dataclass
 from .effects import key
 
 
+_PREFIX = 'org.original-chrome.private.v1.'
+_HEX = re.compile('[a-f0-9]{64}')
+_COMMON = frozenset(('locked', 'cancelled', 'keychain_unavailable', 'unavailable', 'unconfirmed'))
+_RESULTS = {
+    'add': _COMMON | {'saved', 'label_exists'},
+    'update': _COMMON | {'updated', 'not_found'},
+    'delete': _COMMON | {'deleted', 'not_found'},
+    'apply': _COMMON | {'used', 'not_found', 'invalid_item'},
+}
+
+
 @dataclass(frozen=True)
 class Reference:
     service: str
     item: str
+    scope: str = ''
+
+    def valid(self):
+        return (
+            type(self.service) is str
+            and self.service.startswith(_PREFIX)
+            and _HEX.fullmatch(self.service[len(_PREFIX) :]) is not None
+            and type(self.item) is str
+            and _HEX.fullmatch(self.item) is not None
+            and type(self.scope) is str
+            and _HEX.fullmatch(self.scope) is not None
+        )
 
 
 class Vault:
     def __init__(self, workspace, backend=None):
         self.workspace = workspace.resolve()
-        self.backend = backend or Keychain()
+        self.backend = backend
+        if backend is None:
+            try:
+                self.backend = Keychain()
+            except (OSError, RuntimeError, AttributeError):
+                # Keep private one-shot input usable even without local storage.
+                pass
 
     def reference(self, destination, device, label):
         if (
-            not label
+            not isinstance(device, str)
+            or not device
+            or not device.isprintable()
+            or not label
             or not isinstance(label, str)
             or not label.strip()
             or not label.isprintable()
@@ -39,18 +72,63 @@ class Vault:
             destination.kind,
             destination.context,
         )
-        return Reference('org.original-chrome.private.v1.' + service, key(label))
+        service = _PREFIX + service
+        item = key(label)
+        return Reference(service, item, key(str(self.workspace), service, item))
+
+    def _perform(self, action, ref, **kwargs):
+        if (
+            not isinstance(ref, Reference)
+            or not ref.valid()
+            or ref.scope != key(str(self.workspace), ref.service, ref.item)
+        ):
+            return 'invalid_reference'
+        if self.backend is None:
+            return 'keychain_unavailable'
+        try:
+            result = self.backend.perform(action, ref, **kwargs)
+            # Never pass backend diagnostics, exception text or arbitrary return data to a tool.
+            if type(result) is str and result in _RESULTS[action]:
+                return result
+        except Exception:
+            pass
+        return 'unconfirmed'
 
     def save(self, ref, value, *, replace=False):
         if not isinstance(value, str) or not 1 <= len(value) <= 8192:
             return 'empty_or_invalid'
-        return self.backend.perform('update' if replace else 'add', ref, value=value)
+        if type(replace) is not bool:
+            return 'invalid_action'
+        return self._perform('update' if replace else 'add', ref, value=value)
 
     def remove(self, ref):
-        return self.backend.perform('delete', ref)
+        return self._perform('delete', ref)
 
     def apply(self, ref, consume):
-        return self.backend.perform('apply', ref, consume=consume)
+        from threading import Lock
+
+        guard = Lock()
+        open_callback, used, accepted = True, False, False
+
+        def once(value):
+            nonlocal used, accepted
+            with guard:
+                if not open_callback or used:
+                    return False
+                used = True
+                if not isinstance(value, str) or not 1 <= len(value) <= 8192:
+                    return False
+                accepted = consume(value) is True
+                return accepted
+
+        try:
+            outcome = self._perform('apply', ref, consume=once)
+        finally:
+            with guard:
+                open_callback = False
+        if outcome == 'used' and not accepted or outcome != 'used' and used:
+            return 'unconfirmed'
+        return outcome
 
 
 class Keychain:
@@ -127,8 +205,7 @@ class Keychain:
     def perform(self, operation, ref, *, value=None, consume=None):
         if (
             not isinstance(ref, Reference)
-            or not ref.service.startswith('org.original-chrome.private.v1.')
-            or not ref.item
+            or not ref.valid()
             or operation not in ('add', 'update', 'delete', 'apply')
         ):
             return 'invalid_reference'
