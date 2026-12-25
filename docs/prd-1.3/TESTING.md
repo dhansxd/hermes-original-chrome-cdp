@@ -91,3 +91,13 @@ labrun core python scripts/report_draft.py "$prefix" "$lab/DRAFT.csv"
 ```
 
 The report exits 2 when either comparable warm ready or first-action p95 is over 115% of either baseline. It requires both cold and warm records for every trial and matched create/undo counts. This is not a release approval.
+
+### V35 · Dispatcher dan pemeriksaan percakapan lokal
+
+Gunakan perintah main_channels di atas untuk setiap host. Tambahan pada H3, hanya dengan model lokal yang sudah tersedia di lingkungan uji:
+
+```bash
+main python tests/main_channels.py "$lab/engine" "$lab/envs/inference/bin/python" "$lab/models/qwen"
+```
+
+Mode ini menjalankan model lokal setelah pemeriksaan argumen, hasil dispatcher dan replay ketiga percakapan melalui SessionDB. Tidak menggunakan provider model dari akun host. Lingkungan host harus menyediakan psutil. Hasil dan batas pengamatan tercatat di [G4](G4.md).

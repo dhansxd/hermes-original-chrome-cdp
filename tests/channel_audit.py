@@ -1,0 +1,185 @@
+"""Additional observation points in a disposable Hermes host. Test-only, no product hooks."""
+
+import base64
+import json
+import logging
+import os
+import stat
+import subprocess
+from contextlib import contextmanager
+from pathlib import Path
+
+import psutil
+
+
+def signatures(markers):
+    parts = set()
+    for value in markers:
+        data = value.encode()
+        parts.update(
+            (
+                data,
+                value.encode('utf-16le'),
+                value.encode('utf-16be'),
+                base64.b64encode(data).rstrip(b'='),
+                base64.urlsafe_b64encode(data).rstrip(b'='),
+            )
+        )
+    return parts
+
+
+def check(data, markers):
+    if isinstance(data, str):
+        data = data.encode()
+    assert not any(x in data for x in signatures(markers)), 'private marker in observed sink'
+
+
+def file_scan(roots, markers):
+    checked = skipped = 0
+    needles = signatures(markers)
+    overlap = max(map(len, needles))
+    for root in roots:
+        for path in root.rglob('*'):
+            try:
+                if not stat.S_ISREG(path.lstat().st_mode):
+                    continue
+                tail = b''
+                with path.open('rb') as stream:
+                    while part := stream.read(512 * 1024):
+                        block = tail + part
+                        assert not any(x in block for x in needles), 'marker in test profile'
+                        tail = block[-overlap:]
+                checked += 1
+            except OSError:
+                skipped += 1
+    return dict(files_checked=checked, unreadable_files=skipped)
+
+
+class Audit(logging.Handler):
+    def __init__(self, markers):
+        super().__init__()
+        self.markers = markers
+        self.logs = 0
+        self.found = False
+        self.args = 0
+        self.unavailable = 0
+        self.transcripts = []
+        self.events = []
+
+    def emit(self, record):
+        self.logs += 1
+        try:
+            check(self.format(record), self.markers)
+        except Exception:
+            self.found = True
+
+    def sample(self):
+        parent = psutil.Process(os.getpid())
+        for proc in [parent, *parent.children(recursive=True)]:
+            try:
+                cmd = proc.cmdline()
+            except (psutil.NoSuchProcess, psutil.AccessDenied):
+                self.unavailable += 1
+                continue
+            check(json.dumps(cmd), self.markers)
+            self.args += 1
+
+    @contextmanager
+    def host(self, source, home):
+        from hermes_cli.plugins import get_plugin_manager
+        from hermes_cli.plugins_context import PluginContext
+        from hermes_cli.plugins_manifest import parse_manifest_file
+        from hermes_state import SessionDB
+
+        manifest = parse_manifest_file(source / 'plugin.yaml', source, 'user', '')
+        ctx = PluginContext(manifest, get_plugin_manager())
+
+        def observe(**event):
+            if event.get('tool_name') == 'original_chrome':
+                self.events.append(event)
+
+        handle = ctx.register_hook('post_tool_call', observe)
+        logger = logging.getLogger()
+        previous = logger.level
+        logger.addHandler(self)
+        logger.setLevel(logging.DEBUG)
+        try:
+            with self.store(home, SessionDB):
+                yield
+        finally:
+            logger.setLevel(previous)
+            logger.removeHandler(self)
+            handle.dispose()
+
+    @contextmanager
+    def store(self, home, open_db):
+        self.db = open_db(home / 'state.db')
+        try:
+            yield
+        finally:
+            self.db.close()
+
+    def capture(self, client, channel):
+        # Persist a replay of the *actual dispatcher results* to a new host store.
+        # This is not a claim about unrelated agent-loop or remote gateway logs.
+        assert not self.found
+        events = [e for e in self.events if e.get('session_id') == client.id]
+        assert len(events) >= 2, 'post_tool_call was not observed'
+        check(json.dumps(events, default=str), self.markers)
+        self.db.create_session(client.id, source=channel)
+        self.db.append_message(client.id, 'user', content='Periksa hasil tugas browser saya.')
+        for e in events:
+            payload = e['result']
+            args = json.dumps(e['args'])
+            ref = e['tool_call_id']
+            self.db.append_message(
+                client.id,
+                'assistant',
+                content='',
+                tool_calls=[
+                    dict(id=ref, type='function', function=dict(name='original_chrome', arguments=args))
+                ],
+            )
+            self.db.append_message(
+                client.id,
+                'tool',
+                tool_name='original_chrome',
+                tool_call_id=ref,
+                content=payload if isinstance(payload, str) else json.dumps(payload),
+            )
+        conversation = self.db.get_messages_as_conversation(client.id)
+        assert len(conversation) == 2 * len(events) + 1
+        text = json.dumps(conversation, default=str)
+        check(text, self.markers)
+        assert 'verified' in text
+        self.transcripts.append(conversation)
+
+    def finish(self, local_model):
+        assert not self.found and self.logs > 0 and self.args > 0 and len(self.transcripts) == 3
+        assert len(self.events) == 8
+        check(json.dumps(self.events, default=str), self.markers)
+        check(json.dumps(self.transcripts, default=str), self.markers)
+        calls = 0
+        if local_model:
+            python, model = local_model
+            result = subprocess.run(
+                [python, '-I', '-B', Path(__file__).with_name('channel_model.py'), model],
+                input=json.dumps(self.transcripts, default=str),
+                capture_output=True,
+                text=True,
+                timeout=180,
+            )
+            assert result.returncode == 0, 'local model check failed'
+            check(result.stdout, self.markers)
+            check(result.stderr, self.markers)
+            replies = json.loads(result.stdout)
+            assert len(replies) == 3 and all(r['tokens'] > 0 and r['rendered'] for r in replies)
+            calls = len(replies)
+        return dict(
+            hook_results=len(self.events),
+            transcripts=len(self.transcripts),
+            log_records=self.logs,
+            argv_samples=self.args,
+            transient_or_unavailable_processes=self.unavailable,
+            local_model_calls=calls,
+        )

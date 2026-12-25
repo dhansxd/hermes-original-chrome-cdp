@@ -25,6 +25,7 @@ from hermes_agent.compat import install
 
 install()
 
+from channel_audit import Audit, file_scan
 from isolated_chrome import browser, server, TestSession
 from native_host import Task, test_host
 from private_chrome import local_tls
@@ -86,7 +87,7 @@ def call(client, route, params):
             clear_session_vars(bound)
 
 
-def run(runtime):
+def run(runtime, local_model=()):
     if os.getenv('OC_DISPOSABLE_TEST') != 'yes':
         raise RuntimeError('isolated test home required')
     with TemporaryDirectory() as directory:
@@ -122,7 +123,12 @@ def run(runtime):
             markers = []
             public = []
             done = []
-            with test_host(home, package, settings=settings) as provider, transport(notices):
+            audit = Audit(markers)
+            with (
+                test_host(home, package, settings=settings) as provider,
+                transport(notices),
+                audit.host(package, home),
+            ):
                 provider.data = lab.data
                 adapter = sys.modules[type(provider).__module__]
 
@@ -154,6 +160,8 @@ def run(runtime):
                             state = call(client, route, dict(action='inspect'))
                             assert state.get('success'), state.get('error')
                             (task,) = provider.independent.values()
+                            first_client = task.engine.fixed.process
+                            audit.sample()
                             target = state['target']
                             base = type(task).__module__.rsplit('.', 1)[0]
                             channels = sys.modules[base + '.channels']
@@ -216,6 +224,8 @@ def run(runtime):
                                 if job.done():
                                     raise AssertionError((name, job.result().get('error', 'ended')))
                                 assert task.engine.relay.private_phase and not task.engine.relay.clients
+                                assert first_client.poll() is not None
+                                audit.sample()
                                 if name == 'cli':
                                     assert private_windows.empty() and notices.empty()
                                     assert not termios.tcgetattr(slave)[3] & termios.ECHO
@@ -276,6 +286,8 @@ def run(runtime):
                                     if not notices.empty():
                                         public.append(notices.get())
                                 assert not task.engine.relay.private_phase and task.engine.target == target
+                                audit.capture(client, name)
+                                audit.sample()
                                 done.append(name)
                         finally:
                             if pane:
@@ -287,26 +299,16 @@ def run(runtime):
                         assert not provider.sessions
             assert Site.submissions == 0 and Site.loaded == 3
             assert all(value not in json.dumps(public) for value in markers)
-            inspected = 0
-            for file in list(root.rglob('*')) + list(lab.data.rglob('*')):
-                if file.is_symlink() or not file.is_file() or file.stat().st_size > 16000000:
-                    continue
-                try:
-                    content = file.read_bytes()
-                except OSError:
-                    continue
-                inspected += 1
-                assert not any(m.encode() in content for m in markers), (
-                    'raw marker outside input',
-                    file.suffix,
-                )
+            files = file_scan((root, lab.data), markers)
+            results = audit.finish(local_model)
             print(
                 json.dumps(
                     dict(
                         channels=done,
                         site_evidence=Site.loaded,
                         plugin_submits=0,
-                        files_checked=inspected,
+                        **files,
+                        **results,
                         raw_markers=0,
                         real_host_dispatch=True,
                     )
@@ -315,4 +317,4 @@ def run(runtime):
 
 
 if __name__ == '__main__':
-    run(Path(sys.argv[1]).resolve())
+    run(Path(sys.argv[1]).resolve(), sys.argv[2:])
