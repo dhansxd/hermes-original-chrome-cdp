@@ -50,12 +50,13 @@ class Harness:
 
     _entry = 'from browser_harness.run import main; raise SystemExit(main())'
 
-    def __init__(self, python, relay, *, timeout=30):
+    def __init__(self, python, relay, *, timeout=30, dialog_wait=600):
         self.python = Path(python)
         if not self.python.is_absolute() or not self.python.is_file():
             raise EngineError('engine_not_installed')
         self.relay = relay
         self.timeout = timeout
+        self.dialog_wait = dialog_wait
         self.lock = threading.RLock()
         self.aborted = threading.Event()
         self._state = threading.Lock()
@@ -182,11 +183,39 @@ class Harness:
         self._check(target)
         return not relay.dialog_sessions and not relay.private_phase
 
+    def _exchange(self, client, payload, budget):
+        """Continue the same IPC exchange during a task-owned JavaScript dialog.
+
+        Never restart a command, extend a form lifetime, or supply a dialog answer.
+        The underlying browser or host can still end a pending operation sooner.
+        """
+        start = time.monotonic()
+        deadline = start + budget
+        remaining = self.dialog_wait
+        while True:
+            try:
+                return client.communicate(payload, timeout=min(0.25, deadline - start))[0]
+            except subprocess.TimeoutExpired:
+                # communicate resumes its original pipe I/O. Never pass input twice.
+                payload = None
+                now = time.monotonic()
+                if self.relay.dialog_sessions and not self.aborted.is_set():
+                    extra = min(remaining, now - start)
+                    deadline += extra
+                    remaining -= extra
+                if now >= deadline or self.aborted.is_set():
+                    raise
+                start = now
+
     def _call(self, operation, *, target=None, **params):
         # Only internal verbs. No Python or JS supplied by the host/user.
         with self.lock:
             if self.proc is None:
                 raise EngineError('engine_lost')
+            if self.relay.dialog_sessions:
+                # JavaScript is suspended. A read is not harmless: it can exhaust the
+                # command timeout and incorrectly poison the only writer.
+                raise EngineError('dialog_pending')
             target = target or self.target
             self._check(target)
             request = json.dumps(dict(operation=operation, target=target, **params), allow_nan=False)
@@ -205,9 +234,9 @@ class Harness:
                     stderr=subprocess.DEVNULL,
                 )
             try:
-                output = client.communicate(
-                    source.encode(), timeout=(180 if operation == 'installed' else self.timeout)
-                )[0]
+                output = self._exchange(
+                    client, source.encode(), 180 if operation == 'installed' else self.timeout
+                )
             except subprocess.TimeoutExpired:
                 client.kill()
                 client.communicate()

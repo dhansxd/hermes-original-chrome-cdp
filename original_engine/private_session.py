@@ -24,6 +24,8 @@ _TYPES = {
 def private_page(task):
     """Drain the general executor and deny every relay client until the field binding is released."""
     with task.writer():
+        if task.router.decisions.pending:
+            raise EngineError('dialog_outcome_pending')
         old = task.engine
         relay = old.relay
         target = old.target
@@ -58,7 +60,7 @@ def private_page(task):
                     relay.dialog_sessions.discard(sid)
                 try:
                     if task._phase != 'stopped' and not relay.closed:
-                        fresh = Harness(old.python, relay, timeout=old.timeout)
+                        fresh = Harness(old.python, relay, timeout=old.timeout, dialog_wait=old.dialog_wait)
                         fresh.target = target
                         task.engine = task.router.engine = fresh
                 except EngineError:

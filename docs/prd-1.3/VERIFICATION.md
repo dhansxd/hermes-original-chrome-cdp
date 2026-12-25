@@ -44,7 +44,7 @@ LULUS = bukti pada ruang lingkup skenario di bawah. PARSIAL = ada pengujian teta
 | V38 | GAGAL | [G5](G5.md): p95 hangat dan reduksi enumerasi memenuhi ambang uji, korpus baru native 21/30 dan mandiri 27/30, cakupan kanal dan corpus nyata belum lengkap. |
 | V39 | PARSIAL | Chrome asli terisolasi, example.com, transfer_chrome unggah dan unduh lokal 1/1, isi cocok. Windows, paket harian, transfer eksternal, login ponsel dan proyek eksternal tidak diaktifkan. |
 | V40 | TERHALANG | Keputusan G5 tahan. [G6](G6.md) membutuhkan izin aktivasi lain dan data observasi; keduanya tidak ada. |
-| V41 | PARSIAL | [G4](G4.md): banner cookie dan popup anak, dua modal HTML bertumpuk, dialog sejajar, notifikasi pasif serta tugas lain. Belum izin atau tumpukan UI Chrome/OS nyata. |
+| V41 | PARSIAL | [G4](G4.md): banner cookie dan popup anak, dua modal HTML bertumpuk, dialog sejajar, notifikasi pasif dan dua konfirmasi JavaScript aktual saat tugas lain tetap berjalan. Belum izin atau tumpukan UI Chrome/OS nyata. |
 | V42 | TERHALANG | Tidak ada uji Save/Update Google, Apple atau ekstensi asli. Penyimpanan lokal bukan pengganti hasil provider. |
 | V43 | LULUS | [G4](G4.md) H3/H4 dua tugas aktif dan Stop, batas 1–600 detik terpisah dari TTL, 26 tes OTP native/prompt per host termasuk tanpa kanal. Transport uji, bukan ponsel. |
 | V44 | LULUS | test_continuity pause ketika penulis aktif, pending dibatalkan, callback ganda ditolak, stop final. continuity_chrome jeda melewati reload. |

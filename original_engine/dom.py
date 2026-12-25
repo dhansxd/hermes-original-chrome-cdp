@@ -25,6 +25,14 @@ DOM = with_surfaces(r"""(spec => {
     page.section=selected.map(n=>items.indexOf(n)).join(',');
   }
   const layers=surfaces(document);
+  if(spec.mode==='preference'){
+    if(location.protocol!=='https:' || location.origin!==spec.origin || page.document!==spec.document)
+      return status('document_changed');
+    const modal=layers.front();
+    if(!modal)return status('ambiguous_dialog');
+    const index=spec.names.indexOf(layers.title(modal));
+    return index<0?status('dialog_needs_decision'):{status:'matched',index};
+  }
   if(spec.mode==='dialog'){
     if(location.protocol!=='https:' || location.origin!==spec.origin)return status('origin_changed');
     if(spec.document && page.document!==spec.document)return status('document_changed');
@@ -53,8 +61,10 @@ DOM = with_surfaces(r"""(spec => {
     n.click();
     return status('dispatched');
   }
-  if (layers.nodes.length)
+  if (layers.nodes.length){
+    if(spec.mode==='page'&&!title)return {status:'dialog_pending',origin:page.origin,document:page.document};
     return status('dialog_pending');
+  }
   if (find(document,'input[type=password],input[autocomplete=one-time-code],iframe[src*="captcha" i]').length)
     return status('private_or_verification');
   if (spec.mode==='page') return {status:'page',page};

@@ -315,6 +315,9 @@ def register_independent(ctx, provider):
                     session = provider.allocate_independent(choice)
                     task = provider.independent[name] = Task(identity, python, session)
                 task.router.dialog_preferences = ctx.get_config('dialog_preferences') or {}
+                limit = ctx.get_config('site_wait_seconds')
+                if limit is not None:
+                    task.engine.dialog_wait = limit if type(limit) is int and 1 <= limit <= MAX_WAIT else 0
             # A frozen page can thaw after the host's last wait event. Only a new
             # admitted check can release that hold; do not retry a previous operation.
             if task.phase == 'waiting' and not provider.resume_waiter(task):

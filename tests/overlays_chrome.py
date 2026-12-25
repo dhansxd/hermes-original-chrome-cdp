@@ -42,7 +42,7 @@ class Site(Handler):
                  <button onclick="mark('other')">OK</button></aside>"""
         elif self.path == '/passive':
             html += '<aside popover="manual" id="toast">Read only</aside><script>toast.showPopover()</script>'
-        elif self.path in ('/cookie', '/sensitive', '/delayed', '/late', '/repeat', '/changed'):
+        elif self.path in ('/cookie', '/sensitive', '/delayed', '/late', '/repeat', '/changed', '/after'):
             if self.path == '/sensitive':
                 html += '<input type="password" aria-label="Document">'
             dismiss = """mark('cookie');this.parentElement.remove();proof.innerText='Saved'"""
@@ -55,8 +55,12 @@ class Site(Handler):
             banner = f"""<section role="region" aria-label="Cookies">
                <button onclick="{dismiss}">Necessary</button>
                <button onclick="mark('wrong')">All</button></section>"""
-            if self.path == '/changed':
+            if self.path in ('/changed', '/after'):
                 html += f'<template>{banner}</template>'
+                if self.path == '/after':
+                    html += """<script>document.querySelector('button').addEventListener('click',()=>{
+                        document.body.append(document.querySelector('template').content.cloneNode(true))
+                    })</script>"""
             else:
                 html += banner
         elif self.path == '/permission':

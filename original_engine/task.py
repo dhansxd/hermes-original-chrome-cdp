@@ -175,7 +175,7 @@ class Task:
             if old.aborted.is_set():
                 # Retire the timed-out worker. The new process only checks the original receipt.
                 old.close()
-                fresh = Harness(old.python, old.relay, timeout=old.timeout)
+                fresh = Harness(old.python, old.relay, timeout=old.timeout, dialog_wait=old.dialog_wait)
                 fresh.target = old.target
                 with self._state:
                     if self.phase != 'unconfirmed':
@@ -205,6 +205,9 @@ class Task:
                 submits=0,
             )
 
+    def _active(self):
+        return self.phase == 'active' and not self.engine.relay.dialog_sessions and not self.popup()
+
     def perform(self, action, *, url=None, target=None, intent=None, catalog=None):
         if (
             action == 'act'
@@ -223,16 +226,8 @@ class Task:
                 if self.engine.proc is None:
                     self.engine.__enter__()
                 if action == 'act':
-
-                    def active():
-                        return (
-                            self.phase == 'active'
-                            and not self.engine.relay.dialog_sessions
-                            and not self.popup()
-                        )
-
-                    result = self.router.run(Intent.parse(intent), active=active)
-                    if result.get('status') == 'verified' and not active():
+                    result = self.router.run(Intent.parse(intent), active=self._active)
+                    if result.get('status') == 'verified' and not self._active():
                         result['status'] = 'unconfirmed'
                 elif action == 'capabilities':
                     result = self.router.capabilities()
@@ -270,14 +265,28 @@ class Task:
             if action == 'inspect' and target is not None and self.engine.target is None:
                 # A supplied target is not a grant. A fresh process has no window to resume.
                 raise EngineError('open_site_first')
+            if self.router.decisions.pending and target is not None and target != self.engine.target:
+                raise EngineError('dialog_outcome_pending')
+            previous = self.engine.target
             if self.engine.proc is None:
                 self.engine.__enter__()
-            if action != 'inspect' and self._tabs:
+            decisions = 0
+            if action != 'inspect' and (previous or self._tabs or self.engine.relay.kept_target):
                 self.guard()
-                if self.engine.ui({'mode': 'page'})['status'] == 'dialog_pending':
-                    raise EngineError('dialog_pending')
+                if not self.router.decisions.reconcile(self.engine, self._active):
+                    raise EngineError('dialog_outcome_pending')
+                state = self.engine.ui({'mode': 'page'})
+                if state['status'] == 'dialog_pending':
+                    decisions = self.router.decisions.prioritize(
+                        self.engine, self._active, self.router.dialog_preferences, state
+                    )
+                    self.guard()
+                    if self.phase != 'active':
+                        raise EngineError('task_cancelled')
             if action == 'inspect':
                 result = self.engine.inspect(target)
+                if self.router.decisions.pending:
+                    result['state']['interruption'] = 'dialog_outcome_pending'
             else:
                 # The first "new tab" may reuse only our pristine verified seed, never a kept page.
                 relay = self.engine.relay
@@ -297,6 +306,22 @@ class Task:
                 self._tabs.add(self.engine.target)
                 result = self.engine.navigate(url, new=create)
                 self._tabs.add(result['target'])
+                if result['state'].get('interruption') and self.router.dialog_preferences and self._active():
+                    # Navigation is complete, but page activity must wait until all choices have proof.
+                    try:
+                        decisions += self.router.decisions.prioritize(
+                            self.engine,
+                            self._active,
+                            self.router.dialog_preferences,
+                            self.engine.ui({'mode': 'page'}),
+                        )
+                        result = self.engine.inspect()
+                    except EngineError as exc:
+                        if str(exc) not in ('dialog_pending', 'dialog_outcome_pending'):
+                            raise
+                        result['state']['interruption'] = str(exc)
+            if decisions:
+                result['decisions'] = decisions
             return dict(success=True, executor='independent', **result)
 
     def stop(self):

@@ -4,6 +4,7 @@ from dataclasses import dataclass
 import time
 
 from .catalog import Catalog, safe_action, scope
+from .decisions import Decisions
 from .effects import confirm_existing, effect, key
 from .harness import EngineError
 from .jobs import workflow
@@ -63,6 +64,7 @@ class Router:
         self.clock = clock
         self.automations = {}
         self.dialog_preferences = {}
+        self.decisions = Decisions(identity)
         self._sequence = {}
         self.outstanding = None
 
@@ -136,39 +138,9 @@ class Router:
             or intent.object
         ):
             return {'status': 'dialog_needs_decision'}
-        spec = dict(
-            mode='dialog', origin=intent.origin, area=intent.area, label=intent.label, expect=intent.expect
+        return self.decisions.choose(
+            self.engine, active, intent.origin, intent.area, intent.label, intent.expect
         )
-        first = self.engine.ui(spec)
-        if first['status'] != 'ready':
-            return dict(route='dialog', status=first['status'])
-        spec['document'] = first['document']
-
-        def check():
-            return self.engine.ui(spec)['status']
-
-        def press():
-            if active():
-                self.engine.ui(dict(spec, press=True))
-
-        result = effect(
-            self.identity.prepare_workspace(),
-            intent.origin,
-            key(self.identity.device, self.identity.profile),
-            'dialog',
-            key(intent.area),
-            key(intent.label, intent.expect, spec['document']),
-            active=active,
-            inspect=check,
-            act=press,
-        )
-        if result['status'] == 'verified':
-            final = self.engine.ui(spec)
-            if final['status'] != 'verified':
-                result = {'status': 'unconfirmed'}
-            elif final.get('interruption') == 'dialog_pending':
-                result['interruption'] = 'dialog_pending'
-        return dict(route='dialog', **result)
 
     def can_reconcile(self, intent):
         return self.outstanding is not None and self.outstanding[0] == key(self.engine.target, vars(intent))
@@ -208,7 +180,31 @@ class Router:
             return {'status': 'inactive'}
         if intent.action == 'dialog.choose':
             return self.dialog(intent, active)
-        page = self.page(intent.frame)
+        if not self.decisions.reconcile(self.engine, active):
+            raise EngineError('dialog_outcome_pending')
+        count = 0
+        try:
+            page = self.page(intent.frame)
+        except EngineError as exc:
+            if str(exc) != 'dialog_pending' or not self.dialog_preferences:
+                raise
+            # Only preflight may resolve a preference. Execute the site action once.
+            count = self.decisions.prioritize(
+                self.engine,
+                active,
+                self.dialog_preferences,
+                self.engine.ui({'mode': 'page'}),
+                required_origin=intent.origin,
+            )
+            if not count or not active():
+                raise EngineError('dialog_pending') from None
+            page = self.page(intent.frame)
+        result = self._run_site(intent, active, page)
+        if count:
+            result['decisions'] = result.get('decisions', 0) + count
+        return result
+
+    def _run_site(self, intent, active, page):
         if intent.origin != page['origin']:
             return {'status': 'origin_changed'}
         packages = self._packages(page)
@@ -326,9 +322,27 @@ class Router:
             status = proof()
             if dispatched:
                 until = self.clock() + 1.5
-                while status == 'ready' and self.clock() < until:
+                while status == 'ready' and self.clock() < until and active():
                     time.sleep(0.08)
                     status = proof()
+                # A site step can bring up a decision before it renders its receipt.
+                # Resolve configured choices, then inspect, never call act() again.
+                if status == 'dialog_pending' and self.dialog_preferences and active() and not intent.frame:
+                    try:
+                        count = self.decisions.prioritize(
+                            self.engine,
+                            active,
+                            self.dialog_preferences,
+                            self.engine.ui({'mode': 'page'}),
+                            required_origin=intent.origin,
+                        )
+                    except EngineError as error:
+                        if str(error) not in ('dialog_pending', 'dialog_outcome_pending'):
+                            raise
+                        return str(error)
+                    if count:
+                        result['decisions'] = count
+                    status = proof() if active() else 'inactive'
             return status
 
         if intent.effect != 'navigate':
