@@ -1,5 +1,7 @@
 # Stable Chrome provider
 
+> **dev/prd-1.3** — [Branch contract](docs/prd-1.3/CONTRACT.md) supersedes native-only, no-learning and storage restrictions **only for explicitly selected independent tasks**. The original instructions below describe native compatibility, not a fallback within a task. Historical tests are not evidence for the new mode.
+
 The main branch provides the selected original Chrome device and profile, launches or attaches to Chrome, and gives each task its own window. Use the installed Hermes and Browser Harness unchanged. Add only capabilities they lack.
 
 ## Acceptance

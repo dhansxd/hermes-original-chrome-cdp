@@ -1,5 +1,7 @@
 # Contributor instructions
 
+> **dev/prd-1.3** — [Branch contract](docs/prd-1.3/CONTRACT.md) supersedes native-only, no-learning and storage restrictions **only for explicitly selected independent tasks**. The original instructions below describe native compatibility, not a fallback within a task. Historical tests are not evidence for the new mode.
+
 Read [PLAN.md](PLAN.md), [HANDOFF.md](HANDOFF.md), the README and the tutorial before changing the provider.
 
 ## Stable provider contract

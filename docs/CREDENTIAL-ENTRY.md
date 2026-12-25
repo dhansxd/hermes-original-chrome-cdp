@@ -1,5 +1,7 @@
 # Credential entry in Original Chrome
 
+> **dev/prd-1.3** — [Branch contract](../prd-1.3/CONTRACT.md) supersedes native-only, no-learning and storage restrictions **only for explicitly selected independent tasks**. The original instructions below describe native compatibility, not a fallback within a task. Historical tests are not evidence for the new mode.
+
 ## Current support
 
 Identify the requested form before choosing a credential source. One page

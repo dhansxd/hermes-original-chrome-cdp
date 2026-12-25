@@ -1,5 +1,7 @@
 # Tutorial
 
+> **dev/prd-1.3** — [Branch contract](../prd-1.3/CONTRACT.md) supersedes native-only, no-learning and storage restrictions **only for explicitly selected independent tasks**. The original instructions below describe native compatibility, not a fallback within a task. Historical tests are not evidence for the new mode.
+
 This walkthrough connects Hermes's native browser tools to your original Google
 Chrome profile on macOS. It uses your own local Chrome installation and sign-ins.
 For Chrome on a second device, see [Windows setup](WINDOWS.md).

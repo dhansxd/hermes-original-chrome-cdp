@@ -1,0 +1,49 @@
+# PRD 1.3 · Development gates
+
+Checked = scope of task delivered, not full live scenario coverage. Gates are separate. G0: baseline frozen. G1–G6: open. No daily activation.
+
+- [x] **T01** Rekonsiliasi revisi · [G0](G0.md)
+- [x] **T02** Inventaris data dan jadwal · [G0](G0.md)
+- [x] **T03** Selaraskan kontrak · [G0](G0.md)
+- [x] **T04** Bekukan bukti lama · [G0](G0.md)
+- [ ] **T05** Peta kemampuan Hermes Main
+- [ ] **T06** Bandingkan distribusi engine
+- [ ] **T07** Buktikan ownership dan relay
+- [ ] **T08** Buktikan integrasi satu pintu
+- [ ] **T09** Buktikan kanal privat tanpa data asli
+- [ ] **T10** Kontrak inti dan distribusi
+- [ ] **T11** Profil, perangkat dan jendela
+- [ ] **T12** Lifecycle dan pemulihan
+- [ ] **T13** Kesetaraan native dan adapter resmi
+- [ ] **T14** Pertahankan kontrak paket
+- [ ] **T15** Pengarah tindakan
+- [ ] **T16** Catatan efek bersama
+- [ ] **T17** Kandidat kontrol otomatis
+- [ ] **T18** Perbaikan dan varian
+- [ ] **T19** Pengelolaan katalog
+- [ ] **T20** Resep dan otomasi opsional
+- [ ] **T21** Pelaksana seragam
+- [ ] **T22** Kompatibilitas jadwal lama
+- [ ] **T23** Langkah model opsional
+- [ ] **T24** Model tujuan dan referensi
+- [ ] **T25** Batas fase privat
+- [ ] **T26** Penyimpanan lokal
+- [ ] **T27** Login dan pendaftaran
+- [ ] **T28** OTP, dialog macOS dan CAPTCHA
+- [ ] **T29** Telegram Mini App
+- [ ] **T30** Desktop dan CLI
+- [ ] **T31** Resume tanpa perintah lanjutan
+- [ ] **T32** Secret generik
+- [ ] **T33** Hasil situs ke lokal
+- [ ] **T34** Rekonsiliasi hasil sekali tampil
+- [ ] **T35** Audit integrasi privasi
+- [ ] **T42** Popup lintas permukaan dan provider
+- [ ] **T43** Jeda nonblokir dan kontrol tugas
+- [ ] **T44** Tampilan langsung dan daftar tab
+- [ ] **T45** Take Over dan pengembalian kendali
+- [ ] **T36** Matriks kompatibilitas
+- [ ] **T37** Latihan migrasi dan rollback
+- [ ] **T38** Ukur manfaat dan regresi
+- [ ] **T39** Uji nyata terbatas
+- [ ] **T40** Berkas rilis dan keputusan G5
+- [ ] **T41** Aktivasi harian dan keputusan G6
