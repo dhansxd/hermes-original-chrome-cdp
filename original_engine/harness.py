@@ -129,6 +129,59 @@ class Harness:
         if not any(page['targetId'] == target and page['type'] == 'page' for page in pages):
             raise EngineError('target_lost')
 
+    def resumable(self, target):
+        """Require a live browser task queue, not just a matching ID in the inventory."""
+        self._check(target)
+        relay = self.relay
+        if self.aborted.is_set() or relay.dialog_sessions or relay.private_phase:
+            return False
+        wire = relay.wire
+        try:
+            sid = wire.call('Target.attachToTarget', dict(targetId=target, flatten=True), timeout=2)[
+                'sessionId'
+            ]
+            try:
+
+                def frame():
+                    return wire.call('Page.getFrameTree', {}, sid, timeout=2)['frameTree']['frame']
+
+                before = frame()
+                if before.get('unreachableUrl') or not before['url'].startswith(('https://', 'http://')):
+                    return False
+                world = wire.call(
+                    'Page.createIsolatedWorld',
+                    dict(frameId=before['id'], worldName='original-chrome-ready'),
+                    sid,
+                    timeout=2,
+                )
+                # A direct synchronous evaluation can succeed on a frozen page. Require a
+                # browser-scheduled callback in the same document, without focusing or reloading it.
+                probe = wire.call(
+                    'Runtime.evaluate',
+                    dict(
+                        expression="""new Promise(done=>setTimeout(()=>done(
+                        document.readyState==='complete' && !document.prerendering &&
+                        !document.wasDiscarded && self===top && location.origin!=='null'
+                    ),0))""",
+                        contextId=world['executionContextId'],
+                        returnByValue=True,
+                        awaitPromise=True,
+                    ),
+                    sid,
+                    timeout=1.8,
+                )
+                after = frame()
+                if probe['result'].get('value') is not True or any(
+                    before[k] != after[k] for k in ('id', 'loaderId', 'url')
+                ):
+                    return False
+            finally:
+                wire.call('Target.detachFromTarget', dict(sessionId=sid), timeout=2)
+        except (KeyError, OSError, RuntimeError, ValueError, TypeError):
+            return False
+        self._check(target)
+        return not relay.dialog_sessions and not relay.private_phase
+
     def _call(self, operation, *, target=None, **params):
         # Only internal verbs. No Python or JS supplied by the host/user.
         with self.lock:

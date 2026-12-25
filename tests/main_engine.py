@@ -130,7 +130,12 @@ def run(options):
                         provider.human_resume(client.id, 'first')
                         denied = client.call('original_chrome', action='inspect', session=alias, expect_success=False)
                         assert denied['error'] == 'task_waiting'
-                        provider.human_resume(client.id, 'second')
+                        with patch.object(independent.engine, 'resumable', return_value=False):
+                            provider.human_resume(client.id, 'second')
+                            assert independent.phase == 'waiting'
+                            denied = client.call('original_chrome', action='inspect', session=alias, expect_success=False)
+                            assert denied['error']=='task_waiting'
+                        # After a failed recheck the next admitted call rechecks, not a second host reply.
                         assert client.call('original_chrome', action='inspect', session=alias) == result
                         kept = client.call('chrome_profiles',action='keep_window',session=alias)
                         client.end()

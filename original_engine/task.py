@@ -38,6 +38,7 @@ class Task:
         self.pending = None
         self._target = None
         self._until = None
+        self._hold_revision = 0
         self._prior = None
         self._tabs = set()
         self.panel = None
@@ -76,10 +77,11 @@ class Task:
             if not self._target:
                 return False
             self._until = self.clock() + ttl if ttl is not None else None
+            self._hold_revision += 1
             self._phase = reason
             return True
 
-    def resume(self, conversation, reason):
+    def resume(self, conversation, reason, *, still_current=None):
         # Never reacquire by tab order, window focus or an alias from a different owner.
         with self._state:
             if (
@@ -88,10 +90,16 @@ class Task:
                 or self.phase != reason
             ):
                 return False
-            target = self._target
-        self.engine._check(target)
+            target, revision = self._target, self._hold_revision
+        if not self.engine.resumable(target):
+            return False
         with self._state:
-            if self.phase != reason or self._target != target:
+            if (
+                self.phase != reason
+                or self._target != target
+                or revision != self._hold_revision
+                or (still_current and not still_current())
+            ):
                 return False
             self.engine.target = target
             self._phase = 'active'
@@ -180,9 +188,13 @@ class Task:
             if action != 'inspect' and (not isinstance(url, str) or not url or target is not None):
                 raise EngineError('invalid_navigation')
             if action == 'inspect' and (
-                url is not None or (target is not None and not isinstance(target, str))
+                url is not None
+                or (target is not None and (not isinstance(target, str) or not target.strip()))
             ):
                 raise EngineError('invalid_inspection')
+            if action == 'inspect' and target is not None and self.engine.target is None:
+                # A supplied target is not a grant. A fresh process has no window to resume.
+                raise EngineError('open_site_first')
             if self.engine.proc is None:
                 self.engine.__enter__()
             if action != 'inspect' and self._tabs:

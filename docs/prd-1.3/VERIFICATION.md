@@ -12,7 +12,7 @@ LULUS = bukti pada ruang lingkup skenario di bawah. PARSIAL = ada pengujian teta
 | V06 | LULUS | owned_engine 5 origin, 5 tab, 1 jendela, kembali tab kedua. standalone_lifecycle juga memeriksa aksi pertama new_tab tanpa sisa seed. |
 | V07 | PARSIAL | Popup asli milik tugas dan tab tanpa opener selamat, hilangnya modal bukan bukti. Tidak ada login popup riil. |
 | V08 | PARSIAL | Dua tugas, konflik fokus, profil dan akun berbeda pada tes; subagent multiakun nyata belum diuji. |
-| V09 | PARSIAL | Keep dan resume percakapan tepat melalui Main; pemilik lain ditolak, relay putus, browser hilang. Freeze/discard lengkap belum diuji. |
+| V09 | LULUS | [G2](G2.md) H3/H4 keep dan Stop antarpercakapan. Freeze nyata menahan, resume target sama setelah thaw; discard, restart worker dan relay putus tidak mengadopsi pengganti. |
 | V10 | TERHALANG | Unit Windows tidak menggantikan SSH, reconnect dan cleanup perangkat nyata. |
 | V11 | PARSIAL | jobs_chrome dan catalog_chrome: automation, kontrol, DOM, draf. Belum semua konflik cakupan paket nyata. |
 | V12 | LULUS | catalog_chrome kontrol berpindah → dom_repair, verifikasi hasil tanpa memulai ulang workflow. |

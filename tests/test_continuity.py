@@ -281,3 +281,45 @@ class Controls(unittest.TestCase):
                 tickets.claim(auth.launch())
             tickets.drop(auth.start)
             self.assertIsNone(tickets.request(final))
+
+    def test_late_recheck_cannot_release_a_subsequent_wait_on_the_same_tab(self):
+        task = self.task
+        self.assertTrue(task.hold('waiting'))
+
+        def check(target):
+            with patch.object(task.engine, 'resumable', return_value=True):
+                self.assertTrue(task.resume('chat', 'waiting'))
+                self.assertTrue(task.hold('waiting'))
+            return True
+
+        with patch.object(task.engine, 'resumable', side_effect=check):
+            self.assertFalse(task.resume('chat', 'waiting'))
+        self.assertEqual(task.phase, 'waiting')
+        with patch.object(task.engine, 'resumable', return_value=True):
+            self.assertFalse(task.resume('chat', 'waiting', still_current=lambda: False))
+            self.assertTrue(task.resume('chat', 'waiting'))
+
+    def test_blank_or_navigating_document_never_becomes_ready_at_resume(self):
+        self.assertTrue(self.task.hold('parked'))
+        wire = self.relay.wire
+        document = dict(id='one', loaderId='first', url='https://example.org/')
+
+        def tree(**changes):
+            return {'frameTree': {'frame': dict(document, **changes)}}
+
+        for changed in (dict(id='two'), dict(loaderId='second'), dict(url='https://example.org/new')):
+            wire.call.side_effect = [
+                dict(sessionId='sid'),
+                tree(),
+                dict(executionContextId=10),
+                dict(result=dict(value=True)),
+                tree(**changed),
+                {},
+            ]
+            self.assertFalse(self.task.resume('chat', 'parked'))
+            self.assertEqual(self.task.phase, 'parked')
+        for invalid in (dict(url='about:blank'), dict(unreachableUrl='https://example.org/')):
+            wire.call.side_effect = [dict(sessionId='sid'), tree(**invalid), {}]
+            self.assertFalse(self.task.resume('chat', 'parked'))
+            self.assertEqual(self.task.phase, 'parked')
+        self.assertNotIn('Page.navigate', {call.args[0] for call in wire.call.call_args_list})

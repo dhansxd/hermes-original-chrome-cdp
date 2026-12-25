@@ -885,13 +885,25 @@ class ChromeProvider(BrowserProvider):
     def human_resume(self, session_id=None, request_id='pending', **kwargs):
         with self.lock:
             self.waiting.get(session_id, set()).discard(request_id)
-            if not self.waiting.get(session_id):
-                for task in self.independent.values():
-                    if task.identity.conversation == session_id and task.phase == 'waiting':
-                        try:
-                            task.resume(session_id, 'waiting')
-                        except (OSError, RuntimeError, ValueError):
-                            pass  # Stay held until target ownership can be confirmed.
+            if self.waiting.get(session_id):
+                return
+            waiting = [task for task in self.independent.values()
+                       if task.identity.conversation == session_id and task.phase == 'waiting']
+        for task in waiting:
+            self.resume_waiter(task)
+
+    def resume_waiter(self, task):
+        # No provider lock during the readiness probe. A second host wait is authoritative.
+        session_id = task.identity.conversation
+
+        def current():
+            return (not self.unloading and self.independent.get(task.identity.task) is task
+                    and not self.waiting.get(session_id))
+
+        try:
+            return current() and task.resume(session_id, 'waiting', still_current=current)
+        except (OSError, RuntimeError, ValueError):
+            return False  # No focus, navigation or replacement if the check fails.
 
 
 def private_session_name(alias, task_id, session_id='', turn_id='', provider_id=''):

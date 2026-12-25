@@ -297,6 +297,10 @@ def register_independent(ctx, provider):
                     session = provider.allocate_independent(choice)
                     task = provider.independent[name] = Task(identity, python, session)
                 task.router.dialog_preferences = ctx.get_config('dialog_preferences') or {}
+            # A frozen page can thaw after the host's last wait event. Only a new
+            # admitted check can release that hold; do not retry a previous operation.
+            if task.phase == 'waiting' and not provider.resume_waiter(task):
+                raise EngineError('task_waiting')
             if args.get('action') in ('private_input', 'wait_for'):
                 from gateway.session_context import get_session_env
 
