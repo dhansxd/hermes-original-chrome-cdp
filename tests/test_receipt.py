@@ -2,6 +2,7 @@ import secrets
 import sys
 import tempfile
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from pathlib import Path
 from unittest.mock import Mock, patch
@@ -53,6 +54,11 @@ class Store:
         if action == 'apply':
             assert self.item[0] == ref
             return 'used' if consume(self.item[1]) else 'unconfirmed'
+        if action in ('delete', 'update'):
+            if not self.item or self.item[0] != ref:
+                return 'not_found'
+            self.item = None if action == 'delete' else (ref, value)
+            return 'deleted' if action == 'delete' else 'updated'
         raise AssertionError('unexpected operation')
 
 
@@ -97,6 +103,132 @@ class Receipts(unittest.TestCase):
             result = receive_new(self.identity, 'tab', 'doc', self.order, issuer, active=lambda: True)
         self.assertEqual((result['creation'], result['storage']), ('verified', 'verified'))
         self.assertEqual(issuer.calls, 1)
+        self.assertFalse(result['success'])
+        self.assertEqual(result['current_storage'], 'unavailable')
+
+    def test_deletion_then_label_reuse_never_revalidates_the_old_delivery(self):
+        issuer, store = Issuer(), Store()
+        self.assertTrue(self.issue(issuer, store)['success'])
+        vault = Vault(self.root, store)
+        ref = store.item[0]
+        self.assertEqual(vault.remove(ref), 'deleted')
+        self.assertEqual(vault.save(ref, secrets.token_urlsafe(19)), 'saved')
+        result = self.issue(issuer, store)
+        self.assertFalse(result['success'])
+        self.assertEqual((result['creation'], result['storage']), ('verified', 'verified'))
+        self.assertEqual(result['current_storage'], 'binding_changed')
+        self.assertEqual((issuer.calls, store.count), (1, 2))
+
+    def test_update_invalidates_just_that_delivery_not_a_new_request(self):
+        issuer, store = Issuer(), Store()
+        self.issue(issuer, store)
+        vault = Vault(self.root, store)
+        ref = store.item[0]
+        self.assertEqual(vault.save(ref, secrets.token_urlsafe(19), replace=True), 'updated')
+        self.assertFalse(self.issue(issuer, store)['success'])
+        self.assertEqual(vault.remove(ref), 'deleted')
+        other = Issuer()
+        order = replace(self.order, event='new authorized request')
+        self.assertTrue(self.issue(other, store, order)['success'])
+        self.assertFalse(self.issue(issuer, store)['success'])
+        self.assertTrue(self.issue(other, store, order)['success'])
+        self.assertEqual((issuer.calls, other.calls, store.count), (1, 1, 2))
+
+    def test_refused_edit_does_not_forge_or_invalidate_evidence(self):
+        issuer, store = Issuer(), Store()
+        result = self.issue(issuer, store)
+        self.assertEqual(result['current_storage'], 'verified_at_delivery')
+        ref = store.item[0]
+        backend = Mock()
+        backend.perform.return_value = 'locked'
+        self.assertEqual(Vault(self.root, backend).remove(ref), 'locked')
+        result = self.issue(issuer, backend)
+        self.assertTrue(result['success'])
+        self.assertEqual(result['current_storage'], 'not_rechecked')
+        backend.perform.assert_called_once_with('delete', ref)
+
+    def test_edit_during_delivery_cannot_confirm_stale_item(self):
+        issuer = Issuer()
+        root = self.root
+
+        class EditingStore(Store):
+            def perform(self, action, ref, **kwargs):
+                result = super().perform(action, ref, **kwargs)
+                if action == 'apply':
+                    Vault(root, self).remove(ref)
+                return result
+
+        def create(order, deliver):
+            issuer.calls += 1
+            issuer.accepted = deliver(order.event, issuer.marker)
+
+        issuer.create_once = create
+        store = EditingStore()
+        result = self.issue(issuer, store)
+        self.assertFalse(issuer.accepted)
+        self.assertFalse(result['success'])
+        self.assertEqual(result['current_storage'], 'binding_changed')
+        self.assertEqual((issuer.calls, store.count), (1, 1))
+
+    def test_interrupted_edit_never_claims_current_availability(self):
+        issuer, store = Issuer(), Store()
+        self.issue(issuer, store)
+        backend = Mock()
+        backend.perform.side_effect = KeyboardInterrupt
+        with self.assertRaises(KeyboardInterrupt):
+            Vault(self.root, backend).remove(store.item[0])
+        result = self.issue(issuer, store)
+        self.assertFalse(result['success'])
+        self.assertEqual(result['current_storage'], 'change_uncertain')
+        self.assertEqual((issuer.calls, store.count), (1, 1))
+
+    def test_overlapping_cancel_cannot_clear_another_mutation(self):
+        issuer, store = Issuer(), Store()
+        self.issue(issuer, store)
+        backend = Mock()
+        intermediate = []
+
+        def cancelled(action, ref):
+            intermediate.append(self.issue(issuer, store))
+            intermediate.append(Vault(self.root, store).remove(ref))
+            return 'cancelled'
+
+        backend.perform.side_effect = cancelled
+        self.assertEqual(Vault(self.root, backend).remove(store.item[0]), 'cancelled')
+        self.assertEqual(intermediate[0]['current_storage'], 'change_uncertain')
+        self.assertFalse(intermediate[0]['success'])
+        self.assertEqual(intermediate[1], 'deleted')
+        self.assertFalse(self.issue(issuer, store)['success'])
+        self.assertEqual((issuer.calls, store.count), (1, 1))
+
+    def test_other_bound_label_unchanged_and_no_secrets_in_ledger(self):
+        issuer, store = Issuer(), Store()
+        self.issue(issuer, store)
+        other = Issuer()
+        other_store = Store()
+        different = replace(self.order, label='Other', event='another')
+        self.assertTrue(self.issue(other, other_store, different)['success'])
+        marker = secrets.token_urlsafe(20)
+        self.assertEqual(Vault(self.root, store).save(store.item[0], marker, replace=True), 'updated')
+        self.assertTrue(self.issue(other, other_store, different)['success'])
+        self.assertFalse(self.issue(issuer, store)['success'])
+        for path in self.root.rglob('*'):
+            if path.is_file():
+                self.assertNotIn(marker.encode(), path.read_bytes())
+
+    def test_reject_delivery_on_another_thread_before_vault_access(self):
+        issuer, store = Issuer(), Store()
+
+        def create(order, deliver):
+            issuer.calls += 1
+            with ThreadPoolExecutor(1) as pool:
+                issuer.accepted = pool.submit(deliver, order.event, issuer.marker).result(2)
+
+        issuer.create_once = create
+        result = self.issue(issuer, store)
+        self.assertEqual(store.count, 0)
+        self.assertFalse(issuer.accepted)
+        self.assertFalse(result['success'])
 
     def test_retry_add_only_never_create_twice(self):
         issuer = Issuer()

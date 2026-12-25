@@ -41,15 +41,21 @@ def worker(root, pipe, stop, prior):
                 barrier('added')
             elif action == 'apply':
                 barrier('readback')
+            elif action in ('delete', 'update'):
+                barrier(action)
             return result
 
     source = Source()
     order = Creation('owner', 'https://example.com', 'Example', 'Staging', 'unique', 'Stage', 'Key')
     identity = Identity(root, 'owner', 'new' if stop is None else 'first', 'local', 'Default')
-    result = receive_new(
-        identity, 'target', 'document', order, source, active=lambda: True, vault=Vault(root, Items())
-    )
+    items = Items()
+    vault = Vault(root, items)
+    result = receive_new(identity, 'target', 'document', order, source, active=lambda: True, vault=vault)
     barrier('effect_recorded')
+    if stop == 'delete':
+        vault.remove(items.item[0])
+    if stop == 'update':
+        vault.save(items.item[0], marker + 'updated', replace=True)
     pipe.send(result)
     pipe.close()
 
@@ -57,8 +63,9 @@ def worker(root, pipe, stop, prior):
 def run():
     ctx = multiprocessing.get_context('spawn')
     cuts = ['before_create', 'site_created', 'added', 'readback', 'receipt_recorded', 'effect_recorded']
+    edits = ('delete', 'update')
     summary = []
-    for cut in cuts:
+    for cut in [*cuts, *edits]:
         with TemporaryDirectory() as folder:
             root = Path(folder).resolve()
             marker = secrets.token_urlsafe(31)
@@ -91,11 +98,15 @@ def run():
                             expected = 'held' if cut == 'before_create' else 'verified'
                             stored = (
                                 'verified'
-                                if cut in ('receipt_recorded', 'effect_recorded')
+                                if cut in ('receipt_recorded', 'effect_recorded', *edits)
                                 else 'unconfirmed'
                             )
                             assert (result['creation'], result['storage']) == (expected, stored), result
-                            assert result['success'] == (stored == 'verified')
+                            assert result['success'] == (stored == 'verified' and cut not in edits)
+                            if cut in edits:
+                                assert result['current_storage'] == 'change_uncertain'
+                            elif result['success']:
+                                assert result['current_storage'] == 'not_rechecked'
                             break
                         else:
                             assert event == 'effect_recorded', 'replay'
@@ -106,16 +117,18 @@ def run():
                     parent.close()
                     process.close()
                 assert not any(marker.encode() in p.read_bytes() for p in root.rglob('*') if p.is_file())
-            assert seen == cuts[: cuts.index(cut) + 1]
+            assert seen == (cuts + [cut] if cut in edits else cuts[: cuts.index(cut) + 1])
             summary.append(result)
     print(
         json.dumps(
             dict(
-                kills=len(cuts),
-                fresh_process_checks=2 * len(cuts),
+                kills=len(summary),
+                edit_interruptions=len(edits),
+                fresh_process_checks=2 * len(summary),
                 replays=0,
                 partial=sum(not x['success'] for x in summary),
-                historical_receipts=sum(x['success'] for x in summary),
+                historical_receipts=sum(x['storage'] == 'verified' for x in summary),
+                unchanged=sum(x['success'] for x in summary),
                 workspace_markers=0,
             )
         )

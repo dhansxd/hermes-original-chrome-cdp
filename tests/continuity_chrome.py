@@ -163,6 +163,12 @@ def run(runtime):
                 for _ in range(2):
                     receipt = provision(primary, order, issuer, vault=vault)
                     assert receipt['success'] and issuer.marker not in json.dumps(receipt)
+                assert receipt['current_storage'] == 'not_rechecked'
+                assert vault.remove(store.item[0]) == 'deleted'
+                stale = provision(primary, order, issuer, vault=vault)
+                assert not stale['success'] and stale['current_storage'] == 'binding_changed'
+                assert stale['creation'] == stale['storage'] == 'verified'
+                assert issuer.marker not in json.dumps(stale)
                 assert issuer.calls == store.count == 1
                 wrong = wait_for(primary, dict(spec, account='Other'))
                 assert not wrong['success'] and wrong['status'] == 'account_mismatch'
@@ -181,6 +187,7 @@ def run(runtime):
                             wrong_account_denied=True,
                             submits=0,
                             synthetic_receipts=issuer.calls,
+                            stale_delivery_denied=True,
                             auto_resume=True,
                         )
                     )

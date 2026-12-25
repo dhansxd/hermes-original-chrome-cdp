@@ -7,6 +7,7 @@ from contextlib import ExitStack
 from dataclasses import dataclass
 
 from .effects import key
+from .receipt_log import change_item
 
 
 _PREFIX = 'org.original-chrome.private.v1.'
@@ -85,14 +86,20 @@ class Vault:
             return 'invalid_reference'
         if self.backend is None:
             return 'keychain_unavailable'
-        try:
+
+        def perform():
             result = self.backend.perform(action, ref, **kwargs)
             # Never pass backend diagnostics, exception text or arbitrary return data to a tool.
             if type(result) is str and result in _RESULTS[action]:
                 return result
+            return 'unconfirmed'
+
+        try:
+            if action in ('update', 'delete'):
+                return change_item(self.workspace, key(ref.service, ref.item), perform)
+            return perform()
         except Exception:
-            pass
-        return 'unconfirmed'
+            return 'unconfirmed'
 
     def save(self, ref, value, *, replace=False):
         if not isinstance(value, str) or not 1 <= len(value) <= 8192:

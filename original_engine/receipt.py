@@ -7,9 +7,11 @@ A provisioner must obtain the owner's request and implement read-only site recon
 import sqlite3
 from contextlib import closing
 from dataclasses import dataclass
+from threading import get_ident
 
 from .effects import effect, key
 from .private import Destination
+from .receipt_log import evidence, prepare
 from .vault import Vault
 
 
@@ -53,7 +55,13 @@ def receive_new(identity, target, document, order, source, *, active, vault=None
     )
     vault = vault or Vault(workspace)
     if vault.workspace != workspace.resolve():
-        return dict(success=False, creation='not_attempted', storage='unavailable', label=order.label)
+        return dict(
+            success=False,
+            creation='not_attempted',
+            storage='unavailable',
+            current_storage='unavailable',
+            label=order.label,
+        )
     ref = vault.reference(d, identity.device, order.label)
     ledger = identity.prepare_workspace() / 'automations.sqlite3'
     if ledger.is_symlink():
@@ -62,9 +70,8 @@ def receive_new(identity, target, document, order, source, *, active, vault=None
     bound = key(ref.service, ref.item)
     with closing(sqlite3.connect(ledger, timeout=8)) as db:
         db.execute('PRAGMA trusted_schema=OFF')
-        db.execute(
-            'CREATE TABLE IF NOT EXISTS private_receipts (id TEXT PRIMARY KEY, binding TEXT NOT NULL, storage TEXT NOT NULL)'
-        )
+        prepare(db)
+        delivered = False
 
         def status():
             row = db.execute('SELECT binding,storage FROM private_receipts WHERE id=?', (receipt,)).fetchone()
@@ -115,12 +122,21 @@ def receive_new(identity, target, document, order, source, *, active, vault=None
         def issue():
             with db:
                 db.execute("INSERT INTO private_receipts VALUES(?,?,'unconfirmed')", (receipt, bound))
+            if not active():
+                return
+            writer = get_ident()
             supplied = False
             open_callback = True
 
             def deliver(event, value, *, masked=False):
-                nonlocal supplied
-                if supplied or not open_callback or event != order.event or not active():
+                nonlocal supplied, delivered
+                if (
+                    get_ident() != writer
+                    or supplied
+                    or not open_callback
+                    or event != order.event
+                    or not active()
+                ):
                     return False
                 supplied = True
                 if (
@@ -151,7 +167,11 @@ def receive_new(identity, target, document, order, source, *, active, vault=None
                     )
                 except Exception:
                     record('unconfirmed')
-                return status() == 'verified'
+                delivered = status() == 'verified'
+                return (
+                    delivered
+                    and evidence(db, receipt, delivered=True, available=True) == 'verified_at_delivery'
+                )
 
             try:
                 source.create_once(order, deliver)
@@ -179,8 +199,13 @@ def receive_new(identity, target, document, order, source, *, active, vault=None
         storage = status()
         if site == 'not_attempted':
             storage = 'unavailable'
+        # storage captures the original handoff, not the continued availability of its label.
+        current = 'unavailable' if storage == 'unavailable' else 'unverified'
+        if storage == 'verified':
+            current = evidence(db, receipt, delivered=delivered, available=vault.backend is not None)
         return dict(
-            success=site == 'verified' and storage == 'verified',
+            success=site == 'verified' and current in ('verified_at_delivery', 'not_rechecked'),
+            current_storage=current,
             creation=site,
             storage=storage,
             label=order.label,
@@ -196,7 +221,9 @@ def provision(task, order, source, *, vault=None):
     with private_page(task) as (relay, sid, target):
         status, document = page_status(task, relay, sid, spec)
         if status != 'verified' or source.authorized(order, task.identity) is not True:
-            return dict(success=False, creation='not_authorized', storage='not_received')
+            return dict(
+                success=False, creation='not_authorized', storage='not_received', current_storage='unverified'
+            )
 
         def matches():
             return task.phase == 'active' and page_status(task, relay, sid, spec) == (status, document)
