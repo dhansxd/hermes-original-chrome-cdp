@@ -440,6 +440,11 @@ def prompt(task, owner, spec, present, *, vault=None, proof=None, announce=None)
             if proof is not None and spec.get('account') and spec['purpose'] in ('login', 'signup', 'verification')
             else None,
         )
+        panel = task.panel
+        if panel and panel.live and panel.target == target and not task._private_binding:
+            from .preview import private_checkpoint
+
+            request._pause_identity = private_checkpoint(field, d.origin)
         with task._state:
             if task.phase != 'active':
                 raise EngineError('task_cancelled')

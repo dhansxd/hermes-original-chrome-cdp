@@ -439,12 +439,16 @@ class Panel:
                     task.observation_signal = None
                     task._phase = 'paused'
                     request = task.pending
-                if request:
-                    request.receive(owner, 'cancel')
+                cancelled = request is not None and request.receive(owner, 'cancel') == 'cancelled'
                 if self.live and task._prior == 'active':
                     from .preview import checkpoint
 
-                    identity = checkpoint(task, self.target, allow_frames=True)
+                    if request is None:
+                        identity = checkpoint(task, self.target, allow_frames=True)
+                    else:
+                        # Only a Pause that won before delivery can use the form's
+                        # original binding. Never sample a new page during teardown.
+                        identity = request._pause_identity if cancelled else None
                     with task._state:
                         if task._phase == 'paused' and task.panel is self:
                             task._pause_identity = identity

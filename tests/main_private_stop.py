@@ -94,7 +94,8 @@ def exercise(home, provider, lab, post, identity, notices, *, site_tls):
                     assert not store.ops and task.pending is None and not relay.private_phase
                     assert post(form, 'delete', confirmation)[0] == 403
                     if command == 'pause':
-                        assert task.phase == 'paused'
+                        # A processing delivery is not an unanswered form, even when the write was refused.
+                        assert task.phase == 'paused' and task._pause_identity is None
                         assert post(panel, 'stop', {'revision': 1}) == (200, 'stopped')
                     assert post(panel, 'resync')[0] == 403
                     assert task.phase == 'stopped' and relay.cleanup_complete

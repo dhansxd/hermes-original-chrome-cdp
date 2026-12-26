@@ -192,7 +192,23 @@ def _clear_native(observer, target, report):
     return not status
 
 
-def _observe(engine, target, origin, *, pause=None, reading=None, allow_frames=False, report=False):
+def _pause_binding(before, value, nonce, *, exact=False):
+    if value == 'anonymous':
+        result = ('same_document', before[1])
+    elif isinstance(value, str) and re.fullmatch('[0-9a-f]{64}', value):
+        result = ('account', value)
+    else:
+        return None
+    if before[-1] or exact:
+        # No paths, fragments, account labels or raw frame IDs in the paused task.
+        material = json.dumps([nonce, before, result]).encode()
+        return ('exact' if exact else 'framed', hashlib.sha256(material).hexdigest())
+    return result
+
+
+def _observe(
+    engine, target, origin, *, pause=None, reading=None, allow_frames=False, report=False, exact=False
+):
     """Observe one authorized page, never the desktop or the URL of a different target."""
     relay = engine.relay
     relay.check_device()
@@ -243,18 +259,10 @@ def _observe(engine, target, origin, *, pause=None, reading=None, allow_frames=F
             result = reading.result(value, before[1])
         elif pause is None:
             result = validated(value)
-        elif value == 'anonymous':
-            result = ('same_document', before[1])
-        elif isinstance(value, str) and re.fullmatch('[0-9a-f]{64}', value):
-            result = ('account', value)
         else:
-            return None
+            result = _pause_binding(before, value, pause[0], exact=exact)
         if 'exceptionDetails' in reply or not result or before != binding():
             return None
-        if pause is not None and before[-1]:
-            # No paths, fragments, account labels or raw frame IDs in the paused task.
-            material = json.dumps([pause[0], before, result]).encode()
-            result = ('framed', hashlib.sha256(material).hexdigest())
     finally:
         wire.call('Target.detachFromTarget', dict(sessionId=sid), timeout=0.35)
     relay.check_device()
@@ -314,6 +322,36 @@ _CHECKPOINT = with_surfaces(r"""async ([nonce,returning,count])=>{
 }""")
 
 
+def private_checkpoint(field, origin):
+    """Bind an unanswered form in its own isolated world. Never attach a viewer."""
+
+    def frame():
+        return _frame_binding(field._call('Page.getFrameTree')['frameTree'], origin)
+
+    try:
+        before = frame()
+        nonce = secrets.token_hex(16)
+        reply = field._call(
+            'Runtime.callFunctionOn',
+            {
+                'objectId': field.handle,
+                'functionDeclaration': _CHECKPOINT,
+                'arguments': [{'value': [nonce, False, 0]}],
+                'awaitPromise': True,
+                'returnByValue': True,
+                'silent': True,
+            },
+        )
+        if 'exceptionDetails' in reply or before != frame():
+            return None
+        binding = _pause_binding(before, reply['result'].get('value'), nonce, exact=True)
+        if binding:
+            return (field.target, origin, nonce, binding)
+    except (AttributeError, LookupError, OSError, RuntimeError, TypeError, ValueError):
+        # Missing evidence prevents handback, not the original private request.
+        return None
+
+
 def checkpoint(task, target, *, returning=False, allow_frames=False):
     """Bind the agent tab, never the owner's selected preview, across controller changes."""
     try:
@@ -344,7 +382,14 @@ def checkpoint(task, target, *, returning=False, allow_frames=False):
             if returning and (not previous or previous[:2] != (target, origin)):
                 return None
             nonce = previous[2] if returning else secrets.token_hex(16)
-        binding = _observe(task.engine, target, origin, pause=[nonce, returning], allow_frames=allow_frames)
+        binding = _observe(
+            task.engine,
+            target,
+            origin,
+            pause=[nonce, returning],
+            allow_frames=allow_frames,
+            exact=returning and previous[-1][0] == 'exact',
+        )
         if binding:
             return (target, origin, nonce, binding)
     except Exception:

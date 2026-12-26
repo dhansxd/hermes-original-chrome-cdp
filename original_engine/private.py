@@ -63,6 +63,7 @@ class Request:
     ):
         self.destination = destination
         self._current = current
+        self._pause_identity = None
         self._settled = settled
         self._inspection = threading.Lock()
         self._next_poll = 0
