@@ -6,7 +6,7 @@ LULUS = bukti pada ruang lingkup skenario di bawah. PARSIAL = ada pengujian teta
 |---|---|---|
 | V01 | LULUS | [G0](G0.md) SHA, 18 path delta, 530 tes GitHub, 550 lokal; 550/550 nama tetap ada. |
 | V02 | LULUS | standalone_lifecycle, catalog_chrome, jobs_chrome tanpa modul maupun environment Hermes, satu job kode tanpa model. |
-| V03 | GAGAL | [G5](G5.md) validasi 15 cek; pemasangan standar Git lokal diblokir. Enable, restart CLI, disable dan remove dari salinan G2 tidak menghapus penanda data. Update lengkap belum lulus. |
+| V03 | LULUS | [G5](G5.md) CLI resmi H3/H4 masing-masing 10/10 tahap, install, restart, update Git 548655d → aca4078, disable dan remove. Satu ID, 68 alat awal kembali, dua handler dan skema native utuh, data uji dan pilihan provider semula pulih. |
 | V04 | PARSIAL | H3: main_engine dua mode membuka situs publik setelah rollback. [Sebelumnya](SELECTION.csv) dan [rute baru](SELECTION-ROUTES.csv): belum semua pilihan, argumen atau kanal fisik terverifikasi. |
 | V05 | PARSIAL | Google Chrome terpasang, direktori data sementara, startup dan pemeriksaan profil; launch/consent interaktif dan profil berakun tidak diuji. |
 | V06 | LULUS | owned_engine 5 origin, 5 tab, 1 jendela, kembali tab kedua. standalone_lifecycle juga memeriksa aksi pertama new_tab tanpa sisa seed. |
