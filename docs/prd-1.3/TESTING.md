@@ -1253,3 +1253,19 @@ PY
 ```
 
 Untuk inventaris artefak, periksa objek Git pada pin itu, bukan HOME harian. Periksa nama terkait profil, basis data, token, arsip dan log. Hitung kecocokan pola pada isi blob tanpa mencetak nilai; tinjau kecocokan satu per satu. Temuan nol tidak membuktikan V35.
+
+### V45–V47 · Kendali kedaluwarsa selama pemeriksaan profil
+
+Gunakan profil uji berjendela dan syarat yang sama dengan [uji serah terima](G4.md#ambil-alih-di-chrome-berjendela-dengan-hermes-main). Satu HOME terisolasi baru tiap perintah. Tidak ada pengiriman bot, pembacaan akun atau pemanggilan model.
+
+```bash
+# Ulangi pada lingkungan terpisah H1, H2, H3, H4.
+fresh_probe main python -B -c 'from hermes_agent.compat import install; install(); import sys, unittest; sys.path.insert(0, "tests"); unittest.main(module=None)' test_viewport test_reading test_continuity test_frame_handoff test_private_identity test_private_channels
+fresh_probe main python -Bu tests/main_window_handoff.py "$lab/engine" --visible --lease --scroll
+fresh_probe main python -Bu tests/main_channels.py "$lab/engine" --interruptions --exports --webkit --telegram-adapter
+# Regresi Stop H3 dan panel lokal tanpa host.
+fresh_probe main python -Bu tests/main_panel_stop.py "$lab/engine"
+fresh_probe core env -u HERMES_HOME python -Bu tests/reading_panel.py "$lab/engine" --links --reconnect --gestures --direct
+```
+
+`--lease` menahan selesainya pemeriksaan perangkat sampai 0,1 detik setelah batas diam 15 detik. Jam proses dan hasil pemeriksaan perangkat tidak diganti. Periksa lease_reclaimed=true, satu perubahan tab lain, tanpa pengulangan, dan cleanup sebelum akhir giliran. Tanpa `--scroll` perubahan berupa pembukaan Detail. Status lewat waktu tidak boleh membawa daftar tab atau memperbarui masa kendali; monitor hanya selesai sesudah Resume baru. Pisahkan hasil ini dari pembuktian fisik di HP dan jejak peluncuran V35.
