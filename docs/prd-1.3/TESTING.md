@@ -1269,3 +1269,19 @@ fresh_probe core env -u HERMES_HOME python -Bu tests/reading_panel.py "$lab/engi
 ```
 
 `--lease` menahan selesainya pemeriksaan perangkat sampai 0,1 detik setelah batas diam 15 detik. Jam proses dan hasil pemeriksaan perangkat tidak diganti. Periksa lease_reclaimed=true, satu perubahan tab lain, tanpa pengulangan, dan cleanup sebelum akhir giliran. Tanpa `--scroll` perubahan berupa pembukaan Detail. Status lewat waktu tidak boleh membawa daftar tab atau memperbarui masa kendali; monitor hanya selesai sesudah Resume baru. Pisahkan hasil ini dari pembuktian fisik di HP dan jejak peluncuran V35.
+
+### V11 dan V13 · Tab profil dan editor
+
+Gunakan HOME terpisah per perintah pada H1–H4. Pertahankan pemisahan manifest asli dan origin uji seperti pada [pengujian paket](#v11-dan-v13--pemeriksaan-editor-melalui-paket). Ulangi pula ketiga uji inti di bagian itu.
+
+```bash
+fresh_probe main python -Bu tests/main_profile_editor.py "$lab/engine"
+fresh_probe main python -Bu tests/main_editor_read.py "$lab/engine"
+fresh_probe main python -B -c 'from hermes_agent.compat import install; install(); import sys, unittest; sys.path.insert(0, "tests"); unittest.main(module=None)' test_catalog_router test_installed_steps test_job_boundaries test_action_envelope test_site_reader test_site_packages test_site_runner test_viewport test_reading test_continuity test_frame_handoff test_visible_results
+# H3 saja, kontrol pesan tanpa inferensi
+for mode in native independent; do
+  fresh_probe main env OC_DISPOSABLE_TEST=yes python -Bu tests/probe_turn_route.py "$mode" controls
+done
+```
+
+Harapkan per pin: ready=2, wrong_account=3, unavailable=4, blocked_profile=2, extra_destination=1, revoked=1, selections=0, posts=0, peer_intact=true. Uji memastikan tab editor tetap aktif dan menu yang dibuka modul kembali tertutup. Delapan baris kontrol per mode di H3 mengukur petunjuk eksperimental di pesan, bukan keberhasilan V38.
