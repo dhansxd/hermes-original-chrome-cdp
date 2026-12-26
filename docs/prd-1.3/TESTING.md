@@ -514,3 +514,19 @@ for i in (0,30):
           'other_writer',sum(r[-1]!='-' for r in rows))
 PY
 ```
+
+### V45–V47 · Navigasi pilihan pemilik dan pengembalian tugas
+
+Di macOS lab seperti pengujian membaca sebelumnya. Semua sesi memakai direktori data baru. AX untuk monitor memakai aplikasi uji tanpa jendela tampak yang mengikuti geometri jendela Chrome headless, bukan UI native dari profil harian. Sertifikat loopback dan penerbit tanda tangan Telegram khusus tes. Uji publik membuka **hanya** www.iana.org pada opsi --links atau example.com pada --reading. Jangan mengganti tujuan jika isi situs berubah.
+
+```bash
+for name in test_reading test_frame_handoff test_viewport; do
+  labrun core python -B -m unittest discover -s tests -p "$name.py"
+done
+labrun core python -Bu tests/owner_links_chrome.py "$lab/engine"
+labrun core env OC_VIEW_AUDIT=yes python -Bu tests/reading_panel.py "$lab/engine" --links
+main python -Bu tests/main_monitor.py "$lab/engine" --links
+main python -Bu tests/main_monitor.py "$lab/engine" --reading
+```
+
+Gunakan HOME baru untuk setiap putaran audit gambar; nama berkas tidak ditimpa. Periksa tombol sebelum navigasi, nomor tab saat tiba, kanvas saat offline dan pemisahan sasaran. Jangan komit gambar profil. Pada pengujian publik, satu tautan bernama Domains pada Example Domains harus mengarah ke /domains. Periksa alamat lengkap dan h1 tujuan, pertambahan riwayat satu, tidak ada tab pengganti, penolakan permintaan yang sama, serta tidak ada entri katalog yang dipelajari. Jalankan terpisah pada tiap pin host. Ulangi pengujian pratinjau, Jeda, batas privat, kegagalan koneksi, tab hilang dan audit kanal.
