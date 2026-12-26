@@ -347,3 +347,26 @@ Sesudah `'required': ['action'],` pada parameter SCHEMA tambahkan:
 ```
 
 SHA-256 independent_tool.py acuan 6372e91c4b5ff55afa88028f0d3580c0a47f91bfeed5253cfcedd4e4f06d0b64, varian a8ef014981870e265f04188accb9f3a9558f4ee076e57ca81cc4aa5a13fa43e1. Ikuti perintah V38 katalog Main di atas, satu direktori kosong tiap kombinasi. Tidak menjalankan usulan model. Keputusan berdasarkan rangkaian lengkap, bukan skor sementara.
+
+### V04/V38 · Contoh navigasi native pada tab tugas
+
+Temuan di H3: keterangan asli browser_exec dari Main menganjurkan komentar pendek untuk label aksi. Petunjuk plugin justru menyebut kode satu baris lalu memperlihatkan komentar tanpa perintah. Pada pilot CLI langsung A, AST tidak punya perintah dan URL hanya di komentar. Contoh yang salah ini tidak bisa dipakai sebagai bukti navigasi. Relay menyiapkan tab tugas, jadi pakai goto_url di tab yang sudah ada kecuali diminta tab tambahan. Jangan mengubah skema atau handler native.
+
+**Pembekuan sebelum uji corpus.** Pada salinan lab dari b985ad8, ganti hanya NATIVE_GUIDE di independent_tool.py dengan isi berikut (SHA-256 file hasil 7e519d91e7995785958130ac636241335c0bbad518e3d739933cbd64cdfe01d5):
+
+```python
+NATIVE_GUIDE = (
+    'Untuk menjelajah dengan Original Chrome, nama alat selalu browser_exec. '
+    'Hanya browser_exec yang menerima perintah. goto_url, new_tab dan wait_for_load adalah fungsi Python di dalam code, bukan alat. '
+    'Original Chrome has already opened the task tab. Use browser_exec in the selected session. '
+    'Navigate in the current tab. Only for a requested extra tab, put new_tab() before goto_url in the same call. '
+    'Use a short Python comment for the label, then a newline, then goto_url with the exact URL from the request. '
+    'Wait for the result before any more actions. Never put credentials in code or output. '
+    'Example for a request to visit https://docs.example/ in the current tab:\n'
+    """{"name": "browser_exec", "arguments": {"code": "# Open the requested page\\ngoto_url('https://docs.example/')"}}"""
+)
+```
+
+Pilot menggunakan permintaan di luar corpus, termasuk tiga perintah example.com dari main_selection. Bentuk ini dipilih setelah membandingkan komentar, posisi instruksi, penanganan tab dan penjelasan nama fungsi. Gunakan `probe_visible.py` mode native dengan corpus visible dan `--reuse-model` seperti di atas. Dua perbandingan terpisah, 30 perintah **native campuran** untuk A vs SELECTION-NESTED-06, B vs SELECTION-CURRENT-4B. Jangan ikut menghitung seri mandiri yang tidak dijalankan. Periksa kesamaan masukan mode mandiri dan skema native dengan catalog_inputs. Tidak ada perubahan ambang V38: 30/30 untuk setiap seri, termasuk kedua seri mandiri. Hasil native saja tidak dapat meluluskan V38.
+
+Kriteria perubahan parsial: pertahankan atau naikkan jumlah penulis, URL, minimal, dikenali Main dan argumen persis pada tiap model, tanpa usulan mesin lain. Periksa kehilangan per kasus. Wajib ada peningkatan navigasi minimal, contoh panduan lolos pemeriksaan AST, kedua model lulus satu permintaan langsung main_engine dan tidak boleh ada penurunan jumlah pemeriksaan navigasi V04 melalui main_selection dibanding hasil terdahulu. Tolak jika salah satu syarat gagal; jangan mengganti model, menyisipkan panggilan, menjalankan kode model atau mencampur penyebut. Simpan hasil negatif dan periksa kembali jalur yang belum terbukti.
