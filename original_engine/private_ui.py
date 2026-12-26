@@ -41,6 +41,17 @@ button.primary{background:var(--accent);color:var(--fg);border-color:var(--accen
 button.selected{color:var(--accent);background:var(--light);border-color:var(--accent)}
 button.cancel{color:var(--muted);border:none}
 .actions,section{display:grid;gap:8px}
+@media(min-width:420px){
+body.desktop{padding:12px}
+.desktop main{padding:18px}
+.desktop h1{margin:12px 0 4px;font-size:23px}
+.desktop dl{margin:12px 0;padding:10px 12px}
+.desktop dl>div+div{margin-top:3px}
+.desktop input{margin:4px 0 12px;min-height:46px}
+.desktop .actions{grid-template-columns:repeat(2,minmax(0,1fr))}
+.desktop button{min-height:44px;padding:8px 6px;font-size:14px}
+.desktop button.cancel:nth-child(odd of :not([hidden])){grid-column:1/-1}
+}
 section{margin-top:16px}
 figure{margin:16px 0;border:1px solid var(--edge);border-radius:14px;overflow:hidden}
 figcaption{padding:9px 12px;font-size:13px;font-weight:600}
@@ -523,8 +534,11 @@ _PANEL = """if(d.panel){
  return;
 }"""
 
-_LOCAL_LAUNCH = """let key=Object.hasOwn(window,'__ocFormTicket')?window.__ocFormTicket:location.hash.slice(1);
-delete window.__ocFormTicket;"""
+_LOCAL_LAUNCH = """let key=location.hash.slice(1);
+if(Object.hasOwn(window,'__ocFormTicket')){
+   key=window.__ocFormTicket;delete window.__ocFormTicket;
+   document.body.classList.add('desktop');
+}"""
 
 LOCAL_PAGE = _SHELL.replace('__LAUNCH__', _LOCAL_LAUNCH).replace('__PANEL__', '')
 MINI_PAGE = _SHELL.replace('__LAUNCH__', _MINI_LAUNCH).replace('__PANEL__', _PANEL)

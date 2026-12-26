@@ -171,7 +171,19 @@ def exercise(action, states, observed, tickets, scans):
                 req.deadline = req._clock() - 1
         return dest
 
-    req = Request(dest, current, consume, ttl=10, allow_save=True, choose=choose, manage=manage, label='Test')
+    req = Request(
+        dest,
+        current,
+        consume,
+        ttl=10,
+        allow_save=True,
+        choose=choose,
+        manage=manage,
+        field='Kata sandi baru',
+        account='Example',
+        label='Portal lab',
+        project='Example',
+    )
     original = channels.LocalForm._claim
 
     def claim(window, ticket):

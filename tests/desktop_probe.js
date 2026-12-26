@@ -69,6 +69,12 @@ function checkForm(step, op, marker) {
     }
     if (input.disabled || input.value) return 'invalid';
     if (step === 0) {
+        const actions = [...form.querySelectorAll('button:not([hidden])')];
+        if (!actions.length || actions.some(button => {
+            const box = button.getBoundingClientRect();
+            return box.top < 0 || box.bottom > innerHeight || box.left < 0 ||
+                box.right > innerWidth || box.height < 44 || button.scrollWidth > button.clientWidth;
+        })) return 'invalid';
         input.value = marker;
         return input.value.length === marker.length ? 'ok' : 'invalid';
     }
