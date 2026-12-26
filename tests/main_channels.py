@@ -379,7 +379,9 @@ def run(runtime, local_model=(), *, interruptions=False):
             assert len(observed) == len(markers) + storage_checks
             check_markers(json.dumps(public), observed)
             files = file_scan((root, lab.data), observed)
-            results = audit.finish(local_model, cases=3 * len(cases), events=8 * len(cases) + 2 * denials)
+            results = audit.finish(
+                local_model, cases=3 * len(cases), events=8 * len(cases) + 2 * denials, native=denials
+            )
         assert flushed['files_checked'] and files['files_checked']
         assert not (flushed['unreadable_files'] or files['unreadable_files'])
         print(

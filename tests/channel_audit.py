@@ -8,10 +8,12 @@ import stat
 import subprocess
 import sys
 from collections import Counter
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
 
 import psutil
+
+STAGES = ('on_tool_start', 'post_tool_call', 'transform_tool_result')
 
 
 def signatures(markers):
@@ -73,7 +75,46 @@ class Audit(logging.Handler):
         self.unavailable = 0
         self.launch_events = Counter()
         self.transcripts = []
-        self.events = []
+        self.observed = {stage: [] for stage in STAGES}
+
+    @property
+    def events(self):
+        # Native denials are separate calls, not part of the independent tool replay.
+        return [e for e in self.observed['post_tool_call'] if e['tool_name'] == 'original_chrome']
+
+    def observer(self, stage):
+        def record(**event):
+            if event.get('tool_name') in ('original_chrome', 'browser_exec'):
+                self.observed[stage].append(event)
+            # A transform listener must not replace the response.
+
+        return record
+
+    def telemetry(self, expected, native):
+        # Inspect the actual versioned event envelopes including error text and
+        # middleware metadata. Silent hook failures must not be treated as clean.
+        check(json.dumps(self.observed, default=str), self.markers)
+        reference = None
+        for stage, entries in self.observed.items():
+            names = Counter(e['tool_name'] for e in entries)
+            # Main reports pre-dispatch refusals only on post_tool_call. It must
+            # not start or transform a competing native call during private residue.
+            blocked = native if stage == 'post_tool_call' else 0
+            assert names['original_chrome'] == expected and names['browser_exec'] == blocked, (stage, names)
+            ids = set()
+            for e in entries:
+                assert e['session_id'] and e['tool_call_id']
+                assert e['telemetry_schema_version'] == 'hermes.observer.v1'
+                assert ('result' in e) == (stage != 'on_tool_start')
+                if e['tool_name'] == 'browser_exec':
+                    assert e['status'] == 'blocked' and 'writer' in str(e['result'])
+                ids.add((e['session_id'], e['tool_call_id'], e['tool_name']))
+            assert len(ids) == len(entries), 'repeated observer event'
+            ids = {i for i in ids if i[2] == 'original_chrome'}
+            if reference is None:
+                reference = ids
+            assert ids == reference, 'missing observer pair'
+        return dict(telemetry_stages=len(STAGES), telemetry_events=sum(map(len, self.observed.values())))
 
     def observe_process(self, event, args):
         if event not in ('subprocess.Popen', 'os.posix_spawn', 'os.exec', 'os.putenv', 'os.system'):
@@ -132,22 +173,20 @@ class Audit(logging.Handler):
         manifest = parse_manifest_file(source / 'plugin.yaml', source, 'user', '')
         ctx = PluginContext(manifest, get_plugin_manager())
 
-        def observe(**event):
-            if event.get('tool_name') == 'original_chrome':
-                self.events.append(event)
-
-        handle = ctx.register_hook('post_tool_call', observe)
         logger = logging.getLogger()
         previous = logger.level
         logger.addHandler(self)
         logger.setLevel(logging.DEBUG)
         try:
-            with self.store(home, SessionDB):
+            with ExitStack() as stack:
+                for stage in STAGES:
+                    handle = ctx.register_hook(stage, self.observer(stage))
+                    stack.callback(handle.dispose)
+                stack.enter_context(self.store(home, SessionDB))
                 yield
         finally:
             logger.setLevel(previous)
             logger.removeHandler(self)
-            handle.dispose()
 
     @contextmanager
     def store(self, home, open_db):
@@ -192,10 +231,10 @@ class Audit(logging.Handler):
         assert expected in text
         self.transcripts.append(conversation)
 
-    def finish(self, local_model, *, cases=3, events=8):
+    def finish(self, local_model, *, cases=3, events=8, native=0):
         assert not self.found and self.logs > 0 and self.args > 0 and len(self.transcripts) == cases
         assert len(self.events) == events
-        check(json.dumps(self.events, default=str), self.markers)
+        coverage = self.telemetry(events, native)
         check(json.dumps(self.transcripts, default=str), self.markers)
         calls = 0
         if local_model:
@@ -214,6 +253,7 @@ class Audit(logging.Handler):
             assert len(replies) == cases and all(r['tokens'] > 0 and r['rendered'] for r in replies)
             calls = len(replies)
         return dict(
+            **coverage,
             hook_results=len(self.events),
             transcripts=len(self.transcripts),
             log_records=self.logs,

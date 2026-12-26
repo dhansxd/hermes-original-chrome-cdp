@@ -6,7 +6,7 @@ import secrets
 import tempfile
 import unittest
 
-from channel_audit import Audit, check, file_scan
+from channel_audit import Audit, STAGES, check, file_scan
 
 
 class ChannelAuditTests(unittest.TestCase):
@@ -53,3 +53,54 @@ class ChannelAuditTests(unittest.TestCase):
         audit.observe_process('subprocess.Popen', ('test', ['test', 'plain'], None, {}))
         self.assertFalse(audit.found)
         self.assertEqual(audit.launch_events, {'subprocess.Popen': 1})
+
+    def test_all_tool_events_are_paired_and_checked_including_native_refusals(self):
+        def trial():
+            audit = Audit([self.marker])
+            for stage in STAGES:
+                for tool in ('browser_exec', 'original_chrome'):
+                    if tool == 'browser_exec' and stage != 'post_tool_call':
+                        continue
+                    event = dict(
+                        tool_name=tool,
+                        session_id='test',
+                        tool_call_id=tool,
+                        telemetry_schema_version='hermes.observer.v1',
+                    )
+                    if stage != 'on_tool_start':
+                        event.update(
+                            result='writer denied' if tool == 'browser_exec' else 'ok',
+                            status='blocked' if tool == 'browser_exec' else 'ok',
+                        )
+                    self.assertIsNone(audit.observer(stage)(**event))
+            return audit
+
+        audit = trial()
+        self.assertEqual(audit.telemetry(1, 1), dict(telemetry_stages=3, telemetry_events=4))
+        self.assertEqual(len(audit.events), 1)
+        for stage in ('on_tool_start', 'transform_tool_result'):
+            unexpected = trial()
+            unexpected.observed[stage].append(unexpected.observed['post_tool_call'][0])
+            with self.assertRaises(AssertionError):
+                unexpected.telemetry(1, 1)
+        for stage in STAGES:
+            for index, event in enumerate(trial().observed[stage]):
+                bad_pair = (
+                    ('status', 'ok')
+                    if event['tool_name'] == 'browser_exec'
+                    else ('tool_call_id', 'different')
+                )
+                with self.subTest(stage=stage, index=index):
+                    for key, value in (
+                        ('error_message', self.marker),
+                        ('middleware_trace', [self.marker]),
+                        bad_pair,
+                    ):
+                        audit = trial()
+                        audit.observed[stage][index][key] = value
+                        with self.assertRaises(AssertionError):
+                            audit.telemetry(1, 1)
+                    audit = trial()
+                    audit.observed[stage].pop(index)
+                    with self.assertRaises(AssertionError):
+                        audit.telemetry(1, 1)
