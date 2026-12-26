@@ -952,3 +952,13 @@ fresh_probe main python -Bu tests/main_tap.py "$lab/engine"
 ```
 
 Ulangi dua perintah host pada H1–H4. Untuk uji model H3, pakai hanya prosedur --live-catalog-flagship --reconnect yang dicatat di atas. Pada uji panel lengkap kini ada 13 ketukan dan delapan gambar. Periksa read-account-changed.png di HOME uji: status Jeda, tab kontrol berbeda dari sasaran tugas, tidak ada nama akun, gambar pratinjau atau tombol aksi halaman. Jangan masukkan tangkapan layar dan tiket ke git.
+
+## Penerimaan berkas uji · V39
+
+Dari checkout terisolasi dengan mesin terpin. Perintah biasa memeriksa pemilihan saja; jaringan tab tidak mengizinkan POST. Formulir harus dari file-metadata-microservice.freecodecamp.rocks, tanpa penggantian isi atau respons.
+
+```bash
+fresh_probe core env -u HERMES_HOME python -Bu tests/upload_receipt_chrome.py "$lab/engine"
+```
+
+Khusus pengukuran penerimaan baru, tambahkan **--receipt** pada perintah di atas. Ini mengirim satu berkas teks yang dibuat penguji ke layanan analisis eksternal. Bukan bagian suite rutin atau perintah yang diulang ketika gagal. Tidak menerima masukan lokasi file, isi atau tujuan. Periksa attempted=admitted=received=1, http_status=[200], metadata_match, same_frame, verified_ledger dan cleanup. Status ready, kegagalan sesudah submit atau sekadar klik bukan bukti penerimaan.
