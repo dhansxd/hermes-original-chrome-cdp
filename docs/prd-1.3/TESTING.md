@@ -87,6 +87,19 @@ main env OC_DISPOSABLE_TEST=yes python -Bu tests/main_engine.py "$lab/engine" --
 
 Pengujian membuat origin Git lokal baru dan dua revisi berbeda di bawah direktori sementara. Instalasi tanpa `--ref` diperlukan agar `plugins update` dapat mengikuti revisi kedua; kedua SHA diperiksa lewat Git dan metadata instalasi. CLI resmi, pemindai standar, stdin tertutup. Setiap pemeriksaan registrasi menggunakan proses baru. Tidak ada koneksi ke akun browser-use; hanya memeriksa pemilihan provider. Rangkaian ini bukan pembaruan lewat katalog publik, layanan gateway berjalan atau migrasi data harian.
 
+### V04 · Katalog Main dan alat yang dilihat model
+
+Gunakan lab di atas, direktori baru per pin. Perintah pertama: H1–H4, Chrome terisolasi, hanya example.com dan masukan tetap. Perintah kedua: H3 dengan interpreter MLX lokal dan bobot Qwen3 0.6B 4-bit yang sudah ada. Tidak membutuhkan kredensial host.
+
+```bash
+main env OC_DISPOSABLE_TEST=yes python -Bu tests/main_bridge.py "$lab/engine"
+for mode in native independent; do
+  main env OC_DISPOSABLE_TEST=yes python -Bu tests/probe_visible.py "$lab/envs/inference/bin/python" "$lab/models/qwen" "$mode"
+done
+```
+
+Jangan gabungkan penyebut. main_bridge memanggil dispatcher dengan masukan tetap untuk enam sesi per pin. probe_visible mengambil skema lewat get_tool_definitions, instruksi mode plugin dan satu permintaan CLI. Maksimal tiga giliran model dengan dua operasi katalog tetap, tanpa percobaan ulang. Tidak ada eksekusi aksi browser dari usulan model. writer, url, minimal menilai keluaran mentah terhadap skema yang tampak. resolved dan host_exact (jika ada) memakai validator dan parser host pada bentuk aslinya, bukan koreksi plugin. Lapisan uji ini bergantung pada API pengujian internal pin H3; bukan dependensi runtime. measure_choice dan pemilih lama main_engine mengukur registri langsung, bukan daftar alat yang disusun Main.
+
 ### V36 · Perubahan versi di satu lingkungan uji
 
 Gunakan shell dan `labrun` awal. Kedua pohon sumber berada di luar repositori plugin. Siapkan cache dengan [uv sync](https://docs.astral.sh/uv/reference/cli/#uv-sync) menggunakan versi Python uji yang sama, lalu jalankan matriks. Unduhan wheel mesin memerlukan akses ke PyPI; pemasangan dari wheelhouse dan pergantian host berikutnya offline. Jangan arahkan cache ke penyimpanan pengguna.
