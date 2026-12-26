@@ -1430,3 +1430,15 @@ done
 ```
 
 Bandingkan hasil per mode dan kelompok alat, bukan hanya hash panduan. Penguji katalog harus memeriksa kesamaan tiga konteks kanal untuk masing-masing kelompok. [Bukti](G5.md#pemeriksaan-lintas-versi-bf5d326).
+
+### V25 V26 V30 · Identitas akun
+
+Hanya profil sementara, penanda acak, HTTPS loopback dan slot lab. Gunakan satu HOME baru per perintah seperti di atas. Tidak perlu bot atau model.
+
+```bash
+for t in private_form_account_chrome signup_chrome private_outcome_chrome private_otp_chrome private_site_first_chrome private_submitter_chrome private_boundary_chrome private_cancel_chrome private_storage_chrome private_manage_chrome; do
+  fresh_probe core env -u HERMES_HOME OC_DISPOSABLE_TEST=yes python -Bu "tests/$t.py" "$lab/engine" || exit 1
+done
+```
+
+Pada uji pertama, periksa 20/20 kasus, 0 POST. Pada login dan pendaftaran, lima kontrol positif per jenis. Satu akun salah sebelum pembukaan, tiga perubahan penerima saat menunggu dan satu perubahan pada pemeriksaan profil terakhir per jenis: nol kolom terisi. Jangan menyimpulkan keberhasilan login dari status `used`. [Hasil](G4.md#identitas-akun-pada-login-dan-pendaftaran). Regresi [pemakaian ulang Google](#v25-dan-v42--login-ulang) memakai perintah `retention` saja, terpisah dari empat pin [audit kanal](#v29v30v35--pesan-keluar-dari-adapter-hermes).
