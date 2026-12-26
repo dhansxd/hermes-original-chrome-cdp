@@ -1348,3 +1348,15 @@ fresh_probe main env OC_DISPOSABLE_TEST=yes python -Bu tests/main_password_offer
 ```
 
 [Hasil Chrome](G4.md#login-ulang-dengan-isian-google-password-manager) dan [penolakan host](G5.md#batas-navigasi-hermes-pada-uji-google) diukur terpisah. Perintah kedua tidak mengubah aturan URL. Bila host menolak origin uji, langkah input, operasi provider dan pemeriksaan balasan pada perintah tersebut belum dijalankan.
+
+### V26 V27 V30 V35 · Tujuan tombol kirim
+
+Profil Chrome dan HOME uji baru per perintah, HTTPS loopback, tanpa akun, Keychain, model atau bot nyata. Dari direktori proyek dengan fungsi `fresh_probe` yang sama:
+
+```bash
+for check in private_submitter_chrome signup_chrome private_cancel_chrome private_site_first_chrome private_boundary_chrome private_storage_chrome; do
+  fresh_probe core env -u HERMES_HOME OC_DISPOSABLE_TEST=yes python -Bu "tests/$check.py" "$lab/engine" || exit 1
+done
+```
+
+[Penguji tombol](../../tests/private_submitter_chrome.py) menuntut 45/45 kasus dan pemindaian direktori uji setelah proses tertutup. Lima belas variasi per tujuan (login, daftar, OTP): enam kontrol positif, tiga penolakan sebelum formulir pemilik dibuka, lima perubahan selama menunggu, satu perubahan pada pemeriksaan perangkat terakhir. Situs uji membatalkan navigasi pada event submit dan memasang CSP `form-action 'none'`. Alamat dengan port 0 hanya untuk membedakan origin, bukan target koneksi. Keluaran tidak memuat isi kolom. Pengiriman POST oleh situs dan verifikasi akun ada di `signup_chrome`, bukan dari pengujian tombol yang dibatalkan.
