@@ -107,3 +107,18 @@ class ModeGuidanceTests(unittest.TestCase):
             dict(wrapper, arguments={'calls': [action], 'second': True}),
         ):
             self.assertFalse(proposed_visible(bad, 'independent', URL))
+
+    def test_wrong_engine_recognized_in_multi_entry_proposals_without_arguments(self):
+        from navigation_proof import other_writer
+
+        entries = [
+            dict(name='original_chrome', arguments={'action': 'open'}),
+            dict(name='browser_exec', arguments={'code': 'do not retain'}),
+        ]
+        for mode, entry, alternative in [('native', 1, 0), ('independent', 0, 1)]:
+            self.assertEqual(other_writer(mode, 'tool_call', entries), 'catalog')
+            self.assertEqual(other_writer(mode, 'tool_call', [entries[entry]]), '-')
+            self.assertEqual(other_writer(mode, entries[alternative]['name']), 'direct')
+            self.assertEqual(other_writer(mode, 'tool_search'), '-')
+        with self.assertRaises(ValueError):
+            other_writer('unknown', 'tool_call', entries)

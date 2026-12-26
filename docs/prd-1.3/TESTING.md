@@ -319,3 +319,31 @@ main python -Bu tests/main_monitor.py "$lab/engine" --reading
 ```
 
 Periksa di HOME lab saja: `read-selected.png` (tab kendali berbeda dari sasaran tugas), `read-opened.png` (Detail terbuka, ada Ringkasan dan tombol Tutup) dan `read-offline.png` (tidak ada tata letak, origin, kontrol baca atau isi sebelumnya). Jangan sertakan file tersebut dalam paket rilis. Ulangi pemeriksaan V35, viewport, handoff, pengelola plugin dan kanal Main pada kandidat. Lihat [cakupan uji dan rollback](G4.md).
+
+### V04/V38 · Nama mesin di dalam permintaan katalog
+
+Pada pilot terpisah, model menyebut penulis yang salah **di dalam** `tool_call`. Kolom proposals sebelumnya hanya mencatat nama fungsi luar. Di [probe_visible](../../tests/probe_visible.py), kolom tambahan `other_writer` membedakan `direct` (nama alat mesin lain, termasuk yang tidak ditawarkan), `catalog` (salah satu entri yang berhasil dibaca parser katalog Main menunjuk mesin lain) dan `-` (tidak terdeteksi). Ini diagnostik **usulan**, bukan bukti bahwa Main bisa atau akan menjalankan alat tersebut. Keluaran tidak valid dan batch yang tidak dapat dibaca tetap gagal, tetapi tujuannya tidak disimpulkan. Tidak ada nama bebas atau isi argumen dalam CSV. Berkas lama tidak punya kolom ini; jangan menganggapnya nol atau mencampur baris lama dan baru dalam satu putaran. Definisi writer, URL, minimal, resolved, host_exact dan ambang 30/30 tidak berubah.
+
+**Protokol sebelum mengukur kandidat.** Acuan b2178be, H3, corpus dan bobot A/B serta pengaturan `--reuse-model` di atas. Gunakan hanya salinan lab. Pilot di luar corpus membandingkan penempatan contoh, bahasa dan urutan pencarian. Pilot tidak masuk skor. Satu varian dipilih untuk pengukuran penuh pada A: pertahankan petunjuk dan tambahkan contoh lengkap, bukan sekadar argumen, pada dua titik. Periksa juga usulan salah mesin. Hentikan varian bila penulis, pengenalan Main atau argumen persis turun pada salah satu seri atau usulan salah mesin langsung bertambah. Periksa juga perubahan gabungan langsung + katalog pada A dengan acuan baru. Jika A tidak mengalami regresi, uji B. Syarat perubahan parsial sebelumnya tetap berlaku (termasuk peningkatan writer di **kedua** seri mandiri B dan keberhasilan uji mandiri melalui registri). Kegagalan pada A menolak kandidat walaupun pilot tampak baik. Jalur native, handler, parser dan konfigurasi Hermes tidak berubah. Jangan menggabungkan penyebut antarmodel.
+
+Untuk reproduksi, gunakan instrumen yang memuat kolom diagnostik pada acuan dan varian. Di `independent_tool.py` saja, tepat sebelum penutup PROMPT tambahkan:
+
+```python
+    '\nSaat memanggil alat dari katalog (tool_call), gunakan satu entri dalam array calls. '
+    'Contoh untuk navigasi saja, ganti dengan URL pengguna:\n'
+    '{"name":"tool_call","arguments":{"calls":[{"name":"original_chrome","arguments":{"action":"open","url":"https://docs.example/"}}]}}'
+```
+
+Sesudah `'required': ['action'],` pada parameter SCHEMA tambahkan:
+
+```python
+        'description': (
+            'When seen in tool_describe, original_chrome is a deferred function. Use tool_call for every '
+            'invocation of this catalog entry. The calls array contains a single request. '
+            'For example: {"name":"tool_call","arguments":{"calls":[{"name":"original_chrome",'
+            '"arguments":{"action":"open","url":"https://docs.example/"}}]}}. '
+            'For an additional tab use new_tab instead of open. Use the requested address exactly.'
+        ),
+```
+
+SHA-256 independent_tool.py acuan 6372e91c4b5ff55afa88028f0d3580c0a47f91bfeed5253cfcedd4e4f06d0b64, varian a8ef014981870e265f04188accb9f3a9558f4ee076e57ca81cc4aa5a13fa43e1. Ikuti perintah V38 katalog Main di atas, satu direktori kosong tiap kombinasi. Tidak menjalankan usulan model. Keputusan berdasarkan rangkaian lengkap, bukan skor sementara.

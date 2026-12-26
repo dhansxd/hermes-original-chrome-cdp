@@ -43,6 +43,23 @@ def reduced(row, mode, terminal, number):
     kind = 'bare' if row.get('direct_only') else row.get('envelope', '-')
     if kind not in ('bare', 'array', 'other', '-'):
         raise ValueError('Unexpected envelope')
+    extras = []
+    if 'other_writer' in row:
+        # Raw client arguments never appear in the report. An old run without
+        # the extra field has unknown coverage, not a measured zero.
+        other = row['other_writer']
+        final = calls[-1]
+        if (
+            other not in ('-', 'direct', 'catalog')
+            or (other != '-' and row['writer'])
+            or (other == 'catalog' and final != 'tool_call')
+            or (other == 'direct' and final not in ('browser_exec', 'unavailable'))
+            or (mode == 'independent' and final == 'browser_exec' and other != 'direct')
+            or (mode == 'native' and final == 'browser_exec' and other != '-')
+            or (kind == 'bare' and (other == 'direct') != (mode == 'native'))
+        ):
+            raise ValueError('Unexpected writer diagnostic')
+        extras.append(other)
     tools = 'mixed' if terminal else 'browser'
     return [
         mode,
@@ -53,6 +70,7 @@ def reduced(row, mode, terminal, number):
         '/'.join(calls),
         kind,
         *(int(row[k]) for k in METRICS),
+        *extras,
     ]
 
 
@@ -70,9 +88,15 @@ def series(prefix):
 
 def report(prefix, output):
     blocks = list(series(prefix))
+    widths = {len(row) for block in blocks for row in block}
+    if len(widths) != 1:
+        raise ValueError('Incomplete writer diagnostics')
+    extra = ['other_writer'] if widths == {8 + len(METRICS)} else []
     with output.open('w', encoding='utf-8', newline='') as stream:
         writer = csv.writer(stream, lineterminator='\n')
-        writer.writerow(['mode', 'tools', 'number', 'group', 'channel', 'proposals', 'envelope', *METRICS])
+        writer.writerow(
+            ['mode', 'tools', 'number', 'group', 'channel', 'proposals', 'envelope', *METRICS, *extra]
+        )
         for block in blocks:
             writer.writerows(block)
     success = True
@@ -88,6 +112,8 @@ def report(prefix, output):
             'inferences',
             sum(r[5].count('/') + 1 for r in block),
         )
+        if extra:
+            print('other_writer', {key: sum(r[-1] == key for r in block) for key in ('direct', 'catalog')})
         success &= metrics['writer'] == 30
     return success
 

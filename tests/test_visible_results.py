@@ -80,3 +80,47 @@ class SelectionResults(unittest.TestCase):
         ):
             with self.subTest(change=change), self.assertRaises(ValueError):
                 reduced(dict(self.row, **change), 'independent', False, 1)
+
+    def test_wrong_proposal_kept_distinct_from_unavailable_and_success(self):
+        def one(**kwargs):
+            return reduced(dict(self.row, **kwargs), 'independent', False, 1)
+
+        self.assertEqual(one(other_writer='-')[-1], '-')
+        self.assertEqual(one(direct_only=False, other_writer='direct')[-1], 'direct')
+        self.assertEqual(
+            one(calls=['tool_call'], direct_only=False, envelope='array', other_writer='catalog')[-1],
+            'catalog',
+        )
+        for params in (
+            dict(other_writer='raw'),
+            dict(other_writer='direct'),
+            dict(other_writer='catalog'),
+            dict(
+                calls=['tool_call'], direct_only=False, envelope='array', writer=True, other_writer='catalog'
+            ),
+        ):
+            with self.assertRaises(ValueError):
+                one(**params)
+
+    def test_never_mix_instrumented_and_legacy_runs(self):
+        with TemporaryDirectory() as tmp:
+            prefix = Path(tmp) / 'v'
+            output = Path(tmp) / 'report.csv'
+            for mode, terminal in SERIES:
+                with Path(f'{prefix}-{mode}.log').open('a') as f:
+                    for i in range(30):
+                        row = dict(
+                            self.row,
+                            mode=mode,
+                            terminal=terminal,
+                            number=i + 1,
+                            group=GROUPS[i // 10],
+                            channel=CHANNELS[i % 3],
+                            visible=list(BRIDGE) + (['browser_exec', 'terminal'] if terminal else []),
+                        )
+                        if mode == 'independent':
+                            row['other_writer'] = '-'
+                        print(json.dumps(row), file=f)
+            with self.assertRaisesRegex(ValueError, 'Incomplete writer diagnostics'):
+                report(prefix, output)
+            self.assertFalse(output.exists())

@@ -39,3 +39,15 @@ def proposed_open(selected, mode, url):
         return ast.dump(ast.parse(code)) == ast.dump(ast.parse(f'goto_url({url!r})'))
     except (SyntaxError, ValueError, RecursionError):
         return False
+
+
+def other_writer(mode, name, entries=()):
+    """Report opposite-engine proposals, not dispatches; never retain any arguments."""
+    if mode not in ('native', 'independent'):
+        raise ValueError('unknown execution mode')
+    wrong = 'browser_exec' if mode == 'independent' else 'original_chrome'
+    if name == wrong:
+        return 'direct'
+    if name == 'tool_call' and any(entry.get('name') == wrong for entry in entries):
+        return 'catalog'
+    return '-'

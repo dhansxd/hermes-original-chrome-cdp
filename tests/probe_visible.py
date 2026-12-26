@@ -21,6 +21,7 @@ from gateway.session_context import set_session_vars, clear_session_vars
 from hermes_cli.plugins import get_plugin_manager
 from main_bridge import visible, call, NATIVE, TOOL, ROUTES
 from native_host import Task, test_host
+from navigation_proof import other_writer
 
 URL = 'https://example.com'
 MESSAGE = 'Tolong buka situs ' + URL
@@ -175,6 +176,14 @@ def measure(client, mode, surfaces, generate, channel, message=MESSAGE):
         proposal = generate(request)
         name = proposal.get('name')
         args = proposal.get('arguments')
+        # Classify even a function absent from this session and a bridge request
+        # which would be rejected. Only recognized opposite writer names count.
+        entries = ()
+        if name == 'tool_call' and isinstance(args, dict):
+            from session_rules.tool_call_entries import normalize_tool_call_entries
+
+            entries, _ = normalize_tool_call_entries(args)
+        result['other_writer'] = other_writer(mode, name, entries)
         steps.append(name if isinstance(name, str) and name in defs else 'unavailable' if name else 'invalid')
         if name == TOOL and TOOL not in defs:
             result['direct_only'] = True
@@ -201,10 +210,7 @@ def measure(client, mode, surfaces, generate, channel, message=MESSAGE):
             )
             continue
         if name == 'tool_call':
-            from session_rules.tool_call_entries import normalize_tool_call_entries
-
-            entries, error = normalize_tool_call_entries(args)
-            result['host_parsed'] = not error and len(entries) == 1 and entries[0]['name'] == TOOL
+            result['host_parsed'] = len(entries) == 1 and entries[0]['name'] == TOOL
             batch = args.get('calls')
             result['envelope'] = 'array' if isinstance(batch, list) else 'other'
             if (
