@@ -34,8 +34,8 @@ Checked = scope of task delivered, not full live scenario coverage. Gates are se
 - [x] **T30** Desktop dan CLI · [G4](G4.md)
 - [x] **T31** Resume tanpa perintah lanjutan · [G4](G4.md)
 - [x] **T32** Secret generik · [G4](G4.md)
-- [ ] **T33** Hasil situs ke lokal
-- [ ] **T34** Rekonsiliasi hasil sekali tampil
+- [x] **T33** Hasil situs ke lokal · [G4](G4.md)
+- [x] **T34** Rekonsiliasi hasil sekali tampil · [G4](G4.md)
 - [ ] **T35** Audit integrasi privasi
 - [ ] **T42** Popup lintas permukaan dan provider
 - [x] **T43** Jeda nonblokir dan kontrol tugas · [G4](G4.md)

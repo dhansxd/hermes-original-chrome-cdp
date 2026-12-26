@@ -50,22 +50,34 @@ class Channels:
                 self._app.close()
                 self._app = None
 
-    def run(self, task, spec, *, platform, actor, chat_id, chat_type, observe=False, proof=None):
+    def principal(self, *, platform, actor, chat_id, chat_type):
+        """Owner namespace comes from the host's channel, not a site request."""
         if self.closed:
             raise EngineError('channel_offline')
-        if observe and platform != 'telegram':
-            return wait_for(task, spec)
         if platform == 'telegram':
             config = self.settings()
             if not config or not isinstance(config, dict):
                 raise EngineError('channel_offline')
             if (
-                not actor
+                not config.get('owner_id')
+                or not actor
                 or actor != chat_id
                 or actor != str(config.get('owner_id'))
                 or chat_type not in ('dm', 'private')
             ):
                 raise EngineError('owner_dm_required')
+            return actor, config
+        if platform in ('cli', 'tui', 'desktop'):
+            return 'local:' + str(os.getuid()), None
+        raise EngineError('unsupported_channel')
+
+    def run(self, task, spec, *, platform, actor, chat_id, chat_type, observe=False, proof=None):
+        if self.closed:
+            raise EngineError('channel_offline')
+        if observe and platform != 'telegram':
+            return wait_for(task, spec)
+        owner, config = self.principal(platform=platform, actor=actor, chat_id=chat_id, chat_type=chat_type)
+        if platform == 'telegram':
             with self.lock:
                 if self.closed:
                     raise EngineError('channel_offline')
@@ -80,27 +92,25 @@ class Channels:
 
                 def notify(state):
                     nonlocal launch
-                    panel = Panel(task, actor)
+                    panel = Panel(task, owner)
                     launch = app.announce(panel, self.post)
 
                 try:
                     if observe:
                         return wait_for(task, spec, announce=notify)
                     return prompt(
-                        task, actor, spec, lambda r: app.present(r, self.post), proof=proof, announce=notify
+                        task, owner, spec, lambda r: app.present(r, self.post), proof=proof, announce=notify
                     )
                 finally:
                     if launch:
                         app.launches.drop(launch)
-            return prompt(task, actor, spec, lambda r: app.present(r, self.post))
-        if platform in ('cli', 'tui', 'desktop'):
-            if platform != 'desktop' and (not sys.stdin or not sys.stdin.isatty()):
-                raise EngineError('interactive_terminal_required')
-            return prompt(
-                task,
-                'local:' + str(os.getuid()),
-                spec,
-                desktop if platform == 'desktop' else terminal,
-                proof=proof,
-            )
-        raise EngineError('unsupported_channel')
+            return prompt(task, owner, spec, lambda r: app.present(r, self.post))
+        if platform != 'desktop' and (not sys.stdin or not sys.stdin.isatty()):
+            raise EngineError('interactive_terminal_required')
+        return prompt(
+            task,
+            owner,
+            spec,
+            desktop if platform == 'desktop' else terminal,
+            proof=proof,
+        )

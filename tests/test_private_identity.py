@@ -119,6 +119,8 @@ class PrivateIdentity(unittest.TestCase):
             Channels(lambda: {'owner_id': '99'}, send).run(None, {}, **args)
         with self.assertRaisesRegex(EngineError, 'owner_dm_required'):
             Channels(lambda: {'owner_id': '42'}, send).run(None, {}, **dict(args, chat_type='group'))
+        with self.assertRaisesRegex(EngineError, 'owner_dm_required'):
+            Channels(lambda: {'bot_id': '1'}, send).principal(**dict(args, actor='None', chat_id='None'))
         send.assert_not_called()
 
     def test_workspace_origin_account_profile_and_device_bound_reference(self):

@@ -48,7 +48,7 @@ def scratch():
     tmp_lab = (
         lab.parent == Path('/tmp').resolve()
         and lab.name.startswith('oc-lab.')
-        and home == lab / 'home/core'
+        and home in (lab / 'home/core', lab / 'home/main')
         and temp == lab / 'tmp'
         and lab.stat().st_uid == os.getuid()
         and lab.stat().st_mode & 0o777 == 0o700

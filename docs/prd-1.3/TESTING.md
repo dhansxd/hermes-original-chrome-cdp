@@ -125,3 +125,5 @@ Dalam shell Bash lab di atas, gunakan `labrun core python tests/keychain_chrome.
 ### V33–V34 · Proyek HTTPS uji dan file Keychain terpisah
 
 Jalankan `labrun core python tests/receipt_keychain_chrome.py "$lab/engine"` di lab macOS yang sama. Diharapkan 6 penolakan, 5 permintaan tulis untuk 5 niat, 5 reload, 1 referensi baru tervalidasi, 0 duplikat. Uji putus koneksi bukan pengganti penghentian paksa: jalankan juga `labrun core python tests/receipt_restart.py` (8 kill pada pekerja uji, 16 pemeriksaan, backend memori).
+
+Untuk penghubung Main, jalankan `labrun main python tests/main_receipt.py "$lab/engine"` (fungsi **labrun**, bukan pembungkus main yang menyetel HERMES_HOME). Jalankan pada masing-masing pin host dengan direktori lab baru. Memakai plugin dimuat oleh Main, tidak memasang ke profil pengguna. Ekspektasi: 9 penolakan, satu penyerahan, satu rekonsiliasi, tidak ada perintah pembuatan rahasia pada skema original_chrome.

@@ -8,6 +8,7 @@ if __package__:
     from .original_engine.task import Identity, Task
     from .original_engine.cards import Cards
     from .original_engine.channels import Channels
+    from .original_engine.receipt import Creation, provision
     from .original_engine.continuity import MAX_WAIT, bound_wait
     from .original_engine.distribution import Distribution
     from .original_engine.jobs import review, scheduled
@@ -17,6 +18,7 @@ else:
     from original_engine.task import Identity, Task
     from original_engine.cards import Cards
     from original_engine.channels import Channels
+    from original_engine.receipt import Creation, provision
     from original_engine.continuity import MAX_WAIT, bound_wait
     from original_engine.distribution import Distribution
     from original_engine.jobs import review, scheduled
@@ -282,6 +284,69 @@ def register_independent(ctx, provider):
     channels = Channels(lambda: ctx.get_config('private_telegram'), ctx.post_message)
     ctx.on_unload(channels.close)
 
+    def admitted(name, task_id, session_id):
+        # Caller holds provider.lock. Never allocate a writer for a private handoff.
+        choice = provider.profile_choices.get(provider.profile_routes.get(name))
+        if (
+            provider.unloading
+            or not task_id
+            or not session_id
+            or not choice
+            or choice.finished
+            or choice.switching
+            or choice.parked
+            or choice.writer != TOOL
+            or choice.browser_name != name
+            or name in provider.finishing
+            or provider.owners.get(name) != choice.owner
+            or choice.owner[:2] != (task_id, session_id)
+        ):
+            raise EngineError('task_not_admitted')
+        if provider.waiting.get(session_id):
+            raise EngineError('task_waiting')
+        provider.require_device(choice.device)
+        return choice, provider.independent.get(name)
+
+    def channel_context(read, session_id):
+        return dict(
+            platform=_delivery_surface(ctx, read, session_id),
+            actor=read('HERMES_SESSION_ACTOR_ID', ''),
+            chat_id=read('HERMES_SESSION_CHAT_ID', ''),
+            chat_type=read('HERMES_SESSION_CHAT_TYPE', ''),
+        )
+
+    def provision_private(order, source, *, name, task_id, session_id):
+        """Trusted in-process site connector only. Not a tool, URL handler or job action."""
+        from gateway.session_context import get_session_env
+
+        denied = dict(
+            success=False, creation='not_authorized', storage='not_received', current_storage='unverified'
+        )
+        try:
+            if type(order) is not Creation or get_session_env('HERMES_SESSION_ID', '') != session_id:
+                return denied
+            owner, _ = channels.principal(**channel_context(get_session_env, session_id))
+            if order.owner != owner:
+                return denied
+            with provider.lock:
+                choice, task = admitted(name, task_id, session_id)
+                identity = Identity(ctx.state.data_dir, session_id, name, choice.device, choice.profile.id)
+                if not task or task.identity != identity:
+                    return denied
+            if task.phase != 'active':
+                return denied
+        except Exception:
+            return denied
+        try:
+            return provision(task, order, source)
+        except Exception:
+            # After entry, an effect may already have happened. Never imply that a retry is safe.
+            return dict(
+                success=False, creation='unconfirmed', storage='unconfirmed', current_storage='unverified'
+            )
+
+    provider.provision_private = provision_private
+
     def execute(args, task_id='', session_id='', **kwargs):
         try:
             if 'url' in args:
@@ -291,26 +356,7 @@ def register_independent(ctx, provider):
                     raise EngineError('host_url_refused')
             name = args.get('session')
             with provider.lock:
-                choice = provider.profile_choices.get(provider.profile_routes.get(name))
-                if (
-                    provider.unloading
-                    or not task_id
-                    or not session_id
-                    or not choice
-                    or choice.finished
-                    or choice.switching
-                    or choice.parked
-                    or choice.writer != TOOL
-                    or choice.browser_name != name
-                    or name in provider.finishing
-                    or provider.owners.get(name) != choice.owner
-                    or choice.owner[:2] != (task_id, session_id)
-                ):
-                    raise EngineError('task_not_admitted')
-                if provider.waiting.get(session_id):
-                    raise EngineError('task_waiting')
-                provider.require_device(choice.device)
-                task = provider.independent.get(name)
+                choice, task = admitted(name, task_id, session_id)
                 if task is None:
                     python = runtime(ctx).python()
                     identity = Identity(
@@ -344,10 +390,7 @@ def register_independent(ctx, provider):
                         proof if observe else args.get(field),
                         observe=observe,
                         proof=None if observe else proof,
-                        platform=_delivery_surface(ctx, get_session_env, session_id),
-                        actor=get_session_env('HERMES_SESSION_ACTOR_ID', ''),
-                        chat_id=get_session_env('HERMES_SESSION_CHAT_ID', ''),
-                        chat_type=get_session_env('HERMES_SESSION_CHAT_TYPE', ''),
+                        **channel_context(get_session_env, session_id),
                     )
                 )
             result = task.perform(
