@@ -14,7 +14,7 @@ DOM = with_surfaces(r"""(spec => {
   const find = (root,selector) => [...root.querySelectorAll(selector)].filter(visible);
   const status = status => ({status});
   const title=spec.frame||'';
-  const query=(document,location,performance,innerWidth)=>{
+  const query=(document,location,performance,innerWidth,checked=null)=>{
   const page = {origin:location.origin,path:location.pathname,document:String(performance.timeOrigin),
                 language:document.documentElement.lang.slice(0,24),layout:innerWidth<720?'compact':'wide',
                 frame:title?'same:'+title:'main'};
@@ -132,7 +132,43 @@ DOM = with_surfaces(r"""(spec => {
     if (find(root,'h1,h2,h3,h4,h5,h6,[role=heading],[role=status]').some(v=>name(v)===spec.expect))
       return status('state_changed');
     if (locator!==spec.resolved) return status('document_changed');
-    const b=n.getBoundingClientRect(), hit=document.elementFromPoint(b.x+b.width/2,b.y+b.height/2);
+    const b=n.getBoundingClientRect(), x=b.x+b.width/2, y=b.y+b.height/2;
+    const hit=document.elementFromPoint(x,y);
+    // An offscreen link isn't an overlay. Reveal once, never scroll past a
+    // failed in-viewport hit test, and never press in the scroll dispatch.
+    const outside=b.bottom<=0 || b.top>=window.innerHeight;
+    if(spec.afterReveal || (spec.reveal && outside)){
+      if(!spec.reveal || title || form || spec.effect!=='navigate' || spec.role!=='link' ||
+         location.protocol!=='https:' || !crypto.subtle ||
+         !n.matches('a[href]') || n.username || n.password ||
+         n.matches('[ping],[onclick],[attributionsrc]') || document.querySelector('base[target]') ||
+         (n.target&&n.target!=='_self') || !(b.width>0&&b.height>0&&x>=0&&x<innerWidth))
+        return status('obstructed');
+      // Neither URL goes into the reply. A fresh nonce binds these two calls only.
+      const state=JSON.stringify([spec.reveal,location.href,n.href,n.target,n.rel,locator]);
+      const stamp=async()=>{
+        const digest=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(state));
+        return Array.from(new Uint8Array(digest),v=>v.toString(16).padStart(2,'0')).join('');
+      };
+      if(!spec.afterReveal){
+        n.scrollIntoView({block:'center',inline:'nearest',behavior:'instant'});
+        const paint=new Promise(done=>{
+          const id=requestAnimationFrame(()=>{clearTimeout(timeout);done(true)});
+          const timeout=setTimeout(()=>{cancelAnimationFrame(id);done(false)},350);
+        });
+        return Promise.all([stamp(),paint]).then(([mark,painted])=>
+          painted?{status:'revealed',mark}:status('obstructed'));
+      }
+      if(!checked){
+        const start=performance.now();
+        return stamp().then(mark=>{
+          if(mark!==spec.afterReveal || performance.now()-start>100)return status('state_changed');
+          // Repeat all synchronous guards after the asynchronous comparison.
+          return query(document,location,performance,innerWidth,{node:n,state});
+        });
+      }
+      if(n!==checked.node||state!==checked.state)return status('state_changed');
+    }
     if (!hit || !n.contains(hit)) return status('obstructed');
     if(title){
       const f=document.defaultView.frameElement;

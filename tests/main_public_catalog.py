@@ -30,11 +30,12 @@ START = '/help/example-domains'
 LINKS = {
     'guides.open': ('Instructions and Guides', '/help', 'Root Zone Management'),
     'domains.open': ('Domains', '/domains', 'Domain Name Services'),
+    'reserved.open': ('IANA-managed Reserved Domains', '/domains/reserved', 'IANA-managed Reserved Domains'),
 }
 STEPS = (
-    ('cli', ('guides.open',)),
+    ('cli', ('guides.open', 'reserved.open')),
     ('desktop', ('guides.open', 'domains.open')),
-    ('telegram', ('domains.open',)),
+    ('telegram', ('domains.open', 'reserved.open')),
 )
 
 
@@ -49,15 +50,18 @@ def history(lab, task):
         wire.call('Target.detachFromTarget', dict(sessionId=sid))
 
 
-def check_source(lab, task, label, path):
-    query = """(([from,to,label])=>{
+def check_source(lab, task, label, path, below):
+    query = """(([from,to,label,below])=>{
       if(location.href!==from||document.readyState!=='complete')return false;
       const links=[...document.links].filter(n=>n.checkVisibility()&&n.innerText.trim()===label);
       const [link]=links;
-      return links.length===1&&link.href===to&&!link.target&&!link.hasAttribute('download')
+      return links.length===1&&below===(link.getBoundingClientRect().top>=innerHeight)&&link.href===to&&!link.target&&!link.hasAttribute('download')
         &&!link.hasAttribute('ping')&&!link.closest('form')&&!link.hasAttribute('onclick');
     })"""
-    assert evaluate(lab, task, query + '(' + json.dumps([ORIGIN + START, ORIGIN + path, label]) + ')') is True
+    assert (
+        evaluate(lab, task, query + '(' + json.dumps([ORIGIN + START, ORIGIN + path, label, below]) + ')')
+        is True
+    )
 
 
 def run(runtime, eager):
@@ -118,7 +122,7 @@ def run(runtime, eager):
                                 home
                             )
                             inventory()
-                            check_source(lab, task, label, path)
+                            check_source(lab, task, label, path, name == 'reserved.open')
                             index, address = history(lab, task)
                             assert address == ORIGIN + START
                             state = 'active' if name in seen else 'candidate'
@@ -164,7 +168,20 @@ def run(runtime, eager):
                         client.end()
                     assert not provider.sessions and not provider.independent and lab.pages() == before
         assert seen == {name: (2, 'active') for name in LINKS}
-    print(json.dumps(dict(direct=eager, sessions=3, links=4, discovered=2, reused=2, active=2, cleanup=True)))
+    print(
+        json.dumps(
+            dict(
+                direct=eager,
+                sessions=3,
+                links=6,
+                below_fold=2,
+                discovered=3,
+                reused=3,
+                active=3,
+                cleanup=True,
+            )
+        )
+    )
 
 
 if __name__ == '__main__':

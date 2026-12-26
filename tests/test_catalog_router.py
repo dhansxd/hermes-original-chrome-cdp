@@ -166,6 +166,56 @@ class Cases(unittest.TestCase):
         self.assertEqual(self.catalog.list(self.origin)[0]['state'], 'candidate')
         self.assertTrue(self.catalog.mark(self.origin, item['id'], 'stale', generation=2))
 
+    def test_reveal_cannot_continue_after_revocation_loss_of_target_or_pause(self):
+        for change in ('pause', 'target', 'malformed', 'policy'):
+            with self.subTest(change=change):
+                engine = Mock(target='first')
+                router = Router(Identity(self.home, 'chat', 'job', 'local', 'Default'), engine)
+                active = True
+
+                def ui(spec):
+                    nonlocal active
+                    if spec['mode'] == 'page':
+                        return dict(status='page', page=self.page)
+                    if spec['mode'] == 'proof':
+                        return dict(status='ready')
+                    if spec['mode'] == 'resolve':
+                        return dict(status='matched', locator='a:nth-of-type(1)')
+                    self.assertEqual(spec['mode'], 'act')
+                    self.assertNotIn('afterReveal', spec)
+                    if change == 'target':
+                        engine.target = 'other'
+                    if change == 'pause':
+                        active = False
+                    if change == 'policy':
+                        self.catalog.configure(self.origin, 'pause')
+                    return dict(status='revealed', mark=('x' * 64 if change == 'malformed' else 'a' * 64))
+
+                engine.ui.side_effect = ui
+                result = router.run(
+                    Intent(self.origin, 'report', 'Report', 'Ready', role='link'), active=lambda: active
+                )
+                self.assertEqual(result, dict(status='inactive', route='dom'))
+                self.assertEqual(self.catalog.list(self.origin), [])
+
+    def test_only_one_followup_and_no_automatic_repair_after_reveal(self):
+        item = Intent(self.origin, 'report', 'Report', 'Ready', role='link')
+        variant = scope(self.page, item.action, item.role, item.label, item.area)
+        self.catalog.record(self.origin, variant, 'report', 'a:nth-of-type(1)', '0', 0)
+        for final in ('verified', 'stale', 'no_control', 'revealed'):
+            with self.subTest(final=final):
+                engine = Mock(target='first')
+                router = Router(Identity(self.home, 'chat', 'job', 'local', 'Default'), engine)
+                engine.ui.side_effect = [
+                    dict(status='page', page=self.page),
+                    dict(status='revealed', mark='d' * 64),
+                    dict(status=final),
+                ]
+                self.assertEqual(router.run(item), dict(status='state_changed', route='learned'))
+                first, second = [call.args[0] for call in engine.ui.call_args_list[1:]]
+                self.assertEqual(second, dict(first, afterReveal='d' * 64))
+                self.assertEqual(self.catalog.list(self.origin)[0]['successes'], 1)
+
     def test_only_pre_dispatch_locator_misses_can_repair(self):
         self.catalog.record(self.origin, self.variant, 'report', self.locator, '0', 0)
         for failure in (

@@ -1,6 +1,8 @@
 """One decision per site intent. A miss is the only reason to widen a search."""
 
 from dataclasses import dataclass
+import re
+import secrets
 import time
 
 from .catalog import Catalog, safe_action, scope
@@ -323,7 +325,29 @@ class Router:
                 identity, source = self.view.step(site, page['path'], p['id'], intent.action)
                 last = flow(identity, source, intent, valid)
             else:
-                last = self.engine.ui(dict(spec, mode='act'))['status']
+                step = dict(spec, mode='act')
+                if learn and intent.role == 'link' and not intent.frame:
+                    step['reveal'] = secrets.token_hex(16)
+                target = self.engine.target
+                reply = self.engine.ui(step)
+                last = reply['status']
+                if last == 'revealed':
+                    # The first call scrolled but didn't click. Reacquire all
+                    # authority before the single follow-up; no repair or retry.
+                    mark = reply.get('mark')
+                    if (
+                        'reveal' not in step
+                        or not isinstance(mark, str)
+                        or not re.fullmatch('[0-9a-f]{64}', mark)
+                        or self.engine.target != target
+                        or not valid()
+                        or self.catalog.policy(site)[1] != generation
+                    ):
+                        last = 'inactive'
+                        return
+                    last = self.engine.ui(dict(step, afterReveal=mark))['status']
+                    if last in ('revealed', 'verified', 'stale', 'no_control'):
+                        last = 'state_changed'
             dispatched = last == 'dispatched'
 
         def inspect():
