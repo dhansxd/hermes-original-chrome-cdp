@@ -14,7 +14,7 @@ Checked = scope of task delivered, not full live scenario coverage. Gates are se
 - [x] **T10** Kontrak inti dan distribusi · [G2](G2.md)
 - [ ] **T11** Profil, perangkat dan jendela · [bukti parsial](G2.md)
 - [x] **T12** Lifecycle dan pemulihan · [G2](G2.md)
-- [ ] **T13** Kesetaraan native dan adapter resmi
+- [ ] **T13** Kesetaraan native dan adapter resmi · [bukti parsial](G2.md)
 - [x] **T14** Pertahankan kontrak paket · [G3](G3.md)
 - [x] **T15** Pengarah tindakan · [G3](G3.md)
 - [x] **T16** Catatan efek bersama · [G3](G3.md)
@@ -36,7 +36,7 @@ Checked = scope of task delivered, not full live scenario coverage. Gates are se
 - [x] **T32** Secret generik · [G4](G4.md)
 - [x] **T33** Hasil situs ke lokal · [G4](G4.md)
 - [x] **T34** Rekonsiliasi hasil sekali tampil · [G4](G4.md)
-- [ ] **T35** Audit integrasi privasi
+- [ ] **T35** Audit integrasi privasi · [bukti parsial](G5.md)
 - [ ] **T42** Popup lintas permukaan dan provider
 - [x] **T43** Jeda nonblokir dan kontrol tugas · [G4](G4.md)
 - [ ] **T44** Tampilan langsung dan daftar tab · [bukti parsial](G4.md)

@@ -787,3 +787,47 @@ done
 - Uji tautan: profile_changes_denied = 1. Periksa penghitung klik di dokumen, permintaan di server dan status tugas; penolakan pada respons saja tidak cukup.
 - Untuk reproduksi kegagalan: pada arsip fa7e0cf gunakan hanya perangkat uji isolated_chrome.py dan owner_links_chrome.py dari 6dc498a. Jangan jalankan dengan Python -O. Helper memeriksa akar sementara, memindah Default sebentar, lalu mengembalikan direktori semula. Uji ini tidak boleh diarahkan ke data utama.
 - Matriks dua root menguji kedua arah: identitas benar diterima dan identitas yang sama tidak diakui pada root lain. Pada root bersama tidak ada penggantian pemetaan. Tidak ada panggilan model untuk keempat program ini.
+
+### T11/T13/T43 · Hasil pembaca pilihan akun dan Jeda
+
+Gunakan empat pin dan Distribution seperti di atas, macOS dengan AppKit, compiler dan Chrome. Setiap pemanggilan di bawah memakai HOME sementara yang baru. Tidak perlu nama akun, profil, persetujuan perangkat atau model untuk pengujian ini. Jangan memakai Python -O. Permukaan uji pasif; periksa juga galat thread dan kegagalan persetujuan dalam keluaran, bukan exit code saja.
+
+```bash
+fresh_probe() (
+  local kind=$1; shift
+  local home
+  home=$(mktemp -d "$lab/home/probe.XXXXXXXX")
+  mkdir -p "$home"/{.hermes,tmp}
+  labrun "$kind" env HOME="$home" HERMES_HOME="$home/.hermes" TMPDIR="$home/tmp" \
+    XDG_CACHE_HOME="$home/cache" XDG_CONFIG_HOME="$home/config" "$@"
+)
+for mode in native independent; do
+  for check in --prompt-binding --prompt-parity; do
+    fresh_probe main python -Bu tests/main_engine.py "$lab/engine" --mode "$mode" "$check"
+  done
+done
+for ref in baseline/github-b445451 baseline/installed-f923cc99; do
+  project=$(mktemp -d "$lab/run/archive.XXXXXXXX")
+  git archive "$ref" | tar -xf - -C "$project"
+  mkdir -p "$project/tests"
+  cp tests/{ax_peer.py,ax_surface.m,main_engine.py,prompt_binding_chrome.py,native_host.py,isolated_chrome.py,navigation_proof.py} "$project/tests/"
+  (cd "$project"; fresh_probe main python -Bu tests/main_engine.py "$lab/engine" --mode native --prompt-parity)
+done
+fresh_probe core python -Bu tests/native_surface_chrome.py "$lab/engine"
+```
+
+Hanya berkas uji yang disalin ke arsip pembanding. Lihat [G2](G2.md) untuk jumlah pemeriksaan dan [G4](G4.md) untuk Jeda. Versi GitHub harus menunjukkan dua pemeriksaan, bukan satu; semua harus melaporkan input_calls nol dan same_tab benar. Untuk mengulang giliran H3, gunakan prosedur --live-catalog-flagship dengan --reconnect di atas, terpisah dari pengujian pasif.
+
+### V35 · Pemuatan sebelum skrip
+
+```bash
+for i in 1 2 3; do
+  fresh_probe core python -Bu tests/telegram_launch_boundary.py
+done
+for scenario in telegram_visibility telegram_relaunch private_loss_chrome; do
+  fresh_probe core python -Bu "tests/$scenario.py"
+done
+fresh_probe main python -Bu tests/main_channels.py "$lab/engine" --interruptions --exports --webkit
+```
+
+Ulangi baris terakhir pada setiap pin, tanpa akun Telegram atau bot sungguhan. Catat kelompok berkas before_script (null berarti tidak diukur), active_after_load dan retained_after_revocation, bukan nilai penanda. Periksa jumlah grants: 1, 0, 1. Perbedaan sink aktif dengan sink pascapenutupan bukan bukti penghapusan. Setiap temuan di luar jalur privat dicatat sebagai kegagalan V35 meski probe selesai. [Hasil G5](G5.md).
