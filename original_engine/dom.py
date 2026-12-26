@@ -38,7 +38,7 @@ DOM = with_surfaces(r"""(spec => {
     if(spec.document && page.document!==spec.document)return status('document_changed');
     const modals=layers.nodes;
     const text=n=>(n.getAttribute('aria-label')||n.innerText||'').trim();
-    if(find(document,'input[type=password],input[autocomplete~=one-time-code i],iframe[src*="captcha" i],iframe[title*="challenge" i]').length)
+    if(layers.shadowPrivate || find(document,'input[type=password],input[autocomplete~=one-time-code i],iframe[src*="captcha" i],iframe[title*="challenge" i]').length)
       return status('private_or_verification');
     const proof=find(document,'h1,h2,h3,[role=heading],[role=status]').filter(n=>text(n)===spec.expect);
     const modal=layers.front();
@@ -50,13 +50,13 @@ DOM = with_surfaces(r"""(spec => {
       return status('missing_dialog');
     }
     if(same.length>1 || proof.length)return status('ambiguous_dialog');
-    if(!modal || same[0]!==modal || modal.querySelector('input,form,iframe,[contenteditable]'))
+    if(!modal || same[0]!==modal || layers.parts(modal,'input,textarea,select,form,iframe,[contenteditable]').length)
        return status('dialog_conflict');
-    const options=find(modal,'button').filter(n=>text(n)===spec.label);
+    const options=layers.parts(modal,'button').filter(n=>layers.visible(n)&&text(n)===spec.label);
     if(options.length!==1)return status('ambiguous_control');
-    const n=options[0], b=n.getBoundingClientRect();
-    if(n.form || n.disabled || n.closest('[aria-disabled=true]') ||
-       !n.contains(document.elementFromPoint(b.x+b.width/2,b.y+b.height/2)))return status('obstructed');
+    const n=options[0];
+    if(n.form || n.disabled || layers.inside(n,'form,:disabled,[aria-disabled=true],[contenteditable]') ||
+       !n.contains(layers.center(n)))return status('obstructed');
     if(!spec.press)return {status:'ready',document:page.document};
     n.click();
     return status('dispatched');
@@ -65,7 +65,7 @@ DOM = with_surfaces(r"""(spec => {
     if(spec.mode==='page'&&!title)return {status:'dialog_pending',origin:page.origin,document:page.document};
     return status('dialog_pending');
   }
-  if (find(document,'input[type=password],input[autocomplete~=one-time-code i],iframe[src*="captcha" i]').length)
+  if (layers.shadowPrivate || find(document,'input[type=password],input[autocomplete~=one-time-code i],iframe[src*="captcha" i]').length)
     return status('private_or_verification');
   if (spec.mode==='page') return {status:'page',page};
   const previous=spec.page;
@@ -139,9 +139,10 @@ DOM = with_surfaces(r"""(spec => {
   };
   if(window!==top)return status('unsupported_page');
   if(!title)return query(document,location,performance,innerWidth);
-  if(surfaces(document).nodes.length)
+  const outer=surfaces(document);
+  if(outer.nodes.length)
     return status('dialog_pending');
-  if(find(document,'input[type=password],input[autocomplete~=one-time-code i],iframe[src*="captcha" i]').length)
+  if(outer.shadowPrivate || find(document,'input[type=password],input[autocomplete~=one-time-code i],iframe[src*="captcha" i]').length)
     return status('private_or_verification');
   const frames=find(document,'iframe[title]').filter(n=>n.title===title);
   if(frames.length!==1)return status('frame_unavailable');

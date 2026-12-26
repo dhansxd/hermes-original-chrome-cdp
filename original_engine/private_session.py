@@ -542,6 +542,7 @@ _BIND = with_surfaces(r"""spec => {
        (!form || !tagged(first,'new-password') ||
         associated.some(n=>n!==first && n.type==='password' && visible(n))))return false;
     const layers=__SURFACES__(document);
+    if(layers.shadowPrivate)return false;
     if(layers.nodes.length){
       const modal=layers.front();
       if(!modal || !modal.matches('dialog[open],[role=dialog],[aria-modal=true]') ||
@@ -550,14 +551,14 @@ _BIND = with_surfaces(r"""spec => {
     if(spec.project) {
        const projects=Array.from(document.querySelectorAll('h1,h2,[role=heading]')).filter(n=>visible(n)
                           && n.innerText.trim()===spec.project);
-       const accounts=Array.from(document.querySelectorAll('[aria-label="Account"],[aria-label="Akun"]')).filter(visible);
+       const accounts=layers.accounts().filter(n=>layers.visible(n)&&visible(n));
        if(projects.length!==1 || accounts.length!==1 || accounts[0].innerText.trim()!==spec.account)return false;
     } else if(spec.account) {
        const accounts=associated.filter(n=>tagged(n,'username')||n.type==='email');
        if(accounts.length) {
          if(accounts.length!==1 || accounts[0].value!==spec.account)return false;
        } else {
-         const current=Array.from(document.querySelectorAll('[aria-label="Account"],[aria-label="Akun"]')).filter(visible);
+         const current=layers.accounts().filter(n=>layers.visible(n)&&visible(n));
          if(current.length!==1 || current[0].innerText.trim()!==spec.account)return false;
        }
     }

@@ -10,30 +10,89 @@ _SURFACES = r"""(doc=>{
     if(label)return label.trim();
     const ids=(n.getAttribute('aria-labelledby')||'').trim().split(/\s+/);
     if(!ids[0]||ids.length>8)return '';
-    const items=ids.map(id=>doc.getElementById(id));
+    // ID references are local to the component; a document label can be a decoy.
+    const scope=n.getRootNode();
+    const items=ids.map(id=>scope.getElementById(id));
     if(items.some(v=>!v))return '';
     return items.map(v=>v.textContent.trim()).join(' ');
   };
+  function inside(n,selector){
+    const visited=new Set();
+    for(let v=n;v;v=v.assignedSlot||v.parentElement||v.getRootNode().host){
+      if(visited.has(v)||v.matches(selector))return true;
+      visited.add(v);
+    }
+    return false;
+  }
   const visible=n=>n.checkVisibility({opacityProperty:true,visibilityProperty:true})
-    && !n.closest('[hidden],[inert],[aria-hidden=true]');
+    && !inside(n,'[hidden],[inert],[aria-hidden=true]');
+  // Only walk the rendered children of a potential prompt. Unassigned light
+  // children must not compete with an identically named button in a slot.
+  function parts(container,selector){
+    const found=[], todo=[container], visited=new Set();
+    while(todo.length){
+      const item=todo.pop();
+      if(visited.has(item))throw Error('ambiguous component');
+      visited.add(item);
+      if(item!==container && item.matches(selector))found.push(item);
+      const assigned=item.localName==='slot' && item.assignedElements?.({flatten:true});
+      const children=assigned?.length?assigned:(item.shadowRoot||item).children;
+      for(const child of children)todo.push(child);
+    }
+    return found;
+  }
   const dialogs='dialog[open],[role=dialog],[role=alertdialog],[aria-modal=true]';
   const choices='button,[role=button],input,select,textarea,a[href]';
   const other='[role=alert],[role=status],[popover]:popover-open,[role=banner],'+
     '[role=region][aria-label],[role=region][aria-labelledby],aside[aria-label],'+
     'section[aria-label],div[aria-label*="cookie" i],div[aria-label*="consent" i]';
-  const nodes=[...doc.querySelectorAll(dialogs+','+other)].filter(n=>{
+  const isSurface=n=>{
     if(!visible(n))return false;
     if(n.matches(dialogs))return true;
     if(n.parentElement?.closest(dialogs))return false;
-    const actionable=[...n.querySelectorAll(choices)].some(v=>visible(v));
-    if(!actionable)return false;
-    if(n.matches('[role=alert],[role=status],[popover]:popover-open'))return true;
     // Do not classify an ordinary sticky header or navigation as a consent prompt.
-    return /\b(cookies?|consent|privacy choices|kuki|persetujuan)\b/i.test(title(n));
-  });
+    if(!n.matches('[role=alert],[role=status],[popover]:popover-open')&&
+       !/\b(cookies?|consent|privacy choices|kuki|persetujuan)\b/i.test(title(n)))return false;
+    return parts(n,choices).some(visible);
+  };
+  // Open components are separate selector scopes. Walk host links anew at each
+  // check: a site may attach a root to an existing element without a DOM mutation.
+  // No listener, cached element handles, user values or page text leave this call.
+  const scopes=[doc], nodes=[];
+  const accounts=()=>scopes.flatMap(scope=>
+    [...scope.querySelectorAll('[aria-label="Account"],[aria-label="Akun"]')]);
+  const protectedFields='input[type=password],input[autocomplete~=one-time-code i],'+
+    'input[autocomplete~=new-password i],input[autocomplete~=current-password i],'+
+    'iframe[src*="captcha" i],iframe[title*="challenge" i]';
+  let shadowPrivate=false, shadowLayout=false;
+  for(const scope of scopes){
+    const walker=doc.createTreeWalker(scope,1);
+    for(let host=walker.nextNode();host;host=walker.nextNode()){
+      const root=host.shadowRoot;
+      if(root && root.host===host && !host.closest('[hidden],[inert],[aria-hidden=true]'))
+        scopes.push(root);
+    }
+    for(const n of scope.querySelectorAll(dialogs+','+other))if(isSurface(n))nodes.push(n);
+    if(scope===doc)continue;
+    if(!shadowPrivate)shadowPrivate=[...scope.querySelectorAll(protectedFields)].some(visible);
+    if(!shadowLayout)shadowLayout=!!scope.querySelector('input,textarea,[contenteditable],iframe,object,embed');
+  }
   function center(n){
     const b=n.getBoundingClientRect();
-    return b.width>0&&b.height>0?doc.elementFromPoint(b.x+b.width/2,b.y+b.height/2):null;
+    if(!(b.width>0&&b.height>0))return null;
+    const x=b.x+b.width/2,y=b.y+b.height/2, chain=[];
+    for(let scope=n.getRootNode();scope!==doc;scope=scope.host.getRootNode()){
+      if(!scope.host||scope.host.shadowRoot!==scope)return null;
+      chain.push(scope);
+    }
+    // A hit in the inner tree is insufficient if an outer layer covers the host.
+    let hit=doc.elementFromPoint(x,y);
+    while(chain.length){
+      const scope=chain.pop();
+      if(hit!==scope.host)return null;
+      hit=scope.elementFromPoint(x,y);
+    }
+    return hit;
   }
   // DOM order and z-index alone are not evidence. A native modal's backdrop can
   // also own the hit at the center of another dialog. Disjoint choices are ambiguous.
@@ -44,7 +103,7 @@ _SURFACES = r"""(doc=>{
       v===n || v.contains(n) || (!n.contains(v)&&n.contains(center(v)))));
     return top.length===1?top[0]:null;
   }
-  return {nodes,title,front,center};
+  return {nodes,title,front,center,shadowPrivate,shadowLayout,accounts,inside,parts,visible};
 })"""
 
 

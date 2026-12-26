@@ -223,7 +223,9 @@ _PROOF = with_surfaces(r"""spec=>{
         n.closest('[inert],[hidden],[aria-hidden=true]'))return false;
     const b=n.getBoundingClientRect();return b.width>0&&b.height>0;
  });
- if(__SURFACES__(document).nodes.length)return 'dialog_pending';
+ const layers=__SURFACES__(document);
+ if(layers.nodes.length)return 'dialog_pending';
+ if(layers.shadowPrivate)return 'verification_pending';
  const fields='input[type=password],input[autocomplete~=one-time-code i],input[autocomplete~=new-password i],input[autocomplete~=current-password i]';
  // Showing a filled password as text does not make the document public.
  if(spec.protectedLabels && [...document.querySelectorAll('input')].some(n=>n.value.length &&
@@ -239,7 +241,11 @@ _PROOF = with_surfaces(r"""spec=>{
  const box=hits[0].getBoundingClientRect();
  if(!hits[0].contains(document.elementFromPoint(box.x+box.width/2,box.y+box.height/2)))return 'not_ready';
  if(spec.account){
-    const matches=visible('[aria-label="Account"],[aria-label="Akun"]');
+    const matches=layers.accounts().filter(n=>{
+      if(!layers.visible(n))return false;
+      const b=n.getBoundingClientRect();
+      return b.width>0&&b.height>0;
+    });
     if(matches.length!==1||matches[0].innerText.trim()!==spec.account)return 'account_mismatch';
  }
  return 'verified';

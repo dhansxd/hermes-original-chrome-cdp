@@ -74,7 +74,9 @@ _LAYOUT = with_surfaces(r"""(()=>{
    'input[autocomplete^="cc-" i],[contenteditable]:not([contenteditable=false]),'+
    'iframe,frame,object,embed,dialog[open],[aria-modal=true],[role=dialog],[role=alertdialog]';
  if(document.querySelector(protectedContent)||document.designMode==='on'||
-    document.getElementsByTagName('*').length>12000||__SURFACES__(document).nodes.length)return null;
+    document.getElementsByTagName('*').length>12000)return null;
+ const layers=__SURFACES__(document);
+ if(layers.nodes.length||layers.shadowLayout)return null;
  for(const n of document.querySelectorAll('textarea,input:not([type=hidden])')){
    if(n.value&& !['button','submit','radio','checkbox','reset'].includes(n.type))return null;
  }
@@ -207,16 +209,16 @@ _CHECKPOINT = with_surfaces(r"""async ([nonce,returning])=>{
  if(document.readyState!=='complete'||document.prerendering||document.wasDiscarded||
     self!==top||location.protocol!=='https:'||document.contentType!=='text/html')return null;
  const check=()=>{
-   if(returning&&(__SURFACES__(document).nodes.length||
+   const layers=__SURFACES__(document);
+   if(returning&&(layers.nodes.length||layers.shadowPrivate||
        document.querySelector('dialog[open],[aria-modal=true],[role=alertdialog],'+
           'input[type=password],input[autocomplete~=one-time-code i]')))return null;
-   const found=document.querySelectorAll('[aria-label="Account"],[aria-label="Akun"]');
+   const found=layers.accounts();
    if(!found.length)return '';
    if(found.length!==1)return null;
    const label=found[0];
-   if(!label.checkVisibility({opacityProperty:true,visibilityProperty:true})||
-      label.closest('[inert],[aria-hidden=true],form,[contenteditable]')||
-      label.matches('input,textarea,select')||label.querySelector('input,textarea,select'))return null;
+   if(!layers.visible(label)||layers.inside(label,'form,[contenteditable]')||
+      label.matches('input,textarea,select')||layers.parts(label,'input,textarea,select').length)return null;
    const value=label.innerText.trim();
    return value&&value.length<=256?value:null;
  };
