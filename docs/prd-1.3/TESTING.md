@@ -1027,3 +1027,13 @@ fresh_probe core env -u HERMES_HOME python -Bu tests/telegram_https.py "$lab/htt
 1. Verifikasi sertifikat dan nama host menggunakan ca-store normal, rute awal 200, permintaan tanpa tanda tangan 403 dan nol izin. Pastikan hanya IPv4 privat yang mendengarkan, bukan semua antarmuka.
 2. Selama proses ini aktif, buka origin itu dari HP melalui jaringan seluler dan Tailscale. Halaman tanpa tugas menampilkan “Permintaan tidak tersedia.”, tanpa kolom aktif. Ini hanya bukti keterjangkauan, bukan uji WebView Telegram.
 3. Proses menutup port saat waktu habis atau menerima SIGINT/TERM. Periksa pelepasan port. Jangan menimpa listener yang ada, jangan mengarahkan bot harian ke layanan sementara. Bukti DM pemilik, pilihan formulir, pembatalan, kondisi Mac offline dan V35 dilaporkan terpisah.
+
+### V29/V30/V35 · Pesan keluar dari adapter Hermes
+
+Pada setiap pin H1–H4 dengan dependensi Telegram host, gunakan home baru:
+
+```bash
+fresh_probe main python -Bu tests/main_channels.py "$lab/engine" --interruptions --exports --webkit --telegram-adapter
+```
+
+Periksa `telegram_adapter_payloads`, `raw_markers`, `spent_launch`, `argv_missed` dan jumlah berkas gagal dibaca secara terpisah. Mode ini menjalankan TelegramAdapter, tetapi mengganti Bot.send_message dengan pengamat lokal. Tidak ada pengiriman Bot API. Pemeriksaan ini tidak mengubah atau membutuhkan pengaturan BotFather.
