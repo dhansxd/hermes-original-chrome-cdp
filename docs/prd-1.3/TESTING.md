@@ -1,5 +1,7 @@
 # Uji pengembangan terisolasi
 
+**Kebijakan aktif pengujian model:** gunakan hanya **Flagship**, provider **9router** sesuai konfigurasi Hermes pemilik, dari HOME uji. Jika gagal akses, hentikan pengujian model dan laporkan; tanpa penggantian. Seluruh instruksi MLX, Qwen, jalur model lokal dan --offline di dokumen ini adalah arsip protokol lama, bukan langkah yang dijalankan lagi. Lihat [protokol Flagship](#flagship). Kontrol transport yang tidak memakai model tetap terpisah.
+
 Jalankan dari root salinan pengembangan. Alat di bawah ini hanya untuk pengujian, bukan instruksi mengganti instalasi harian. Pin [G5](G5.md), kedua arsip [G0](G0.md), mesin [G2](G2.md). Host uji macOS arm64, Chrome di /Applications, Python 3.14, uv. Semua perintah berikut dipakai dalam shell Bash dengan direktori uji privat. Buat lingkungan baru; jangan arahkan HOME, Chrome atau HERMES_HOME ke instalasi aktif.
 
 ```bash
@@ -616,3 +618,20 @@ main python -Bu tests/probe_handback.py "$lab/engine" --gate "$py" "$lab/models/
 
 - Tanpa --gate, penguji menyelesaikan urutan tetap dahulu dan mencabut panel. Model hanya mengusulkan satu panggilan pada masing-masing dari tiga titik berbeda dalam salinan percakapan di memori, ID tab diganti token uji. Tidak mengeksekusi usulan tersebut. `other` berarti bentuk tidak persis sesuai; `no_valid_call` berarti pengurai tidak memperoleh satu panggilan valid. Jangan mengasumsikan alasan.
 - Dengan --gate, jangan menyisipkan perintah basi. Perlu persis satu `tool_call` yang membungkus satu panggilan `original_chrome` dengan hanya `action: monitor`, lalu bentuk sama untuk `inspect`. Bila model tidak cocok, uji gagal tanpa penggantian usulan, perbaikan atau percobaan kedua. Hanya dua konstanta yang sudah cocok dapat masuk ke dispatcher. Selama inferensi, klien pemilik uji memeriksa status seperti panel aktif. Awal navigasi, panggilan panel pertama, inspeksi saat Jeda, inspeksi akhir dan respons penutup dikendalikan penguji. Ini bukan uji pemilihan awal V38.
+
+### Flagship
+
+**Bekukan sebelum corpus.** T13/T38, H3, katalog bawaan, satu per satu. Pengukuran baru per provider, bukan penggabungan dengan CSV lama. Pertahankan hash dan urutan 30 perintah di tests/probe_visible.py. Tiga seri: native campuran, mandiri browser, mandiri campuran. Tiap seri wajib 30/30 penulis sesuai mode dan nol pergantian diam-diam. URL, minimalitas dan parser dilaporkan terpisah. Pilihan langsung alat yang tidak ada di daftar tetap gagal meski parser menolong. Pengujian berhenti sebelum browser mengeksekusi jawaban. Bukan uji penyelesaian situs.
+
+- AIAgent H3 asli dengan endpoint SSE loopback. Ambil prompt lengkap, alat sesuai kanal dan riwayat yang **benar-benar diterima** pada setiap langkah. Endpoint mengirim ke alias Flagship lewat API chat_completions 9router dalam proses pendek, tidak meneruskan kunci ke agen. Hanya tiga permintaan pilot publik atau corpus beku, HOME kosong, tanpa memori/konteks berkas. Ganti prefiks direktori kerja/HOME uji dan tolak sisa metadata lokal sebelum permintaan. Hanya peran, isi, riwayat dan skema, tanpa pengaturan tambahan model. Gunakan balasan nonstream dari router. Tidak menyimpan teks balasan, argumen bebas atau percakapan. Identitas backend di balik alias tidak disimpulkan.
+- Hanya pencarian original_chrome dan deskripsi persis, sekali per jenis, yang boleh diteruskan dari daftar konstanta. Pilot di luar corpus menemukan bahwa pembanding lama menolak parameter opsional limit meskipun kueri persis. Untuk itu **dua kolom**: writer untuk jalur yang benar-benar dilayani host, serta legacy_writer yang berhenti pada pencarian dengan limit seperti penguji lama. Hanya integer 1–25 sesuai batas H3, tanpa parameter lain atau koreksi usulan. Maksimum tiga permintaan per kasus, tidak mengulang atau mencoba model lain. Hitung byte JSON badan permintaan dan token sesuai laporan provider; bukan harga, bukan jaminan cache atau biaya menyelesaikan tugas.
+- Kandidat pre_llm_call hanya pada salinan sementara dan pilot berpasangan (sistem + skema awal harus sama). Kontrol negatif tanpa browser dan tanpa URL wajib sebelum kandidat boleh maju. Kegagalan kontrol membatalkan kandidat, bukan alasan mengubah panduan produksi. Seri visible tanpa --paired hanya dengan panduan awal.
+- Dari root pengembangan pada macOS, lab menunjuk direktori lab yang berisi peluncur run (HOME bersih, env -i, label baru). Berikan direktori konfigurasi hanya untuk verifikasi binding baca-saja di proses klien. Jangan memuat profil itu ke agen atau menyalin isinya.
+
+```bash
+for mode in native independent; do
+  "$lab/run" main-frozen "oc-turn-$mode" env OC_DISPOSABLE_TEST=yes \
+    python -Bu tests/probe_turn_route.py "$mode" visible --flagship-home "$HOME/.hermes" \
+    > "$lab/logs/oc-turn-$mode.log"
+done
+```

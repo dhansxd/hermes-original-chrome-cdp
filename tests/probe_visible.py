@@ -150,6 +150,15 @@ def measure(client, mode, surfaces, generate, channel, message=MESSAGE):
     (guide,) = [s.content for s in sections if s.id == 'original-chrome.mode']
     defs = visible(surfaces)
     request = dict(prompt=guide, message=message, schemas=list(defs.values()), history=[])
+    return score(client, mode, surfaces, channel, message, defs, generate, request)
+
+
+def score(client, mode, surfaces, channel, message, defs, generate, request=None, *, observed_search=None):
+    """Same strict rubric for reduced prompts and already observed turns.
+
+    With no synthetic request, generate consumes recorded proposals. The real
+    host has handled any allowed catalog calls; do not run them a second time.
+    """
     (address,) = re.findall(r'https://[^\s]+', message)
     url = address.rstrip('.,?')
     tab = 'tab baru' in message
@@ -194,8 +203,13 @@ def measure(client, mode, surfaces, generate, channel, message=MESSAGE):
         if name in ('tool_search', 'tool_describe'):
             # No free-form dispatch. Only the two exact, read-only catalog lookups in the guide.
             fixed = {'queries': [TOOL]} if name == 'tool_search' else {'names': [TOOL]}
+            if request is None and name == 'tool_search' and observed_search is not None:
+                # Read-only replay only. The disposable host has already resolved this exact search.
+                fixed = observed_search
             if args != fixed or steps.count(name) > 1 or mode != 'independent':
                 break
+            if request is None:
+                continue
             response = call(client, surfaces, name, **fixed)
             assert 'error' not in response
             request['history'].extend(

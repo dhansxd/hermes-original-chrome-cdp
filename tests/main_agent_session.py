@@ -214,9 +214,9 @@ def endpoint(turn):
     return API
 
 
-def converse(home, turn):
+def converse(home, turn, *, message=None, tools=None, client=None):
     route = ROUTES[turn.channel]
-    client = Task(home)
+    client = client or Task(home)
     token = set_session_vars(session_id=client.id, session_key=client.id, **route)
     try:
         with server(endpoint(turn)) as base:
@@ -230,7 +230,9 @@ def converse(home, turn):
                 skip_memory=True,
                 skip_background_review=True,
                 max_iterations=5,
-                enabled_toolsets=['browser', 'terminal'] if turn.mixed else ['browser'],
+                enabled_toolsets=tools if tools is not None else (
+                    ['browser', 'terminal'] if turn.mixed else ['browser']
+                ),
                 cwd=str(home.parent),
                 session_id=client.id,
                 platform=turn.channel,
@@ -238,13 +240,15 @@ def converse(home, turn):
                 **{k: v for k, v in route.items() if k in ('user_id', 'chat_id', 'chat_type')},
             )
             try:
-                result = agent.run_conversation(REQUESTS[turn.channel], task_id=client.id)
+                query = REQUESTS[turn.channel] if message is None else message
+                result = agent.run_conversation(query, task_id=client.id)
             finally:
                 agent.close()
             if turn.error:
                 raise turn.error
             assert turn.closed and turn.requests == len(turn.sent) + 1
             assert result['completed'] and not result['failed'] and result['final_response'] == 'done'
+            return result
     finally:
         clear_session_vars(token)
 
