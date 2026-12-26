@@ -1151,3 +1151,13 @@ fresh_probe main python -Bu tests/main_panel_stop.py "$lab/engine"
 ```
 
 Verifikasi lima target dalam satu jendela, dua tab awal utuh, satu perubahan pada tab pilihan, penolakan controller kedua, pengulangan dan Resume lama, target agen tidak berganti, dua penolakan HTTP setelah Stop. [Batas hasil](G4.md#ambil-alih-di-chrome-berjendela-dengan-hermes-main).
+
+### V46 · Gulir terukur dan batas pengujian HP
+
+```bash
+# H3 terisolasi; pertama membuka jendela uji, kedua hanya menampilkan bantuan CLI.
+fresh_probe main python -Bu tests/main_window_handoff.py "$lab/engine" --visible --scroll
+fresh_probe main python -B tests/telegram_phone_panel.py --help
+```
+
+Run H3 lokal harus mencatat step=down, other_tab_changes=1, replayed=0 dan closed_before_turn_end=true. Uji fisik **bukan** bagian langkah di atas. Ikuti prasyarat pengiriman satu DM pemilik sebelumnya. Dalam sesi HP yang dijadwalkan gunakan opsi --window-handoff bersama --send-one. Ketuk Jeda → Ambil alih → pilih tab selain sasaran tugas → Gulir turun satu kali → Kembalikan ke agen → Hentikan tugas. Periksa other_tab_scrolled, handback, early_cleanup, stopped masing-masing satu, tanpa unconfirmed_step. Kiriman atau aksi yang hasilnya belum pasti tidak diulang. [Catatan bukti](G4.md#bukti-gulir-untuk-serah-terima).
