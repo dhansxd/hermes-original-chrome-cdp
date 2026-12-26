@@ -299,6 +299,35 @@ class ViewTests(unittest.TestCase):
             self.assertEqual([c.kwargs['pause'][1] for c in observe.call_args_list], [False, True, True])
             self.assertEqual(len({c.kwargs['pause'][0] for c in observe.call_args_list}), 1)
 
+    def test_pause_during_capabilities_preserves_handback_until_inspect(self):
+        def listing():
+            self.assertEqual(self._action('pause'), 'paused')
+            self.assertEqual(self._action('resume'), 'reconcile')
+            self.assertFalse(self.panel.view()['may_take'])
+            return {'status': 'available'}
+
+        self.task._handback = {'changed': True}
+        self.relay._inventory.return_value = [
+            {'targetId': key, 'type': 'page'} for key in ('A', 'B')
+        ]
+        with (
+            patch.object(self.task.engine, 'proc', Mock()),
+            patch.object(self.task.engine.surface, 'check', return_value=None),
+            patch.object(self.task.router, 'capabilities', side_effect=listing) as read,
+            patch('original_engine.preview._observe', return_value=('account', 'same')) as observe,
+        ):
+            self.assertEqual(self.task.perform('capabilities')['status'], 'available')
+            self.assertIsNone(self.task._inspection_target)
+            self.assertEqual(self.task.phase, 'paused')
+            self.assertEqual(self._action('resume'), 'resumed')
+            self.assertEqual([c.kwargs['pause'][1] for c in observe.call_args_list], [False, True])
+            read.assert_called_once_with()
+            with self.assertRaisesRegex(EngineError, 'inspect_after_takeover'):
+                self.task.perform('new_tab', url=ORIGIN)
+            with patch.object(self.task.engine, 'inspect', return_value={'target': 'A', 'state': {}}):
+                self.assertEqual(self.task.perform('inspect')['handback'], {'changed': True})
+            self.assertIsNone(self.task._handback)
+
     def test_no_checkpoint_for_switching_tabs_or_ordinary_read_or_private_writer(self):
         for kwargs in (
             {},

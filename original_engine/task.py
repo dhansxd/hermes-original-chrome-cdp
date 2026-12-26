@@ -334,7 +334,10 @@ class Task:
         ):
             return self._reconcile(Intent.parse(intent))
         if action in ('act', 'capabilities', 'catalog'):
-            with self.writer(read=action == 'capabilities'):
+            # Listing capabilities reads the current tab without navigating. Pause can
+            # bind it like inspect, but only inspect acknowledges a prior handback.
+            listing = action == 'capabilities'
+            with self.writer(read=listing, inspect_target=None if listing else ...):
                 if self.engine.target is None or url is not None or target is not None:
                     raise EngineError('open_site_first')
                 self.guard()
