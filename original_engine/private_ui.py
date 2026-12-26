@@ -107,7 +107,8 @@ stroke-width="2" aria-hidden="true"><rect x="4" y="10" width="16" height="12" rx
  // Telegram may park its WebView while the page itself is still visible.
  // A visible event from one source cannot release a hold from another.
  let hostHidden=false, frozen=false, visibility=()=>{}, retire=()=>{};
- const hidden=()=>document.hidden||hostHidden||frozen||!!location.hash;
+ // An empty '#' also signals a new destination, even before hashchange runs.
+ const hidden=()=>document.hidden||hostHidden||frozen||location.href.includes('#');
  // A WebView can synthesize a click at the release position after the
  // original button has been replaced. Never transfer that gesture to a
  // newer offer, task or form. Keyboard activation has no pointer count.
@@ -375,7 +376,9 @@ function openMini(){
  document.querySelector('main').replaceWith(pristine.cloneNode(true));
  render(raw);
 }
-addEventListener('hashchange',()=>{if(location.hash)openMini()});
+// Retire even on an empty launch. Ignore queued changes superseded by a
+// newer navigation; never retire a fresh grant for an earlier event.
+addEventListener('hashchange',event=>{if(event.newURL===location.href)openMini()});
 openMini();"""
 
 _PANEL = """if(d.panel){

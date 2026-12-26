@@ -75,12 +75,20 @@ def exercise(app, identity, lab, case, markers, signatures):
             path += '?' + urlencode([params[1], params[1]])
         elif label == 'first':
             path += '?' + urlencode([params[1]])
-        wire('Page.navigate', {'url': app.origin + path + '#' + urlencode(params)}, sid)
+        if case == 'rapid_swap' and label == 'second':
+            # Queue two real fragment changes before either event can run.
+            # The old button cannot submit between navigation and hashchange.
+            assert js(
+                "location.assign('/#');window.pendingChange=location.href.endsWith('#');"
+                "oldButton.click();location.hash=" + json.dumps(urlencode(params)) + ";window.pendingChange"
+            ), 'empty navigation not observed'
+        else:
+            wire('Page.navigate', {'url': app.origin + path + '#' + urlencode(params)}, sid)
         return req
 
     try:
         with patch.object(MiniHandler, 'do_GET', count), patch.object(MiniHandler, '_reply', delay):
-            if case not in ('parked', 'late', 'swap', 'history_error', 'ambiguous_swap'):
+            if case not in ('parked', 'late', 'swap', 'history_error', 'ambiguous_swap', 'empty_swap', 'rapid_swap'):
                 invalid = launch('invalid', case)
                 wait(
                     lambda: js(
@@ -105,6 +113,15 @@ def exercise(app, identity, lab, case, markers, signatures):
             if case == 'parked':
                 signal(js, False)
                 assert js(CLEARED)
+            if case == 'empty_swap':
+                js("addEventListener('hashchange',()=>window.emptySeen=true,{once:true})")
+                wire('Page.navigate', {'url': app.origin + '/#'}, sid)
+                wait(lambda: js('window.emptySeen'))
+                assert js('window.firstDocument && !location.hash') and len(loads) == 1
+                assert js(CLEARED) and js('!oldButton.isConnected'), 'old form survived empty launch'
+                wait(lambda: first.status == 'cancelled')
+                assert js("document.querySelector('#scope').textContent.includes('tidak tersedia')")
+                assert not delivered
             if case in ('history_error', 'ambiguous_swap'):
                 if case == 'history_error':
                     js("history.replaceState=()=>{throw new DOMException('refused','SecurityError')};void 0")
@@ -162,6 +179,8 @@ def run():
             'swap',
             'history_error',
             'ambiguous_swap',
+            'empty_swap',
+            'rapid_swap',
             'query',
             'fragment',
             'double_data',

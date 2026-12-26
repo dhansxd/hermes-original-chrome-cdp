@@ -353,6 +353,27 @@ def run(runtime, links=False, reconnect=False, gestures=False):
                     assert current('!presses && scrollY===0')
                     assert task.router.catalog.list(sibling) == []
                     audit('followed')
+                    if reconnect:
+                        # Fragment-only navigation without a signed identity: the
+                        # old view must vanish without handing back the task.
+                        old = panel.controller
+                        assert js("""(()=>{
+                            window.previousResume=document.querySelector('[data-action=resume]');
+                            if(!previousResume)return false;
+                            location.assign('/#'); previousResume.click(); return location.href.endsWith('#');
+                        })()""")
+                        wait(lambda: old.released)
+                        assert js("""!previousResume.isConnected && !document.querySelector('canvas') &&
+                            !document.querySelector('[data-action]') && !location.hash""")
+                        assert task.phase == 'paused' and not panel.view()['takeover']
+                        assert old.receive('42', 'resume', {'revision': panel.seq}) == 'inactive'
+                        wait(lambda: int(time.time()) > old.issued)
+                        connect()
+                        wait(lambda: panel.controller is not old and js(
+                            "!!document.querySelector('[data-action=resume]')"
+                        ))
+                        assert task.phase == 'paused' and not panel.view()['takeover']
+                        assert selected("sessionStorage.visits==='1' && !presses")
                     act('resume')
                     wait(
                         lambda: (
@@ -387,6 +408,7 @@ def run(runtime, links=False, reconnect=False, gestures=False):
                             stale_denials=3 + int(reconnect),
                             network_loss='paused',
                             transient_recovery=reconnect,
+                            empty_relaunch_held=links and reconnect,
                             telegram_visibility=reconnect,
                             trusted_touch=js('presses') if touch else None,
                             lost_step_reply=reconnect,
