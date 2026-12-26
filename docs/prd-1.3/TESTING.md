@@ -1374,3 +1374,16 @@ fresh_probe core env -u HERMES_HOME OC_DISPOSABLE_TEST=yes python -Bu tests/pane
 ```
 
 [Penguji waktu nyata](../../tests/telegram_claim_chrome.py) membutuhkan lebih dari 90 detik. Jangan ubah jam atau tidurkan Mac selama pengukuran. Pembuka pertama mencapai pemeriksaan server sebelum detik ke-90 tetapi persiapan respons selesai sesudahnya. Periksa formulir pertama tetap tersembunyi, pembuka baru tetap dapat dipakai selama permintaan aktif dan tidak menggeser tenggat asli. Periksa juga permintaan yang kedaluwarsa atau dibatalkan tanpa penerbitan akses dan dua tampilan bersamaan dengan satu pengiriman. Hitung `spent_launch` terpisah dari akses sesi serta isian; uji fungsional hijau tidak meluluskan V35.
+
+### V25 dan V42 · Restart profil uji
+
+Prasyarat dan lingkungan [login ulang](#v25-dan-v42--login-ulang). Hanya Chrome uji lokal, `fresh_probe` dengan HOME terpisah dan proses yang dibuka penguji. Jendela awal kedua profil dibiarkan kosong. Jangan menyentuh jendela uji. Tidak perlu mengubah Chrome, Hermes, akun atau layanan harian.
+
+```bash
+fresh_probe core env -u HERMES_HOME python -B -m unittest tests.test_native_surface tests.test_password_offer
+for c in restart-save restart-update; do
+  fresh_probe core env -u HERMES_HOME OC_DISPOSABLE_TEST=yes python -Bu tests/save_surface_chrome.py "$lab/engine" --visible --choice "$c" || exit 1
+done
+```
+
+Masing-masing operasi memerlukan satu tekanan dan satu POST pemicu kosong. Nilai `links` menghitung pemeriksaan kecocokan objek ketika beberapa jendela memuat popup, bukan jumlah tekanan. Nol berarti kasus tumpang tindih **belum** dibuktikan. Periksa dua sampel `manager_closed` per pengujian, proses baru di direktori yang sama, profil lain tanpa isian, profil asal dua isian dan login dengan akun yang diharapkan, tanpa permintaan baru. Tujuh dan sembilan sampel berkas, semuanya terbaca dan tanpa penanda. [Hasil](G4.md#tawaran-google-saat-jendela-bertumpuk-dan-setelah-restart).
