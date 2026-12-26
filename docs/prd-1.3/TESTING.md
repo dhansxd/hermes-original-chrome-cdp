@@ -476,17 +476,22 @@ done
 
 Periksa tiga ringkasan dan CSV baru untuk V38; V04 membutuhkan tiga hasil native dan enam hasil mandiri, semua cleanup benar. Exit 2 karena kegagalan argumen CLI bukan skor. [Pengukur konteks](../../tests/measure_selection_context.py) hanya memuat tokenizer. Dari trace katalog yang lengkap, bangun kembali urutan pencarian yang betul-betul diterima sebelum usulan terakhir. Tidak mengeksekusi usulan terakhir atau memutar ulang teks bebas. Periksa masukan melalui hash panduan, skema dan jawaban katalog di tiga kanal. Untuk daftar langsung harus ada satu putaran tanpa pencarian. Cocokkan mode, seri, nomor, kelompok dan kanal per baris. Panjang konteks dihitung atas template model lokal, bukan jumlah token jawaban atau biaya produksi.
 
-### V41 · Pilihan yang terikat ke dokumen anak
+### V41 · Pilihan yang terikat ke dokumen anak dan sumber judul
 
 Jalankan dalam HOME terpisah untuk setiap pin dan rute. Gunakan Chrome headless, HTTPS pada loopback dengan sertifikat sesi uji, dan mesin yang telah diverifikasi. Penguji membuka halaman lokal pada target yang sudah dimiliki, bukan mengubah kebijakan navigasi URL Hermes. Tidak ada pesan Telegram, profil berakun atau formulir pengguna.
 
 ```bash
 labrun core python -Bu tests/framed_choices_chrome.py "$lab/engine"
+labrun core python -Bu tests/heading_decisions_chrome.py "$lab/engine"
 main python -Bu tests/main_framed_choices.py "$lab/engine"
 main python -Bu tests/main_framed_choices.py "$lab/engine" --eager
 ```
 
 Per pin dan rute, tiga konteks kanal. Sebelum tindakan, pastikan inspeksi mendeteksi dialog tetapi tidak menekannya. Penolakan wajib jika nama iframe hilang dari permintaan eksplisit. CLI menjalankan pilihan eksplisit, Desktop dan Telegram memeriksa penyelesaian otomatis sebelum tindakan laporan. Ukur log efek di dokumen induk, saudara dan anak, kesamaan ID target, sisa halaman serta pembersihan sesi. Jalankan juga tes deteksi dan pengembalian kendali di atas: tidak boleh ada transfer izin ke dialog yang tidak dicakup.
+
+Tambahan 6d4416e: pada tab yang sama, tampilkan judul **Pilihan kuki** sebagai atribut ARIA lalu sebagai judul biasa. Aturan khusus judul biasa tidak boleh dipakai pada bentuk pertama. Desktop meminta pilihan eksplisit untuk bentuk kedua, CLI dan Telegram memakai preferensi sebelum memproses laporan berikutnya. Tiap proses host harus melaporkan enam penolakan, dua pilihan eksplisit, empat pilihan otomatis, enam tindakan laporan dan cleanup. Penolakan karena parameter yang tidak sesuai muncul sebagai `status`; interupsi yang dilempar mesin muncul sebagai `error`.
+
+Uji mandiri memeriksa 26 kasus dan daftar klik aktual, termasuk isi ulang bukti terlambat. Untuk membandingkan biaya, jalankan `labrun core python -Bu tests/measure_surfaces.py --frames 0` dan ulang dengan `--frames 2` pada kedua arsip 2ef8a90 dan 6d4416e saat tidak ada pengujian lain. Bandingkan terpisah dengan `measure_start.py` pada mode independent, 30 tugas per arsip, dan `measure_catalog.py`. Angka milidetik di dalam renderer bukan waktu tindakan ujung ke ujung.
 
 ### V38 · Varian panduan langsung mandiri, arsip 1bb8d63
 
