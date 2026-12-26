@@ -286,6 +286,19 @@ class Controls(unittest.TestCase):
         present.assert_not_called()
         self.relay._inventory.assert_not_called()
 
+    def test_otp_account_conflict_is_not_replaced_by_result_account(self):
+        from original_engine.private_session import prompt
+
+        present = Mock()
+        spec = dict(origin='https://example.org', kind='otp', purpose='verification',
+                    field='Code', account='Example')
+        proof = dict(origin=spec['origin'], expect='Ready', account='Other')
+        with self.assertRaisesRegex(EngineError, 'private_proof_mismatch'):
+            prompt(self.task, 'owner', spec, present, proof=proof)
+        self.assertEqual(spec['account'], 'Example')
+        present.assert_not_called()
+        self.relay._inventory.assert_not_called()
+
     def test_channel_passes_proof_through_without_chat_fallback(self):
         from original_engine.channels import Channels, desktop
 

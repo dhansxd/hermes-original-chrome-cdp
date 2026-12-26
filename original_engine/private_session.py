@@ -293,6 +293,11 @@ class BoundField:
 def prompt(task, owner, spec, present, *, vault=None, proof=None, announce=None):
     from .continuity import page_status, validate_proof, observe_attached
 
+    # An account named only in an OTP result check is still the intended
+    # recipient. Bind it before opening the form, not just after delivery.
+    if (isinstance(spec, dict) and spec.get('kind') == 'otp' and 'account' not in spec
+            and isinstance(proof, dict) and 'account' in proof):
+        spec = dict(spec, account=proof['account'])
     if (
         not isinstance(spec, dict)
         or set(spec) - {'origin', 'kind', 'purpose', 'field', 'confirmation', 'label', 'account', 'project', 'manager'}
@@ -654,11 +659,12 @@ _BIND = with_surfaces(r"""spec => {
        if(projects.length!==1 || accounts.length!==1 || accounts[0].innerText.trim()!==spec.account)return false;
     } else if(spec.account) {
        const accounts=associated.filter(n=>tagged(n,'username')||n.type==='email');
-       if(accounts.length) {
-         if(accounts.length!==1 || accounts[0].value!==spec.account)return false;
-       } else {
-         const current=layers.accounts().filter(n=>layers.visible(n)&&visible(n));
-         if(current.length!==1 || current[0].innerText.trim()!==spec.account)return false;
+       if(accounts.length && (accounts.length!==1 || accounts[0].value!==spec.account))return false;
+       if(!accounts.length || spec.kind==='otp') {
+         // A stale (often hidden) username cannot override a changed challenge.
+         const current=layers.accounts().filter(n=>n!==accounts[0]&&layers.visible(n)&&visible(n));
+         if(current.length>1 || (!accounts.length && !current.length) ||
+            (current.length && current[0].innerText.trim()!==spec.account))return false;
        }
     }
     return nodes.every((n,i)=>{
