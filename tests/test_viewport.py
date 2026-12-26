@@ -137,6 +137,127 @@ class ViewTests(unittest.TestCase):
         self.task.engine.surface.status = 'unexpected private text'
         self.assertNotIn('unexpected private text', self.client.receive('42', 'status'))
 
+    def blocked_surface(self):
+        self.relay.identity = {'pid': 3, 'started': 42}
+        surface = self.task.engine.surface
+        surface.status = 'native_dialog_pending'
+        surface.held = (3, 42, 'A', 7)
+        return surface
+
+    def test_status_rechecks_only_known_writer_notice_without_resuming(self):
+        self.assertEqual(self.client.receive('42', 'pause', {'revision': 0}), 'paused')
+        calls_after_pause = self.relay.wire.call.call_count
+        surface = self.blocked_surface()
+        self.client.offer = object()
+
+        def clear(probe, target):
+            self.assertIsNot(probe, surface)
+            self.assertEqual(probe.held, surface.held)
+            self.assertEqual(target, 'A')
+            probe.held = None
+
+        with patch('original_engine.preview.NativeSurface.check', autospec=True, side_effect=clear) as check:
+            state = json.loads(self.client.receive('42', 'status'))
+            self.assertFalse(state['private'])
+            self.assertEqual(state['phase'], 'paused')
+            self.assertEqual(state['attention'], 'paused')
+            self.assertIsNone(self.client.offer)
+            self.assertIsNone(surface.held)
+            self.assertIsNone(surface.status)
+            self.client.receive('42', 'status')
+            self.assertEqual(check.call_count, 1)
+        self.assertEqual(self.relay.wire.call.call_count, calls_after_pause)
+
+    def test_notice_never_scans_for_a_private_or_inactive_viewer(self):
+        surface = self.blocked_surface()
+        with patch('original_engine.preview.NativeSurface.check') as check:
+            self.assertEqual(self.client.receive('99', 'status'), 'not_authorized')
+            for obj, name, value in (
+                (self.relay, 'private_phase', True),
+                (self.relay, 'private_residue', True),
+                (self.relay, 'disconnected', True),
+                (self.relay, 'owned_pages', {'B'}),
+                (self.task, '_private_binding', object()),
+                (self.task, 'pending', object()),
+                (self.relay, 'dialog_sessions', {'dialog'}),
+                (self.relay, 'identity', None),
+            ):
+                with self.subTest(field=name), patch.object(obj, name, value):
+                    self.assertTrue(json.loads(self.client.receive('42', 'status'))['private'])
+            with self.task.writer():
+                self.assertTrue(json.loads(self.client.receive('42', 'status'))['private'])
+            self.now = 16
+            self.assertEqual(self.client.receive('42', 'status'), 'inactive')
+            check.assert_not_called()
+        self.assertEqual(surface.status, 'native_dialog_pending')
+
+    def test_late_status_cannot_clear_changed_binding(self):
+        surface = self.blocked_surface()
+        original = surface.held
+
+        def changed(probe, target):
+            probe.held = None
+            self.relay.identity = {'pid': 3, 'started': 99}
+
+        with patch('original_engine.preview.NativeSurface.check', autospec=True, side_effect=changed) as check:
+            self.assertTrue(json.loads(self.client.receive('42', 'status'))['private'])
+            check.assert_called_once()
+            self.assertEqual(surface.held, original)
+
+    def test_changed_profile_or_concurrent_writer_cannot_clear_the_notice(self):
+        surface = self.blocked_surface()
+
+        def write(probe, target):
+            probe.held = None
+            with self.task.writer():
+                pass
+
+        with patch('original_engine.preview.NativeSurface.check', autospec=True, side_effect=write) as check:
+            self.assertTrue(json.loads(self.client.receive('42', 'status'))['private'])
+            check.assert_called_once()
+        self.relay.check_device.side_effect = [None, RuntimeError('changed'), None]
+        with patch('original_engine.preview.NativeSurface.check', return_value=None) as check:
+            self.assertTrue(json.loads(self.client.receive('42', 'status'))['private'])
+            check.assert_called_once()
+        self.assertEqual(surface.held, (3, 42, 'A', 7))
+
+    def test_resync_does_not_renew_the_lease_or_auto_resume(self):
+        self.assertEqual(self.client.receive('42', 'pause', {'revision': 0}), 'paused')
+        surface = self.blocked_surface()
+        self.now = 8
+        with patch('original_engine.preview.NativeSurface.check', return_value='native_surface_unverified'):
+            view = json.loads(self.client.receive('42', 'resync'))
+        self.assertEqual(view['attention'], 'native_surface_unverified')
+        self.assertTrue(view['private'])
+        self.assertEqual(view['phase'], 'paused')
+        self.assertEqual(surface.held, (3, 42, 'A', 7))
+        self.assertEqual(self.client.seen, 0)
+        self.now = 16
+        self.assertEqual(self.client.receive('42', 'status'), 'inactive')
+
+    def test_slow_notice_does_not_delay_stop_or_release_the_hold(self):
+        surface = self.blocked_surface()
+        entered, release = Event(), Event()
+
+        def slow(probe, target):
+            entered.set()
+            release.wait(3)
+            probe.held = None
+
+        with ThreadPoolExecutor(1) as pool, patch(
+            'original_engine.preview.NativeSurface.check', autospec=True, side_effect=slow
+        ):
+            result = pool.submit(self.client.receive, '42', 'status')
+            try:
+                self.assertTrue(entered.wait(1))
+                self.assertEqual(self.client.receive('42', 'stop', {'revision': 0}), 'stopped')
+                self.assertFalse(result.done())
+            finally:
+                release.set()
+            self.assertEqual(result.result(1), 'inactive')
+            self.assertEqual(surface.status, 'native_dialog_pending')
+            self.assertEqual(self.task.phase, 'stopped')
+
     def test_layout_not_read_with_privacy_popup_or_writer(self):
         with patch('original_engine.preview.read_layout') as read:
             for obj, name, value in (

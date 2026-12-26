@@ -31,6 +31,35 @@ from original_engine.task import Identity, Task
 from original_engine.telegram_private import MiniHandler, verify
 
 
+def check_writer_notice(task, panel, js, update, current):
+    """No new agent action should be necessary to clear a dismissed native notice."""
+    canvas = "document.querySelector('canvas').width"
+    notice = "document.querySelector('dl').textContent.includes('Dialog Chrome')"
+    wait(lambda: js(canvas))
+    control, target = panel.controller, task.engine.target
+    update(b's')
+    try:
+        task.perform('inspect')
+    except EngineError as exc:
+        assert str(exc) == 'native_dialog_pending', str(exc)
+    else:
+        raise AssertionError('agent ignored the dialog')
+    wait(lambda: js(notice) and not js(canvas))
+    assert panel.view()['private'] and task.engine.surface.held
+    before = task.engine.fixed.sequence
+    update(b'c')
+    try:
+        wait(lambda: not js(notice) and js(canvas))
+    except AssertionError:
+        print(json.dumps({'notice_after_close': bool(js(notice)), 'frame_after_close': bool(js(canvas)),
+                          'heartbeats_active': not control.expired}), flush=True)
+        raise
+    assert panel.controller is control and task.engine.target == target
+    assert task.phase == 'active' and not task.engine.surface.held and not panel.view()['private']
+    assert task.engine.fixed.sequence == before and current('!presses && scrollY===0')
+    print(json.dumps({'writer_notice_cleared': True, 'replayed_actions': 0}), flush=True)
+
+
 def check_direct_layout(js, selected):
     # Same labels elsewhere in the page are never enough to locate a control.
     # Two different offers can be a few pixels apart in a phone-sized preview.
@@ -173,6 +202,7 @@ def run(runtime, links=False, reconnect=False, gestures=False, direct=False):
                         screens.append(tag)
 
                 connect()
+                check_writer_notice(task, panel, js, update, current)
                 act('pause')
                 act('takeover')
                 wait(

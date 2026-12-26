@@ -34,6 +34,10 @@ class _Control:
 
     def receive(self, owner, action, value=None):
         panel = self.panel
+        if action in ('status', 'resync') and panel.live and value is None and owner == self.destination.owner:
+            from .preview import refresh_notice
+
+            refresh_notice(self, owner)
         if action == 'preview' and panel.live:
             from .preview import snapshot
 

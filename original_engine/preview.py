@@ -352,7 +352,12 @@ def checkpoint(task, target, *, returning=False, allow_frames=False):
 
 
 def _ticket(control, owner, revision):
-    """Caller holds the panel, state and relay locks. A null ticket never grants a read."""
+    """A pending native notice never grants a page read or an input ticket."""
+    return _binding(control, owner, revision, None)
+
+
+def _binding(control, owner, revision, notice):
+    """Caller holds the panel, state and relay locks."""
     panel = control.panel
     task = panel.task
     engine = task.engine
@@ -375,7 +380,7 @@ def _ticket(control, owner, revision):
         or relay.closed
         or relay.disconnected
         or relay.dialog_sessions
-        or engine.surface.status
+        or engine.surface.status != notice
         or relay.private_phase
         or getattr(relay, 'private_residue', False) is True
         or task.router.decisions.pending
@@ -394,6 +399,61 @@ def _ticket(control, owner, revision):
     if not origin:
         return None
     return engine, target, origin, task._view_epoch, task.phase
+
+
+def refresh_notice(control, owner):
+    """A hidden live panel cannot ask for previews. Recheck just the writer's window."""
+    panel = control.panel
+    task = panel.task
+    engine = task.engine
+    relay = engine.relay
+    surface = engine.surface
+    notice = surface.status
+    if notice not in ('native_dialog_pending', 'native_surface_unverified'):
+        return
+    if not task._viewer.acquire(blocking=False):
+        return
+    try:
+        with panel.lock, task._state, relay.lock:
+            if task.engine is not engine or engine.relay is not relay or not isinstance(relay.identity, dict):
+                return
+            revision = panel.seq
+            binding = _binding(control, owner, revision, notice)
+            if not binding:
+                return
+            target, held, identity = panel.target, surface.held, dict(relay.identity)
+
+        # Do not take the writer's observer lock across CDP/AX. A delayed
+        # sample must neither block Stop nor commit to a replacement task.
+        observer = NativeSurface(relay)
+        observer.held, observer.status = held, notice
+        relay.check_device()
+        if relay.identity != identity:
+            return
+        status = observer.check(target)
+        relay.check_device()
+        with panel.lock, task._state, relay.lock:
+            if (
+                task.engine is not engine
+                or engine.relay is not relay
+                or engine.surface is not surface
+                or panel.target != target
+                or relay.identity != identity
+                or binding != _binding(control, owner, revision, notice)
+                or not surface.lock.acquire(blocking=False)
+            ):
+                return
+            try:
+                if surface.status == notice and surface.held == held:
+                    surface.status, surface.held = status, observer.held
+                    control.offer = None
+            finally:
+                surface.lock.release()
+    except (RuntimeError, OSError, ValueError, KeyError, TypeError):
+        # Missing device evidence is not a successful dismissal.
+        return
+    finally:
+        task._viewer.release()
 
 
 def snapshot(control, owner, value):
