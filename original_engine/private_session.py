@@ -632,7 +632,7 @@ _BIND = with_surfaces(r"""spec => {
   if(form && !declared)return null;
   const error=()=>!!form && nodes.some(n=>n.getAttribute('aria-invalid')==='true') &&
     Array.from(form.querySelectorAll('[role=alert]')).some(n=>visible(n)&&n.textContent.trim().length);
-  let wrote=false, hadError=false;
+  let wrote=false, hadError=false, hadAccountText=false;
   const safe=()=>{
     if(location.href!==href || document.prerendering)return false;
     if(form && (!form.isConnected || form.action!==endpoint || new URL(endpoint,href).origin!==spec.origin ||
@@ -665,6 +665,21 @@ _BIND = with_surfaces(r"""spec => {
          const current=layers.accounts().filter(n=>n!==accounts[0]&&layers.visible(n)&&visible(n));
          if(current.length>1 || (!accounts.length && !current.length) ||
             (current.length && current[0].innerText.trim()!==spec.account))return false;
+         hadAccountText=!!current.length;
+       } else if(spec.purpose==='login' || spec.purpose==='signup') {
+         // A two-step form may retain the previous username after an account switch.
+         // Bind the displayed recipient as well, but not a neighbouring form's account.
+         let shown=false;
+         for(const n of layers.accounts()){
+           if(n===accounts[0] || n.control===accounts[0] || !layers.visible(n) || !visible(n) ||
+              (layers.inside(n,'form') && !layers.encloses(form,n)))continue;
+           const name=n.innerText?.trim();
+           if(!name)continue;
+           if(name!==spec.account)return false;
+           shown=true;
+         }
+         if(hadAccountText && !shown)return false;
+         hadAccountText=shown;
        }
     }
     return nodes.every((n,i)=>{
