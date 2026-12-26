@@ -4,6 +4,7 @@ import argparse
 import json
 import sys
 import time
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from functools import partial
 from pathlib import Path
@@ -95,7 +96,44 @@ class ScrollProof:
         )
 
 
-def exercise(home, provider, lab, post, auth, notices, *, site_tls, scroll=False):
+def lease_boundary(task, post, auth, access):
+    """Delay the real profile check across the controller's idle deadline, without changing either clock."""
+    panel = task.panel
+    control = panel.controller
+    relay = task.engine.relay
+    check_device = relay.check_device
+    seen = control.seen
+    idle = sys.modules[type(panel).__module__].CONTROL_IDLE_SECONDS
+    deadline = seen + idle
+    assert idle == 15 and deadline < panel.deadline
+
+    def delayed():
+        check_device()
+        assert task.clock() < deadline
+        time.sleep(max(0, deadline + 0.1 - task.clock()))
+
+    time.sleep(max(0, deadline - 1.5 - task.clock()))
+    with patch.object(relay, 'check_device', side_effect=delayed) as check:
+        code, body = post(access, 'status')
+        check.assert_called_once()
+    assert code == 200 and task.clock() >= deadline
+    assert body == 'inactive' and control.expired and control.seen == seen, (
+        'late panel status', body.startswith('{'), control.seen != seen,
+    )
+    assert task.phase == 'paused' and panel.handoff
+    assert post(access, 'resume', {'revision': panel.seq}) == (200, 'inactive')
+    auth.now = int(time.time())
+    code, body = post(auth.launch(), 'describe')
+    assert code == 200 and post(access, 'status')[0] == 403
+    renewed = json.loads(body)['access']
+    state = json.loads(post(renewed, 'status')[1])
+    assert state['phase'] == 'paused' and not state['takeover'] and state['changed']
+    assert state['revision'] == 5 and state['change_slot'] == panel.selected
+    assert post(renewed, 'takeover', {'revision': 5}) == (200, 'taken')
+    return renewed
+
+
+def exercise(home, provider, lab, post, auth, notices, *, site_tls, scroll=False, lease=False):
     route = {'platform': 'telegram', 'chat_id': '42', 'user_id': '42', 'chat_type': 'dm'}
     before = lab.pages()
     client = Task(home)
@@ -157,17 +195,30 @@ def exercise(home, provider, lab, post, auth, notices, *, site_tls, scroll=False
                 wait(lambda: chosen('report.open && openings===1'))
             assert current('!report.open && !openings && !presses')
             assert task.engine.target == agent and task.phase == 'paused'
-            recovered = json.loads(post(access, 'resync')[1])
-            assert recovered['phase'] == 'paused' and recovered['revision'] == 5
-            assert command('resume', 4) == 'stale'
-            assert command('resume', 5) == 'resumed'
+            revision = 7 if lease else 5
+            with ThreadPoolExecutor(max_workers=1) as worker:
+                if lease:
+                    pending = worker.submit(ask, 'monitor')
+                    wait(lambda: panel._waiter is not None)
+                    access = lease_boundary(task, post, auth, access)
+                    assert ask('inspect').get('error') == 'task_paused'
+                recovered = json.loads(post(access, 'resync')[1])
+                assert recovered['phase'] == 'paused' and recovered['revision'] == revision
+                assert command('resume', revision - 1) == 'stale'
+                if lease:
+                    assert not pending.done()
+                assert command('resume', revision) == 'resumed'
+                if lease:
+                    result = pending.result(timeout=3)
+                    assert result['status'] == 'control_returned' and result['next_action'] == 'inspect'
+                    assert result['handback'] == {'other_tabs': 'view_requested'}
             returned = ask('inspect')
             assert returned['target'] == agent and returned['handback'] == {'other_tabs': 'view_requested'}
             if scroll:
                 assert chosen('scrollY>0 && !presses') and current('scrollY===0 && !presses')
             else:
                 assert chosen('report.open && openings===1') and current('!report.open && !presses')
-            assert command('stop', 6) == 'stopped'
+            assert command('stop', revision + 1) == 'stopped'
             assert relay.cleanup_complete and not provider.sessions and lab.pages() == before
             assert post(access, 'status')[0] == 403 and post(access, 'resync')[0] == 403
             assert notices.empty()
@@ -175,6 +226,7 @@ def exercise(home, provider, lab, post, auth, notices, *, site_tls, scroll=False
             client.end()
     return {
         'gui_session': True,
+        'lease_reclaimed': lease,
         'task_tabs': 5,
         'original_tabs_preserved': len(before),
         'second_claim_denied': True,
@@ -194,5 +246,7 @@ if __name__ == '__main__':
     parser.add_argument('runtime', type=Path)
     parser.add_argument('--visible', action='store_true', required=True)
     parser.add_argument('--scroll', action='store_true')
+    parser.add_argument('--lease', action='store_true')
     args = parser.parse_args()
-    run(args.runtime.resolve(), turn=partial(exercise, scroll=args.scroll), local=True, window=task_window)
+    turn = partial(exercise, scroll=args.scroll, lease=args.lease)
+    run(args.runtime.resolve(), turn=turn, local=True, window=task_window)

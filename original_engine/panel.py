@@ -49,7 +49,7 @@ class _Control:
         with panel.lock:
             if owner != self.destination.owner:
                 return 'not_authorized'
-            if self.released or self.expired or panel.controller is not self or panel.status != 'waiting':
+            if not panel._current(self):
                 return 'inactive'
             if action == 'resync':
                 # A reconnect is not a new claim or a heartbeat. Cancel the
@@ -59,7 +59,7 @@ class _Control:
                     return 'unavailable'
                 panel.seq += 1
                 self.offer = None
-                return json.dumps(panel.view())
+                return panel.receive(owner, 'status', controller=self)
             if action == 'cancel':
                 self.released = True
                 self.reading = False
@@ -67,13 +67,10 @@ class _Control:
                 return 'closed'
             started = panel.task.clock()
             result = panel.receive(owner, action, value, controller=self)
-            # Old revisions and failed attempts must not keep a lost session alive.
-            if (action == 'status' and result != 'inactive') or result in (
-                'paused',
-                'resumed',
-                'selected',
-                'taken',
-            ):
+            # Pause can be committed before its checkpoint finishes. Keep the
+            # pause, but never renew a controller that expired during the check.
+            heartbeat = action == 'status' and result != 'inactive'
+            if (heartbeat or result in ('paused', 'resumed', 'selected', 'taken')) and panel._current(self):
                 self.seen = started
         # Stop is final before releasing the panel lock. Do not take the
         # provider lock or wait for Chrome cleanup while holding that lock.
@@ -364,6 +361,14 @@ class Panel:
                 revision=self.seq,
             )
 
+    def _current(self, controller):
+        """Caller holds the panel lock. Browser checks may outlast either deadline."""
+        if self.status != 'waiting' or self.task.panel is not self:
+            return False
+        return controller is None or (
+            controller is self.controller and not controller.released and not controller.expired
+        )
+
     def receive(self, owner, action, value=None, *, controller=None):
         with self.lock:
             if owner != self.destination.owner:
@@ -371,10 +376,11 @@ class Panel:
             if action == 'cancel':
                 self.close()
                 return 'closed'
-            if self.status != 'waiting' or self.task.panel is not self:
+            if not self._current(controller):
                 return 'inactive'
             if action == 'status':
-                return json.dumps(self.view())
+                body = json.dumps(self.view())
+                return body if self._current(controller) else 'inactive'
             if (
                 not isinstance(value, dict)
                 or type(value.get('revision')) is not int
@@ -403,7 +409,12 @@ class Panel:
                 return 'reconcile'
             if action == 'select':
                 slot = value.get('slot')
-                if type(slot) is not int or not any(item['slot'] == slot for item in self.view()['tabs']):
+                if type(slot) is not int:
+                    return 'unknown_tab'
+                tabs = self.view()['tabs']
+                if not self._current(controller):
+                    return 'inactive'
+                if not any(item['slot'] == slot for item in tabs):
                     return 'unknown_tab'
                 self.selected = slot
                 return 'selected'

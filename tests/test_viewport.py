@@ -221,6 +221,49 @@ class ViewTests(unittest.TestCase):
             check.assert_called_once()
         self.assertEqual(surface.held, (3, 42, 'A', 7))
 
+    def test_delayed_status_or_tab_choice_cannot_revive_a_lost_controller(self):
+        self.assertEqual(self.client.receive('42', 'pause', {'revision': 0}), 'paused')
+        slot = next(t['slot'] for t in self.panel.view()['tabs'] if not t['current'])
+        for action in ('status', 'select', 'resync'):
+            with self.subTest(action=action):
+                issued = self.client.issued
+                seen = self.client.seen
+                value = {'slot': slot, 'revision': self.panel.seq} if action == 'select' else None
+                self.now = seen + 14
+
+                def slow(expiry=seen + 15):
+                    self.now = expiry
+
+                with patch.object(self.relay, 'check_device', side_effect=slow):
+                    result = self.client.receive('42', action, value)
+                self.assertEqual(result, 'inactive')
+                self.assertEqual(self.client.seen, seen)
+                self.assertEqual(self.panel.selected, 0)
+                self.assertEqual(self.client.receive('42', 'resume', {'revision': self.panel.seq}), 'inactive')
+                self.assertEqual(self.task.phase, 'paused')
+                self.client = self.panel.bind(issued + 15, issued + 15)
+                self.assertTrue(json.loads(self.client.receive('42', 'status'))['connected'])
+
+    def test_panel_deadline_during_profile_check_with_live_controller(self):
+        self.panel.deadline = 3
+        self.now = 2
+        with patch.object(self.relay, 'check_device', side_effect=lambda: setattr(self, 'now', 3)):
+            self.assertEqual(self.client.receive('42', 'status'), 'inactive')
+        self.assertEqual(self.client.seen, 0)
+        self.assertEqual(self.task.phase, 'active')
+
+    def test_slow_pause_applies_but_does_not_restore_expired_control(self):
+        def slow(*args, **kwargs):
+            self.now = 15
+            return ('account',)
+
+        self.now = 14
+        with patch('original_engine.preview.checkpoint', side_effect=slow):
+            self.assertEqual(self.client.receive('42', 'pause', {'revision': 0}), 'paused')
+        self.assertEqual(self.task.phase, 'paused')
+        self.assertEqual(self.client.seen, 0)
+        self.assertEqual(self.client.receive('42', 'status'), 'inactive')
+
     def test_resync_does_not_renew_the_lease_or_auto_resume(self):
         self.assertEqual(self.client.receive('42', 'pause', {'revision': 0}), 'paused')
         surface = self.blocked_surface()
