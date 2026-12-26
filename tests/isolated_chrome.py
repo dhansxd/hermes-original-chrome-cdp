@@ -84,10 +84,10 @@ def different_profile(lab):
 def browser(*, initialized=False, public_example=False, public_iana=False, public_selenium=False,
             public_metadata=False, local_cert_pin=None, profile=None,
             paired=False, after_close=None, recover=None, abrupt=False, graceful=False, visible=False):
-    if visible and (not __debug__ or sys.platform != 'darwin' or not paired or public_example
-                    or public_iana or public_selenium or public_metadata
+    if visible and (not __debug__ or sys.platform != 'darwin' or not paired
+                    or public_iana or public_selenium or public_metadata or (public_example and local_cert_pin)
                     or recover or after_close or abrupt or graceful):
-        raise ValueError('Visible test requires two fresh local-only Mac profiles')
+        raise ValueError('Visible test requires two fresh Mac profiles, loopback or example.com only')
     if public_metadata and (public_selenium or public_example or public_iana or local_cert_pin
                             or initialized or profile or paired or recover or after_close):
         raise ValueError('File analysis requires its own fresh test profile')

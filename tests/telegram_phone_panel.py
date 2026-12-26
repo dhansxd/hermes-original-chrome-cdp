@@ -1,4 +1,4 @@
-"""V45. One live Telegram owner DM and a five-tab, disposable Main task. No polling bot."""
+"""V45–V47. One live Telegram owner DM and a five-tab, disposable Main task. No polling bot."""
 
 import argparse
 import json
@@ -15,6 +15,7 @@ from unittest.mock import patch
 
 from gateway.config import PlatformConfig
 from main_channels import Task, TestSession, browser, call, test_host, transport, wait
+from main_window_handoff import ScrollProof, task_window
 from plugins.platforms.telegram.adapter import TelegramAdapter
 from telegram import Bot
 from telegram.constants import ParseMode
@@ -69,7 +70,7 @@ def wait_for_stop(task, panel, agent, done):
     assert task.engine.target == agent
 
 
-def exercise(client, config, provider, notice):
+def exercise(client, config, provider, notice, *, window=None):
     owner = config['owner_id']
     context = {'platform': 'telegram', 'chat_id': owner, 'user_id': owner, 'chat_type': 'dm'}
 
@@ -84,6 +85,7 @@ def exercise(client, config, provider, notice):
         targets.add(agent)
     (task,) = provider.independent.values()
     assert len(targets) == 5 and targets == task._tabs == task.engine.relay.owned_pages
+    proof = ScrollProof(window, task, targets) if window is not None else None
     print('Five isolated Chrome targets ready', flush=True)
     counts = Counter()
     module = sys.modules[type(task).__module__.rsplit('.', 1)[0] + '.panel']
@@ -101,8 +103,22 @@ def exercise(client, config, provider, notice):
             current = json.loads(response)
             if current['connected'] and len(current['tabs']) == 5:
                 state = 'five_tabs'
+        elif proof and response == 'view_changed':
+            # Measure the actual tab before returning the HTTPS response.
+            # An observation error must not trigger a second owner operation.
+            try:
+                confirmed = proof.confirmed(control.panel)
+            except (RuntimeError, KeyError, AssertionError, TypeError, OSError):
+                confirmed = False
+            state = 'other_tab_scrolled' if confirmed else 'unconfirmed_step'
+        elif proof and response == 'taken':
+            state = 'taken'
         elif response in ('selected', 'paused', 'resumed', 'stopped'):
             state = response
+            if proof and response == 'resumed' and task._handback == {'other_tabs': 'view_requested'}:
+                counts['handback'] += 1
+            if proof and response == 'stopped' and task.engine.relay.cleanup_complete:
+                counts['early_cleanup'] += 1
         if state:
             counts[state] += 1
             if counts[state] == 1:
@@ -125,6 +141,7 @@ def run():
     parser.add_argument('runtime', type=Path)
     parser.add_argument('settings', type=Path)
     parser.add_argument('--send-one', action='store_true', required=True)
+    parser.add_argument('--window-handoff', action='store_true', help='Require real Mac window and a scroll on a peer tab')
     args = parser.parse_args()
     if (
         not __debug__
@@ -149,7 +166,8 @@ def run():
     with TemporaryDirectory() as tmp:
         home = Path(tmp) / 'host'
         with (
-            browser(initialized=True, public_example=True) as lab,
+            browser(initialized=not args.window_handoff, public_example=True,
+                    paired=args.window_handoff, visible=args.window_handoff) as lab,
             test_host(
                 home, Path(__file__).resolve().parents[1], settings=settings, discover=True
             ) as provider,
@@ -172,11 +190,12 @@ def run():
                 relay.check_device = check_device
                 return relay
 
-            before = lab.pages()
-            with patch.object(adapter, 'ChromeSession', factory):
+            window = lab if args.window_handoff else None
+            with task_window(adapter, lab) if window else patch.object(adapter, 'ChromeSession', factory):
+                before = lab.pages()
                 client = Task(home)
                 try:
-                    results = exercise(client, config, provider, notice)
+                    results = exercise(client, config, provider, notice, window=window)
                 finally:
                     client.end()
             assert not provider.sessions and not provider.independent and before == lab.pages()
@@ -184,6 +203,10 @@ def run():
             assert results.get('five_tabs') and results.get('preview')
             assert results.get('selected') and results.get('paused') and results.get('resumed')
             assert results.get('stopped') == 1, 'no owner Stop before panel deadline'
+            if window:
+                assert results.get('taken') and results.get('other_tab_scrolled') == 1
+                assert not results.get('unconfirmed_step') and results.get('handback') == 1
+                assert results.get('early_cleanup') == 1
 
 
 if __name__ == '__main__':
