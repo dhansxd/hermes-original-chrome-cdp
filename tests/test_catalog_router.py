@@ -354,6 +354,50 @@ class Cases(unittest.TestCase):
             with self.subTest(change=change):
                 verify(change)
 
+    def test_direct_worker_keeps_existing_reviews_but_not_revoked_authority(self):
+        from original_engine import job_worker, jobs
+
+        self.install(controls={})
+        args = (self.home, self.origin, '/report', 'app', 'report')
+        jobs.review(*args, 'navigate')
+        policy = jobs._contract(self.view, *args[1:])
+        old = json.loads(policy.read_text())
+        old.pop('grant', None)
+        policy.write_text(json.dumps(old))
+        engine = Mock(target='tab')
+        engine.ui.return_value = {'status': 'page', 'page': self.page}
+        router = Router(Identity(self.home, 'chat', 'job', 'local', 'Default'), engine)
+        (package,) = self.view.packages(self.origin, '/report')
+        step = self.view.step(self.origin, '/report', 'app', 'report')
+        helpers = {'js': Mock(return_value=[self.origin, '/report', self.page['document']]), 'cdp': Mock()}
+        checks = []
+
+        def interrupt(source, name, version, job, context, inputs):
+            checks.append(context.active())
+            jobs.review(*args, 'revoke')
+            checks.append(context.active())
+            jobs.review(*args, 'navigate')
+            checks.append(context.active())
+            return {'status': 'completed'}
+
+        def call():
+            operation = jobs.workflow(router, self.page, package, self.intent)
+            return operation(*step, self.intent, lambda: True)
+
+        with (
+            patch.object(jobs, '_worker', side_effect=lambda engine, data: job_worker.run(data, helpers)),
+            patch.object(job_worker.jobs, '_invoke', return_value={'status': 'completed'}) as invoke,
+        ):
+            self.assertEqual(call(), 'dispatched')
+            self.assertEqual(json.loads(policy.read_text()), old)
+            invoke.side_effect = interrupt
+            self.assertEqual(call(), 'inactive')
+            self.assertEqual(checks, [True, False, False])
+            invoke.side_effect = None
+            self.assertEqual(call(), 'dispatched')
+            self.assertEqual(invoke.call_count, 3)
+        helpers['cdp'].assert_not_called()
+
     def test_invalid_intent_is_never_a_freeform_script(self):
         for invalid in (
             None,

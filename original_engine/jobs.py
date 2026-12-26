@@ -49,9 +49,11 @@ def review(workspace, origin, path, package, job, effect, *, fields=()):
     ):
         raise EngineError('invalid_automation_contract')
     file.parent.mkdir(mode=0o700, exist_ok=True)
-    _publish(
-        file, dict(pin=pin(view, package, identity['version']), effect=effect, fields=sorted(set(fields)))
-    )
+    rule = dict(pin=pin(view, package, identity['version']), effect=effect, fields=sorted(set(fields)))
+    if effect != 'scheduled':
+        # An intervening revoke and re-approval can otherwise recreate identical bytes.
+        rule['grant'] = uuid.uuid4().hex
+    _publish(file, rule)
 
 
 def reviewed(view, origin, path, package, version, job):
@@ -91,6 +93,8 @@ def workflow(router, page, package, intent):
         data = dict(
             rule['pin'],
             mode='step',
+            effect=intent.effect,
+            grant=rule.get('grant'),
             origin=page['origin'],
             path=page['path'],
             job=intent.action,
@@ -100,8 +104,6 @@ def workflow(router, page, package, intent):
             attempt=key(router.identity.task),
             inputs=dict(account=intent.account, target=intent.object),
         )
-        if intent.effect == 'read':
-            data['effect'] = 'read'
         reply = _worker(router.engine, data)
         if intent.effect == 'read':
             return reply['status'] if active() and policy() == rule else 'inactive'

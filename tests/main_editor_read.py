@@ -5,6 +5,7 @@ import shutil
 import sys
 from importlib import import_module
 from pathlib import Path
+from unittest.mock import patch
 
 from isolated_chrome import server
 from main_channels import Task, call
@@ -98,17 +99,50 @@ def exercise(home, provider, lab, post, identity, notices, *, site_tls):
             assert result['package'] == package and result['version'] == data['version']
             assert js('opens') == 3
             assert not check(action='siapkan_video')['success']
+            assert js("""document.body.insertAdjacentHTML('afterbegin','<input id="secret" type=password>');
+                         true""")
+            hidden = check()
+            assert not hidden['success'] and hidden['error'] == 'private_or_verification'
+            assert js("document.querySelector('#secret').remove();opens") == 3
+
+            # A local administrator can revoke a step between selection and worker admission.
+            dispatch = task.engine._call
+            def interrupt(replacement):
+                scope('read')
+                arrivals = []
+
+                def revoked(operation, **options):
+                    if operation == 'installed':
+                        scope('revoke')
+                        if replacement:
+                            scope(replacement)
+                        arrivals.append(operation)
+                    return dispatch(operation, **options)
+
+                with patch.object(task.engine, '_call', revoked):
+                    late = check()
+                assert arrivals == ['installed']
+                return late['status']
+
+            answers = [interrupt(effect) for effect in (None, 'navigate', 'read')]
+            extra = js('opens') - 3
+            assert extra == 0 and answers == ['inactive'] * 3, ('late menu opens', extra, answers)
+            # Only a new call can consume a new grant.
+            assert check()['success'] and js('opens') == 4
             scope('revoke')
-            assert not check()['success'] and js('opens') == 3
+            assert not check()['success'] and js('opens') == 4
             assert js('[changes,posts,file.files.length,edits,plays]') == [0, 0, 0, 0, 0]
             assert not task.router.catalog.list(origin) and notices.empty()
             return {
-                'ready': 1,
+                'ready': 2,
                 'missing_account': 1,
                 'wrong_account': 1,
                 'busy': 1,
                 'different_step_denied': 1,
                 'revoked': 1,
+                'revoked_in_flight': len(answers),
+                'late_menu_opens': extra,
+                'private_denied': 1,
                 'file_changes': 0,
                 'posts': 0,
                 'module_unchanged': True,

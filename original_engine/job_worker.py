@@ -10,6 +10,7 @@ from site_packages import PackageView, _step_active, _index
 from site_reader import list_controls, resolve_control
 import site_runner as jobs
 from original_engine import installed_steps
+from original_engine.jobs import reviewed
 from original_engine.model_port import complete
 
 
@@ -131,7 +132,15 @@ def _execute(request, helpers, view):
 
         def active():
             _check(request)
-            return _step_active(view.root, identity)
+            # Selection in the adapter precedes IPC. Verify the same grant in
+            # the browser worker, before loading code and on each activity check.
+            rule = reviewed(view, request['origin'], request['path'], name, version, job)
+            return (
+                rule is not None
+                and rule['effect'] == request['effect']
+                and rule.get('grant') == request['grant']
+                and _step_active(view.root, identity)
+            )
 
         context = SimpleNamespace(js=js, active=active, identity=identity, session=request['attempt'])
         inputs = dict(request['inputs'], cdp=helpers['cdp'])
