@@ -5,7 +5,7 @@ import unittest
 from unittest.mock import Mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from navigation_proof import proposed_open
+from navigation_proof import proposed_open, proposed_visible
 from plugin import register
 from independent_tool import PROMPT
 
@@ -86,3 +86,24 @@ class ModeGuidanceTests(unittest.TestCase):
             dict(call, arguments=dict(call['arguments'], session='other')),
         ):
             self.assertFalse(proposed_open(invalid, 'independent', URL))
+
+    def test_visible_probe_allows_only_one_reviewed_navigation_in_the_mode_envelope(self):
+        action = dict(name='original_chrome', arguments=dict(action='open', url=URL))
+        native = dict(name='browser_exec', arguments=dict(code=f'goto_url({URL!r})'))
+        wrapper = dict(name='tool_call', arguments=dict(calls=[action]))
+        self.assertTrue(proposed_visible(wrapper, 'independent', URL))
+        self.assertTrue(proposed_visible(native, 'native', URL))
+        self.assertFalse(proposed_visible(wrapper, 'native', URL))
+        self.assertFalse(proposed_visible(wrapper, 'independent', URL + '/other'))
+        for bad in (
+            native,
+            action,
+            None,
+            [],
+            dict(wrapper, extra=True),
+            dict(wrapper, arguments={'calls': action}),
+            dict(wrapper, arguments={'calls': [native]}),
+            dict(wrapper, arguments={'calls': [action, action]}),
+            dict(wrapper, arguments={'calls': [action], 'second': True}),
+        ):
+            self.assertFalse(proposed_visible(bad, 'independent', URL))

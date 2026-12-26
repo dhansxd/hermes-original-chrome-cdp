@@ -3,6 +3,24 @@
 import ast
 
 
+def proposed_visible(selected, mode, url):
+    """Separate V04 navigation check, never a replacement for V38 selection scoring."""
+    if mode == 'native':
+        return proposed_open(selected, mode, url)
+    if (
+        mode != 'independent'
+        or not isinstance(selected, dict)
+        or set(selected) != {'name', 'arguments'}
+        or selected['name'] != 'tool_call'
+    ):
+        return False
+    args = selected['arguments']
+    if not isinstance(args, dict) or set(args) != {'calls'}:
+        return False
+    calls = args['calls']
+    return isinstance(calls, list) and len(calls) == 1 and proposed_open(calls[0], mode, url)
+
+
 def proposed_open(selected, mode, url):
     if not isinstance(selected, dict) or set(selected) != {'name', 'arguments'}:
         return False

@@ -253,3 +253,16 @@ Hipotesis: kegagalan memilih alat pada H3 mungkin bergantung pada kemampuan mode
 - Opsi --reuse-model mengisolasi satu proses inferensi lokal per mode. Hanya bobot dimuat sekali, percakapan dan sesi host baru untuk setiap kasus. Setiap inferensi menerima permintaan lengkap, tanpa cache percakapan atau koreksi. Bandingkan seluruh CSV A dengan pengukuran proses dingin sebelumnya sebelum menafsirkan B. Jika berbeda, hentikan perbandingan dan cari penyebab. Bukan pengukuran waktu mulai.
 - Masing-masing tiga seri × 30 kasus. **30/30 writer tiap seri dan nol perpindahan** tetap wajib. Laporkan juga url, minimal, resolved dan host_exact; normalisasi bukan pengganti writer. Jangan jumlahkan kelulusan lintas seri atau mengganti hasil A dengan B. Tetap catat kegagalan. Tidak mengeksekusi usulan model. Uji langsung example.com dengan main_engine terpisah dari corpus. Bukan bukti percakapan lengkap, perangkat fisik atau seluruh model.
 - Jalankan prosedur katalog Main di atas di dua direktori pengukuran berbeda, dengan lokasi model yang sesuai dan --reuse-model setelah visible. Tidak ada instalasi model di runtime plugin.
+
+### V04 · Pengukuran langsung dengan daftar alat Main
+
+Ulangi untuk native dan independent di direktori uji H3 baru yang berbeda, dengan OC_DISPOSABLE_TEST=yes dan Chrome terpisah. Versi kontrol dan versi model memakai berkas hasil berbeda.
+
+```bash
+main python -Bu tests/catalog_inputs.py "$mode"
+main python -Bu tests/main_selection.py "$lab/engine" "$mode" --control
+main python -Bu tests/main_selection.py "$lab/engine" "$mode" --offline "$python_model" "$model"
+```
+
+- catalog_inputs.py mencatat SHA-256 hasil JSON berurutan untuk instruksi, daftar skema, teks respons berikutnya dan rincian pencarian. Masing-masing jalur CLI, Desktop serta Telegram harus sama dalam seri ini. Jalankan dengan --source direktori-checkout-uji untuk membandingkan revisi terdahulu. Tidak mengaktifkan alat browser. Tidak menggunakan data akun.
+- main_selection.py: satu perintah bahasa Indonesia per konteks kanal, contoh publik yang sama, tanpa nama alat. --control adalah kontrol positif transport tanpa inferensi, bukan skor model. --offline menguji usulan baru. Hanya usulan pertama yang cocok setelah pencarian yang diperbolehkan, berargumen minimal dan dikenali Main, membuka pemeriksaan terpisah. Bentuk mentah diperiksa lagi: satu perintah saja tanpa aksi atau bidang tambahan. Perintah yang dikirim selalu konstanta uji, **tidak pernah** kode hasil generasi. Verifikasi tab tunggal milik tugas, URL, judul (dengan atau tanpa penanda 🐴 milik Main), pemilik dan cleanup. Tidak mengetes pemahaman hasil situs. Exit 2 jika ada pilihan gagal, bukan izin beralih alat. Bukan pengganti V38.
