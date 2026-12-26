@@ -38,6 +38,8 @@ function probe(window, view, app, test) {
         } else if (phase === 1) {
             report('cleared');
             window.orderFrontRegardless;
+        } else if (test.action === 'site_first') {
+            report('pending');
         } else if (test.action === 'close') {
             report('closed');
             window.close;
@@ -75,6 +77,10 @@ function checkForm(step, op, marker) {
             return box.top < 0 || box.bottom > innerHeight || box.left < 0 ||
                 box.right > innerWidth || box.height < 44 || button.scrollWidth > button.clientWidth;
         })) return 'invalid';
+        input.value = marker;
+        return input.value.length === marker.length ? 'ok' : 'invalid';
+    }
+    if (op === 'site_first') {
         input.value = marker;
         return input.value.length === marker.length ? 'ok' : 'invalid';
     }

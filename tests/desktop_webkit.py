@@ -35,10 +35,10 @@ ACTIONS = (
 
 
 @contextmanager
-def viewer(module, marker, old, action, opened, observed, scans):
+def viewer(module, marker, old, action, opened, observed, scans, *, waiting=None):
     if not __debug__ or os.environ.get('OC_DISPOSABLE_TEST') != 'yes' or sys.platform != 'darwin':
         raise RuntimeError('requires isolated Mac host')
-    assert action in ACTIONS
+    assert (action == 'site_first' and waiting is not None) or (action in ACTIONS and waiting is None)
     root = Path(__file__).resolve().parents[1]
     source = root / 'original_engine' / 'desktop_view.js'
     probe = Path(__file__).with_name('desktop_probe.js').read_text()
@@ -71,6 +71,11 @@ def viewer(module, marker, old, action, opened, observed, scans):
             assert child.stdout.readline(20) == b'edited\n'
             child.kill()
 
+        def alert_after_edit(child):
+            for event in (b'edited\n', b'cleared\n', b'pending\n'):
+                assert child.stdout.readline(20) == event
+            waiting.set()
+
         def spawn(argv, **kwargs):
             assert argv[:3] == ['/usr/bin/osascript', '-l', 'JavaScript'] and len(argv) == 4
             assert Path(argv[3]).read_bytes() == source.read_bytes()
@@ -89,7 +94,9 @@ def viewer(module, marker, old, action, opened, observed, scans):
             check(json.dumps(args), observed + tickets)
             assert args == command, 'unexpected viewer command'
             if action == 'loss':
-                loss.append(pool.submit(stop_after_edit, child))
+                events.append(pool.submit(stop_after_edit, child))
+            elif action == 'site_first':
+                events.append(pool.submit(alert_after_edit, child))
             test = {'marker': marker, 'old': old, 'action': action}
             child.stdin.write(json.dumps(test).encode() + b'\n')
             return child
@@ -115,7 +122,7 @@ def viewer(module, marker, old, action, opened, observed, scans):
             TimeoutExpired=subprocess.TimeoutExpired,
             SubprocessError=subprocess.SubprocessError,
         )
-        loss = []
+        events = []
         with (
             ThreadPoolExecutor(max_workers=1) as pool,
             patch.object(module, '_open_window', opening),
@@ -129,14 +136,17 @@ def viewer(module, marker, old, action, opened, observed, scans):
                     if child.poll() is None:
                         child.kill()
                         child.wait(timeout=3)
-                    if loss:
-                        loss[0].result(timeout=3)
+                    if events:
+                        events[0].result(timeout=3)
                     with child.stdout:
                         report = child.stdout.read(100)
         assert len(children) == len(homes) == len(tickets) == 1 and not homes[0].exists()
         check(script.read_bytes(), observed + tickets)
         if action == 'loss':
             assert child.returncode == -9 and not report
+            return
+        if action == 'site_first':
+            assert waiting.is_set() and not report and child.returncode is not None
             return
         assert report == b'edited\ncleared\n' + (b'closed\n' if action == 'close' else b''), (
             action,

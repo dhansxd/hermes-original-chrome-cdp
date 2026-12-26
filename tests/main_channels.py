@@ -95,9 +95,9 @@ def binding(wire, page):
 
 
 def run(runtime, local_model=(), *, interruptions=False, exports=False, ephemeral=False, webkit=False, site_first=False):
-    if site_first and (local_model or interruptions or ephemeral or webkit or not exports):
+    if site_first and (local_model or interruptions or ephemeral or not exports):
         raise ValueError('site-first check uses only the isolated UI and export audit')
-    if (ephemeral or webkit) and (local_model or not exports or not interruptions):
+    if (ephemeral or webkit) and not site_first and (local_model or not exports or not interruptions):
         raise ValueError('control requires the full transport-only export run')
     if exports and local_model:
         raise ValueError('export audit runs without inference')
@@ -263,10 +263,11 @@ def run(runtime, local_model=(), *, interruptions=False, exports=False, ephemera
                             if native_view:
                                 from desktop_webkit import viewer as apple_window
 
+                                waiting = threading.Event() if site_first else None
                                 surface_window = apple_window(
                                     channels, marker, markers[3 * len(cases) + storage_checks],
-                                    'cancel' if expected == 'cancelled' else 'use',
-                                    opened, audit.markers, homes,
+                                    'site_first' if site_first else 'cancel' if expected == 'cancelled' else 'use',
+                                    opened, audit.markers, homes, waiting=waiting,
                                 )
                             else:
                                 surface_window = patch.object(channels, '_open_window', link_control)
@@ -314,6 +315,13 @@ def run(runtime, local_model=(), *, interruptions=False, exports=False, ephemera
                                     assert notices.empty()
                                     spent[name].append(private_windows.get(timeout=1))
                                     storage_checks += 1
+                                    if site_first:
+                                        pending = task.pending
+                                        assert waiting.wait(8) and pending.status == 'waiting'
+                                        finish_on_site(wire, target, origin)
+                                        if not pending.done.wait(5):
+                                            pending.receive(pending.destination.owner, 'cancel')
+                                            raise AssertionError('WebKit still waiting after site success')
                                 else:
                                     if name == 'desktop':
                                         address = private_windows.get(timeout=1)
