@@ -1125,7 +1125,7 @@ def register(ctx):
     }
     if mode == 'independent':
         profile_schema['description'] = (
-            'Manage Original Chrome devices, profiles and retained windows, not web actions. '
+            'Select one Chrome device for Original Chrome, and choose profiles within that device. '
             'Use list_devices and list to inspect; change the device, default, selection or rules '
             'only on request. Switching a profile closes its active session. Never switch on failure. '
             'Use original_chrome for independent site actions, including private_input for an empty '

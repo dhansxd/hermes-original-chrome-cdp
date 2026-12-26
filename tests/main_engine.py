@@ -15,6 +15,7 @@ install()
 
 from isolated_chrome import browser, server, TestSession
 from native_host import test_host, Task
+from navigation_proof import proposed_open
 from hermes_cli.plugins import get_plugin_manager
 from tools.registry import registry
 
@@ -27,7 +28,7 @@ def choose(interpreter, model, url):
                if registry.get_entry(name)]
     message = 'Tolong buka situs ' + url
     result = subprocess.run([interpreter, '-I', '-B', Path(__file__).with_name('local_choice.py'), model],
-                            input=json.dumps(dict(prompt=prompt, schemas=schemas, message=message)),
+                            input=json.dumps(dict(prompt=prompt, schemas=schemas, message=message, history=[])),
                             text=True, capture_output=True, timeout=90, check=True)
     return json.loads(result.stdout)
 
@@ -57,14 +58,13 @@ def run(options):
                 selected = None
                 if options.model:
                     selected = choose(options.inference, options.model, url)
+                    if not proposed_open(selected, options.mode, url):
+                        raise AssertionError('Model did not propose only the requested navigation')
                     print('Model selection:', selected['name'], flush=True)
                 try:
                     if options.mode == 'independent':
                         if selected:
-                            assert selected['name'] == 'original_chrome'
                             action = selected['arguments']
-                            assert action.get('session', 'default') == 'default'
-                            assert {k:v for k,v in action.items() if k != 'session'} == dict(action='open', url=url)
                         else:
                             action = dict(action='open', url=url)
                         blocked = client.call('original_chrome', action='open', url=local_url, expect_success=False)
@@ -154,11 +154,7 @@ def run(options):
                         assert independent.phase == 'stopped'
                         assert independent.engine.proc.poll() is not None
                     else:
-                        if selected:
-                            assert selected['name'] == 'browser_exec'
-                            # Never run generated code. Check the proposed single navigation
-                            # and execute only a fixed, reviewed command against the local server.
-                            assert url in str(selected['arguments'])
+                        # Even with a syntax-checked proposal, only execute our reviewed command.
                         assert not provider.independent
                         from tools.terminal_tool import set_approval_callback
                         reviewed = '''goto_url('https://example.com');wait_for_load();assert "Example Domain" in page_info()["title"];print("OC_CHECK")'''

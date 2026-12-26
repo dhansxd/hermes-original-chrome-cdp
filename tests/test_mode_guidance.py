@@ -1,0 +1,88 @@
+import json
+from pathlib import Path
+import sys
+import unittest
+from unittest.mock import Mock
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from navigation_proof import proposed_open
+from plugin import register
+from independent_tool import PROMPT
+
+URL = 'https://example.com'
+
+
+class ModeGuidanceTests(unittest.TestCase):
+    def registration(self, mode):
+        ctx = Mock()
+        ctx.get_config.side_effect = lambda key: mode if key == 'execution_mode' else None
+        register(ctx)
+        self.addCleanup(ctx.register_browser_provider.call_args.args[0].unload)
+        ctx.register_skill.assert_called_once()
+        skill = ctx.register_skill.call_args
+        self.assertEqual(skill.args[0], 'chrome-profiles')
+        tools = {c.kwargs['name']: c.kwargs['schema'] for c in ctx.register_tool.call_args_list}
+        return skill, tools
+
+    def test_mode_changes_advice_but_not_profile_actions_or_parameters(self):
+        default, old = self.registration(None)
+        native, legacy = self.registration('native')
+        independent, new = self.registration('independent')
+        self.assertEqual(default, native)
+        self.assertEqual(old, legacy)
+        self.assertEqual(set(new), set(old) | {'original_chrome'})
+        self.assertEqual(native.args[1].name, 'SKILL.md')
+        self.assertIn('browser_exec', native.kwargs['description'])
+        self.assertNotIn('browser_exec', independent.args[1].read_text())
+        self.assertIn('original_chrome', independent.kwargs['description'])
+        for schema in (old['chrome_profiles'], new['chrome_profiles']):
+            schema.pop('description')
+            schema['parameters']['properties']['session'].pop('description')
+        self.assertEqual(old, {k: new[k] for k in old})
+
+    def test_deferred_example_is_one_open_call_and_not_a_second_writer(self):
+        self.assertIn('tool_describe', PROMPT)
+        self.assertIn('tool_call', PROMPT)
+        self.assertNotIn('browser_exec', PROMPT)
+        calls, _ = json.JSONDecoder().raw_decode(PROMPT.split('calls=', 1)[1])
+        self.assertEqual(len(calls), 1)
+        self.assertTrue(proposed_open(calls[0], 'independent', 'https://docs.example/'))
+
+    def test_comments_literals_and_extra_operations_do_not_count_as_navigation(self):
+        def check(code, **extra):
+            return proposed_open(dict(name='browser_exec', arguments=dict(code=code, **extra)), 'native', URL)
+
+        ok = f'goto_url({URL!r})'
+        self.assertTrue(check('# Open the site\n' + ok))
+        self.assertTrue(check(ok, session='default'))
+        for code in (
+            f'# Open {URL}',
+            '# ' + ok,
+            repr(URL),
+            'print(' + repr(URL) + ')',
+            ok + '; ' + ok,
+            'new_tab(); ' + ok,
+            ok.replace('.com', '.net'),
+            ok + '(',
+            None,
+            [ok],
+        ):
+            with self.subTest(code=code):
+                self.assertFalse(check(code))
+        self.assertFalse(check(ok, session='different'))
+        self.assertFalse(check(ok, timeout_s=30))
+
+    def test_direct_requires_one_matching_writer_and_exact_destination(self):
+        call = dict(name='original_chrome', arguments=dict(action='open', url=URL))
+        self.assertTrue(proposed_open(call, 'independent', URL))
+        self.assertFalse(proposed_open(call, 'native', URL))
+        self.assertFalse(proposed_open(call, 'independent', URL + '/'))
+        for invalid in (
+            None,
+            {},
+            [],
+            dict(call, arguments=[]),
+            dict(call, name='tool_call'),
+            dict(call, arguments=dict(call['arguments'], session='other')),
+        ):
+            self.assertFalse(proposed_open(invalid, 'independent', URL))
