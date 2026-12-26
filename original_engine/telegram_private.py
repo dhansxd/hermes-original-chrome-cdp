@@ -228,7 +228,7 @@ class MiniApp:
             return 'channel_offline'
         try:
             while request.status in ('waiting', 'processing') and not request.done.wait(0.2):
-                pass
+                request.poll_site()
             status = request.status
             return 'channel_offline' if self.launches.closed and status == 'cancelled' else status
         finally:

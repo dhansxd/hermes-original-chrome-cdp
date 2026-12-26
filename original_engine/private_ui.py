@@ -173,7 +173,7 @@ stroke-width="2" aria-hidden="true"><rect x="4" y="10" width="16" height="12" rx
      const response=await fetch('/input',{method:'POST',cache:'no-store',credentials:'omit',keepalive,
         signal:stop.signal,headers:{'Content-Type':'application/json','X-Private-Request':key},
         body:JSON.stringify({action,value})});
-     if(response.status===403&&(action==='resume_input'||action==='resync'))return 'inactive';
+     if(response.status===403&&['resume_input','resync','status'].includes(action))return 'inactive';
      if(!response.ok)throw Error();
      return await response.text();
    }finally{clearTimeout(timer)}
@@ -326,6 +326,7 @@ stroke-width="2" aria-hidden="true"><rect x="4" y="10" width="16" height="12" rx
      locked:'Keychain Mac terkunci. Situs tidak diubah.',
      not_found:'Item lokal tidak ditemukan. Situs tidak diubah.',
      keychain_unavailable:'Keychain Mac tidak tersedia. Situs tidak diubah.',
+     site_changed:'Halaman berubah. Input tidak digunakan. Hasil situs diperiksa terpisah.',
      cancelled:'Dibatalkan.',expired:'Waktu habis.',inactive:'Permintaan sudah berakhir.',
      destination_changed:'Tujuan berubah. Nilai tidak digunakan.'};
    try{scope.textContent=status[await response]||'Hasil belum terkonfirmasi. Periksa status tugas.'}

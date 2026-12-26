@@ -57,6 +57,7 @@ def desktop(request):
                         continue
                     result = child.poll()
                     if result is None and (form.claimed or time.monotonic() < deadline):
+                        request.poll_site()
                         continue
                     # Never turn a racing delivery into a failure or a second prompt.
                     if request.receive(request.destination.owner, 'cancel') == 'cancelled':

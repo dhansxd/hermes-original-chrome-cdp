@@ -12,6 +12,7 @@ import termios
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from threading import Event
 from unittest.mock import Mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -85,6 +86,89 @@ class PrivateChannels(unittest.TestCase):
         r = Request(self.d, lambda: self.d, Mock(side_effect=RuntimeError(self.marker)))
         self.assertEqual(r.receive('owner', 'use', self.marker), 'unconfirmed')
         self.assertNotIn(self.marker, repr(r))
+
+    def test_site_probe_is_internal_rate_limited_and_never_confirms_success(self):
+        probe = Mock(side_effect=[RuntimeError(self.marker), 'verified', True])
+        consume = Mock()
+        r = Request(self.d, lambda: None, consume, clock=lambda: self.now, settled=probe)
+        self.assertEqual(r.receive('owner', 'site_changed'), 'invalid_action')
+        self.assertEqual(r.receive('owner', 'poll_site'), 'invalid_action')
+        self.assertEqual(r.receive('owner', 'status'), 'waiting')
+        probe.assert_not_called()
+        for count in range(1, 4):
+            r.poll_site()
+            r.poll_site()
+            self.assertEqual(probe.call_count, count)
+            self.assertEqual(r.done.is_set(), count == 3)
+            self.now += 1
+        self.assertEqual(r.status, 'site_changed')
+        self.assertEqual(r.receive('owner', 'use', self.marker), 'inactive')
+        consume.assert_not_called()
+
+    def test_expiry_or_cancellation_beats_delayed_site_probe(self):
+        def race(expected):
+            def probe():
+                if expected == 'expired':
+                    self.now += 301
+                else:
+                    self.assertEqual(r.receive('owner', 'cancel'), 'cancelled')
+                return True
+
+            r = Request(self.d, lambda: None, Mock(), clock=lambda: self.now, settled=probe)
+            r.poll_site()
+            self.assertEqual(r.status, expected)
+            self.assertTrue(r.done.is_set())
+
+        race('expired')
+        race('cancelled')
+
+    def test_late_probe_cannot_overwrite_a_delivery(self):
+        start, release = Event(), Event()
+
+        def probe():
+            start.set()
+            return release.wait(3)
+
+        consume = Mock(return_value=True)
+        r = Request(self.d, lambda: self.d, consume, settled=probe)
+        with ThreadPoolExecutor(2) as pool:
+            pending = pool.submit(r.poll_site)
+            self.assertTrue(start.wait(1))
+            delivery = pool.submit(r.receive, 'owner', 'use', self.marker)
+            try:
+                for _ in range(200):
+                    if r.status == 'processing':
+                        break
+                    release.wait(0.005)
+                self.assertEqual(r.status, 'processing')
+                consume.assert_not_called()
+            finally:
+                release.set()
+            pending.result(2)
+            self.assertEqual(delivery.result(2), 'used')
+        self.assertEqual(r.status, 'used')
+        consume.assert_called_once()
+
+    def test_site_probe_never_overrides_management_or_failed_delivery(self):
+        probe = Mock(return_value=True)
+        manage = Mock()
+        r = Request(self.d, lambda: None, Mock(), allow_save=True, label='item', manage=manage, settled=probe)
+        token = r.receive('owner', 'prepare_delete').partition(':')[2]
+        r.poll_site()
+        self.assertEqual(r.receive('owner', 'delete', {'confirmation': token}), 'destination_changed')
+        manage.assert_not_called()
+        r = Request(self.d, lambda: self.d, Mock(return_value=False), settled=probe)
+        self.assertEqual(r.receive('owner', 'use', self.marker), 'unconfirmed')
+        r.poll_site()
+        probe.assert_not_called()
+
+    def test_site_probe_failure_is_not_a_credential_result(self):
+        for action, expected in [('resume_input', 'destination_changed'), ('use', 'unconfirmed')]:
+            error = RuntimeError(self.marker)
+            consume = Mock()
+            r = Request(self.d, Mock(side_effect=error), consume, settled=Mock(side_effect=error))
+            self.assertEqual(r.receive('owner', action, '' if action == 'resume_input' else self.marker), expected)
+            consume.assert_not_called()
 
     def test_local_window_closed(self):
         with LocalForm(self.r):

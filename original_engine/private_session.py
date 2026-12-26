@@ -352,6 +352,12 @@ def prompt(task, owner, spec, present, *, vault=None, proof=None, announce=None)
             task.guard()
             return d if task.phase == 'active' and task.engine.target == target and field.check() else None
 
+        def settled():
+            if task.phase != 'active' or task.engine.target != target or task.pending is not request:
+                return False
+            state, document = page_status(task, relay, sid, proof)
+            return bool(document) and state in ('verified', 'account_mismatch', 'ambiguous')
+
         def use(value):
             nonlocal attempted
             if (
@@ -425,6 +431,9 @@ def prompt(task, owner, spec, present, *, vault=None, proof=None, announce=None)
             field=spec['field'],
             project=spec.get('project'),
             account=spec.get('account'),
+            settled=settled
+            if proof is not None and spec.get('account') and spec['purpose'] in ('login', 'signup', 'verification')
+            else None,
         )
         with task._state:
             if task.phase != 'active':
@@ -457,6 +466,13 @@ def prompt(task, owner, spec, present, *, vault=None, proof=None, announce=None)
                     status = 'cancelled'
                 elif task._phase == 'active' and not returned:
                     task._phase = 'unconfirmed'
+                elif status == 'site_changed':
+                    if task._phase != 'active' or task.pending is not request or task.engine.target != target:
+                        status = 'unconfirmed'
+                        if task._phase == 'active':
+                            task._phase = 'unconfirmed'
+                    else:
+                        task.pending = None
                 elif managing and status in (
                     'updated',
                     'deleted',
@@ -494,6 +510,9 @@ def prompt(task, owner, spec, present, *, vault=None, proof=None, announce=None)
                 site_result='not_attempted',
                 submits=0,
             )
+        if status == 'site_changed' and proof is not None and not attempted:
+            result = observe_attached(task, relay, sid, proof, announce=announce)
+            return dict(result, storage=storage, input_status='not_used')
         if proof is not None and attempted and status in ('used', 'unconfirmed'):
             with task._state:
                 task.pending = None

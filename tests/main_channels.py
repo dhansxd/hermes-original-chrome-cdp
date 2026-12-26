@@ -30,7 +30,7 @@ from channel_audit import Audit, audit_exports, check as check_markers, file_sca
 from isolated_chrome import browser, server, TestSession
 from native_host import Task, test_host
 from private_chrome import local_tls
-from private_outcome_chrome import Site
+from private_outcome_chrome import Site, finish_on_site
 from private_window import covered, edit_test_marker, no_old_edits, wait
 from telegram_visibility import CLEARED, signal as host_visibility
 from test_private_identity import PrivateIdentity
@@ -94,7 +94,9 @@ def binding(wire, page):
     return info['targetInfo']['browserContextId']
 
 
-def run(runtime, local_model=(), *, interruptions=False, exports=False, ephemeral=False, webkit=False):
+def run(runtime, local_model=(), *, interruptions=False, exports=False, ephemeral=False, webkit=False, site_first=False):
+    if site_first and (local_model or interruptions or ephemeral or webkit or not exports):
+        raise ValueError('site-first check uses only the isolated UI and export audit')
     if (ephemeral or webkit) and (local_model or not exports or not interruptions):
         raise ValueError('control requires the full transport-only export run')
     if exports and local_model:
@@ -104,7 +106,7 @@ def run(runtime, local_model=(), *, interruptions=False, exports=False, ephemera
     with TemporaryDirectory() as directory:
         root = Path(directory)
         pem = root / 'test.pem'
-        cases = {'verified': '/login'}
+        cases = {'verified': '/idle' if site_first else '/login'}
         if interruptions:
             cases.update(cancelled='/idle', account_mismatch='/changed', expired='/idle')
         # One per task plus a distinct abandoned input per browser form.
@@ -300,6 +302,9 @@ def run(runtime, local_model=(), *, interruptions=False, exports=False, ephemera
                                     assert private_windows.empty() and notices.empty()
                                     assert not termios.tcgetattr(slave)[3] & termios.ECHO
                                     public.append(os.read(master, 4096).decode())
+                                    if site_first:
+                                        finish_on_site(wire, target, origin)
+                                        assert not job.done() and not termios.tcgetattr(slave)[3] & termios.ECHO
                                     # EOF on a partial line must cancel; no value is delivered.
                                     os.write(
                                         master,
@@ -380,8 +385,15 @@ def run(runtime, local_model=(), *, interruptions=False, exports=False, ephemera
                                     no_old_edits(js)
                                     edit_test_marker(lab, ui, js, marker)
                                     public.append(js('document.documentElement.outerHTML'))
-                                    submit = 'cancel' if expected == 'cancelled' else 'use'
-                                    js(f"document.querySelector('[value={submit}]').click()")
+                                    if site_first:
+                                        finish_on_site(wire, target, origin)
+                                        if not pending.done.wait(5):
+                                            pending.receive(pending.destination.owner, 'cancel')
+                                            raise AssertionError('private UI still waiting after site success')
+                                        wait(lambda: js(CLEARED))
+                                    else:
+                                        submit = 'cancel' if expected == 'cancelled' else 'use'
+                                        js(f"document.querySelector('[value={submit}]').click()")
                                     wait(lambda: js("document.querySelector('input').value===''"))
                                     assert js("""(async () =>
                                         !localStorage.length && !sessionStorage.length && !document.cookie &&
@@ -400,6 +412,10 @@ def run(runtime, local_model=(), *, interruptions=False, exports=False, ephemera
                                     outcome.get('status'),
                                 )
                                 assert outcome['success'] == (expected == 'verified')
+                                if site_first:
+                                    assert outcome.get('input_status') == 'not_used'
+                                    assert outcome.get('storage') == 'not_requested'
+                                    assert task.phase == 'active' and task.pending is None and notices.empty()
                                 if expected in ('expired', 'account_mismatch'):
                                     assert task.phase == 'unconfirmed' and task.engine.relay.private_residue
                                     state = call(client, route, dict(action='inspect'))
@@ -465,6 +481,7 @@ def run(runtime, local_model=(), *, interruptions=False, exports=False, ephemera
                     native_denials=denials,
                     independent_denials=denials,
                     site_evidence=Site.loaded,
+                    settled_without_input=len(done) if site_first else 0,
                     plugin_submits=0,
                     host_launch_events=dict(audit.launch_events),
                     ui_storage_checks=storage_checks,
@@ -489,6 +506,9 @@ def run(runtime, local_model=(), *, interruptions=False, exports=False, ephemera
 
 if __name__ == '__main__':
     args = sys.argv[2:]
+    site_first = '--site-first' in args
+    if site_first:
+        args.remove('--site-first')
     interruptions = '--interruptions' in args
     if interruptions:
         args.remove('--interruptions')
@@ -502,4 +522,4 @@ if __name__ == '__main__':
     if webkit:
         args.remove('--webkit')
     run(Path(sys.argv[1]).resolve(), args, interruptions=interruptions, exports=exports,
-        ephemeral=ephemeral, webkit=webkit)
+        ephemeral=ephemeral, webkit=webkit, site_first=site_first)

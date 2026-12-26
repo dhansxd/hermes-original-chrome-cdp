@@ -7,6 +7,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from isolated_chrome import Handler, browser, server
 from private_chrome import local_tls
+from private_window import wait
 from test_receipt import Store
 from original_engine.task import Task, Identity
 from original_engine.distribution import Distribution
@@ -28,6 +29,9 @@ class Site(Handler):
             Site.loaded += 1
             who = 'Example' if self.path == '/done' else 'Someone else'
             html = f'<h1>Dashboard</h1><p aria-label="Account">{who}</p>'
+        elif self.path == '/otp':
+            html = ('<p aria-label="Account">Example</p><form method="post">'
+                    '<input aria-label="Primary" type="text" autocomplete="one-time-code"></form>')
         elif self.path in ('/login', '/changed', '/second', '/instant', '/idle', '/signup'):
             who = (
                 '<p aria-label="Account">Example</p>'
@@ -60,6 +64,24 @@ class Site(Handler):
         self.send_header('Content-Length', str(len(body)))
         self.end_headers()
         self.wfile.write(body)
+
+
+def finish_on_site(wire, target, origin, path='/done'):
+    """Independent, account-bound site transition, no private UI submission."""
+    sid = wire.call('Target.attachToTarget', {'targetId': target, 'flatten': True})['sessionId']
+    try:
+        wire.call('Page.navigate', {'url': origin + path}, sid)
+        wait(lambda: wire.call(
+            'Runtime.evaluate',
+            {
+                'expression': "location.pathname===" + json.dumps(path) +
+                              " && document.querySelector('h1')?.innerText==='Dashboard'",
+                'returnByValue': True,
+            },
+            sid,
+        )['result'].get('value'))
+    finally:
+        wire.call('Target.detachFromTarget', {'sessionId': sid})
 
 
 def run(runtime):

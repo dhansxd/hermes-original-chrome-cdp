@@ -59,9 +59,13 @@ class Request:
         field=None,
         account=None,
         project=None,
+        settled=None,
     ):
         self.destination = destination
         self._current = current
+        self._settled = settled
+        self._inspection = threading.Lock()
+        self._next_poll = 0
         self._consume = consume
         self._lock = threading.Lock()
         self._clock = clock
@@ -153,6 +157,55 @@ class Request:
         if self.deadline <= self._clock():
             return self._finish('expired')
 
+    @staticmethod
+    def _inspect(check):
+        # A navigation may invalidate the browser context. Keep transport
+        # exceptions (and their potentially private messages) inside the request.
+        try:
+            return True, check()
+        except Exception:
+            return False, None
+
+    def _site_changed(self):
+        # Only the private attachment can retire an unused form. This is NOT a
+        # success verdict: fresh site evidence is required after channel teardown.
+        return self._settled is not None and self._inspect(self._settled)[1] is True
+
+    def poll_site(self):
+        """Presentation loop only; no polling from the UI protocol or hidden tty."""
+        if self._settled is None or not self._inspection.acquire(blocking=False):
+            return
+        try:
+            with self._lock:
+                if (
+                    self._refusal(self.destination.owner)
+                    or self._rechecking
+                    or self._approval
+                    or self._clock() < self._next_poll
+                ):
+                    return
+                self._next_poll = self._clock() + 0.8
+            changed = self._site_changed()
+            with self._lock:
+                if self._refusal(self.destination.owner) or self._rechecking or self._approval:
+                    return
+                if changed:
+                    self._finish('site_changed')
+        finally:
+            self._inspection.release()
+
+    def _destination_error(self, *, resume=False, management=False):
+        # Serialize reads on the attachment, not cancellation/expiry. A response
+        # during a probe owns the next check and cannot race a parallel read.
+        with self._inspection:
+            read, current = self._inspect(self._current)
+            if read and current == self.destination:
+                return None
+            error = 'destination_changed' if read or resume else 'unconfirmed'
+            if not management and self._site_changed():
+                return 'expired' if self.deadline <= self._clock() else 'site_changed'
+            return error
+
     def _resume_input(self, owner, value):
         """Reopen an empty form, never a previous confirmation or its payload."""
         with self._lock:
@@ -164,15 +217,12 @@ class Request:
             self._rechecking = True
         # Do not hold the request lock while checking the original task/document.
         # Stop, expiry and cancellation must still win without waiting for Chrome.
-        try:
-            current = self._current() == self.destination
-        except Exception:
-            current = False
+        error = self._destination_error(resume=True)
         with self._lock:
             self._rechecking = False
             if refusal := self._refusal(owner):
                 return refusal
-            return 'waiting' if current else self._finish('destination_changed')
+            return self._finish(error) if error else 'waiting'
 
     def receive(self, owner, action, value=''):
         if action == 'resume_input':
@@ -223,8 +273,8 @@ class Request:
                 return 'invalid_value'
             self._status = 'processing'
         try:
-            if self._current() != self.destination:
-                outcome = 'destination_changed'
+            if error := self._destination_error(management=action in ('update', 'delete')):
+                outcome = error
             elif self.deadline <= self._clock():
                 outcome = 'expired'
             elif action in ('update', 'delete'):
