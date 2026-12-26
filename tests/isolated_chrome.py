@@ -57,7 +57,7 @@ class Lab:
 
 @contextmanager
 def browser(*, initialized=False, public_example=False, public_iana=False, local_cert_pin=None, profile=None,
-            paired=False):
+            paired=False, after_close=None):
     if paired and (initialized or profile):
         raise ValueError('Paired test requires two fresh test profiles')
     if profile not in (None, 'Default', 'Profile 1'):
@@ -129,6 +129,9 @@ def browser(*, initialized=False, public_example=False, public_iana=False, local
                 except subprocess.TimeoutExpired:
                     proc.kill()
                     proc.wait()
+        if after_close is not None:
+            assert proc.poll() is not None and home == data.parent and home.parent == Path('/tmp').resolve()
+            after_close(home)
 
 
 class Handler(BaseHTTPRequestHandler):

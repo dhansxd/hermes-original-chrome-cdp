@@ -26,7 +26,7 @@ from hermes_agent.compat import install
 
 install()
 
-from channel_audit import Audit, file_scan
+from channel_audit import Audit, check as check_markers, file_scan
 from isolated_chrome import browser, server, TestSession
 from native_host import Task, test_host
 from private_chrome import local_tls
@@ -89,14 +89,25 @@ def call(client, route, params, tool='original_chrome'):
 
 
 def run(runtime, local_model=(), *, interruptions=False):
-    if os.getenv('OC_DISPOSABLE_TEST') != 'yes':
+    if not __debug__ or os.getenv('OC_DISPOSABLE_TEST') != 'yes':
         raise RuntimeError('isolated test home required')
     with TemporaryDirectory() as directory:
         root = Path(directory)
         pem = root / 'test.pem'
+        cases = {'verified': '/login'}
+        if interruptions:
+            cases.update(cancelled='/idle', account_mismatch='/changed', expired='/idle')
+        markers = [secrets.token_urlsafe(23) for _ in range(3 * len(cases))]
+        audit = Audit(markers)
+        flushed = {}
+
+        def after_close(owned_home):
+            flushed.update(file_scan((owned_home,), markers))
+
         with (
+            audit.launches(),
             local_tls(export=pem) as (tls, pin),
-            browser(initialized=True, local_cert_pin=pin) as lab,
+            browser(initialized=True, local_cert_pin=pin, after_close=after_close) as lab,
             server(Site, tls=tls) as origin,
         ):
             with socket.socket() as s:
@@ -121,14 +132,10 @@ def run(runtime, local_model=(), *, interruptions=False):
             wait(lambda: (lab.data / 'Local State').is_file())
             notices = Queue()
             private_windows = Queue()
-            markers = []
             public = []
             done = []
-            cases = {'verified': '/login'}
-            if interruptions:
-                cases.update(cancelled='/idle', account_mismatch='/changed', expired='/idle')
             denials = 0
-            audit = Audit(markers)
+            storage_checks = 0
             with (
                 test_host(home, package, settings=settings) as provider,
                 transport(notices),
@@ -157,8 +164,7 @@ def run(runtime, local_model=(), *, interruptions=False):
                         client = Task(home)
                         auth = PrivateIdentity()
                         auth.setUp()
-                        marker = secrets.token_urlsafe(23)
-                        markers.append(marker)
+                        marker = markers[len(done)]
                         master, slave = pty.openpty()
                         pane = None
                         try:
@@ -265,7 +271,9 @@ def run(runtime, local_model=(), *, interruptions=False):
 
                                     def js(src):
                                         res = wire.call(
-                                            'Runtime.evaluate', dict(expression=src, returnByValue=True), ui
+                                            'Runtime.evaluate',
+                                            dict(expression=src, returnByValue=True, awaitPromise=True),
+                                            ui,
                                         )
                                         return res.get('result', {}).get('value')
 
@@ -283,7 +291,15 @@ def run(runtime, local_model=(), *, interruptions=False):
                                     submit = 'cancel' if expected == 'cancelled' else 'use'
                                     js(f"document.querySelector('[value={submit}]').click()")
                                     wait(lambda: js("document.querySelector('input').value===''"))
-                                    assert js('!localStorage.length && !sessionStorage.length')
+                                    assert js("""(async () =>
+                                        !localStorage.length && !sessionStorage.length && !document.cookie &&
+                                        !(await indexedDB.databases()).length && !(await caches.keys()).length &&
+                                        !(await navigator.serviceWorker.getRegistrations()).length
+                                    )()"""), 'unexpected storage on disposable private UI origin'
+                                    resources = js("performance.getEntriesByType('resource').map(x=>x.name)")
+                                    assert isinstance(resources, list)
+                                    check_markers(json.dumps(resources), markers)
+                                    storage_checks += 1
                                 outcome = job.result(15)
                                 public.append(outcome)
                                 assert outcome.get('status') == expected and outcome.get('submits', 0) == 0, (
@@ -323,25 +339,31 @@ def run(runtime, local_model=(), *, interruptions=False):
                         assert not provider.sessions
             assert Site.submissions == 0 and Site.loaded == (6 if interruptions else 3)
             assert denials == (6 if interruptions else 0)
-            assert all(value not in json.dumps(public) for value in markers)
+            assert len(done) == len(markers) and storage_checks == 2 * len(cases)
+            check_markers(json.dumps(public), markers)
             files = file_scan((root, lab.data), markers)
             results = audit.finish(local_model, cases=3 * len(cases), events=8 * len(cases) + 2 * denials)
-            print(
-                json.dumps(
-                    dict(
-                        channels=sorted(set(done)),
-                        cases=list(cases),
-                        native_denials=denials,
-                        independent_denials=denials,
-                        site_evidence=Site.loaded,
-                        plugin_submits=0,
-                        **files,
-                        **results,
-                        raw_markers=0,
-                        real_host_dispatch=True,
-                    )
+        assert flushed['files_checked'] and files['files_checked']
+        assert not (flushed['unreadable_files'] or files['unreadable_files'])
+        print(
+            json.dumps(
+                dict(
+                    channels=sorted(set(done)),
+                    cases=list(cases),
+                    native_denials=denials,
+                    independent_denials=denials,
+                    site_evidence=Site.loaded,
+                    plugin_submits=0,
+                    host_launch_events=dict(audit.launch_events),
+                    ui_storage_checks=storage_checks,
+                    closed_chrome_files=flushed['files_checked'],
+                    **files,
+                    **results,
+                    raw_markers=0,
+                    real_host_dispatch=True,
                 )
             )
+        )
 
 
 if __name__ == '__main__':

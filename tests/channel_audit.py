@@ -6,6 +6,8 @@ import logging
 import os
 import stat
 import subprocess
+import sys
+from collections import Counter
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -25,6 +27,12 @@ def signatures(markers):
                 base64.urlsafe_b64encode(data).rstrip(b'='),
             )
         )
+        # Whole-envelope base64 does not usually contain base64(marker). Match
+        # only complete triples, for all three alignments of the random marker.
+        if len(data) >= 18:
+            for offset in range(3):
+                chunk = data[offset : offset + (len(data) - offset) // 3 * 3]
+                parts.update((base64.b64encode(chunk), base64.urlsafe_b64encode(chunk)))
     return parts
 
 
@@ -63,8 +71,38 @@ class Audit(logging.Handler):
         self.found = False
         self.args = 0
         self.unavailable = 0
+        self.launch_events = Counter()
         self.transcripts = []
         self.events = []
+
+    def observe_process(self, event, args):
+        if event not in ('subprocess.Popen', 'os.posix_spawn', 'os.exec', 'os.putenv', 'os.system'):
+            return
+        try:
+            # Keep counts only, not command lines, paths or environment contents.
+            self.launch_events[event] += 1
+            check(repr(args), self.markers)
+        except Exception:
+            self.found = True
+
+    @contextmanager
+    def launches(self):
+        # Only registered in the dedicated, short-lived channel test process.
+        if not __debug__ or os.environ.get('OC_DISPOSABLE_TEST') != 'yes':
+            raise RuntimeError('disposable test process required')
+        active = self
+
+        def hook(event, args):
+            if active is not None:
+                active.observe_process(event, args)
+
+        sys.addaudithook(hook)
+        try:
+            yield
+        finally:
+            active = None
+        assert self.launch_events['subprocess.Popen'] > 0, 'no launch events observed'
+        assert not self.found, 'marker in observed host event'
 
     def emit(self, record):
         self.logs += 1
