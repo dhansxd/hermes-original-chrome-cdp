@@ -831,3 +831,14 @@ fresh_probe main python -Bu tests/main_channels.py "$lab/engine" --interruptions
 ```
 
 Ulangi baris terakhir pada setiap pin, tanpa akun Telegram atau bot sungguhan. Catat kelompok berkas before_script (null berarti tidak diukur), active_after_load dan retained_after_revocation, bukan nilai penanda. Periksa jumlah grants: 1, 0, 1. Perbedaan sink aktif dengan sink pascapenutupan bukan bukti penghapusan. Setiap temuan di luar jalur privat dicatat sebagai kegagalan V35 meski probe selesai. [Hasil G5](G5.md).
+
+### V29/V35/V45–47 · Fragmen kosong ketika formulir atau panel masih aktif
+
+```bash
+for scenario in telegram_relaunch telegram_visibility telegram_gestures telegram_launch_boundary desktop_webkit; do
+  fresh_probe core python -Bu "tests/$scenario.py"
+done
+fresh_probe core python -Bu tests/reading_panel.py "$lab/engine" --links --reconnect --gestures
+```
+
+Gunakan HOME baru seperti fungsi fresh_probe di atas. Batas yang diamati: empty_swap dan rapid_swap termasuk dalam 12 kasus. Gunakan navigasi aktual ke /# dan pastikan href berakhir dengan pembatas fragmen sebelum mencoba tindakan lama. Percobaan awal dengan penetapan properti hash saja gagal menunggu pembatalan; tidak membuktikan bahwa navigasi terjadi. Pada panel, empty_relaunch_held, manual_reclaim dan verified_targets harus benar serta clicks_on_site tetap 1. Untuk mengulang kegagalan awal, gunakan arsip 711bbe9 tersendiri dan salin hanya tests/telegram_relaunch.py dari b5576dd. Periksa penanda pembuka secara terpisah meskipun kedua skenario pergantian lulus.
