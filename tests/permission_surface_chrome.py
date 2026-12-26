@@ -68,7 +68,7 @@ def place(session, left):
     session.wire.call('Browser.setWindowBounds', {'windowId': info['windowId'], 'bounds': bounds})
 
 
-def check(lab, task, origin, peer, immediate):
+def check(lab, task, origin, peer, delay_ms):
     target = task.perform('open', url=origin + '/passive')['target']
     surface = task.engine.surface
     assert surface.check(target) is None, surface.status
@@ -76,8 +76,10 @@ def check(lab, task, origin, peer, immediate):
     before = window_roles(lab)
     intent = {'origin': origin, 'action': 'reports.open', 'label': 'Report', 'expect': 'Report ready'}
     request(lab, target)
-    if immediate:
+    if delay_ms is not None:
         # Do not pre-poll the observer: the next action can arrive while Chrome paints.
+        if delay_ms:
+            time.sleep(delay_ms / 1000)
         started = time.monotonic()
         try:
             outcome = task.perform('act', intent=intent)
@@ -87,7 +89,10 @@ def check(lab, task, origin, peer, immediate):
         elapsed = round((time.monotonic() - started) * 1000)
         count = len(evaluate(lab, task, 'actions'))
         allowed = ('native_dialog_pending', 'native_surface_unverified')
-        print(json.dumps({'immediate_ms': elapsed, 'withheld': reason in allowed, 'actions': count}), flush=True)
+        print(
+            json.dumps({'delay_ms': delay_ms, 'dispatch_ms': elapsed, 'withheld': reason in allowed, 'actions': count}),
+            flush=True,
+        )
     until = time.monotonic() + 4
     observed = []
     while time.monotonic() < until:
@@ -101,7 +106,7 @@ def check(lab, task, origin, peer, immediate):
     result = evaluate(lab, task, state)
     print(json.dumps({'before': before, 'during': window_roles(lab), 'status': observed, 'site': result}),
           flush=True)
-    if immediate:
+    if delay_ms is not None:
         assert count == 0 and reason in allowed, 'action not withheld during permission startup'
         assert result == ['pending', 'default']
         assert observed[-1] == 'native_dialog_pending'
@@ -136,7 +141,8 @@ def run():
     parser.add_argument('--visible', action='store_true', required=True)
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument('--peer', action='store_true', help='Exercise a second disposable profile')
-    mode.add_argument('--immediate', action='store_true', help='Try the next action before polling the UI')
+    mode.add_argument('--immediate', dest='delay_ms', action='store_const', const=0)
+    mode.add_argument('--after-ms', dest='delay_ms', type=int, choices=(180, 320))
     args = parser.parse_args()
     if not __debug__ or sys.platform != 'darwin' or os.getenv('OC_DISPOSABLE_TEST') != 'yes':
         raise RuntimeError('requires a disposable Mac test home')
@@ -160,7 +166,7 @@ def run():
                 place(session, 0)
             task = Task(Identity(workspace, 'owner', 'permission', 'local', 'Default'), python, session)
             try:
-                check(lab, task, origin, peer, args.immediate)
+                check(lab, task, origin, peer, args.delay_ms)
             finally:
                 task.stop()
 

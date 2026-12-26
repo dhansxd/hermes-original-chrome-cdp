@@ -90,9 +90,10 @@ def _same_focus(ax, before, after):
 def _blocked(ax, root, pid):
     # Only inspect menus and sheets reached through the identified window.
     remaining = 160
-    stack = [(root, 0)]
+    chips = []
+    stack = [(root, 0, None)]
     while stack:
-        node, depth = stack.pop()
+        node, depth, parent = stack.pop()
         remaining -= 1
         if remaining < 0 or depth > 10:
             raise ValueError
@@ -105,14 +106,31 @@ def _blocked(ax, root, pid):
             return True
         if role not in ('AXWindow', 'AXGroup', 'AXToolbar', 'AXSplitGroup', 'AXUnknown'):
             continue
-        if ax.text(node, 'AXSubrole') in ('AXApplicationDialog', 'AXSystemDialog', 'AXDialog'):
+        subrole = ax.text(node, 'AXSubrole')
+        if subrole in ('AXApplicationAlertDialog', 'AXApplicationDialog', 'AXSystemDialog', 'AXDialog'):
             return True
         children = ax.children(node)
         if not depth and not children:
             raise ValueError
         if len(stack) + len(children) > remaining:
             raise ValueError
-        stack.extend((child, depth + 1) for child in children)
+        if parent == 'AXToolbar' and role == 'AXGroup' and subrole == 'AXApplicationGroup':
+            # Permission chips can start expanding before Chrome publishes the
+            # dialog. Inspect only direct roles, never the address field value.
+            controls = [(child, ax.text(child, 'AXRole')) for child in children]
+            if any(kind == 'AXTextField' for _, kind in controls):
+                for child, kind in controls:
+                    if kind == 'AXButton':
+                        if ax.control_pid(child) != pid:
+                            raise ValueError
+                        chips.append((child, ax.geometry(child)))
+        stack.extend((child, depth + 1, role) for child in children)
+    if chips:
+        # A moving or unreadable control is inconclusive, not a positive hold.
+        # No delay on an ordinary toolbar, and no inferred permission decision.
+        time.sleep(0.05)
+        if any(ax.geometry(node) != bounds for node, bounds in chips):
+            raise ValueError
     return False
 
 

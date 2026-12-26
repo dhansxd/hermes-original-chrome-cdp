@@ -129,6 +129,41 @@ class Surface(unittest.TestCase):
         self.ax.roots.side_effect = [['root', 'peer'], ['bubble', 'root', 'peer']]
         self.assertEqual(self.probe(), 'native_surface_unverified')
 
+    def toolbar(self):
+        self.roles.update(bar='AXToolbar', address='AXGroup', url='AXTextField', chip='AXButton')
+        self.tree.update(root=['bar', 'web'], bar=['address'], address=['url', 'chip'])
+        read = self.ax.text.side_effect
+        self.ax.text.side_effect = lambda n, a: (
+            'AXApplicationGroup' if (n, a) == ('address', 'AXSubrole') else read(n, a)
+        )
+
+    def test_toolbar_expansion_cannot_be_mistaken_for_a_clear_window(self):
+        self.toolbar()
+        geometry = self.ax.geometry.side_effect
+        sizes = iter([30, 65])
+        self.ax.geometry.side_effect = lambda n: (5, 5, next(sizes), 24) if n == 'chip' else geometry(n)
+        with patch.object(native.time, 'sleep') as sample:
+            self.assertEqual(self.probe(), 'native_surface_unverified')
+        sample.assert_called_once()
+        self.assertIsNone(self.observer.held)
+        self.assertEqual({name for node, name in self.attrs if node == 'url'}, {'AXRole'})
+
+    def test_stable_button_is_not_proof_of_a_permission_request(self):
+        self.toolbar()
+        with patch.object(native.time, 'sleep') as sample:
+            self.assertIsNone(self.probe())
+            sample.assert_called_once()
+            self.tree['address'].remove('chip')
+            self.assertIsNone(self.probe())
+            sample.assert_called_once()
+
+    def test_inline_chrome_alert_does_not_require_a_sibling_window(self):
+        read = self.ax.text.side_effect
+        self.ax.text.side_effect = lambda n, a: (
+            'AXApplicationAlertDialog' if (n, a) == ('group', 'AXSubrole') else read(n, a)
+        )
+        self.assertEqual(self.probe(), 'native_dialog_pending')
+
     def test_hold_does_not_follow_a_tab_or_process(self):
         self.tree['group'] = ['dialog']
         self.assertEqual(self.probe(), 'native_dialog_pending')
