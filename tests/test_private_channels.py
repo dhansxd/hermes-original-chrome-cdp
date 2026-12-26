@@ -92,36 +92,81 @@ class PrivateChannels(unittest.TestCase):
         self.assertEqual(self.r.status, 'cancelled')
         self.assertEqual(self.r.receive('owner', 'use', self.marker), 'inactive')
 
+    def post(self, form, key, data, origin=None):
+        with closing(http.client.HTTPConnection(form.host, timeout=3)) as c:
+            c.request(
+                'POST',
+                '/input',
+                json.dumps(data),
+                {
+                    'Origin': origin or form.origin,
+                    'Content-Type': 'application/json',
+                    'X-Private-Request': key,
+                },
+            )
+            res = c.getresponse()
+            body = res.read().decode()
+            self.assertNotIn(self.marker, body)
+            self.assertEqual(res.headers['Cache-Control'], 'no-store')
+            return res.status, body
+
+    def launch(self, form):
+        urls = []
+        form.open_private(urls.append)
+        return urls[0].split('#')[1]
+
     def test_local_form_no_secret_in_response_or_cache(self):
         with LocalForm(self.r) as form:
-
-            def post(key, origin, data):
-                c = http.client.HTTPConnection(form.host, timeout=2)
-                try:
-                    c.request(
-                        'POST',
-                        '/input',
-                        json.dumps(data),
-                        {'Origin': origin, 'Content-Type': 'application/json', 'X-Private-Request': key},
-                    )
-                    res = c.getresponse()
-                    body = res.read().decode()
-                    self.assertNotIn(self.marker, body)
-                    self.assertEqual(res.headers['Cache-Control'], 'no-store')
-                    return res.status, body
-                finally:
-                    c.close()
-
-            urls = []
-            form.open_private(urls.append)
-            key = urls[0].split('#')[1]
+            key = self.launch(form)
             data = dict(action='use', value=self.marker)
-            self.assertEqual(post('wrong', form.origin, data)[0], 403)
-            self.assertEqual(post(key, 'https://other.example', data)[0], 403)
+            self.assertEqual(self.post(form, 'wrong', data)[0], 403)
+            self.assertEqual(self.post(form, key, {'action': 'describe'}, 'https://other.example')[0], 403)
+            self.assertEqual(self.post(form, key, data), (403, ''))
+            status, reply = self.post(form, key, dict(action='describe'))
+            self.assertEqual(status, 200)
+            access = json.loads(reply)['access']
+            self.assertNotEqual(access, key)
+            self.assertEqual(self.post(form, access, data, 'https://other.example')[0], 403)
+            self.assertEqual(self.post(form, key, data), (403, ''))
             self.assertEqual(self.count, 0)
-            self.assertEqual(post(key, form.origin, data), (200, 'used'))
-            self.assertEqual(post(key, form.origin, data), (200, 'inactive'))
+            self.assertEqual(self.post(form, access, data), (200, 'used'))
+            self.assertEqual(self.post(form, access, data), (200, 'inactive'))
             self.assertEqual(self.count, 1)
+
+    def test_launch_race_grants_one_session_and_never_reissues_it(self):
+        with LocalForm(self.r) as form, ThreadPoolExecutor(5) as pool:
+            ticket = self.launch(form)
+            describe = dict(action='describe')
+            self.assertEqual(self.post(form, ticket, dict(describe, value=self.marker)), (403, ''))
+            replies = list(pool.map(lambda _: self.post(form, ticket, describe), range(5)))
+            self.assertEqual(replies.count((403, '')), 4)
+            (access,) = [json.loads(body)['access'] for code, body in replies if code == 200]
+            with self.assertRaisesRegex(RuntimeError, 'local_form_unavailable'):
+                form.open_private(self.fail)
+            self.assertEqual(self.post(form, access, describe), (403, ''))
+            for action in ('status', 'cancel', 'resume_input', 'describe', 'stored', 'generate'):
+                self.assertEqual(self.post(form, ticket, dict(action=action)), (403, ''))
+            self.assertEqual(self.post(form, access, dict(action='status')), (200, 'waiting'))
+            self.assertEqual(self.post(form, access, dict(action='cancel')), (200, 'cancelled'))
+            self.assertEqual(self.count, 0)
+        self.assertFalse(form._matches(access, allow_launch=True))
+
+    def test_access_cannot_claim_a_second_form_or_survive_request_expiry(self):
+        other = Request(self.d, lambda: self.d, self.fail, clock=lambda: self.now)
+        with LocalForm(self.r) as first, LocalForm(other) as second:
+            left, right = self.launch(first), self.launch(second)
+            describe = dict(action='describe')
+            access = json.loads(self.post(first, left, describe)[1])['access']
+            for key in (left, access):
+                self.assertEqual(self.post(second, key, describe), (403, ''))
+                self.assertEqual(self.post(second, key, dict(action='cancel')), (403, ''))
+            self.assertEqual(other.status, 'waiting')
+            self.now += 301
+            self.assertEqual(self.post(second, right, describe), (403, ''))
+            self.assertEqual(
+                self.post(first, access, dict(action='use', value=self.marker)), (200, 'expired')
+            )
+            self.assertEqual(self.count, 0)
 
     def test_private_error_body_does_not_reflect_request(self):
         with LocalForm(self.r) as form:
@@ -135,9 +180,8 @@ class PrivateChannels(unittest.TestCase):
 
     def test_duplicate_fields_and_ambiguous_envelope_never_consume(self):
         with LocalForm(self.r) as form:
-            links = []
-            form.open_private(links.append)
-            access = links[0].partition('#')[2]
+            launch = self.launch(form)
+            access = json.loads(self.post(form, launch, dict(action='describe'))[1])['access']
             body = json.dumps(dict(action='use', value=self.marker))
             for duplicate in [
                 'Origin',

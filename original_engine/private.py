@@ -359,7 +359,9 @@ class LocalForm:
 
     def __init__(self, request):
         self.request = request
-        self._key = secrets.token_urlsafe(32)
+        self._lock = threading.Lock()
+        self._launch = secrets.token_urlsafe(32)
+        self._access = ''
         self._srv = _PrivateHTTPServer(('127.0.0.1', 0), _Handler)
         self._srv.form = self
         self.host = '127.0.0.1:' + str(self._srv.server_port)
@@ -371,15 +373,35 @@ class LocalForm:
         return self
 
     def open_private(self, opener):
-        # A trusted local UI receives the capability. Never return it through tools or chat.
-        opener(self.origin + '/#' + self._key)
+        # Only the launch ticket goes to the opener. Never put session access in a URL.
+        with self._lock:
+            if not self._launch:
+                raise RuntimeError('local_form_unavailable')
+            address = self.origin + '/#' + self._launch
+        opener(address)
+
+    def _claim(self, ticket):
+        with self._lock:
+            if not self._launch or not secrets.compare_digest(ticket, self._launch.encode()):
+                return None
+            if self.request.status != 'waiting':
+                return None
+            self._launch = ''
+            self._access = secrets.token_urlsafe(32)
+            return self._access
+
+    def _matches(self, ticket, *, allow_launch=False):
+        with self._lock:
+            expected = self._access or (self._launch if allow_launch else '')
+            return bool(expected) and secrets.compare_digest(ticket, expected.encode())
 
     def __exit__(self, *exc):
+        with self._lock:
+            self._launch = self._access = ''
         self.request.receive(self.request.destination.owner, 'cancel')
         self._srv.shutdown()
         self._srv.server_close()
         self._thread.join()
-        self._key = ''
 
 
 class _Handler(BaseHTTPRequestHandler):
@@ -455,19 +477,20 @@ class _Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         form = self.server.form
-        if (
-            not self._input_headers(form)
-            or not form._key
-            or not secrets.compare_digest(
-                self.headers.get('X-Private-Request', '').encode(), form._key.encode()
-            )
-        ):
+        ticket = self.headers.get('X-Private-Request', '').encode()
+        if not self._input_headers(form) or not form._matches(ticket, allow_launch=True):
             return self._reply(403)
         request = form.request
         try:
             body = self._input()
-            if body == {'action': 'describe'} and request.status == 'waiting':
-                return self._reply(200, json.dumps(request.describe()))
+            # The body may arrive after another window claimed the link. Check again.
+            if body['action'] == 'describe':
+                access = form._claim(ticket) if body == {'action': 'describe'} else None
+                if not access:
+                    return self._reply(403)
+                return self._reply(200, json.dumps(dict(request.describe(), access=access)))
+            if not form._matches(ticket):
+                return self._reply(403)
             result = request.receive(request.destination.owner, body['action'], body.get('value'))
         except (TypeError, ValueError, KeyError, RecursionError, OSError):
             return self._reply(400)

@@ -147,10 +147,57 @@ def delayed_return(lab, channel, case):
             wire('Target.closeTarget', dict(targetId=pane))
 
 
+def duplicate_window(lab, original):
+    """The address used by the opener must stop working before the first form is ready."""
+    d = Destination('owner', 'task', 'test', 'target', 'doc', 'https://app.example', 'verification', 'otp')
+    req = Request(d, lambda: d, lambda *_: False)
+    wire = lab.control.call
+    with LocalForm(req) as form:
+        links, pages = [], []
+        form.open_private(links.append)
+
+        def open_pane():
+            target = wire('Target.createTarget', dict(url=links[0], newWindow=True))['targetId']
+            pages.append(target)
+            sid = wire('Target.attachToTarget', dict(targetId=target, flatten=True))['sessionId']
+
+            def js(expr):
+                return wire('Runtime.evaluate', dict(expression=expr, returnByValue=True), sid)['result'].get(
+                    'value'
+                )
+
+            wait(
+                lambda: js("""!!document.querySelector('form') && (!document.querySelector('form').hidden ||
+                document.querySelector('#scope').textContent.includes('tidak tersedia'))""")
+            )
+            return js
+
+        try:
+            first = open_pane()
+            assert first("!document.querySelector('form').hidden && !location.hash")
+            second = open_pane()
+            assert second("document.querySelector('form').hidden"), (
+                'duplicate link opened a second active form'
+            )
+            assert second("""!location.hash && !document.querySelector('dl').textContent &&
+                          document.querySelector('input').disabled && !document.querySelector('input').value""")
+            assert not original.intersection(pages)
+            wire('Target.closeTarget', dict(targetId=pages.pop()))
+            wire('Target.activateTarget', dict(targetId=pages[0]))
+            wait(lambda: first("!document.hidden && !document.querySelector('form').hidden"))
+            assert req.status == 'waiting'
+            first("document.querySelector('[value=cancel]').click()")
+            assert req.done.wait(3) and req.status == 'cancelled'
+        finally:
+            for pane in pages:
+                wire('Target.closeTarget', dict(targetId=pane))
+
+
 def run():
     with browser() as lab, lab.task() as session:
         session._start()
         original = set(session.owned_pages)
+        duplicate_window(lab, original)
         for case in ('late_description', 'second_return', 'expire', 'fresh'):
             delayed_return(lab, session.initial_target, case)
         d = Destination(
@@ -214,6 +261,7 @@ def run():
                     closed=True,
                     agent_visibility=False,
                     protected_returns=4,
+                    duplicate_window_denied=True,
                 )
             )
         )

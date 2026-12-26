@@ -99,11 +99,27 @@ def run(runtime, local_model=(), *, interruptions=False):
             cases.update(cancelled='/idle', account_mismatch='/changed', expired='/idle')
         # One per task plus a distinct abandoned input per browser form.
         markers = [secrets.token_urlsafe(23) for _ in range(5 * len(cases))]
-        audit = Audit(markers)
+        observed = markers.copy()
+        audit = Audit(observed)
         flushed = {}
 
+        def observe_claim(original):
+            # Synthetic test home only. Count session grants separately from user
+            # inputs. Preserve the real verifier, ticket exchange and HTTP response.
+            def wrapper(*args):
+                reply = original(*args)
+                # A Telegram token also contains a public launch id; look for the
+                # secret part alone so a separated session value is detected too.
+                access = reply['access'].partition('.')[2] if isinstance(reply, dict) else reply
+                if access:
+                    assert len(access) >= 32 and access not in observed
+                    observed.append(access)
+                return reply
+
+            return wrapper
+
         def after_close(owned_home):
-            flushed.update(file_scan((owned_home,), markers))
+            flushed.update(file_scan((owned_home,), observed))
 
         with (
             audit.launches(),
@@ -221,6 +237,10 @@ def run(runtime, local_model=(), *, interruptions=False):
                                 patch.object(sys, 'stdin', terminal),
                                 patch.object(channels, '_open_window', private_windows.put),
                                 patch.object(
+                                    channels.LocalForm, '_claim', observe_claim(channels.LocalForm._claim)
+                                ),
+                                patch.object(tg.Launches, 'claim', observe_claim(tg.Launches.claim)),
+                                patch.object(
                                     tg,
                                     'verify',
                                     side_effect=lambda raw, b, n: check(raw, b, n, public_key=auth.public),
@@ -314,7 +334,7 @@ def run(runtime, local_model=(), *, interruptions=False):
                                     )()"""), 'unexpected storage on disposable private UI origin'
                                     resources = js("performance.getEntriesByType('resource').map(x=>x.name)")
                                     assert isinstance(resources, list)
-                                    check_markers(json.dumps(resources), markers)
+                                    check_markers(json.dumps(resources), observed)
                                     storage_checks += 1
                                 outcome = job.result(15)
                                 public.append(outcome)
@@ -356,8 +376,9 @@ def run(runtime, local_model=(), *, interruptions=False):
             assert Site.submissions == 0 and Site.loaded == (6 if interruptions else 3)
             assert denials == (6 if interruptions else 0)
             assert len(done) + storage_checks == len(markers) and storage_checks == 2 * len(cases)
-            check_markers(json.dumps(public), markers)
-            files = file_scan((root, lab.data), markers)
+            assert len(observed) == len(markers) + storage_checks
+            check_markers(json.dumps(public), observed)
+            files = file_scan((root, lab.data), observed)
             results = audit.finish(local_model, cases=3 * len(cases), events=8 * len(cases) + 2 * denials)
         assert flushed['files_checked'] and files['files_checked']
         assert not (flushed['unreadable_files'] or files['unreadable_files'])
@@ -374,6 +395,7 @@ def run(runtime, local_model=(), *, interruptions=False):
                     ui_storage_checks=storage_checks,
                     fresh_forms=storage_checks,
                     markers=len(markers),
+                    session_grants=len(observed) - len(markers),
                     closed_chrome_files=flushed['files_checked'],
                     **files,
                     **results,

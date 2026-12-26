@@ -129,8 +129,9 @@ stroke-width="2" aria-hidden="true"><rect x="4" y="10" width="16" height="12" rx
     document.removeEventListener('freeze',interrupt);
     removeEventListener('pagehide',depart);
  }
+ if(!d.access){clear();scope.textContent='Permintaan tidak tersedia.';return}
+ key=d.access;delete d.access;
  if(departed){
-    key=d.access||key;
     send('cancel',undefined,true).catch(()=>{});clear();return;
  }
  __PANEL__
@@ -282,8 +283,7 @@ addEventListener('hashchange',()=>{
  }
 });"""
 
-_PANEL = """key=d.access;delete d.access;
-if(d.panel){
+_PANEL = """if(d.panel){
  const box=document.createElement('section');
  details.after(box);
  heading.textContent='Status tugas';
