@@ -635,3 +635,30 @@ for mode in native independent; do
     > "$lab/logs/oc-turn-$mode.log"
 done
 ```
+
+Untuk mereduksi dua rangkaian lengkap gunakan `python -B scripts/report_turn.py "$lab/logs/oc-turn" hasil.csv` (berkas keluaran harus baru). Penguji menolak data tidak lengkap, kandidat yang dicampur, hitungan pemanggilan tak cocok dan seri tidak berurutan. Gunakan pilot --paired hanya dengan data publik. Jangan meneruskan isi halaman, panel pengguna, token, log riwayat atau data privat ke model.
+
+### V09 · Hook kompresi dan penghapusan
+
+H1–H4, HOME sementara terpisah, tanpa model. main menunjuk ke peluncur pin uji seperti di atas. Jalankan juga tanpa --boundary untuk kasus percakapan biasa. Klien kedua dengan ID lain mencoba membuka jendela sebelum perubahan ID. Sesudah kompresi, ID awal menjadi kontrol negatif dan finalize lamanya tidak boleh menutup target pemilik baru.
+
+```bash
+for edge in compaction delete reset; do
+  main python -Bu tests/main_kept_turns.py "$lab/engine" cli desktop telegram --boundary "$edge"
+done
+```
+
+### Flagship · pemeriksaan pada Chrome
+
+H3 saja, direktori data kosong dan browser uji terpisah. Skrip mengirim **hanya** riwayat awal publik atau peristiwa monitor uji yang diperiksa, bukan isi profil. Endpoint lokal menilai hasil model dan hanya mengirim konstanta yang sama persis dengan usulan. Tidak mengeksekusi kode yang disusun model, tidak memperbaiki usulan atau mengizinkan peralihan. Rekam penolakan sebagai kegagalan uji terkait. Pisahkan dari pengukuran V38. Prosedur ini menggantikan inferensi lokal di langkah lama.
+
+```bash
+for mode in independent native; do
+  "$lab/run" main-frozen "oc-site-$mode" env OC_DISPOSABLE_TEST=yes \
+    python -Bu tests/main_agent_session.py "$lab/engine" "$mode" --flagship-home "$HOME/.hermes"
+done
+"$lab/run" main-frozen oc-site-handback env OC_DISPOSABLE_TEST=yes \
+  python -Bu tests/probe_handback.py "$lab/engine" --flagship-home "$HOME/.hermes"
+```
+
+Untuk main_agent_session, hanya navigasi example.com dan pembacaan katalog yang dapat masuk. Hasil navigasi diverifikasi di Chrome, bukan dari klaim model. Untuk probe_handback, perhatikan syarat --gate historis di atas: navigasi IANA, operasi panel dan balasan akhir dikendalikan penguji, hanya monitor dan inspect yang diukur.
