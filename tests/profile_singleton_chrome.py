@@ -8,9 +8,11 @@ import argparse
 import json
 import os
 import secrets
+import subprocess
 import sys
 import time
 from pathlib import Path
+from unittest.mock import patch
 
 import psutil
 from isolated_chrome import CHROME, browser
@@ -18,7 +20,8 @@ from private_window import wait
 from profile_windows import discover
 
 import startup
-from relay import close_task_targets, task_targets
+from profiles import get_profile
+from relay import ChromeSession, close_task_targets, task_targets
 
 
 def identity(lab):
@@ -142,6 +145,75 @@ def exercise(lab, process, profile, anchors):
     )
 
 
+def relay_window(lab, process, profile, anchors):
+    """Real running-browser startup. Scope OS discovery to our one child, never open another app."""
+    assert lab.visible and identity(lab) == process and lab.pages() == anchors
+    assert startup.accessibility_trusted()
+    run_command = subprocess.run
+    notify = startup.notify_running_chrome
+    sends = 0
+
+    def scoped_command(argv, **kwargs):
+        if argv[0] not in ('/bin/launchctl', '/usr/bin/codesign'):
+            raise AssertionError('unexpected external command in running-browser test')
+        return run_command(argv, **kwargs)
+
+    def scoped_notify(data, owner, args):
+        nonlocal sends
+        assert sends == 0 and owner == process and data == lab.data
+        sends += 1
+        return notify(data, owner, args)
+
+    def child_only():
+        child = psutil.Process(lab.pid)
+        assert child.create_time() == process[1]
+        return iter([child])
+
+    def window(key):
+        return lab.control.call('Browser.getWindowForTarget', {'targetId': key})['windowId']
+
+    windows = {key: window(key) for key in anchors}
+    assert len(set(windows.values())) == len(anchors)
+    selected = get_profile(profile, lab.data)
+    with (
+        patch.object(psutil, 'process_iter', child_only),
+        patch.object(subprocess, 'run', scoped_command),
+        patch.object(startup, 'notify_running_chrome', scoped_notify),
+    ):
+        session = ChromeSession(lab.data, profile, profile_identity=selected.identity)
+        try:
+            session._start()
+            assert session.ready and sends == 1
+            assert session.identity == {'pid': lab.pid, 'started': process[1], 'endpoint': lab.ws}
+            key = session.initial_target
+            assert session.owned_pages == {key} and key not in anchors
+            assert lab.pages() == anchors | {key} and window(key) not in windows.values()
+            assert [t['targetId'] for t in session._inventory() if t['type'] == 'page'] == [key]
+            assert get_profile(profile, lab.data).identity == selected.identity
+        finally:
+            closed = session.close()
+        assert closed and sends == 1
+    assert lab.pages() == anchors and identity(lab) == process
+    for key in anchors:
+        assert window(key) == windows[key]
+        assert lab.control.call('Target.getTargetInfo', {'targetId': key})['targetInfo']['url'] == 'about:blank'
+    print(
+        json.dumps(
+            {
+                'profile': profile,
+                'anchors': len(anchors),
+                'visible': True,
+                'relay': True,
+                'sends': sends,
+                'endpoint_match': True,
+                'owned': 1,
+                'cleanup': True,
+            }
+        ),
+        flush=True,
+    )
+
+
 def run():
     if not __debug__ or sys.platform != 'darwin' or os.getenv('OC_DISPOSABLE_TEST') != 'yes':
         raise RuntimeError('requires a disposable Mac test home')
@@ -149,7 +221,10 @@ def run():
     parser.add_argument('--profile', choices=('Default', 'Profile 1'), required=True)
     parser.add_argument('--no-pages', action='store_true')
     parser.add_argument('--visible', action='store_true', help='Show only the disposable test windows')
+    parser.add_argument('--relay', action='store_true', help='Exercise ChromeSession with real GUI startup')
     args = parser.parse_args()
+    if args.relay and not args.visible:
+        parser.error('--relay requires --visible')
     with browser(paired=True, visible=args.visible) as lab:
         process = identity(lab)
         roots = discover(lab)
@@ -162,7 +237,10 @@ def run():
             wait(lambda: not lab.pages())
             anchors.clear()
         # Exactly one launch per process, even after an uncertain reply.
-        exercise(lab, process, args.profile, anchors)
+        if args.relay:
+            relay_window(lab, process, args.profile, anchors)
+        else:
+            exercise(lab, process, args.profile, anchors)
 
 
 if __name__ == '__main__':
