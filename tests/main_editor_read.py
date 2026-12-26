@@ -1,4 +1,4 @@
-"""T15/A17/A19: bundled TikTok step, real Main dispatcher and Chrome on the existing loopback editor."""
+"""T15/A17/A19: same step in two installed packages through Main and isolated Chrome."""
 
 import json
 import shutil
@@ -13,8 +13,61 @@ from main_monitor import run
 from overlays_chrome import evaluate
 
 
+def inspect_studio(task, jobs, ask, check, js, web, studio):
+    """Readiness checks must leave the task usable without ever picking a file."""
+    from live_youtube_upload import CHANNEL, ROUTE
+
+    def read(expected, *, account=CHANNEL, origin=studio):
+        result = check(origin=origin, account=account)
+        code = result.get('status', result.get('error'))
+        assert code == expected and task.phase == 'active', (expected, code, task.phase)
+        assert result['success'] == (expected == 'verified')
+        assert 'test-site-message' not in str(result)
+        if expected != 'read_contract_required':
+            assert result['route'] == 'automation' and result['package'] == 'youtube'
+        if result['success']:
+            assert result['evidence'] == 'ready'
+        assert js('[files,submits,steps,choices.length,file.files.length,unrelated.files.length]') == [0] * 6
+
+    for origin in (web, studio):
+        task.perform('open', url=origin + ROUTE)
+        entries = ask('capabilities')['packages']
+        assert [p['id'] for p in entries] == ['youtube']
+        assert 'periksa_editor' in entries[0]['automations']
+        read('read_contract_required', origin=origin)
+        jobs.review(task.identity.workspace, origin, ROUTE, 'youtube', 'periksa_editor', 'read')
+        if origin == web:
+            read('studio_required', origin=web)
+    read('verified')
+    read('channel_required', account='')
+    read('channel_mismatch', account=CHANNEL[:-1] + 'b')
+    cases = (
+        ('dialog.hidden=true', 'no_dialog', 'dialog.hidden=false'),
+        ('dialog.after(dialog.cloneNode(true))', 'ambiguous_editor', 'dialog.nextElementSibling.remove()'),
+        ('dialog.ariaBusy="true"', 'editor_occupied', 'dialog.removeAttribute("aria-busy")'),
+        ('file.disabled=true', 'picker_unconfirmed', 'file.disabled=false'),
+        (
+            (
+                'window.err=document.createElement("div"); err.className="error-area";'
+                'err.textContent="Daily upload limit test-site-message"; dialog.append(err)'
+            ),
+            'upload_limit',
+            'err.remove()',
+        ),
+        ('err.textContent="test-site-message"; dialog.append(err)', 'upload_error', 'err.remove()'),
+    )
+    for before, expected, after in cases:
+        js(before + ';true')
+        read(expected)
+        js(after + ';true')
+    read('verified')
+    assert not task.router.catalog.list(studio)
+    return {'ready': 2, 'separate_grants': 2, 'denied': len(cases) + 3, 'file_changes': 0, 'submits': 0}
+
+
 def exercise(home, provider, lab, post, identity, notices, *, site_tls):
     from live_tiktok_upload import Studio
+    from live_youtube_upload import ROUTE, Page
 
     owner = {'platform': 'telegram', 'chat_id': '42', 'user_id': '42', 'chat_type': 'dm'}
     client = Task(home)
@@ -34,7 +87,11 @@ def exercise(home, provider, lab, post, identity, notices, *, site_tls):
         jobs = import_module(type(task).__module__.rpartition('.')[0] + '.jobs')
         source = Path(__file__).resolve().parents[1] / 'docs/examples/tiktok'
         path = '/tiktokstudio/upload'
-        with server(Studio, tls=site_tls) as origin:
+        with (
+            server(Studio, tls=site_tls) as origin,
+            server(Page, tls=site_tls) as web,
+            server(Page, tls=site_tls) as studio,
+        ):
             task.perform('open', url=origin + path)
 
             def js(code):
@@ -47,9 +104,19 @@ def exercise(home, provider, lab, post, identity, notices, *, site_tls):
             assert data['origins'] == ['https://www.tiktok.com'] and data['paths'] == [path]
             data['origins'] = [origin]
             manifest.write_text(json.dumps(data))
+            # Both packages must be installed before the task's first catalog snapshot.
+            youtube = shutil.copytree(source.parent / 'youtube', home / 'youtube')
+            video_manifest = youtube / 'manifest.json'
+            spec = json.loads(video_manifest.read_bytes())
+            assert spec['origins'] == ['https://www.youtube.com', 'https://studio.youtube.com']
+            spec['origins'] = [web, studio]
+            video_manifest.write_text(json.dumps(spec))
             with view.activate():
                 packages.install_site(js, local)
+                packages.install_site(js, youtube)
             name = 'periksa_editor'
+            (_, video_source) = view.step(studio, ROUTE, 'youtube', name)
+            assert video_source == (source.parent / 'youtube/automation.py').read_bytes()
             package = 'tiktok'
             (_, module) = view.step(origin, path, package, name)
             assert module == (source / 'automation.py').read_bytes()
@@ -133,6 +200,10 @@ def exercise(home, provider, lab, post, identity, notices, *, site_tls):
             assert not check()['success'] and js('opens') == 4
             assert js('[changes,posts,file.files.length,edits,plays]') == [0, 0, 0, 0, 0]
             assert not task.router.catalog.list(origin) and notices.empty()
+            scope('read')  # Identical operation name, but no grant for either YouTube origin.
+            result = inspect_studio(task, jobs, ask, check, js, web, studio)
+            assert notices.empty()
+            print(json.dumps({'youtube': result}))
             return {
                 'ready': 2,
                 'missing_account': 1,

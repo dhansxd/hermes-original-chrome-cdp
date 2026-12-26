@@ -194,7 +194,11 @@ def run(request, helpers):
     if request.get('effect') == 'read' and request['mode'] == 'step' and type(status) is str and status in (
         'account_required',
         'channel_required',
+        'channel_mismatch',
         'studio_required',
+        'no_dialog',
+        'upload_limit',
+        'upload_error',
         'no_editor',
         'ambiguous_editor',
         'editor_occupied',

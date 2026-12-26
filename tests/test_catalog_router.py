@@ -296,6 +296,22 @@ class Cases(unittest.TestCase):
         self.assertTrue(all(call.args[0]['mode'] == 'page' for call in engine.ui.call_args_list))
         self.assertFalse(self.marker.exists())
 
+    def test_editor_read_preserves_known_outcomes_without_details_or_write_authority(self):
+        from original_engine import job_worker
+
+        request = {'workspace': self.home, 'binding_home': self.home, 'mode': 'step', 'effect': 'read'}
+        with patch.object(job_worker, '_execute') as run:
+            for code in ('channel_mismatch', 'no_dialog', 'upload_limit', 'upload_error'):
+                with self.subTest(code=code):
+                    run.return_value = {'status': code, 'message': 'test-site-message'}
+                    self.assertEqual(job_worker.run(request, {}), {'status': code})
+                    for change in ({'effect': 'draft'}, {'effect': 'submit'}, {'mode': 'automation'}):
+                        self.assertEqual(job_worker.run({**request, **change}, {}), {'status': 'unconfirmed'})
+            run.return_value = {'status': 'upload_error: test-site-message'}
+            self.assertEqual(job_worker.run(request, {}), {'status': 'unconfirmed'})
+            run.side_effect = RuntimeError('test-site-message')
+            self.assertEqual(job_worker.run(request, {}), {'status': 'unconfirmed'})
+
     def test_inspection_requires_the_reviewed_receipt_not_an_ack_or_title(self):
         from original_engine.jobs import review
 
