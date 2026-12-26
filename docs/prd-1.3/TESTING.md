@@ -1055,7 +1055,7 @@ fresh_probe main python -B -c 'from hermes_agent.compat import install; install(
 fresh_probe main python -Bu tests/main_panel_stop.py "$lab/engine"
 ```
 
-Per pin: 112 tes unit pada 0fcba46, lima Stop, 15 tab ditutup sebelum akhir giliran, lima sesi sejawat tetap dapat digunakan, 20 permintaan terlambat ditolak. Satu penutupan yang sengaja dibuat gagal **harus** menghasilkan satu peringatan cleanup sebelum sukses di hook akhir. Periksa `cleanup_recovered=1`, `kept_deferred=1` dan exit 0. Jangan hitung cleanup pada teardown sebagai sukses Stop dini. [Hasil dan batas](G4.md#stop-sebelum-giliran-hermes-berakhir).
+Pada 0fcba46 per pin: 112 tes unit, lima Stop, 15 tab ditutup sebelum akhir giliran, lima sesi sejawat tetap dapat digunakan, 20 permintaan terlambat ditolak. Sejak 5a27c48, [dua kasus tambahan](G4.md#stop-saat-status-panel-memeriksa-profil) menahan pemeriksaan profil saat status dan sambung ulang. Per pin: tujuh Stop, 25 tab ditutup dini, tujuh sesi sejawat tetap utuh, 28 permintaan terlambat ditolak. Harus ada `polls_retired_after_stop=2` dengan kedua balasan `inactive` setelah pelepasan penantian. Satu penutupan yang sengaja dibuat gagal **harus** menghasilkan satu peringatan cleanup sebelum sukses di hook akhir. Periksa `cleanup_recovered=1`, `kept_deferred=1` dan exit 0. Jangan hitung cleanup pada teardown sebagai sukses Stop dini. [Hasil dan batas](G4.md#stop-sebelum-giliran-hermes-berakhir).
 
 ### V29 V30 V35 dan V43 · Waktu isian
 
