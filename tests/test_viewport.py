@@ -315,6 +315,78 @@ class ViewTests(unittest.TestCase):
             self.assertEqual(surface.status, 'native_dialog_pending')
             self.assertEqual(self.task.phase, 'stopped')
 
+    def test_stop_retires_inflight_profile_read_before_it_finishes(self):
+        entered, release = Event(), Event()
+
+        def delay():
+            entered.set()
+            release.wait(3)
+            raise RuntimeError('unavailable')
+
+        with ThreadPoolExecutor(2) as pool, patch.object(self.relay, 'check_device', delay):
+            result = pool.submit(self.client.receive, '42', 'status')
+            try:
+                self.assertTrue(entered.wait(1))
+                stop = pool.submit(self.client.receive, '42', 'stop', {'revision': 0})
+                self.assertEqual(stop.result(1), 'stopped')
+                self.assertFalse(result.done())
+            finally:
+                release.set()
+            self.assertEqual(result.result(1), 'inactive')
+        self.assertFalse(self.panel.binding_lost)
+        self.assertEqual(self.panel.seq, 1)
+        self.revoke.assert_called_once_with(self.panel)
+
+    def test_older_profile_sample_cannot_undo_newer_status(self):
+        entered, release = Event(), Event()
+
+        def delay():
+            if not entered.is_set():
+                entered.set()
+                release.wait(3)
+            else:
+                raise RuntimeError('unavailable')
+
+        with ThreadPoolExecutor(2) as pool, patch.object(self.relay, 'check_device', delay):
+            slow = pool.submit(self.client.receive, '42', 'status')
+            try:
+                self.assertTrue(entered.wait(1))
+                self.now = 2
+                recent = pool.submit(self.client.receive, '42', 'status')
+                self.assertFalse(json.loads(recent.result(1))['connected'])
+            finally:
+                release.set()
+            late = json.loads(slow.result(1))
+        self.assertTrue(self.panel.binding_lost and late['private'])
+        self.assertFalse(late['tabs'] or late['connected'])
+        self.assertEqual(self.panel.seq, 1)
+        self.assertEqual(self.client.seen, 2)
+
+    def test_resync_loses_authority_if_controller_replaced_during_profile_read(self):
+        self.assertEqual(self.client.receive('42', 'pause', {'revision': 0}), 'paused')
+        entered, release = Event(), Event()
+
+        def delay():
+            entered.set()
+            release.wait(3)
+            raise RuntimeError('unavailable')
+
+        with ThreadPoolExecutor(1) as pool, patch.object(self.relay, 'check_device', delay):
+            slow = pool.submit(self.client.receive, '42', 'resync')
+            try:
+                self.assertTrue(entered.wait(1))
+                self.assertEqual(self.panel.seq, 2)
+                self.assertEqual(self.client.receive('42', 'cancel'), 'closed')
+                fresh = self.panel.bind(121, 121)
+            finally:
+                release.set()
+            self.assertEqual(slow.result(1), 'inactive')
+        self.assertEqual(self.panel.seq, 3)
+        self.assertFalse(self.panel.binding_lost)
+        state = json.loads(fresh.receive('42', 'status'))
+        self.assertTrue(state['connected'])
+        self.assertEqual(state['phase'], 'paused')
+
     def test_layout_not_read_with_privacy_popup_or_writer(self):
         with patch('original_engine.preview.read_layout') as read:
             for obj, name, value in (

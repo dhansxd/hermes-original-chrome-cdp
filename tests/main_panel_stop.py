@@ -5,6 +5,7 @@ import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from threading import Event
 from unittest.mock import patch
 
 from isolated_chrome import server
@@ -70,7 +71,29 @@ def exercise(home, provider, lab, post, identity, notices, *, site_tls):
                 assert send('resume', 2) == (200, 'resumed')
                 revision = 3
 
-            if mode == 'unconfirmed_cleanup':
+            if mode in ('status', 'resync'):
+                # Delay only the reader's profile check, not the relay's cleanup.
+                entered, release = Event(), Event()
+                check_device = relay.check_device
+
+                def delayed():
+                    check_device()
+                    if not entered.is_set():
+                        entered.set()
+                        release.wait(3)
+
+                with patch.object(relay, 'check_device', delayed):
+                    poll = worker.submit(post, access, mode)
+                    try:
+                        assert entered.wait(2)
+                        if mode == 'resync':
+                            revision += 1
+                        assert send('stop', revision) == (200, 'stopped')
+                        assert not poll.done() and relay.cleanup_complete and lab.pages() == untouched
+                    finally:
+                        release.set()
+                    assert poll.result(timeout=2) == (200, 'inactive')
+            elif mode == 'unconfirmed_cleanup':
                 # Force one transport cleanup failure, not a failed Stop.
                 with patch.object(relay, 'close', return_value=False) as close:
                     assert send('stop', revision) == (200, 'stopped')
@@ -107,13 +130,14 @@ def exercise(home, provider, lab, post, identity, notices, *, site_tls):
         assert not provider.owners and lab.pages() == before
 
     with server(tls=site_tls) as site, ThreadPoolExecutor(1) as worker:
-        for mode in ('resumed', 'paused', 'observing', 'kept', 'unconfirmed_cleanup'):
+        for mode in ('status', 'resync', 'resumed', 'paused', 'observing', 'kept', 'unconfirmed_cleanup'):
             check(mode, site, worker)
     return {
-        'stopped': 5,
-        'tabs_closed_before_end': 15,
-        'peer_preserved': 5,
-        'duplicate_or_late_denied': 20,
+        'stopped': 7,
+        'tabs_closed_before_end': 25,
+        'peer_preserved': 7,
+        'duplicate_or_late_denied': 28,
+        'polls_retired_after_stop': 2,
         'waiters_retired': 2,
         'kept_deferred': 1,
         'cleanup_recovered': 1,

@@ -34,10 +34,14 @@ class _Control:
 
     def receive(self, owner, action, value=None):
         panel = self.panel
-        if action in ('status', 'resync') and panel.live and value is None and owner == self.destination.owner:
-            from .preview import refresh_notice
+        if action in ('status', 'resync'):
+            if owner != self.destination.owner:
+                return 'not_authorized'
+            if panel.live and value is None:
+                from .preview import refresh_notice
 
-            refresh_notice(self, owner)
+                refresh_notice(self, owner)
+            return panel._poll(self, action, value)
         if action == 'preview' and panel.live:
             from .preview import snapshot
 
@@ -51,15 +55,6 @@ class _Control:
                 return 'not_authorized'
             if not panel._current(self):
                 return 'inactive'
-            if action == 'resync':
-                # A reconnect is not a new claim or a heartbeat. Cancel the
-                # previous UI revision before returning a fresh status. No
-                # command, pending navigation or pause is replayed or cleared.
-                if not panel.live or value is not None or panel.task.panel is not panel:
-                    return 'unavailable'
-                panel.seq += 1
-                self.offer = None
-                return panel.receive(owner, 'status', controller=self)
             if action == 'cancel':
                 self.released = True
                 self.reading = False
@@ -69,8 +64,7 @@ class _Control:
             result = panel.receive(owner, action, value, controller=self)
             # Pause can be committed before its checkpoint finishes. Keep the
             # pause, but never renew a controller that expired during the check.
-            heartbeat = action == 'status' and result != 'inactive'
-            if (heartbeat or result in ('paused', 'resumed', 'selected', 'taken')) and panel._current(self):
+            if result in ('paused', 'resumed', 'selected', 'taken') and panel._current(self):
                 self.seen = started
         # Stop is final before releasing the panel lock. Do not take the
         # provider lock or wait for Chrome cleanup while holding that lock.
@@ -97,6 +91,7 @@ class Panel:
         self.selected = 0
         self.seq = 0
         self.binding_lost = False
+        self._probe = None
         self.target = task.engine.target
         with task._state:
             if (
@@ -259,28 +254,64 @@ class Panel:
             revoke(self)
         # Disconnection never releases a pause, activates a tab or replays an action.
 
+    def _poll(self, controller, action, value):
+        with self.lock:
+            if controller is None or not self._current(controller):
+                return 'inactive'
+            if action == 'resync':
+                # Retire the previous UI revision before checking Chrome.
+                # A reconnect is not a heartbeat and never releases Pause.
+                if not self.live or value is not None:
+                    return 'unavailable'
+                self.seq += 1
+                controller.offer = None
+            started = self.task.clock()
+            probe = self._probe = object()
+            relay = self.task.engine.relay
+
+        # Filesystem I/O must not hold up Stop, revocation or a newer poll.
+        lost = self._lost(relay)
+        with self.lock:
+            if not self._current(controller):
+                return 'inactive'
+            # A newer check owns connection state, revision and heartbeat.
+            latest = probe is self._probe and relay is self.task.engine.relay
+            body = json.dumps(self._checked_view(relay, lost) if latest else self._view(relay, verified=False))
+            if not self._current(controller):
+                return 'inactive'
+            if latest and action == 'status':
+                controller.seen = max(controller.seen, started)
+            return body
+
+    @staticmethod
+    def _lost(relay):
+        # The socket and owned target IDs can outlive their admitted profile.
+        try:
+            relay.check_device()
+            return False
+        except (RuntimeError, OSError, ValueError, KeyError, TypeError):
+            return True
+
     def view(self):
         with self.lock:
+            self._probe = None
             relay = self.task.engine.relay
-            # The socket and owned target IDs can outlive their admitted profile.
-            # Do not hold the relay event lock during the device/metadata check.
-            try:
-                relay.check_device()
-                lost = False
-            except (RuntimeError, OSError, ValueError, KeyError, TypeError):
-                lost = True
-            if lost != self.binding_lost:
-                self.binding_lost = lost
-                self.seq += 1
-                if self.controller:
-                    self.controller.offer = None
-            return self._view(relay)
+            return self._checked_view(relay, self._lost(relay))
 
-    def _view(self, relay):
+    def _checked_view(self, relay, lost):
+        if lost != self.binding_lost:
+            self.binding_lost = lost
+            self.seq += 1
+            if self.controller:
+                self.controller.offer = None
+        return self._view(relay)
+
+    def _view(self, relay, *, verified=True):
         task = self.task
         with task._state, relay.lock:
             connected = (
-                not self.binding_lost
+                verified
+                and not self.binding_lost
                 and relay is task.engine.relay
                 and not relay.disconnected
                 and not relay.closed
