@@ -143,6 +143,36 @@ def run(runtime):
                 update(b'c')
                 assert panel.receive('owner', 'resume', dict(revision=3)) == 'resumed'
                 assert not surface.held and not surface.status
+                # No command may cross the IPC boundary after the controller
+                # paused during the last native check, even for a resolved button.
+                reached, release = threading.Event(), threading.Event()
+                before_send = []
+                observer, action = surface.check, one.engine.ui
+
+                def slow(target):
+                    result = observer(target)
+                    before_send.append(one.engine.fixed.sequence)
+                    reached.set()
+                    assert release.wait(4)
+                    return result
+
+                def delay(spec):
+                    if spec.get('mode') == 'act':
+                        with patch.object(surface, 'check', slow):
+                            return action(spec)
+                    return action(spec)
+
+                with patch.object(one.engine, 'ui', delay), ThreadPoolExecutor(max_workers=1) as pool:
+                    op = pool.submit(blocked, one, 'task_paused', 'act', intent=intent)
+                    try:
+                        assert reached.wait(3)
+                        assert panel.receive('owner', 'pause', dict(revision=4)) == 'paused'
+                    finally:
+                        release.set()
+                    op.result(3)
+                assert one.phase == 'paused' and before_send == [one.engine.fixed.sequence]
+                assert evaluate(lab, one, 'actions') == []
+                assert panel.receive('owner', 'resume', dict(revision=5)) == 'resumed'
                 panel.close()
                 # A native layer appears after the last DOM lookup. No late click is allowed.
                 engine = one.engine
@@ -229,6 +259,7 @@ def run(runtime):
                             ax_peer='appkit',
                             chrome='headless',
                             pending_refusals=6,
+                            dispatches_after_pause=0,
                             replay_after_prompt=0,
                             chrome_permissions_denied=1,
                             refused_resume=2,

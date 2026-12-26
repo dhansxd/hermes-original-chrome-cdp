@@ -36,14 +36,17 @@ class FixedClient:
             self.channel.close()
             raise
 
+    def send(self, payload, *, timeout):
+        self.sequence += 1
+        self.channel.settimeout(timeout)
+        self.channel.sendall(str(self.sequence).encode() + b'\t' + payload + b'\n')
+
     def communicate(self, payload, *, timeout):
         # Same timeout/resume contract as Popen.communicate for Harness._exchange.
         # An interrupted send is terminal: no retries of partially dispatched actions.
         deadline = time.monotonic() + timeout
         if payload is not None:
-            self.sequence += 1
-            self.channel.settimeout(timeout)
-            self.channel.sendall(str(self.sequence).encode() + b'\t' + payload + b'\n')
+            self.send(payload, timeout=timeout)
         while True:
             left = deadline - time.monotonic()
             if left <= 0:

@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from threading import Lock, RLock
 
-from .harness import EngineError, Harness, SelectionRejected
+from .harness import DispatchRefused, EngineError, Harness, SelectionRejected
 from .router import Router, Intent
 
 
@@ -58,6 +58,25 @@ class Task:
         self.observation_end = None
         self.observation_signal = None
         self._private_binding = None
+        self.engine.dispatch = self._dispatch
+
+    @contextmanager
+    def _dispatch(self):
+        # The outer writer also permits read-only evidence checks while unconfirmed.
+        # Pause can arrive during target selection, AX polling or client startup.
+        with self._state:
+            phase = self.phase
+            if phase not in ('active', 'unconfirmed'):
+                raise DispatchRefused('task_' + phase)
+            yield
+
+    def _uncertain(self):
+        with self._state:
+            if self._phase == 'paused':
+                if self._prior == 'active':
+                    self._prior = 'unconfirmed'
+            elif self._phase != 'stopped':
+                self._phase = 'unconfirmed'
 
     @property
     def phase(self):
@@ -150,9 +169,7 @@ class Task:
                 'target_lost',
                 'engine_lost',
             ):
-                with self._state:
-                    if self._phase != 'stopped':
-                        self._phase = 'unconfirmed'
+                self._uncertain()
             raise
         finally:
             self.lock.release()
@@ -188,9 +205,7 @@ class Task:
             if old.aborted.is_set():
                 # Retire the timed-out worker. The new process only checks the original receipt.
                 old.close()
-                fresh = Harness(old.python, old.relay, timeout=old.timeout, dialog_wait=old.dialog_wait)
-                fresh.target = old.target
-                fresh.surface = old.surface
+                fresh = old.replacement(old.target)
                 with self._state:
                     if self.phase != 'unconfirmed':
                         raise EngineError('task_cancelled')
@@ -267,9 +282,7 @@ class Task:
                 else:
                     raise EngineError('invalid_catalog_operation')
                 if result.get('status') == 'unconfirmed':
-                    with self._state:
-                        if self._phase != 'stopped':
-                            self._phase = 'unconfirmed'
+                    self._uncertain()
                 return dict(
                     success=result['status'] in ('verified', 'updated', 'exported', 'available'),
                     executor='independent',

@@ -144,6 +144,8 @@ class Panel:
                 )
             elif phase == 'paused':
                 attention = 'paused'
+            elif phase == 'unconfirmed':
+                attention = 'unconfirmed'
             else:
                 attention = 'idle'
             tabs = []
@@ -245,8 +247,8 @@ class Panel:
                     or relay.dialog_sessions
                     or self.target not in relay.owned_pages
                     or relay.owned_pages - (task._tabs or {self.target})
-                    or task._prior not in ('active', 'observing')
-                    or (task._prior == 'active' and (task.lock.locked() or relay.private_phase))
+                    or task._prior not in ('active', 'unconfirmed', 'observing')
+                    or (task._prior != 'observing' and (task.lock.locked() or relay.private_phase))
                 ):
                     return 'reconcile'
                 task.observation_signal = None

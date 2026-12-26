@@ -126,6 +126,44 @@ class Controls(unittest.TestCase):
         self.assertEqual(self.action('stop', 3), 'stopped')
         self.assertEqual(self.action('resume', 4), 'inactive')
 
+    def test_pause_during_uncertain_result_is_not_overwritten(self):
+        with self.assertRaisesRegex(EngineError, 'outcome_unknown'), self.task.writer():
+            self.assertEqual(self.action('pause', 0), 'paused')
+            raise EngineError('outcome_unknown')
+        self.assertEqual(self.task.phase, 'paused')
+        self.assertEqual(self.action('resume', 1), 'resumed')
+        self.assertEqual(self.task.phase, 'unconfirmed')
+        self.assertEqual(self.panel.view()['attention'], 'unconfirmed')
+        with self.assertRaisesRegex(EngineError, 'task_unconfirmed'), self.task.writer():
+            self.fail('An unresolved write must not enable another action')
+
+    def test_cli_dispatch_and_replacement_decline_before_sending(self):
+        self.assertEqual(self.action('pause', 0), 'paused')
+        client = Mock()
+        for engine in (self.task.engine, self.task.engine.replacement('tab')):
+            with self.assertRaisesRegex(EngineError, 'task_paused'):
+                engine._exchange(client, b'not sent', 1)
+            client.communicate.assert_not_called()
+            self.assertFalse(engine.aborted.is_set())
+
+    def test_already_sent_cli_exchange_can_only_collect_its_reply(self):
+        client = Mock()
+        sent = []
+
+        def command(payload, *, timeout):
+            sent.append(payload)
+            if payload:
+                import subprocess
+
+                self.assertEqual(self.action('pause', 0), 'paused')
+                raise subprocess.TimeoutExpired('one', timeout)
+            return b'ack', None
+
+        client.communicate.side_effect = command
+        self.assertEqual(self.task.engine._exchange(client, b'one', 1), b'ack')
+        self.assertEqual(sent, [b'one', None])
+        self.assertEqual(self.task.phase, 'paused')
+
     def test_expired_control_cannot_start_task(self):
         self.assertEqual(self.action('pause', 0), 'paused')
         self.now = 30

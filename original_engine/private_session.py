@@ -115,9 +115,7 @@ def private_page(task, *, destination=None, recheck=False, leave=False):
                     relay.dialog_sessions.discard(sid)
                 try:
                     if task._phase != 'stopped' and not relay.closed:
-                        fresh = Harness(old.python, relay, timeout=old.timeout, dialog_wait=old.dialog_wait)
-                        fresh.target = target
-                        fresh.surface = old.surface
+                        fresh = old.replacement(target)
                         task.engine = task.router.engine = fresh
                 except EngineError:
                     task._phase = 'stopped'

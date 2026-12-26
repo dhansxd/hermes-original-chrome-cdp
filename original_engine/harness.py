@@ -9,6 +9,7 @@ import subprocess
 import tempfile
 import threading
 import time
+from contextlib import nullcontext
 from pathlib import Path
 
 from .fixed import ACTIONS, FixedClient
@@ -21,6 +22,10 @@ class EngineError(RuntimeError):
 
 class SelectionRejected(EngineError):
     """No command dispatched; the prior tab is still in the owned inventory."""
+
+
+class DispatchRefused(EngineError):
+    """A hold won the race with the first IPC write. The payload was never sent."""
 
 
 def _environment(root, endpoint, owner):
@@ -61,6 +66,7 @@ class Harness:
             raise EngineError('engine_not_installed')
         self.relay = relay
         self.surface = NativeSurface(relay)
+        self.dispatch = nullcontext
         self.timeout = timeout
         self.dialog_wait = dialog_wait
         self.lock = threading.RLock()
@@ -72,6 +78,13 @@ class Harness:
         self._tmp = None
         self.name = 'oc-' + secrets.token_hex(10)
         self.target = None
+
+    def replacement(self, target):
+        fresh = Harness(self.python, self.relay, timeout=self.timeout, dialog_wait=self.dialog_wait)
+        fresh.target = target
+        fresh.surface = self.surface
+        fresh.dispatch = self.dispatch
+        return fresh
 
     def __enter__(self):
         with self.lock:
@@ -213,9 +226,17 @@ class Harness:
         start = time.monotonic()
         deadline = start + budget
         remaining = self.dialog_wait
+        if isinstance(client, FixedClient):
+            # Serialize only the bounded send with Pause/Stop, not the page's reply.
+            with self.dispatch():
+                client.send(payload, timeout=min(0.25, budget))
+            payload = None
         while True:
             try:
-                return client.communicate(payload, timeout=min(0.25, deadline - start))[0]
+                # A one-shot CLI starts its pipe exchange under the same gate.
+                # Subsequent polls can only finish the original, already-started request.
+                with self.dispatch() if payload is not None else nullcontext():
+                    return client.communicate(payload, timeout=min(0.25, deadline - start))[0]
             except subprocess.TimeoutExpired:
                 # communicate resumes its original pipe I/O. Never pass input twice.
                 payload = None
@@ -245,6 +266,8 @@ class Harness:
                 or (not new and reply['target'] != target)
             ):
                 raise ValueError('invalid_reply')
+        except DispatchRefused:
+            raise
         except (OSError, ValueError, RecursionError, subprocess.TimeoutExpired):
             self.aborted.set()
             self.fixed.close()
@@ -306,6 +329,11 @@ class Harness:
                 output = self._exchange(
                     client, source.encode(), 180 if operation == 'installed' else self.timeout
                 )
+            except DispatchRefused:
+                if client.poll() is None:
+                    client.kill()
+                client.communicate()
+                raise
             except subprocess.TimeoutExpired:
                 client.kill()
                 client.communicate()

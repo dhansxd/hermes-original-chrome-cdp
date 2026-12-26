@@ -229,7 +229,8 @@ if(d.panel){
  scope.setAttribute('role','status');
  const progress={checking:'Memeriksa hasil',not_ready:'Menunggu hasil situs',
     verification_pending:'Menunggu verifikasi di situs',child_pending:'Ada jendela popup',
-    dialog_pending:'Ada dialog terbuka',paused:'Dijeda',idle:'Aktif',disconnected:'Sasaran tidak tersedia'};
+    dialog_pending:'Ada dialog terbuka',paused:'Dijeda',idle:'Aktif',disconnected:'Sasaran tidak tersedia',
+    unconfirmed:'Hasil belum terverifikasi'};
  let busy=false, ended=false, notice='', snapshot='', viewEpoch=0;
  const expired='Akses panel berakhir. Buka lagi tautan status jika tugas masih berjalan.';
  function hideView(){
@@ -283,11 +284,12 @@ if(d.panel){
      scope.textContent=!r.connected?'Sasaran terputus. Tugas tidak dialihkan ke tab lain.':
        notice||(r.selection_lost?'Tab pilihan ditutup. Pilih tab lain untuk melihat status.':
        r.phase==='paused'?'Dijeda. Lanjutkan hanya setelah selesai di Chrome.':
+       r.phase==='unconfirmed'?'Periksa hasil sebelumnya. Tindakan tidak diulang.':
        'Memilih tab tidak mengubah sasaran tugas.');
      box.replaceChildren();
      for(const t of r.tabs)button((t.child?'Popup ':'Tab ')+t.slot+
        (t.current?' · sasaran tugas':''),'select',{revision:r.revision,slot:t.slot},t.view?'selected':'');
-     if(r.connected)button(r.phase==='paused'?'Lanjutkan pemeriksaan':'Jeda untuk memakai Chrome',
+     if(r.connected&&r.phase!=='unconfirmed')button(r.phase==='paused'?'Lanjutkan pemeriksaan':'Jeda untuk memakai Chrome',
        r.phase==='paused'?'resume':'pause',{revision:r.revision},'primary');
      button('Hentikan tugas','stop',{revision:r.revision},'danger');
    }catch{finish('Koneksi terputus atau tugas selesai. Buka lagi tautan status jika tugas dijeda.')}
