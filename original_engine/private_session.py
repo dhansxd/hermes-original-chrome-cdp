@@ -429,13 +429,15 @@ def prompt(task, owner, spec, present, *, vault=None, proof=None, announce=None)
             returned = True
             if request.status == 'waiting':
                 request.receive(owner, 'cancel')
-                if channel_status in (
-                    'channel_offline',
-                    'interactive_terminal_required',
-                    'terminal_busy',
-                    'unsupported_channel',
-                ):
-                    raise EngineError(channel_status)
+            # A failed channel may already have cancelled its own pending form.
+            # Never confuse transport loss with a user decision or override a committed input.
+            if request.status == 'cancelled' and channel_status in (
+                'channel_offline',
+                'interactive_terminal_required',
+                'terminal_busy',
+                'unsupported_channel',
+            ):
+                raise EngineError(channel_status)
         finally:
             request.receive(owner, 'cancel')
             # A surface can disconnect while a callback is still in the private sink.

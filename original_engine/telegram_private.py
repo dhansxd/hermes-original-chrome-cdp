@@ -15,6 +15,7 @@ from urllib.parse import parse_qsl, urlsplit
 from .private import _Handler, _PrivateHTTPServer
 from .private_ui import MINI_PAGE
 from .panel import Panel
+from .harness import EngineError
 
 # https://core.telegram.org/bots/webapps#validating-data-for-third-party-use
 _PRODUCTION = bytes.fromhex('e7bf03a2fa4602af4580703d88dda5bb59f32ed8b02a56c187fe7d34caed242d')
@@ -70,10 +71,13 @@ class Launches:
         self.bot_id = str(bot_id)
         self.lock = threading.Lock()
         self.pending = {}
+        self.closed = False
         self.clock = clock
 
     def add(self, request):
         with self.lock:
+            if self.closed:
+                raise EngineError('channel_offline')
             start = secrets.token_urlsafe(24)
             self.pending[start] = Pending(request, int(self.clock()))
             return start
@@ -109,10 +113,13 @@ class Launches:
             item.request.receive(item.request.destination.owner, 'cancel')
 
     def close(self):
+        # Retire the registry and revoke every access token before callbacks.
+        # Another host call may already hold this app beyond the Channels lock.
         with self.lock:
-            starts = list(self.pending)
-        for start in starts:
-            self.drop(start)
+            self.closed = True
+            pending, self.pending = self.pending, {}
+        for item in pending.values():
+            item.request.receive(item.request.destination.owner, 'cancel')
 
 
 class MiniHandler(_Handler):
@@ -183,16 +190,38 @@ class MiniApp:
         self._thread = threading.Thread(target=self._server.serve_forever, args=(0.1,), daemon=True)
         self._thread.start()
 
-    def present(self, request, post):
-        start = self.launches.add(request)
+    def announce(self, request, post):
         try:
-            link = 'https://t.me/' + self.bot + '?startapp=' + start
-            handle = post('Original Chrome · Input privat. Jangan kirim nilainya ke chat.\n' + link)
-            if not handle.ok:
-                return 'channel_offline'
+            start = self.launches.add(request)
+        except EngineError:
+            request.receive(request.destination.owner, 'cancel')
+            raise
+        link = 'https://t.me/' + self.bot + '?startapp=' + start
+        message = (
+            'Menunggu hasil di situs. Status dan jeda:'
+            if isinstance(request, Panel)
+            else 'Input privat. Jangan kirim nilainya ke chat.'
+        )
+        try:
+            sent = not self.launches.closed and post('Original Chrome · ' + message + '\n' + link).ok
+        except Exception:
+            # Transport failures may include links or account details.
+            sent = False
+        if not sent or self.launches.closed:
+            self.launches.drop(start)
+            raise EngineError('channel_offline')
+        return start
+
+    def present(self, request, post):
+        try:
+            start = self.announce(request, post)
+        except EngineError:
+            return 'channel_offline'
+        try:
             while request.status in ('waiting', 'processing') and not request.done.wait(0.2):
                 pass
-            return request.status
+            status = request.status
+            return 'channel_offline' if self.launches.closed and status == 'cancelled' else status
         finally:
             self.launches.drop(start)
 

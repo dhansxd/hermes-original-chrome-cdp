@@ -81,12 +81,7 @@ class Channels:
                 def notify(state):
                     nonlocal launch
                     panel = Panel(task, actor)
-                    launch = app.launches.add(panel)
-                    link = 'https://t.me/' + app.bot + '?startapp=' + launch
-                    if not self.post(
-                        'Original Chrome · Menunggu hasil di situs. Status dan jeda:\n' + link
-                    ).ok:
-                        raise EngineError('channel_offline')
+                    launch = app.announce(panel, self.post)
 
                 try:
                     if observe:

@@ -82,6 +82,34 @@ class PrivateIdentity(unittest.TestCase):
         with self.assertRaises(ValueError):
             verify(raw, '123456', self.now)
 
+    def test_channel_close_is_final_before_cancellation_callbacks(self):
+        # Simulate an already-admitted host call getting to registration during teardown.
+        replay = Mock()
+
+        def racing(*_):
+            with self.assertRaisesRegex(EngineError, 'channel_offline'):
+                self.launches.add(replay)
+
+        self.r.receive = Mock(side_effect=racing)
+        self.launches.close()
+        self.launches.close()
+        self.r.receive.assert_called_once_with(self.d.owner, 'cancel')
+        self.assertFalse(self.launches.pending)
+
+    def test_admitted_request_cannot_post_to_a_retired_surface(self):
+        from original_engine.telegram_private import MiniApp
+
+        surface = object.__new__(MiniApp)
+        surface.bot = 'test_bot'
+        surface.launches = self.launches
+        self.launches.close()
+        post = Mock(return_value=Mock(ok=False))
+        request = Request(self.d, lambda: self.d, lambda *_: True)
+        self.assertEqual(surface.present(request, post), 'channel_offline')
+        post.assert_not_called()
+        self.assertTrue(request.done.is_set())
+        self.assertFalse(self.launches.pending)
+
     def test_unconfigured_or_not_owner_never_posts(self):
         send = Mock()
         args = dict(platform='telegram', actor='42', chat_id='42', chat_type='dm')
@@ -203,7 +231,9 @@ class PrivateIdentity(unittest.TestCase):
                     self.assertTrue(actual)
                     self.assertTrue(equal(actual, expected))
                 if op != 'add':
-                    self.assertEqual(get(query, symbol('kSecUseAuthenticationUI')), symbol('kSecUseAuthenticationUIFail'))
+                    self.assertEqual(
+                        get(query, symbol('kSecUseAuthenticationUI')), symbol('kSecUseAuthenticationUIFail')
+                    )
                 if op == 'update':
                     self.assertTrue(get(attrs, symbol('kSecValueData')))
                     self.assertFalse(get(attrs, symbol('kSecAttrService')))
