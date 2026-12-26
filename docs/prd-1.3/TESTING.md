@@ -1071,3 +1071,25 @@ fresh_probe main python -Bu tests/main_channels.py "$lab/engine" --interruptions
 ```
 
 Pada f2c731e, minta delapan hasil true dan 16 penanda berbeda di `private_expiry_chrome`. Pengujian menggunakan waktu nyata dengan jam kalender tiruan hanya di tab uji untuk dua kondisi per jalur. Bedakan hasil pemeriksaan editor, laporan sisa tanda tangan URL dan kegagalan membaca berkas. Exit 0 pada pengukuran jejak tidak berarti V35 lulus. [Hasil pada empat pin](G5.md#jejak-privasi-setelah-perbaikan-tenggat).
+
+### V05 · Jendela Mac pada dua profil uji
+
+Dari root pengembangan dengan `fresh_probe` di atas. Mac dengan Chrome asli dan izin Accessibility yang sudah tersedia; tidak meminta perubahan izin. `--visible` membuka jendela sementara khusus uji. Hanya untuk pengujian berjendela yang sudah diizinkan. Setiap panggilan memakai proses dan profil baru, bukan retry.
+
+```bash
+fresh_probe core python -B tests/test_singleton_launch.py GuiLaunchTests \
+  SingletonNotificationTests.test_shutdown_response_is_reported_without_replaying_the_request \
+  SingletonNotificationTests.test_missing_ack_has_one_send_and_no_relaunch \
+  SingletonNotificationTests.test_fragmented_ack_and_exact_arguments_use_a_short_private_socket_alias \
+  SingletonNotificationTests.test_connected_peer_must_be_the_verified_browser_pid \
+  SingletonNotificationTests.test_reused_browser_pid_is_rejected_before_sending
+probe_gui() (
+  for profile in Default 'Profile 1'; do
+    fresh_probe core env -u HERMES_HOME python -Bu tests/profile_singleton_chrome.py \
+      --visible --profile "$profile" "$@" || exit 1
+  done
+)
+probe_gui && probe_gui --no-pages && probe_gui --relay && probe_gui --relay --no-pages
+```
+
+Hasil yang diperiksa: 9 tes unit, 4 ACK dengan profil benar, 4 sesi relay dengan `sends=1`, `endpoint_match=true`, `owned=1`, seluruhnya `cleanup=true`. Untuk kontrol negatif headless, tanpa `--visible` hanya di lapisan singleton: teramati `reply_kind=shutdown` dan exit 1, bukan keberhasilan. [Hasil dan batas](G2.md#v05--jendela-mac-pada-dua-profil-uji).
