@@ -1,4 +1,4 @@
-"""Owner-only progress, optional live protected layout and local handoff."""
+"""Owner-only progress, protected layout and explicit, revocable handoff."""
 
 import json
 import math
@@ -25,6 +25,8 @@ class _Control:
         self.issued = issued
         self.seen = panel.task.clock()
         self.released = False
+        self.reading = False
+        self.offer = None
 
     @property
     def expired(self):
@@ -36,6 +38,10 @@ class _Control:
             from .preview import snapshot
 
             return snapshot(self, owner, value)
+        if action == 'read_step' and panel.live:
+            from .reading import step
+
+            return step(self, owner, value)
         with panel.lock:
             if owner != self.destination.owner:
                 return 'not_authorized'
@@ -43,11 +49,18 @@ class _Control:
                 return 'inactive'
             if action == 'cancel':
                 self.released = True
+                self.reading = False
+                self.offer = None
                 return 'closed'
             started = panel.task.clock()
             result = panel.receive(owner, action, value, controller=self)
             # Old revisions and failed attempts must not keep a lost session alive.
-            if (action == 'status' and result != 'inactive') or result in ('paused', 'resumed', 'selected'):
+            if (action == 'status' and result != 'inactive') or result in (
+                'paused',
+                'resumed',
+                'selected',
+                'taken',
+            ):
                 self.seen = started
             return result
 
@@ -62,6 +75,9 @@ class Panel:
         self.live = revoke is not None
         self.revoke = revoke
         self.announced = False
+        self.moving = False
+        self.change_slot = 0
+        self.handoff = False
         self.lock = threading.RLock()
         self.slots = {}
         self.selected = 0
@@ -138,6 +154,9 @@ class Panel:
     def close(self):
         with self.lock, self.task._state:
             self.closed = True
+            if self.controller:
+                self.controller.reading = False
+                self.controller.offer = None
             revoke, self.revoke = self.revoke, None
             if self.task.panel is self:
                 self.task.panel = None
@@ -197,8 +216,28 @@ class Panel:
                         or (self.live and not self.selected and identifier == self.target),
                     )
                 )
+            takeover = bool(
+                self.controller
+                and self.controller.reading
+                and not self.controller.released
+                and not self.controller.expired
+                and phase == 'paused'
+            )
             return dict(
                 phase=phase,
+                takeover=takeover,
+                may_take=bool(
+                    self.live
+                    and phase == 'paused'
+                    and not takeover
+                    and task._prior == 'active'
+                    and task._pause_identity
+                    and not hidden
+                    and not ids - ordinary
+                    and any(t['view'] for t in tabs)
+                ),
+                changed=bool(self.change_slot),
+                change_slot=self.change_slot,
                 remaining=max(0, math.ceil(self.deadline - task.clock())),
                 tabs=sorted(tabs, key=lambda t: t['slot']),
                 selection_lost=bool(self.selected and not any(t['view'] for t in tabs)),
@@ -225,7 +264,19 @@ class Panel:
                 or value['revision'] != self.seq
             ):
                 return 'stale'
+            if self.moving and action != 'stop':
+                return 'unavailable'
+            if action == 'takeover' and (
+                not self.live
+                or controller is None
+                or controller is not self.controller
+                or controller.reading
+                or set(value) != {'revision'}
+            ):
+                return 'unavailable'
             self.seq += 1
+            if self.controller:
+                self.controller.offer = None
             task = self.task
             if action == 'stop':
                 task.stop()
@@ -237,10 +288,22 @@ class Panel:
                     return 'unknown_tab'
                 self.selected = slot
                 return 'selected'
+            if action == 'takeover':
+                from .reading import available
+
+                try:
+                    if not available(controller):
+                        return 'reconcile'
+                except Exception:
+                    return 'reconcile'
+                self.handoff = True
+                controller.reading = True
+                return 'taken'
             if action == 'pause':
                 with task._state:
                     if task.phase not in ('active', 'observing'):
                         return 'unavailable'
+                    self.change_slot = 0
                     task._prior = task.phase
                     task._pause_identity = None
                     task.pause_epoch += 1
@@ -269,6 +332,11 @@ class Panel:
                 return 'reconcile'
             try:
                 relay.check_device()
+                if self.handoff:
+                    from .reading import _native_ready
+
+                    if self.view()['selection_lost'] or not _native_ready(relay, self.target):
+                        return 'reconcile'
                 if task.popup() or task.engine.surface.check(self.target):
                     return 'reconcile'
                 if self.live and task._prior == 'active':
@@ -298,11 +366,21 @@ class Panel:
                     or relay.disconnected
                     or relay.dialog_sessions
                     or self.target not in relay.owned_pages
+                    or (
+                        self.handoff
+                        and self.selected
+                        and not any(
+                            self.slots.get(key) == self.selected for key in relay.owned_pages & task._tabs
+                        )
+                    )
                     or relay.owned_pages - (task._tabs or {self.target})
                     or task._prior not in ('active', 'unconfirmed', 'observing')
                     or (task._prior != 'observing' and (task.lock.locked() or relay.private_phase))
                 ):
                     return 'reconcile'
+                if self.controller:
+                    self.controller.reading = False
+                self.handoff = False
                 task.observation_signal = None
                 task._pause_identity = None
                 task._phase, task._prior = task._prior, None

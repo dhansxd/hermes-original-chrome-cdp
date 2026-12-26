@@ -1,9 +1,10 @@
-"""Read-only, in-memory viewport for a signed task panel. No pixels or DOM strings leave Chrome."""
+"""Protected in-memory viewport for a signed task panel. No pixels or DOM strings in the frame."""
 
 import json
 import re
 import secrets
 import time
+from contextlib import nullcontext
 from urllib.parse import urlsplit
 
 from .native_surface import NativeSurface
@@ -139,7 +140,7 @@ def validated(data):
     return dict(aspect=aspect, boxes=boxes)
 
 
-def _observe(engine, target, origin, *, pause=None):
+def _observe(engine, target, origin, *, pause=None, reading=None):
     """Observe one authorized page, never the desktop or the URL of a different target."""
     relay = engine.relay
     relay.check_device()
@@ -168,19 +169,27 @@ def _observe(engine, target, origin, *, pause=None):
 
         before = binding()
         world = call('Page.createIsolatedWorld', dict(frameId=before[0], worldName='original-chrome-view'))
-        reply = call(
-            'Runtime.evaluate',
-            dict(
-                expression=_LAYOUT if pause is None else '(' + _CHECKPOINT + ')(' + json.dumps(pause) + ')',
-                contextId=world['executionContextId'],
-                returnByValue=True,
-                awaitPromise=pause is not None,
-                silent=True,
-                timeout=220,
-            ),
-        )
+        with reading.dispatch(before[1]) if reading else nullcontext():
+            expression = _LAYOUT
+            if reading:
+                expression = reading.expression()
+            elif pause is not None:
+                expression = '(' + _CHECKPOINT + ')(' + json.dumps(pause) + ')'
+            reply = call(
+                'Runtime.evaluate',
+                dict(
+                    expression=expression,
+                    contextId=world['executionContextId'],
+                    returnByValue=True,
+                    awaitPromise=reading is not None or pause is not None,
+                    silent=True,
+                    timeout=220,
+                ),
+            )
         value = reply['result'].get('value')
-        if pause is None:
+        if reading:
+            result = reading.result(value, before[1])
+        elif pause is None:
             result = validated(value)
         elif value == 'anonymous':
             result = ('same_document', before[1])
@@ -326,16 +335,32 @@ def snapshot(control, owner, value):
         start = time.monotonic()
         with panel.lock, task._state, task.engine.relay.lock:
             ticket = _ticket(control, owner, revision)
+            reading = control.reading
+            if ticket and reading:
+                control.offer = None
+                issued = task.clock()
         if ticket is None:
             return 'hidden'
         engine, target, origin, _, _ = ticket
-        result = read_layout(engine, target, origin)
+        if reading:
+            from .reading import present
+
+            result = present(control, ticket, revision, issued)
+        else:
+            result = read_layout(engine, target, origin)
         if not result:
             return 'hidden'
         with panel.lock, task._state, task.engine.relay.lock:
             if time.monotonic() - start > 1 or ticket != _ticket(control, owner, revision):
                 return 'hidden'
-            return json.dumps(dict(result, site=origin, revision=revision), separators=(',', ':'))
+            if reading:
+                result, offer = result
+                if not control.reading or task.clock() >= offer.expires:
+                    return 'hidden'
+            body = json.dumps(dict(result, site=origin, revision=revision), separators=(',', ':'))
+            if reading:
+                control.offer = offer
+            return body
     except Exception:
         return 'hidden'
     finally:

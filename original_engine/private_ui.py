@@ -55,6 +55,15 @@ figure p{padding:8px 12px;font-size:12px;margin:0}
 .watch button{font-size:14px;padding:7px}
 .watch button:not([data-action=select]){grid-column:1/-1}
 .watch button small{display:block;font-weight:500}
+.reading{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;padding:10px}
+.reading:empty{display:none}
+.watch .reading button[data-action]{grid-column:auto}
+.watch .reading button[data-kind=down]:first-child,
+.watch .reading button[data-kind=up]:not(:has(+[data-kind=down])),
+.watch .reading button[data-kind=expand],.watch .reading button[data-kind=collapse]{grid-column:1/-1}
+.reading button{color:var(--accent);background:var(--light);border-color:transparent}
+.watch figure.manual{border-color:var(--accent)}
+.manual figcaption{color:var(--accent);background:var(--light)}
 </style></head>
 <body><main>
 <header><span><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor"
@@ -306,17 +315,18 @@ _PANEL = """if(d.panel){
  const expired='Akses panel berakhir. Buka lagi tautan status jika tugas masih berjalan.';
  const figure=document.createElement('figure'), caption=document.createElement('figcaption'),
    canvas=document.createElement('canvas'), note=document.createElement('p');
+ const reader=document.createElement('div');
+ reader.className='reading';reader.setAttribute('aria-label','Kendali baca');
  let paintVersion=0, clearFrame=0;
  if(d.live){
    heading.closest('main').classList.add('watch');
    heading.textContent='Pantau Chrome';
    canvas.setAttribute('role','img');
    canvas.setAttribute('aria-label','Tata letak tab, tanpa isi privat');
-   note.textContent='Tata letak langsung. Teks bebas, gambar dan isian tidak ditampilkan.';
-   figure.append(caption,canvas,note);box.before(figure);
+   figure.append(caption,canvas,reader,note);box.before(figure);
  }
  function wipe(message=''){
-   paintVersion++;clearTimeout(clearFrame);
+   paintVersion++;clearTimeout(clearFrame);reader.replaceChildren();
    canvas.width=0;canvas.height=0;canvas.hidden=true;caption.textContent=message;
    figure.hidden=!message;note.hidden=true;
  }
@@ -337,7 +347,21 @@ _PANEL = """if(d.panel){
         ctx.fillText(text,(x+r)*sx/2,(y+b)*sy/2,w-6);
       }
    }
-   caption.textContent='Tab '+slot+' · '+frame.site;
+   const manual=Array.isArray(frame.choices);
+   figure.classList.toggle('manual',manual);
+   caption.textContent=(manual?'Kendali Anda · ':'')+'Tab '+slot+' · '+frame.site;
+   note.textContent=manual?'Gulir atau buka bagian yang tersedia. Agen tetap dijeda.':
+       'Tata letak langsung. Teks bebas, gambar dan isian tidak ditampilkan.';
+   reader.replaceChildren();
+   if(manual){
+     const icons={up:'↑ Gulir naik',down:'↓ Gulir turun',expand:'Buka',collapse:'Tutup'};
+     frame.choices.forEach(([verb,label],index)=>{
+       const text=icons[verb]+(label?' · '+d.labels[label]:'');
+       const el=button(text,'read_step',{revision:frame.revision,serial:frame.serial,index},'',reader);
+       el.dataset.kind=verb;
+     });
+     if(!frame.choices.length)note.textContent='Tidak ada langkah baca di layar ini. Agen tetap dijeda.';
+   }
    figure.hidden=canvas.hidden=note.hidden=false;
  }
  async function showLive(r,started){
@@ -372,9 +396,9 @@ _PANEL = """if(d.panel){
     if(ended)return;
     ended=true;wipe();clear();box.replaceChildren();scope.textContent=message;
  }
- function button(label,action,data,style=''){
+ function button(label,action,data,style='',group=box){
    const el=document.createElement('button');
-   el.textContent=label; el.dataset.action=action;el.className=style;el.type='button';box.append(el);
+   el.textContent=label; el.dataset.action=action;el.className=style;el.type='button';group.append(el);
    if(action==='select'){
      el.setAttribute('aria-pressed',String(style==='selected'));
      if(d.live && label.includes(' · ')){
@@ -391,12 +415,15 @@ _PANEL = """if(d.panel){
        if(result==='stopped')finish('Tugas dihentikan.');
        else if(result==='inactive')finish(expired);
        else if(result==='reconcile')notice='Masih dijeda. Periksa tab tugas, akun, popup, dan dialog di Chrome.';
+       else if(result==='view_changed')notice='Tampilan diperbarui. Agen masih dijeda.';
+       else if(result==='resumed')notice='Kendali kembali ke agen.';
        else if(['unavailable','unknown_tab','stale'].includes(result))
           notice='Status berubah. Periksa lagi sebelum memilih tindakan.';
      }catch{finish('Koneksi terputus. Buka kembali tautan status jika tugas dijeda.')}
      finally{busy=false}
      if(!ended)refresh();
    };
+   return el;
  }
  async function refresh(){
    if(ended||busy||polling||document.hidden)return;
@@ -415,20 +442,24 @@ _PANEL = """if(d.panel){
      details.replaceChildren();
      row('Profil Chrome',d.profile);
      row('Koneksi',r.connected?'Terhubung':'Terputus');
-     row('Tahap',progress[r.attention]||'Memeriksa status');
+     row('Tahap',r.takeover&&r.attention==='paused'?'Kendali baca · agen dijeda':progress[r.attention]||'Memeriksa status');
      row('Tampilan',!r.connected?'Tidak tersedia':r.private?'Privat · disembunyikan':
          d.live?'Tata letak terlindungi':'Status saja');
      const selected=r.tabs.find(t=>t.view);
-     if(r.connected&&selected)row('Pilihan',(selected.child?'Popup ':'Tab ')+selected.slot);
+     if(r.connected&&selected)row(r.takeover?'Tab kendali':'Pilihan',(selected.child?'Popup ':'Tab ')+selected.slot);
+     if(d.live&&r.changed)row('Perubahan terakhir','Tampilan Tab '+r.change_slot);
      scope.textContent=!r.connected?'Sasaran terputus. Tugas tidak dialihkan ke tab lain.':
-       notice||(r.selection_lost?'Tab pilihan ditutup. Pilih tab lain untuk melihat status.':
+       r.selection_lost?'Tab pilihan ditutup. Pilih tab lain untuk melihat status.':
+       notice||(r.takeover?'Anda memegang kendali baca. Pilih tab untuk melihat bagian lain.':
+       r.may_take?'Agen dijeda. Ambil alih untuk menggulir atau membuka bagian halaman.':
        r.phase==='paused'?'Dijeda. Lanjutkan hanya setelah selesai di Chrome.':
        r.phase==='unconfirmed'?'Periksa hasil sebelumnya. Tindakan tidak diulang.':
        'Memilih tab tidak mengubah sasaran tugas.');
      box.replaceChildren();
      for(const t of r.tabs)button((t.child?'Popup ':'Tab ')+t.slot+
        (t.current?' · sasaran tugas':''),'select',{revision:r.revision,slot:t.slot},t.view?'selected':'');
-     if(r.connected&&r.phase!=='unconfirmed')button(r.phase==='paused'?(d.live?'Lanjutkan tugas':'Lanjutkan pemeriksaan'):'Jeda untuk memakai Chrome',
+     if(r.may_take)button('Ambil alih','takeover',{revision:r.revision},'primary');
+     if(r.connected&&r.phase!=='unconfirmed'&&!(r.takeover&&r.selection_lost))button(r.takeover?'Kembalikan ke agen':r.phase==='paused'?(d.live?'Lanjutkan tugas':'Lanjutkan pemeriksaan'):'Jeda untuk memakai Chrome',
        r.phase==='paused'?'resume':'pause',{revision:r.revision},'primary');
      button('Hentikan tugas','stop',{revision:r.revision},'danger');
    }catch{if(updating===viewEpoch)finish('Koneksi terputus atau tugas selesai. Buka lagi tautan status jika tugas dijeda.')}

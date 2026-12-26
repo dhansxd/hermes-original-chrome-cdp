@@ -1,0 +1,274 @@
+"""The owner admits a single presentation change. A disconnected agent stays paused."""
+
+import json
+import sys
+import unittest
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from threading import Event, RLock
+from unittest.mock import Mock, patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from original_engine import reading
+from original_engine.panel import Panel
+from original_engine.task import Identity, Task
+
+
+class ReadingTests(unittest.TestCase):
+    def setUp(self):
+        self.now = 0
+        self.relay = Mock(
+            lock=RLock(),
+            dialog_sessions=set(),
+            closed=False,
+            disconnected=False,
+            identity=None,
+            desktop=None,
+            private_phase=False,
+            private_residue=False,
+            owned_pages={'A', 'B'},
+        )
+        self.relay._inventory.return_value = [dict(targetId=k, type='page') for k in ('A', 'B')]
+        self.task = Task(
+            Identity(Path.cwd(), 'session', 'task', 'local', 'Default'),
+            sys.executable,
+            self.relay,
+            clock=lambda: self.now,
+        )
+        self.addCleanup(self.task.stop)
+        self.task.engine.target = 'A'
+        self.task._tabs = {'A', 'B'}
+        self.task._origins = dict.fromkeys(('A', 'B'), 'https://reports.example.org')
+        self.panel = Panel(self.task, '42', revoke=Mock())
+        self.ctl = self.panel.bind(101, 101)
+        self.panel.view()
+        for module in ('preview', 'reading'):
+            self.enterContext(patch('original_engine.' + module + '.checkpoint', return_value=('account',)))
+        self.seen = []
+        self.loader = 'doc'
+        self.before = lambda: None
+        self.enterContext(patch('original_engine.reading._observe', side_effect=self.observe))
+
+    def observe(self, engine, target, origin, *, reading):
+        if not reading.offer:
+            return reading.result([[125, [[3, 1, 1, 128, 28, 0, 0]]], [['down', 0]], 'a' * 64], self.loader)
+        self.before()
+        with reading.dispatch(self.loader):
+            self.seen.append((target, reading.index))
+            return reading.result(True, self.loader)
+
+    def command(self, action, **args):
+        return self.ctl.receive('42', action, dict(revision=self.panel.seq, **args))
+
+    def take(self):
+        self.guard = self.enterContext(patch('original_engine.reading._native_ready', return_value=True))
+        self.assertEqual(self.command('pause'), 'paused')
+        self.assertEqual(self.command('takeover'), 'taken')
+
+    def offer(self):
+        data = json.loads(self.command('preview'))
+        self.assertEqual(set(data), {'aspect', 'boxes', 'choices', 'serial', 'site', 'revision'})
+        self.assertEqual(data['choices'], [['down', 0]])
+        return dict(revision=data['revision'], serial=data['serial'], index=0)
+
+    def step(self, data):
+        return self.ctl.receive('42', 'read_step', data)
+
+    def test_takeover_requires_signed_owner_pause_and_proven_local_window(self):
+        self.assertEqual(self.command('pause'), 'paused')
+        self.assertEqual(self.panel.receive('42', 'takeover', dict(revision=self.panel.seq)), 'unavailable')
+        self.assertEqual(self.command('takeover', target='A'), 'unavailable')
+        with (
+            patch.object(reading.sys, 'platform', 'darwin'),
+            patch.object(reading, 'NativeSurface') as observer,
+        ):
+            observer.return_value.check.return_value = None
+            self.assertEqual(self.command('takeover'), 'reconcile')
+            self.relay.identity = {'pid': 1}
+            self.relay.desktop = Mock()
+            self.assertEqual(self.command('takeover'), 'reconcile')
+            observer.assert_not_called()
+            self.relay.desktop = None
+            observer.return_value.check.return_value = 'native_dialog_pending'
+            self.assertEqual(self.command('takeover'), 'reconcile')
+            observer.return_value.check.return_value = None
+            observer.return_value.check.side_effect = lambda _: setattr(self.relay, 'identity', None)
+            self.assertEqual(self.command('takeover'), 'reconcile')
+            observer.return_value.check.side_effect = None
+            self.relay.identity = {'pid': 1}
+            self.assertEqual(self.command('takeover'), 'taken')
+        self.assertEqual(self.task.phase, 'paused')
+
+    def test_client_cannot_supply_a_command_or_another_destination(self):
+        self.take()
+        data = self.offer()
+        for fields in (
+            dict(revision=False),
+            dict(index=True),
+            dict(index=-1),
+            dict(index=1),
+            dict(index='0'),
+            dict(serial=0),
+            dict(serial=[]),
+            dict(target='B'),
+            dict(url='https://else.example.org'),
+            dict(label=3),
+            dict(verb='click'),
+            dict(x=1, y=2),
+        ):
+            self.assertEqual(self.step(dict(data, **fields)), 'stale')
+        self.assertEqual(self.ctl.receive('43', 'read_step', data), 'not_authorized')
+        self.assertEqual(self.step(data), 'view_changed')
+        self.assertEqual(self.step(data), 'stale')
+        self.assertEqual(self.seen, [('A', 0)])
+        self.assertEqual(self.panel.view()['change_slot'], self.panel.slots['A'])
+
+    def test_no_private_values_or_unbounded_labels_in_owner_frame(self):
+        self.take()
+        self.offer()
+        op = reading.Reading(self.ctl, self.ctl.offer.ticket, self.panel.seq)
+        layout = [125, [[3, 1, 1, 128, 28, 0, 0]]]
+        for choices in (
+            [['expand', False]],
+            [['collapse', 0]],
+            [['expand', len(reading.LABELS)]],
+            [['up', 1]],
+            [['click', 0]],
+            [['down', 0, 'raw']],
+            [['down', 0]] * 15,
+            [None],
+            'raw',
+        ):
+            self.assertIsNone(op.result([layout, choices, 'a' * 64], 'doc'))
+        for stamp in ('raw', None, 'a' * 65, True):
+            self.assertIsNone(op.result([layout, [], stamp], 'doc'))
+        status = self.ctl.receive('42', 'status')
+        self.assertNotIn(self.ctl.offer.salt, status)
+        self.assertNotIn(self.ctl.offer.stamp, status)
+        self.assertNotIn(str(self.ctl.offer.serial), status)
+
+    def test_slow_preview_never_issues_a_hidden_offer(self):
+        self.take()
+        previous = self.offer()
+        with patch('original_engine.preview.time.monotonic', side_effect=(0, 1.2)):
+            self.assertEqual(self.command('preview'), 'hidden')
+        self.assertIsNone(self.ctl.offer)
+        self.assertEqual(self.step(previous), 'stale')
+        self.assertFalse(self.seen)
+
+    def test_new_frame_expiry_and_request_do_not_refresh_owner(self):
+        self.take()
+        old = self.offer()
+        fresh = self.offer()
+        self.assertEqual(self.step(old), 'stale')
+        self.now = 1.85
+        self.assertEqual(self.step(fresh), 'stale')
+        self.now = 14.9
+        last = self.offer()
+        self.now = 15
+        self.assertEqual(self.step(last), 'stale')
+        self.assertEqual(self.command('resume'), 'inactive')
+        self.assertEqual(self.task.phase, 'paused')
+        self.assertFalse(self.seen)
+
+    def test_fresh_heartbeat_does_not_prolong_an_old_step(self):
+        self.take()
+        self.now = 14.9
+        old = self.offer()
+        self.assertEqual(self.ctl.offer.expires, 15)
+        self.ctl.receive('42', 'status')
+        self.now = 15
+        self.assertFalse(self.ctl.expired)
+        self.assertEqual(self.step(old), 'stale')
+        self.panel.deadline = 15.1
+        self.offer()
+        self.assertEqual(self.ctl.offer.expires, 15.1)
+        self.assertFalse(self.seen)
+
+    def test_document_or_child_changed_before_dispatch(self):
+        self.take()
+        first = self.offer()
+        self.loader = 'different'
+        self.assertEqual(self.step(first), 'reconcile')
+        second = self.offer()
+        self.relay._inventory.return_value.append(dict(type='page', targetId='unknown'))
+        self.assertEqual(self.step(second), 'reconcile')
+        self.assertFalse(self.seen)
+        self.assertEqual(self.task.phase, 'paused')
+
+    def test_lost_selection_on_return_needs_explicit_selection_after_reclaim(self):
+        self.take()
+        self.assertEqual(self.command('select', slot=self.panel.slots['B']), 'selected')
+        self.assertEqual(self.step(self.offer()), 'view_changed')
+        self.ctl.receive('42', 'cancel')
+        self.ctl = self.panel.bind(102, 102)
+        self.relay.owned_pages.remove('B')
+        self.assertEqual(self.command('resume'), 'reconcile')
+        self.assertEqual(self.task.phase, 'paused')
+        self.assertEqual(self.command('select', slot=self.panel.slots['A']), 'selected')
+        self.guard.return_value = False
+        self.assertEqual(self.command('resume'), 'reconcile')
+        self.guard.return_value = True
+        self.assertEqual(self.command('resume'), 'resumed')
+        self.assertEqual(self.seen, [('B', 0)])
+
+    def test_closed_during_final_check_cannot_restore_writer(self):
+        self.take()
+        self.command('select', slot=self.panel.slots['B'])
+        self.relay._inventory.side_effect = lambda: (
+            self.relay.owned_pages.discard('B') or [dict(type='page', targetId='A')]
+        )
+        self.assertEqual(self.command('resume'), 'reconcile')
+        self.assertTrue(self.panel.view()['selection_lost'])
+        self.assertEqual(self.task.phase, 'paused')
+
+    def test_dispatch_rechecks_receipt_and_dialog(self):
+        self.take()
+        self.before = lambda: setattr(self, 'now', 3)
+        self.assertEqual(self.step(self.offer()), 'reconcile')
+        self.before = lambda: self.relay.dialog_sessions.add('active')
+        self.assertEqual(self.step(self.offer()), 'reconcile')
+        self.assertEqual(self.task.phase, 'paused')
+        self.assertFalse(self.seen)
+
+    def stalled(self, interrupt, expected):
+        self.take()
+        data = self.offer()
+        arrived, release = Event(), Event()
+
+        def delay():
+            arrived.set()
+            self.assertTrue(release.wait(3))
+
+        self.before = delay
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            action = pool.submit(self.step, data)
+            try:
+                self.assertTrue(arrived.wait(2))
+                self.assertEqual(self.command('resume'), 'unavailable')
+                self.assertEqual(self.command('select', slot=2), 'unavailable')
+                self.assertEqual(self.command('preview'), 'hidden')
+                self.assertEqual(self.step(data), 'stale')
+                self.assertEqual(interrupt(), expected)
+            finally:
+                release.set()
+            self.assertEqual(action.result(3), 'reconcile')
+        self.assertFalse(self.seen)
+        self.assertFalse(self.panel.moving)
+        self.assertFalse(self.task._viewer.locked())
+
+    def test_stop_wins_before_queued_dispatch(self):
+        self.stalled(lambda: self.command('stop'), 'stopped')
+        self.assertTrue(self.task.engine.aborted.is_set())
+        self.assertEqual(self.task.phase, 'stopped')
+
+    def test_release_invalidates_pending_step(self):
+        self.stalled(lambda: self.ctl.receive('42', 'cancel'), 'closed')
+        self.assertEqual(self.task.phase, 'paused')
+        new = self.panel.bind(102, 102)
+        self.assertFalse(new.reading)
+        self.assertIsNone(new.offer)
+
+
+if __name__ == '__main__':
+    unittest.main()

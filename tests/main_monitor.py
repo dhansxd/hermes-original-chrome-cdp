@@ -25,7 +25,66 @@ from main_channels import (
 from viewport_chrome import settings
 
 
-def run(runtime):
+def reading_roundtrip(lab, root, post, access, task, client, owner, target):
+    """One genuine scroll only; an independent, non-visible AppKit peer supplies the AX tree."""
+    from native_surface_chrome import ax_peer
+
+    relay = task.engine.relay
+    wire = lab.control
+    sid = wire.call('Target.attachToTarget', dict(targetId=target, flatten=True))['sessionId']
+
+    def cmd(action, revision, **kwargs):
+        code, data = post(access, action, dict(revision=revision, **kwargs))
+        assert code == 200
+        return data
+
+    def position():
+        return wire.call('Runtime.evaluate', dict(expression='scrollY', returnByValue=True), sid)['result'][
+            'value'
+        ]
+
+    def next_step(revision):
+        raw = cmd('preview', revision)
+        assert raw != 'hidden'
+        assert not any(k in raw for k in ('Example Domain', 'Learn more', target, 'salt', 'stamp'))
+        data = json.loads(raw)
+        assert data['site'] == 'https://example.com'
+        return dict(index=data['choices'].index(['down', 0]), serial=data['serial'])
+
+    try:
+        wire.call(
+            'Emulation.setDeviceMetricsOverride',
+            dict(width=300, height=120, deviceScaleFactor=1, mobile=False),
+            sid,
+        )
+        assert position() == 0
+        assert cmd('pause', 2) == 'paused'
+        # No window can be proven from headless alone.
+        assert cmd('takeover', 3) == 'reconcile'
+        with ax_peer(root, relay, target) as update:
+            assert cmd('takeover', 4) == 'taken'
+            offer = next_step(5)
+            update(b's')
+            assert cmd('read_step', 5, **offer) == 'reconcile'
+            assert cmd('preview', 6) == 'hidden' and position() == 0
+            assert cmd('resume', 6) == 'reconcile'
+            update(b'd')
+            assert cmd('preview', 7) == 'hidden' and position() == 0
+            update(b'c')
+            offer = next_step(7)
+            assert cmd('read_step', 7, **offer) == 'view_changed'
+            after = position()
+            assert after > 0 and cmd('read_step', 7, **offer) == 'stale'
+            assert call(client, owner, dict(action='inspect')).get('error') == 'task_paused'
+            assert cmd('resume', 8) == 'resumed'
+            assert call(client, owner, dict(action='inspect'))['target'] == target
+            assert position() == after
+    finally:
+        wire.call('Emulation.clearDeviceMetricsOverride', {}, sid)
+        wire.call('Target.detachFromTarget', dict(sessionId=sid))
+
+
+def run(runtime, reading=False):
     if not __debug__ or os.getenv('OC_DISPOSABLE_TEST') != 'yes':
         raise RuntimeError('requires dedicated host')
     source = Path(__file__).resolve().parents[1]
@@ -137,6 +196,10 @@ def run(runtime):
                         assert call(client, owner, dict(action='inspect')).get('error') == 'task_paused'
                         assert post(access, 'resume', dict(revision=1))[1] == 'resumed'
                         assert call(client, owner, dict(action='inspect'))['target'] == info['target']
+                        if reading:
+                            reading_roundtrip(
+                                lab, Path(tmp), post, access, task, client, owner, info['target']
+                            )
                     finally:
                         client.end()
                     assert task.panel is None and task.phase == 'stopped'
@@ -155,6 +218,8 @@ def run(runtime):
                 rejected_claims=2,
                 stale_denials=2,
                 after_end=2,
+                read_changes=int(reading),
+                ax_peer=reading,
                 cleanup=True,
             )
         )
@@ -162,4 +227,4 @@ def run(runtime):
 
 
 if __name__ == '__main__':
-    run(Path(sys.argv[1]).resolve())
+    run(Path(sys.argv[1]).resolve(), '--reading' in sys.argv[2:])

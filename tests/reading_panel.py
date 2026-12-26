@@ -1,0 +1,268 @@
+"""T44–45: actual signed Mini App UI via loopback with a second, isolated mobile-size Chrome.
+
+The Telegram test issuer and an invisible AppKit AX peer are test fixtures. No
+physical phone, bot traffic, real credentials, desktop input or daily Chrome.
+"""
+
+import base64
+import json
+import os
+import sys
+import time
+from contextlib import ExitStack
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from types import SimpleNamespace
+from unittest.mock import patch
+from urllib.parse import urlencode
+
+from isolated_chrome import browser, server
+from native_surface_chrome import ax_peer
+from private_chrome import local_tls
+from private_window import wait
+from reading_chrome import Page, tab
+from viewport_chrome import settings
+from test_private_identity import PrivateIdentity
+from original_engine.channels import Channels
+from original_engine.distribution import Distribution
+from original_engine.harness import EngineError
+from original_engine.task import Identity, Task
+from original_engine.telegram_private import verify
+
+
+def run(runtime):
+    if not __debug__ or os.environ.get('OC_DISPOSABLE_TEST') != 'yes':
+        raise RuntimeError('requires disposable host')
+    auth = PrivateIdentity()
+    auth.setUp()
+    with TemporaryDirectory() as folder:
+        root = Path(folder)
+        pem = root / 'test.pem'
+        with (
+            local_tls(export=pem) as (tls, pin),
+            browser(local_cert_pin=pin) as lab,
+            browser(local_cert_pin=pin) as phone,
+            server(Page, tls=tls) as site,
+            server(Page, tls=tls) as sibling,
+            lab.task() as first,
+            lab.task() as other,
+            patch(
+                'original_engine.telegram_private.verify',
+                side_effect=lambda s, b, n: verify(s, b, n, public_key=auth.public),
+            ),
+            ExitStack() as native,
+        ):
+            config = settings(pem)
+            notices = []
+            channels = Channels(lambda: config, lambda text: notices.append(text) or SimpleNamespace(ok=True))
+            python = Distribution(runtime).python()
+            task = Task(Identity(root, 'chat', 'a', 'local', 'Default'), python, first)
+            peer = Task(Identity(root, 'peer', 'b', 'local', 'Default'), python, other)
+            private = lab.pages()
+            wire = phone.control
+            screens = []
+            try:
+                peer.perform('open', url=sibling + '/peer')
+                chosen = task.perform('open', url=sibling + '/' + Page.marker)['target']
+                for i in range(4):
+                    task.perform('new_tab', url=site + '/page/' + str(i))
+                ctx = dict(platform='telegram', actor='42', chat_id='42', chat_type='dm')
+                assert channels.monitor(task, **ctx)['status'] == 'monitor_sent'
+                panel = task.panel
+                agent = task.engine.target
+                update = native.enter_context(ax_peer(root, first, agent))
+                current = tab(lab, agent)
+                selected = tab(lab, chosen)
+                assert len(notices) == 1 and agent != chosen
+                assert len(panel.view()['tabs']) == 5
+                slot = panel.slots[chosen]
+                auth.start = notices[0].split('=')[-1]
+                auth.now = int(time.time())
+                viewer = wire.call('Target.createTarget', dict(url='about:blank', newWindow=True))['targetId']
+                sid = wire.call('Target.attachToTarget', dict(targetId=viewer, flatten=True))['sessionId']
+                wire.call(
+                    'Emulation.setDeviceMetricsOverride',
+                    dict(width=390, height=844, deviceScaleFactor=1, mobile=True),
+                    sid,
+                )
+                wire.call('Network.enable', {}, sid)
+
+                def connect():
+                    auth.now = int(time.time())
+                    link = config['origin'] + '/#' + urlencode({'tgWebAppData': auth.launch()})
+                    wire.call('Page.navigate', dict(url=link), sid)
+
+                def js(source):
+                    reply = wire.call('Runtime.evaluate', dict(expression=source, returnByValue=True), sid)
+                    return reply.get('result', {}).get('value')
+
+                def choose(selector):
+                    wait(lambda: js('!!document.querySelector(' + json.dumps(selector) + ')'))
+                    assert js(
+                        '(()=>{const b=document.querySelector('
+                        + json.dumps(selector)
+                        + '); if(!b)return false;b.click();return true})()'
+                    )
+
+                def act(name):
+                    choose('[data-action=' + name + ']')
+
+                def audit(tag):
+                    assert js('location.origin') == config['origin']
+                    assert js('!location.hash&&!localStorage.length&&!sessionStorage.length')
+                    assert js('document.documentElement.scrollWidth<=innerWidth')
+                    content = js('document.documentElement.outerHTML')
+                    assert all(
+                        marker not in content
+                        for marker in (Page.marker, agent, chosen, peer.engine.target, auth.start)
+                    )
+                    if os.getenv('OC_VIEW_AUDIT') == 'yes':
+                        path = Path.home() / ('read-' + tag + '.png')
+                        with path.open('xb') as out:
+                            out.write(
+                                base64.b64decode(
+                                    wire.call(
+                                        'Page.captureScreenshot', dict(captureBeyondViewport=True), sid
+                                    )['data']
+                                )
+                            )
+                        screens.append(tag)
+
+                connect()
+                act('pause')
+                act('takeover')
+                wait(
+                    lambda: panel.view()['takeover'] and js("!!document.querySelector('[data-kind=expand]')")
+                )
+                assert task.phase == 'paused'
+                assert js("document.querySelectorAll('[data-action=select]').length===5")
+                choose(f'[data-action=select]:nth-child({slot})')
+                wait(lambda: panel.selected == slot and js("!!document.querySelector('[data-kind=expand]')"))
+                assert js("document.querySelector('figcaption').innerText").endswith(sibling)
+                assert 'Kendali Anda' in js("document.querySelector('figcaption').innerText")
+                audit('selected')
+                ctl = panel.controller
+                # Even another signed launch on the same account cannot take a live lease.
+                try:
+                    channels._app.launches.claim(auth.launch())
+                except ValueError:
+                    pass
+                else:
+                    raise AssertionError('second controller admitted')
+                assert ctl is panel.controller
+                choose('[data-kind=expand]')
+                wait(
+                    lambda: (
+                        selected('report.open&&openings===1')
+                        and js("!!document.querySelector('[data-kind=collapse]')")
+                    )
+                )
+                assert js("document.querySelectorAll('[data-kind=collapse]').length===1")
+                assert task.phase == 'paused' and task.engine.target == agent
+                assert current('scrollY===0&&!report.open&&!presses')
+                assert panel.view()['change_slot'] == slot
+                assert js("document.body.innerText.includes('Tampilan Tab " + str(slot) + "')")
+                audit('opened')
+                update(b'p')
+                wait(
+                    lambda: js(
+                        "!document.querySelector('canvas').width && !document.querySelector('[data-action=read_step]')"
+                    )
+                )
+                assert selected('scrollY===0 && openings===1') and task.phase == 'paused'
+                update(b'c')
+                choose('[data-kind=down]')
+                wait(lambda: selected('scrollY>0') and js("!!document.querySelector('[data-kind=up]')"))
+                assert selected('!presses && openings===1')
+                assert task.router.catalog.list(sibling) == []
+                assert peer.perform('inspect')['success']
+                try:
+                    task.perform(
+                        'act', intent=dict(origin=site, action='next', label='Berikutnya', expect='Hasil')
+                    )
+                except EngineError as exc:
+                    assert str(exc) == 'task_paused'
+                else:
+                    raise AssertionError('concurrent action admitted')
+                old = ctl.offer
+                pending = dict(revision=panel.seq, serial=old.serial, index=0)
+
+                def offline(value):
+                    wire.call(
+                        'Network.emulateNetworkConditions',
+                        dict(offline=value, latency=0, downloadThroughput=-1, uploadThroughput=-1),
+                        sid,
+                    )
+
+                offline(True)
+                wait(
+                    lambda: js(
+                        "!document.querySelector('canvas').width && !document.querySelector('[data-action=read_step]')"
+                    )
+                )
+                wait(lambda: js("document.body.innerText.includes('Koneksi terputus')"))
+                audit('offline')
+                assert task.phase == 'paused'
+                time.sleep(15.1)
+                assert ctl.receive('42', 'read_step', pending) == 'stale' and selected('scrollY>0')
+                assert ctl.receive('42', 'resume', dict(revision=panel.seq)) == 'inactive'
+                offline(False)
+                connect()
+                wait(
+                    lambda: (
+                        panel.controller is not ctl
+                        and js("!!document.querySelector('[data-action=takeover]')")
+                    )
+                )
+                assert not panel.view()['takeover'] and not js(
+                    "document.querySelector('[data-action=read_step]')!==null"
+                )
+                assert task.phase == 'paused' and ctl.receive('42', 'read_step', pending) == 'stale'
+                act('takeover')
+                choose('[data-kind=up]')
+                wait(
+                    lambda: selected('scrollY===0') and js("!!document.querySelector('[data-kind=collapse]')")
+                )
+                act('resume')
+                wait(lambda: task.phase == 'active' and js("!!document.querySelector('[data-action=pause]')"))
+                assert not panel.view()['takeover'] and task.perform('inspect')['target'] == agent
+                assert selected('report.open && !presses && openings===1')
+                assert current('scrollY===0&&!report.open&&!presses')
+                act('stop')
+                wait(
+                    lambda: (
+                        task.phase == 'stopped' and js("document.body.innerText.includes('Tugas dihentikan')")
+                    )
+                )
+                assert not channels._app.launches.pending
+                assert first.close() and lab.pages() == private | other.owned_pages
+                assert peer.perform('inspect')['success']
+                print(
+                    json.dumps(
+                        dict(
+                            tabs=5,
+                            ax_popover_hidden=True,
+                            changes=3,
+                            disclosures=1,
+                            owner_denials=1,
+                            stale_denials=3,
+                            network_loss='paused',
+                            manual_reclaim=True,
+                            peer_active=True,
+                            learning=0,
+                            clicks_on_site=0,
+                            verified_targets=True,
+                            cleanup=True,
+                            screens=len(screens),
+                        )
+                    )
+                )
+            finally:
+                task.stop()
+                peer.stop()
+                channels.close()
+                auth.doCleanups()
+
+
+if __name__ == '__main__':
+    run(Path(sys.argv[1]).resolve())
