@@ -53,6 +53,9 @@ class Task:
         self._hold_revision = 0
         self._prior = None
         self._tabs = set()
+        self._origins = {}
+        self._view_epoch = 0
+        self._viewer = Lock()
         self.panel = None
         self.pause_epoch = 0
         self.observation_end = None
@@ -118,7 +121,10 @@ class Task:
             self._until = self.clock() + ttl if ttl is not None else None
             self._hold_revision += 1
             self._phase = reason
-            return True
+            panel = self.panel if reason == 'parked' else None
+        if panel and panel.live:
+            panel.close()
+        return True
 
     def resume(self, conversation, reason, *, still_current=None):
         # Never reacquire by tab order, window focus or an alias from a different owner.
@@ -156,7 +162,16 @@ class Task:
                 raise EngineError('task_' + self.phase)
             if not self.lock.acquire(blocking=False):
                 raise EngineError('writer_busy')
+            self._view_epoch += 1
         try:
+            # No new sample can begin with the writer held. Drain any old one
+            # before a private page can receive input, without blocking Stop.
+            if private:
+                if not self._viewer.acquire(timeout=1.5):
+                    raise EngineError('private_not_isolated')
+                self._viewer.release()
+                if self.phase not in ('active', 'unconfirmed'):
+                    raise EngineError('task_cancelled')
             yield
         except SelectionRejected:
             # The requested inspection never ran; keep the existing phase unchanged.
@@ -350,6 +365,9 @@ class Task:
                 self._tabs.add(self.engine.target)
                 result = self.engine.navigate(url, new=create)
                 self._tabs.add(result['target'])
+                from .preview import display_origin
+
+                self._origins[result['target']] = display_origin(url)
                 interruption = self.engine.surface.check(result['target'])
                 if interruption:
                     result['state']['interruption'] = interruption
@@ -371,12 +389,19 @@ class Task:
                         result['state']['interruption'] = str(exc)
             if decisions:
                 result['decisions'] = decisions
+            panel = self.panel
+            if panel and panel.live:
+                panel.follow(previous, result['target'], navigated=action != 'inspect')
             return dict(success=True, executor='independent', **result)
 
     def stop(self):
         with self._state:
             self._phase = 'stopped'
+            self._origins.clear()
             request = self.pending
+            panel = self.panel
+        if panel and panel.live:
+            panel.close()
         if request:
             request.receive(request.destination.owner, 'cancel')
         self.engine.close()

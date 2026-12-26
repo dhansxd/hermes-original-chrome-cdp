@@ -1,0 +1,261 @@
+"""Read-only, in-memory viewport for a signed task panel. No pixels or DOM strings leave Chrome."""
+
+import json
+import re
+import time
+from urllib.parse import urlsplit
+
+from .native_surface import NativeSurface
+from .surfaces import with_surfaces
+
+# The viewer can render these fixed labels, never text taken from the page.
+LABELS = (
+    '',
+    'Beranda',
+    'Cari',
+    'Kembali',
+    'Berikutnya',
+    'Lanjut',
+    'Laporan',
+    'Ringkasan',
+    'Riwayat',
+    'Tutup',
+    'Selesai',
+    'Bantuan',
+    'Menu',
+    'Dashboard',
+    'Home',
+    'Next',
+    'Back',
+    'Search',
+    'Help',
+    'Overview',
+    'Reports',
+    'History',
+    'Cancel',
+    'Close',
+    'Settings',
+    'Pengaturan',
+    'Batal',
+    'Detail',
+    'Hasil',
+    'Daftar',
+    'Filter',
+)
+
+
+def display_origin(url):
+    """Bind to the HTTPS origin requested by the task, not a redirect, title, referrer or path."""
+    try:
+        address = urlsplit(url)
+        if (
+            address.scheme != 'https'
+            or address.username is not None
+            or not address.hostname
+            or not re.fullmatch(r'[a-z0-9.-]{1,253}', address.hostname)
+        ):
+            return None
+        port = address.port
+        if port == 0:
+            return None
+        return 'https://' + address.hostname + (f':{port}' if port and port != 443 else '')
+    except (TypeError, ValueError):
+        return None
+
+
+# Coordinates are quantized to a fixed grid and clipped to the current viewport.
+# No selectors, field/attribute values, colors, link targets or arbitrary strings in the result.
+_LAYOUT = with_surfaces(r"""(()=>{
+ if(self!==top||location.protocol!=='https:'||document.prerendering||document.wasDiscarded||
+    document.readyState!=='complete'||document.contentType!=='text/html'||!document.body)return null;
+ const protectedContent='input[type=password],input[autocomplete~=one-time-code i],'+
+   'input[autocomplete~=current-password i],input[autocomplete~=new-password i],'+
+   'input[autocomplete^="cc-" i],[contenteditable]:not([contenteditable=false]),'+
+   'iframe,frame,object,embed,dialog[open],[aria-modal=true],[role=dialog],[role=alertdialog]';
+ if(document.querySelector(protectedContent)||document.designMode==='on'||
+    document.getElementsByTagName('*').length>12000||__SURFACES__(document).nodes.length)return null;
+ for(const n of document.querySelectorAll('textarea,input:not([type=hidden])')){
+   if(n.value&& !['button','submit','radio','checkbox','reset'].includes(n.type))return null;
+ }
+ const labels=__LABELS__.map(s=>s.toLowerCase());
+ const parts=['header,footer,nav,main,aside,section,article,[role=navigation]',
+   'img,svg,video,canvas,picture', 'p,li,td,th,blockquote,pre,label,[role=status]',
+   'h1,h2,h3,h4,h5,h6,[role=heading]', 'a[href],[role=link]',
+   'input,select,textarea,[role=textbox]', 'button,[role=button],[role=tab],summary'];
+ const w=innerWidth,h=innerHeight;
+ if(w<120||h<96||w>16384||h>16384)return null;
+ const out=[];
+ const grid=v=>Math.max(0,Math.min(256,Math.round(v*256)));
+ for(let k=0;k<parts.length;k++){
+  for(const n of document.querySelectorAll(parts[k])){
+   const b=n.getBoundingClientRect();
+   if(b.width<4||b.height<4||b.bottom<=0||b.right<=0||b.top>=h||b.left>=w)continue;
+   if(!n.checkVisibility({opacityProperty:true,visibilityProperty:true})||
+      n.closest('[inert],[hidden],[aria-hidden=true]'))continue;
+   const x=grid(b.left/w),y=grid(b.top/h),r=grid(b.right/w),d=grid(b.bottom/h);
+   if(x>=r||y>=d)continue;
+   let label=0;
+   if((k===3||k===4||k===6)&&n.childNodes.length===1&&n.firstChild.nodeType===3){
+     const text=n.firstChild.nodeValue;
+     if(text.length<=32)label=Math.max(0,labels.indexOf(text.trim().toLowerCase()));
+   }
+   const state=n.matches(':disabled,[aria-disabled=true]')?1:
+     n.matches('[aria-selected=true],[aria-current=page],:checked')?2:0;
+   out.push([k,x,y,r,d,label,state]);
+   if(out.length>240)return null;
+  }
+ }
+ return out.length?[Math.round(w/h*100),out]:null;
+})()""").replace('__LABELS__', json.dumps(LABELS))
+
+
+def validated(data):
+    if not isinstance(data, list) or len(data) != 2:
+        return None
+    aspect, boxes = data
+    if (
+        type(aspect) is not int
+        or not 20 <= aspect <= 500
+        or not isinstance(boxes, list)
+        or not 1 <= len(boxes) <= 240
+    ):
+        return None
+    for box in boxes:
+        if not isinstance(box, list) or len(box) != 7 or any(type(x) is not int for x in box):
+            return None
+        role, x, y, r, d, label, state = box
+        if not (
+            0 <= role <= 6
+            and 0 <= x < r <= 256
+            and 0 <= y < d <= 256
+            and 0 <= label < len(LABELS)
+            and (not label or role in (3, 4, 6))
+            and 0 <= state <= 2
+        ):
+            return None
+    return dict(aspect=aspect, boxes=boxes)
+
+
+def read_layout(engine, target, origin):
+    """Observe one authorized page, never the desktop or the URL of a different target."""
+    relay = engine.relay
+    relay.check_device()
+    observer = NativeSurface(relay)
+    if observer.check(engine.target):
+        return None
+    wire = relay.wire
+    sid = wire.call('Target.attachToTarget', dict(targetId=target, flatten=True), timeout=0.35)['sessionId']
+    try:
+
+        def call(method, params=None):
+            return wire.call(method, params or {}, sid, timeout=0.35)
+
+        def binding():
+            tree = call('Page.getFrameTree')['frameTree']
+            frame = tree['frame']
+            if (
+                tree.get('childFrames')
+                or frame.get('unreachableUrl')
+                or not frame.get('loaderId')
+                or display_origin(frame['url']) != origin
+                or frame.get('securityOrigin') != origin
+            ):
+                raise ValueError
+            return frame['id'], frame['loaderId'], frame['url']
+
+        before = binding()
+        world = call('Page.createIsolatedWorld', dict(frameId=before[0], worldName='original-chrome-view'))
+        reply = call(
+            'Runtime.evaluate',
+            dict(
+                expression=_LAYOUT,
+                contextId=world['executionContextId'],
+                returnByValue=True,
+                silent=True,
+                timeout=220,
+            ),
+        )
+        result = validated(reply['result'].get('value'))
+        if 'exceptionDetails' in reply or not result or before != binding():
+            return None
+    finally:
+        wire.call('Target.detachFromTarget', dict(sessionId=sid), timeout=0.35)
+    relay.check_device()
+    if not observer.check(engine.target):
+        return result
+    return None
+
+
+def _ticket(control, owner, revision):
+    """Caller holds the panel, state and relay locks. A null ticket never grants a read."""
+    panel = control.panel
+    task = panel.task
+    engine = task.engine
+    relay = engine.relay
+    if (
+        owner != control.destination.owner
+        or control is not panel.controller
+        or control.released
+        or control.expired
+        or task.panel is not panel
+        or not panel.live
+        or panel.status != 'waiting'
+        or revision != panel.seq
+        or task.lock.locked()
+        or task.pending
+        or task._private_binding
+        or task.phase not in ('active', 'paused')
+        or (task.phase == 'paused' and task._prior != 'active')
+        or relay.closed
+        or relay.disconnected
+        or relay.dialog_sessions
+        or engine.surface.status
+        or relay.private_phase
+        or getattr(relay, 'private_residue', False) is True
+        or task.router.decisions.pending
+        or engine.aborted.is_set()
+        or engine.target != panel.target
+        or panel.target not in relay.owned_pages
+        or relay.owned_pages - task._tabs
+    ):
+        return None
+    target = panel.target
+    if panel.selected:
+        target = next((key for key, n in panel.slots.items() if n == panel.selected), None)
+    if not target or target not in task._tabs or target not in relay.owned_pages:
+        return None
+    origin = task._origins.get(target)
+    if not origin:
+        return None
+    return engine, target, origin, task._view_epoch, task.phase
+
+
+def snapshot(control, owner, value):
+    """One nonblocking reader. Recheck after CDP; never lock out Pause, Stop or a new controller."""
+    panel = control.panel
+    task = panel.task
+    if owner != control.destination.owner:
+        return 'not_authorized'
+    if not isinstance(value, dict) or set(value) != {'revision'} or type(value['revision']) is not int:
+        return 'stale'
+    revision = value['revision']
+    if not task._viewer.acquire(blocking=False):
+        return 'hidden'
+    try:
+        start = time.monotonic()
+        with panel.lock, task._state, task.engine.relay.lock:
+            ticket = _ticket(control, owner, revision)
+        if ticket is None:
+            return 'hidden'
+        engine, target, origin, _, _ = ticket
+        result = read_layout(engine, target, origin)
+        if not result:
+            return 'hidden'
+        with panel.lock, task._state, task.engine.relay.lock:
+            if time.monotonic() - start > 1 or ticket != _ticket(control, owner, revision):
+                return 'hidden'
+            return json.dumps(dict(result, site=origin, revision=revision), separators=(',', ':'))
+    except Exception:
+        return 'hidden'
+    finally:
+        task._viewer.release()

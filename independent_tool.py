@@ -58,6 +58,7 @@ SCHEMA = {
         'properties': {
             'action': {
                 'type': 'string',
+                'description': 'Use monitor only on request, after open, to send the owner a private Telegram task view.',
                 'enum': [
                     'open',
                     'new_tab',
@@ -67,6 +68,7 @@ SCHEMA = {
                     'catalog',
                     'private_input',
                     'wait_for',
+                    'monitor',
                 ],
             },
             'url': {
@@ -395,6 +397,8 @@ def register_independent(ctx, provider):
             with provider.lock:
                 choice, task = admitted(name, task_id, session_id)
                 if task is None:
+                    if args['action'] == 'monitor':
+                        raise EngineError('open_site_first')
                     python = runtime(ctx).python()
                     identity = Identity(
                         ctx.state.data_dir, session_id, name, choice.device, choice.profile.id
@@ -409,9 +413,11 @@ def register_independent(ctx, provider):
             # admitted check can release that hold; do not retry a previous operation.
             if task.phase == 'waiting' and not provider.resume_waiter(task):
                 raise EngineError('task_waiting')
-            if args.get('action') in ('private_input', 'wait_for'):
+            if args['action'] in ('monitor', 'private_input', 'wait_for'):
                 from gateway.session_context import get_session_env
 
+                if args['action'] == 'monitor':
+                    return json.dumps(channels.monitor(task, **channel_context(get_session_env, session_id)))
                 observe = args['action'] == 'wait_for'
                 field = 'proof' if observe else 'private'
                 if set(args) - {'action', field, 'session', 'proof'} or (

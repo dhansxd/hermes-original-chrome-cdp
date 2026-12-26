@@ -42,6 +42,19 @@ button.selected{color:var(--accent);background:var(--light);border-color:var(--a
 button.cancel{color:var(--muted);border:none}
 .actions,section{display:grid;gap:8px}
 section{margin-top:16px}
+figure{margin:16px 0;border:1px solid var(--edge);border-radius:14px;overflow:hidden}
+figcaption{padding:9px 12px;font-size:13px;font-weight:600}
+canvas{display:block;width:100%;max-height:45vh;object-fit:contain;background:var(--bg)}
+figure p{padding:8px 12px;font-size:12px;margin:0}
+.watch{padding:16px}
+.watch h1{font-size:21px;margin-top:10px}
+.watch dl{margin:12px 0;padding:9px 12px}
+.watch dl>div+div{margin-top:2px}
+.watch figure,.watch section{margin:12px 0 0}
+.watch section{grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
+.watch button{font-size:14px;padding:7px}
+.watch button:not([data-action=select]){grid-column:1/-1}
+.watch button small{display:block;font-weight:500}
 </style></head>
 <body><main>
 <header><span><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor"
@@ -92,7 +105,7 @@ stroke-width="2" aria-hidden="true"><rect x="4" y="10" width="16" height="12" rx
    line.append(term,info); details.append(line);details.hidden=false;
  }
  async function send(action,value,keepalive=false) {
-   const stop=new AbortController(), timer=setTimeout(()=>stop.abort(),action==='status'?3500:12000);
+   const stop=new AbortController(), timer=setTimeout(()=>stop.abort(),action==='preview'?1400:action==='status'?3500:12000);
    try{
      const response=await fetch('/input',{method:'POST',cache:'no-store',credentials:'omit',keepalive,
         signal:stop.signal,headers:{'Content-Type':'application/json','X-Private-Request':key},
@@ -231,24 +244,90 @@ if(d.panel){
     verification_pending:'Menunggu verifikasi di situs',child_pending:'Ada jendela popup',
     dialog_pending:'Ada dialog terbuka',paused:'Dijeda',idle:'Aktif',disconnected:'Sasaran tidak tersedia',
     unconfirmed:'Hasil belum terverifikasi'};
- let busy=false, ended=false, notice='', snapshot='', viewEpoch=0;
+ let busy=false, polling=false, ended=false, notice='', snapshot='', viewEpoch=0;
  const expired='Akses panel berakhir. Buka lagi tautan status jika tugas masih berjalan.';
+ const figure=document.createElement('figure'), caption=document.createElement('figcaption'),
+   canvas=document.createElement('canvas'), note=document.createElement('p');
+ let paintVersion=0, clearFrame=0;
+ if(d.live){
+   heading.closest('main').classList.add('watch');
+   heading.textContent='Pantau Chrome';
+   canvas.setAttribute('role','img');
+   canvas.setAttribute('aria-label','Tata letak tab, tanpa isi privat');
+   note.textContent='Tata letak langsung. Teks bebas, gambar dan isian tidak ditampilkan.';
+   figure.append(caption,canvas,note);box.before(figure);
+ }
+ function wipe(message=''){
+   paintVersion++;clearTimeout(clearFrame);
+   canvas.width=0;canvas.height=0;canvas.hidden=true;caption.textContent=message;
+   figure.hidden=!message;note.hidden=true;
+ }
+ function paint(frame,slot){
+   canvas.width=900;canvas.height=Math.round(90000/frame.aspect);
+   const ctx=canvas.getContext('2d'), sx=canvas.width/256, sy=canvas.height/256;
+   const palette=['#edf3f2','#d3dfe1','#bccdcf','#355a5e','#507fb0','#dce9ef','#087460'];
+   ctx.fillStyle='#fbfdfc';ctx.fillRect(0,0,canvas.width,canvas.height);
+   for(const [role,x,y,r,b,label,state] of frame.boxes){
+      const w=(r-x)*sx,h=(b-y)*sy,text=d.labels[label];
+      const bar=(role===2||role===3||role===4)&&!text;
+      ctx.fillStyle=state===1?'#b9c0bd':state===2?'#9d6423':palette[role];
+      const bh=bar?Math.min(h*.52,role===3?16:8):h;
+      ctx.beginPath();ctx.roundRect(x*sx,y*sy+(h-bh)/2,w,bh,Math.min(7,bh/4));ctx.fill();
+      if(text&&h>=13&&w>=28){
+        ctx.fillStyle='white';ctx.textAlign='center';ctx.textBaseline='middle';
+        ctx.font='bold '+Math.min(32,h*.78)+'px system-ui';
+        ctx.fillText(text,(x+r)*sx/2,(y+b)*sy/2,w-6);
+      }
+   }
+   caption.textContent='Tab '+slot+' · '+frame.site;
+   figure.hidden=canvas.hidden=note.hidden=false;
+ }
+ async function showLive(r,started){
+    if(!d.live)return;
+    const selected=r.tabs.find(t=>t.view);
+    if(!r.connected||r.private||!selected||selected.child||r.tabs.some(t=>t.child)||
+       !['active','paused'].includes(r.phase)){
+       wipe();return;
+    }
+    const version=++paintVersion;
+    const current=()=>!ended&&!document.hidden&&version===paintVersion;
+    const stale='Tampilan tidak tersedia. Menunggu keadaan baru…';
+    try{
+       const body=await send('preview',{revision:r.revision});
+       if(!current())return;
+       if(body==='hidden'){wipe('Tampilan dilindungi atau belum tersedia.');return}
+       const frame=JSON.parse(body);
+       const left=1850-(performance.now()-started);
+       if(frame.revision!==r.revision||left<200){wipe(stale);return}
+       paint(frame,selected.slot);
+       clearTimeout(clearFrame);clearFrame=setTimeout(()=>wipe(stale),left);
+    }catch{if(current())wipe(stale)}
+ }
+ wipe();
  function hideView(){
-    viewEpoch++; snapshot=''; notice='';
+    wipe();
+    viewEpoch++;polling=false;snapshot='';notice='';
     box.replaceChildren(); details.replaceChildren(); details.hidden=true; clock.hidden=true;
     scope.textContent='Menunggu status terbaru…';
  }
  function finish(message){
     if(ended)return;
-    ended=true;clear();box.replaceChildren();scope.textContent=message;
+    ended=true;wipe();clear();box.replaceChildren();scope.textContent=message;
  }
  function button(label,action,data,style=''){
    const el=document.createElement('button');
    el.textContent=label; el.dataset.action=action;el.className=style;el.type='button';box.append(el);
-   if(action==='select')el.setAttribute('aria-pressed',String(style==='selected'));
+   if(action==='select'){
+     el.setAttribute('aria-pressed',String(style==='selected'));
+     if(d.live && label.includes(' · ')){
+       const [name,sub]=label.split(' · ');
+       const hint=document.createElement('small');
+       el.textContent=name;hint.textContent=sub;el.append(hint);
+     }
+   }
    el.onclick=async()=>{
      if(busy||ended||document.hidden||!el.isConnected)return;
-     busy=true;box.replaceChildren();notice='';snapshot='';
+     viewEpoch++;polling=false;busy=true;wipe();box.replaceChildren();notice='';snapshot='';
      try{
        const result=await send(action,data);
        if(result==='stopped')finish('Tugas dihentikan.');
@@ -262,15 +341,16 @@ if(d.panel){
    };
  }
  async function refresh(){
-   if(ended||busy||document.hidden)return;
-   busy=true;
-   const updating=viewEpoch;
+   if(ended||busy||polling||document.hidden)return;
+   polling=true;
+   const updating=viewEpoch, started=performance.now();
    try{
      const raw=await send('status');
      if(ended||document.hidden||updating!==viewEpoch)return;
      if(raw==='inactive'){finish(expired);return}
      const r=JSON.parse(raw);
      remaining(r.remaining);
+     showLive(r,started);
      const next=JSON.stringify({...r,remaining:0});
      if(snapshot===next)return;
      snapshot=next;
@@ -278,7 +358,8 @@ if(d.panel){
      row('Profil Chrome',d.profile);
      row('Koneksi',r.connected?'Terhubung':'Terputus');
      row('Tahap',progress[r.attention]||'Memeriksa status');
-     row('Tampilan',!r.connected?'Tidak tersedia':r.private?'Privat · disembunyikan':'Status saja');
+     row('Tampilan',!r.connected?'Tidak tersedia':r.private?'Privat · disembunyikan':
+         d.live?'Tata letak terlindungi':'Status saja');
      const selected=r.tabs.find(t=>t.view);
      if(r.connected&&selected)row('Pilihan',(selected.child?'Popup ':'Tab ')+selected.slot);
      scope.textContent=!r.connected?'Sasaran terputus. Tugas tidak dialihkan ke tab lain.':
@@ -289,11 +370,11 @@ if(d.panel){
      box.replaceChildren();
      for(const t of r.tabs)button((t.child?'Popup ':'Tab ')+t.slot+
        (t.current?' · sasaran tugas':''),'select',{revision:r.revision,slot:t.slot},t.view?'selected':'');
-     if(r.connected&&r.phase!=='unconfirmed')button(r.phase==='paused'?'Lanjutkan pemeriksaan':'Jeda untuk memakai Chrome',
+     if(r.connected&&r.phase!=='unconfirmed')button(r.phase==='paused'?(d.live?'Lanjutkan tugas':'Lanjutkan pemeriksaan'):'Jeda untuk memakai Chrome',
        r.phase==='paused'?'resume':'pause',{revision:r.revision},'primary');
      button('Hentikan tugas','stop',{revision:r.revision},'danger');
-   }catch{finish('Koneksi terputus atau tugas selesai. Buka lagi tautan status jika tugas dijeda.')}
-   finally{busy=false}
+   }catch{if(updating===viewEpoch)finish('Koneksi terputus atau tugas selesai. Buka lagi tautan status jika tugas dijeda.')}
+   finally{if(updating===viewEpoch)polling=false}
  }
  document.addEventListener('visibilitychange',()=>{
    if(ended)return;

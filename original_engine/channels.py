@@ -40,6 +40,7 @@ class Channels:
         self.settings = settings
         self.post = post
         self._app = None
+        self._endpoint = None
         self.lock = threading.Lock()
         self.closed = False
 
@@ -71,6 +72,41 @@ class Channels:
             return 'local:' + str(os.getuid()), None
         raise EngineError('unsupported_channel')
 
+    def _telegram(self, config):
+        with self.lock:
+            if self.closed or (self._app is not None and self._endpoint != config):
+                raise EngineError('channel_offline')
+            if self._app is None:
+                try:
+                    self._app = MiniApp(config)
+                    self._endpoint = dict(config)
+                except Exception:
+                    raise EngineError('channel_offline') from None
+            return self._app
+
+    def monitor(self, task, **context):
+        owner, config = self.principal(**context)
+        if context['platform'] != 'telegram':
+            raise EngineError('unsupported_channel')
+        app = self._telegram(config)
+        prior = task.panel
+        if prior and prior.status == 'waiting':
+            if not prior.live or prior.destination.owner != owner or not prior.announced:
+                raise EngineError('controller_busy')
+            return dict(success=True, executor='independent', status='monitor_active')
+        if prior:
+            prior.close()
+        panel = Panel(task, owner, revoke=app.launches.revoke)
+        try:
+            app.announce(panel, self.post)
+            if panel.status != 'waiting':
+                raise EngineError('controls_unavailable')
+            panel.announced = True
+        except Exception:
+            panel.close()
+            raise
+        return dict(success=True, executor='independent', status='monitor_sent')
+
     def run(self, task, spec, *, platform, actor, chat_id, chat_type, observe=False, proof=None):
         if self.closed:
             raise EngineError('channel_offline')
@@ -78,20 +114,19 @@ class Channels:
             return wait_for(task, spec)
         owner, config = self.principal(platform=platform, actor=actor, chat_id=chat_id, chat_type=chat_type)
         if platform == 'telegram':
-            with self.lock:
-                if self.closed:
-                    raise EngineError('channel_offline')
-                if self._app is None:
-                    try:
-                        self._app = MiniApp(config)
-                    except Exception:
-                        raise EngineError('channel_offline') from None
-                app = self._app
+            app = self._telegram(config)
             if observe or proof is not None:
                 launch = None
 
                 def notify(state):
                     nonlocal launch
+                    existing = task.panel
+                    if existing and existing.live:
+                        if existing.status == 'waiting':
+                            if existing.destination.owner != owner or not existing.announced:
+                                raise EngineError('controller_busy')
+                            return
+                        existing.close()
                     panel = Panel(task, owner)
                     launch = app.announce(panel, self.post)
 

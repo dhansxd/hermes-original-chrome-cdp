@@ -1,4 +1,4 @@
-"""Task-scoped progress and local handoff; no keyboard, image, navigation or desktop bridge."""
+"""Owner-only progress, optional live protected layout and local handoff."""
 
 import json
 import math
@@ -32,6 +32,10 @@ class _Control:
 
     def receive(self, owner, action, value=None):
         panel = self.panel
+        if action == 'preview' and panel.live:
+            from .preview import snapshot
+
+            return snapshot(self, owner, value)
         with panel.lock:
             if owner != self.destination.owner:
                 return 'not_authorized'
@@ -49,19 +53,28 @@ class _Control:
 
 
 class Panel:
-    def __init__(self, task, owner, ttl=MAX_WAIT):
+    def __init__(self, task, owner, ttl=MAX_WAIT, *, revoke=None):
         self.task = task
         self.destination = Owner(owner)
         self.deadline = task.clock() + min(ttl, MAX_WAIT)
         self.controller = None
         self.closed = False
+        self.live = revoke is not None
+        self.revoke = revoke
+        self.announced = False
         self.lock = threading.RLock()
         self.slots = {}
         self.selected = 0
         self.seq = 0
         self.target = task.engine.target
         with task._state:
-            if not self.target or not owner or task.phase not in ('active', 'observing'):
+            if (
+                not self.target
+                or not owner
+                or task.phase not in (('active', 'paused') if self.live else ('active', 'observing'))
+            ):
+                raise EngineError('controls_unavailable')
+            if self.live and (self.target not in task._tabs or task.lock.locked() or task._private_binding):
                 raise EngineError('controls_unavailable')
             if task.panel and not task.panel.closed and task.panel.deadline > task.clock():
                 raise EngineError('controller_busy')
@@ -100,13 +113,36 @@ class Panel:
         return 'waiting'
 
     def describe(self):
-        return dict(panel=True, profile=self.task.identity.profile)
+        details = dict(panel=True, profile=self.task.identity.profile)
+        if self.live:
+            from .preview import LABELS
+
+            details.update(live=True, labels=LABELS)
+        return details
+
+    def follow(self, previous, current, *, navigated):
+        # Only a completed, explicit task operation can move the agent marker.
+        # The owner's display selection never writes to engine.target.
+        with self.lock, self.task._state:
+            if (
+                self.task.panel is self
+                and self.target == previous
+                and current == self.task.engine.target
+                and current in self.task._tabs
+                and self.task.phase == 'active'
+            ):
+                if self.target != current or navigated:
+                    self.seq += 1
+                self.target = current
 
     def close(self):
         with self.lock, self.task._state:
             self.closed = True
+            revoke, self.revoke = self.revoke, None
             if self.task.panel is self:
                 self.task.panel = None
+        if revoke:
+            revoke(self)
         # Disconnection never releases a pause, activates a tab or replays an action.
 
     def view(self):
@@ -125,6 +161,7 @@ class Panel:
                 or relay.private_phase
                 or bool(relay.dialog_sessions)
                 or bool(task.engine.surface.status)
+                or bool(task._private_binding)
                 or getattr(relay, 'private_residue', False) is True
             )
             ordinary = task._tabs or {self.target}
@@ -156,7 +193,8 @@ class Panel:
                         slot=slot,
                         current=identifier == self.target,
                         child=identifier not in ordinary,
-                        view=slot == self.selected,
+                        view=slot == self.selected
+                        or (self.live and not self.selected and identifier == self.target),
                     )
                 )
             return dict(

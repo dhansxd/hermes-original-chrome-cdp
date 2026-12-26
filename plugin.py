@@ -424,6 +424,9 @@ class ChromeProvider(BrowserProvider):
                 base = self._resolve_choice(alias, owner, turn, named=bool(args.get('session')),
                                             browse=browse, selection=selection, device=device)
                 existing = self.profile_choices.get(base)
+                if tool_name == TOOL and args.get('action') == 'monitor' and (
+                        not existing or existing.parked or existing.browser_name not in self.independent):
+                    return {'action': 'block', 'message': 'open_site_first'}
                 if browse and existing and existing.writer not in (None, tool_name):
                     raise ValueError('This Chrome task already has a different browser writer.')
                 resume = existing is not None and existing.parked

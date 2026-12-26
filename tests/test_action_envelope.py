@@ -23,6 +23,7 @@ class EnvelopeTests(unittest.TestCase):
             'capabilities': {},
             'private_input': dict(private={'field': 'Document'}, proof={'expect': 'Ready'}),
             'wait_for': dict(proof={'expect': 'Ready'}),
+            'monitor': {},
         }
         self.assertEqual(set(options), set(SCHEMA['parameters']['properties']['action']['enum']))
         for action, details in options.items():
@@ -48,6 +49,8 @@ class EnvelopeTests(unittest.TestCase):
             {'action': 'wait_for', 'session': {}, 'proof': {'expect': 'Ready'}},
             {'action': 'catalog'},
             {'action': 'capabilities', 'extra': 'test-only'},
+            {'action': 'monitor', 'target': 'test-only'},
+            {'action': 'monitor', 'owner': 'test-only'},
         ):
             with self.subTest(keys=list(args)):
                 pre = provider.prepare_call(TOOL, args, 'test', session_id='test', config=cfg)

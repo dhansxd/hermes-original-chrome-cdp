@@ -1,0 +1,230 @@
+"""Only the live, signed panel may read a fresh protected layout."""
+
+import json
+import sys
+import unittest
+from pathlib import Path
+from threading import Event, RLock
+from concurrent.futures import ThreadPoolExecutor
+from unittest.mock import Mock, patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from original_engine.harness import EngineError
+from original_engine.preview import LABELS, display_origin, validated
+from original_engine.task import Identity, Task
+from original_engine.panel import Panel
+from original_engine.channels import Channels
+
+ORIGIN = 'https://reports.example.org'
+LAYOUT = dict(aspect=125, boxes=[[3, 1, 1, 128, 28, 0, 0]])
+
+
+class ViewTests(unittest.TestCase):
+    def setUp(self):
+        self.now = 0
+        self.relay = Mock(
+            lock=RLock(),
+            dialog_sessions=set(),
+            closed=False,
+            disconnected=False,
+            identity=None,
+            desktop=None,
+            private_phase=False,
+            private_residue=False,
+            owned_pages={'A', 'B'},
+        )
+        self.task = Task(
+            Identity(Path.cwd(), 'session', 'task', 'local', 'Default'),
+            sys.executable,
+            self.relay,
+            clock=lambda: self.now,
+        )
+        self.task.engine.target = 'A'
+        self.task._tabs = {'A', 'B'}
+        self.task._origins = {'A': ORIGIN, 'B': ORIGIN}
+        self.revoke = Mock()
+        self.panel = Panel(self.task, '42', revoke=self.revoke)
+        self.client = self.panel.bind(120, 120)
+        self.addCleanup(self.task.stop)
+
+    def frame(self, client=None, revision=0):
+        return (client or self.client).receive('42', 'preview', dict(revision=revision))
+
+    def test_geometry_has_no_string_or_extra_channels(self):
+        self.assertEqual(validated([125, LAYOUT['boxes']]), LAYOUT)
+        for value in (
+            None,
+            [125, []],
+            [125, LAYOUT['boxes'], 'field'],
+            [True, LAYOUT['boxes']],
+            [125, LAYOUT['boxes'] * 241],
+            [125, [[0, 0, 0, 40, 30, 2, 0]]],
+        ):
+            self.assertIsNone(validated(value))
+        for index, bad in enumerate((7, -1, True, 257, 1, len(LABELS), 'text')):
+            box = LAYOUT['boxes'][0].copy()
+            box[index] = bad
+            self.assertIsNone(validated([125, [box]]))
+        self.assertEqual(display_origin(ORIGIN + ':443/path?x=test#field'), ORIGIN)
+        for url in (
+            'http://example.org',
+            'https://test@reports.example.org',
+            'file:///tmp',
+            'https://example.org:invalid',
+            'https://[bad',
+            'about:blank',
+        ):
+            self.assertIsNone(display_origin(url))
+
+    def test_status_has_no_view_and_preview_requires_the_bound_controller(self):
+        with patch('original_engine.preview.read_layout', return_value=LAYOUT) as read:
+            self.assertNotIn(ORIGIN, self.client.receive('42', 'status'))
+            self.assertEqual(self.client.receive('43', 'preview', dict(revision=0)), 'not_authorized')
+            for invalid in (
+                None,
+                {},
+                dict(revision=False),
+                dict(revision=0, slot=1),
+                dict(revision=0, target='B'),
+            ):
+                self.assertEqual(self.client.receive('42', 'preview', invalid), 'stale')
+            self.assertEqual(self.frame(revision=1), 'hidden')
+            read.assert_not_called()
+            self.assertEqual(json.loads(self.frame()), dict(LAYOUT, site=ORIGIN, revision=0))
+            self.assertEqual(self.client.receive('42', 'cancel'), 'closed')
+            self.assertEqual(self.frame(), 'hidden')
+            new = self.panel.bind(121, 121)
+            self.assertEqual(self.frame(revision=1), 'hidden')
+            self.assertEqual(json.loads(self.frame(new, 1))['revision'], 1)
+            self.now = 15
+            self.assertEqual(self.frame(new, 1), 'hidden')
+            self.assertEqual(read.call_count, 2)
+
+    def test_layout_not_read_with_privacy_popup_or_writer(self):
+        with patch('original_engine.preview.read_layout') as read:
+            for obj, name, value in (
+                (self.task, 'pending', object()),
+                (self.task, '_private_binding', object()),
+                (self.relay, 'owned_pages', {'A', 'B', 'child'}),
+                (self.relay, 'owned_pages', {'B'}),
+                (self.relay, 'private_phase', True),
+                (self.relay, 'private_residue', True),
+                (self.relay, 'dialog_sessions', {'dialog'}),
+                (self.relay, 'closed', True),
+                (self.relay, 'disconnected', True),
+                (self.task.engine.surface, 'status', 'native_dialog_pending'),
+                (self.task.engine, 'target', 'B'),
+                (self.task, '_origins', {}),
+            ):
+                with self.subTest(field=name), patch.object(obj, name, value):
+                    self.assertEqual(self.frame(), 'hidden')
+            with self.task.writer():
+                self.assertEqual(self.frame(), 'hidden')
+            read.assert_not_called()
+
+    def test_sample_invalidated_even_if_short_action_already_finished(self):
+        def write(*args):
+            with self.task.writer():
+                pass
+            return LAYOUT
+
+        with patch('original_engine.preview.read_layout', side_effect=write):
+            self.assertEqual(self.frame(), 'hidden')
+
+    def test_pause_revokes_read_without_waiting_for_browser(self):
+        ready = Event()
+        release = Event()
+
+        def slow(*args):
+            ready.set()
+            release.wait(3)
+            return LAYOUT
+
+        with ThreadPoolExecutor(1) as pool, patch('original_engine.preview.read_layout', side_effect=slow):
+            future = pool.submit(self.frame)
+            try:
+                self.assertTrue(ready.wait(1))
+                self.assertEqual(self.frame(), 'hidden')
+                self.assertEqual(self.client.receive('42', 'pause', dict(revision=0)), 'paused')
+                self.assertFalse(future.done())
+            finally:
+                release.set()
+            self.assertEqual(future.result(timeout=1), 'hidden')
+            self.assertEqual(self.task.phase, 'paused')
+
+    def test_stop_retires_reader_before_private_action_can_begin(self):
+        gate = Event()
+        ready = Event()
+
+        def slow(*args):
+            ready.set()
+            gate.wait(3)
+            return LAYOUT
+
+        def private():
+            with self.task.writer(private=True):
+                self.fail('private access should not be granted')
+
+        with ThreadPoolExecutor(2) as pool, patch('original_engine.preview.read_layout', side_effect=slow):
+            future = pool.submit(self.frame)
+            try:
+                self.assertTrue(ready.wait(1))
+                action = pool.submit(private)
+                for _ in range(100):
+                    if self.task.lock.locked():
+                        break
+                    gate.wait(0.005)
+                self.assertTrue(self.task.lock.locked())
+                self.assertFalse(action.done())
+                self.task.stop()
+                self.revoke.assert_called_once_with(self.panel)
+            finally:
+                gate.set()
+            self.assertEqual(future.result(timeout=1), 'hidden')
+            with self.assertRaisesRegex(EngineError, 'task_cancelled'):
+                action.result(timeout=1)
+
+    def test_park_and_reopen_does_not_transfer_monitor(self):
+        self.assertTrue(self.task.hold('parked'))
+        self.assertTrue(self.panel.closed)
+        self.revoke.assert_called_once_with(self.panel)
+        self.assertIsNone(self.task.panel)
+        self.task.engine.resumable = Mock(return_value=True)
+        self.assertTrue(self.task.resume('session', 'parked'))
+        self.assertEqual(self.frame(), 'hidden')
+
+    def test_navigation_during_sample_is_not_sent(self):
+        tree = dict(id='frame', loaderId='first', url=ORIGIN + '/home', securityOrigin=ORIGIN)
+        for change in (
+            dict(loaderId='second'),
+            dict(url=ORIGIN + '/other'),
+            dict(securityOrigin='null'),
+            dict(unreachableUrl=ORIGIN),
+            dict(id='new'),
+        ):
+            with self.subTest(keys=list(change)):
+                self.relay.wire.call.side_effect = [
+                    dict(sessionId='owned'),
+                    dict(frameTree=dict(frame=tree)),
+                    dict(executionContextId=12),
+                    dict(result=dict(value=[125, LAYOUT['boxes']])),
+                    dict(frameTree=dict(frame=dict(tree, **change))),
+                    {},
+                ]
+                self.assertEqual(self.frame(), 'hidden')
+                self.assertEqual(self.relay.wire.call.call_args.args[0], 'Target.detachFromTarget')
+
+    def test_offline_announcement_releases_the_panel(self):
+        self.panel.close()
+        owner = dict(platform='telegram', actor='42', chat_id='42', chat_type='dm')
+        app = Mock()
+        app.announce.side_effect = EngineError('channel_offline')
+        channels = Channels(lambda: dict(owner_id='42'), Mock())
+        with (
+            patch('original_engine.channels.MiniApp', return_value=app),
+            self.assertRaisesRegex(EngineError, 'channel_offline'),
+        ):
+            channels.monitor(self.task, **owner)
+        self.assertIsNone(self.task.panel)
+        app.launches.revoke.assert_called_once()
+        channels.close()

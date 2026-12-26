@@ -76,11 +76,18 @@ class Launches:
 
     def add(self, request):
         with self.lock:
-            if self.closed:
+            if self.closed or (isinstance(request, Panel) and request.status != 'waiting'):
                 raise EngineError('channel_offline')
             start = secrets.token_urlsafe(24)
             self.pending[start] = Pending(request, int(self.clock()))
             return start
+
+    def revoke(self, panel):
+        """Remove a long-lived panel without calling back into the task while locked."""
+        with self.lock:
+            for key, item in list(self.pending.items()):
+                if item.request is panel:
+                    del self.pending[key]
 
     def claim(self, raw):
         user, start, issued = verify(raw, self.bot_id, self.clock())
@@ -202,6 +209,8 @@ class MiniApp:
             if isinstance(request, Panel)
             else 'Input privat. Jangan kirim nilainya ke chat.'
         )
+        if isinstance(request, Panel) and request.live:
+            message = 'Pantau tab tugas, jeda, atau hentikan:'
         try:
             sent = not self.launches.closed and post('Original Chrome · ' + message + '\n' + link).ok
         except Exception:

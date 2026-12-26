@@ -201,6 +201,9 @@ def leave_private(task, url):
                                 or last['id'] != doc['id']
                             ):
                                 raise EngineError('outcome_unknown')
+                            from .preview import display_origin
+
+                            task._origins[target] = display_origin(url)
                             clear_protection(task, relay)
                         return dict(success=True, executor='independent', target=target, state=state)
                 time.sleep(0.06)
