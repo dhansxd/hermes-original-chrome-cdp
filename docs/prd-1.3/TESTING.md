@@ -1555,3 +1555,21 @@ cmp "$out/selection.csv" docs/prd-1.3/SELECTION-5E47A2B.csv
 ```
 
 Periksa 90 baris, 19 kolom, kelima kolom identitas dalam urutan yang sama dengan SELECTION-EDITOR.csv. Hitung metrik tiap seri terpisah. Panggilan pada upaya yang terputus tidak termasuk angka CSV.
+
+### V47 · Sambung ulang dengan balasan tertunda
+
+Dari root pengembangan, `lab` menunjuk lab dengan peluncur `run` dan slot mesin `build/engine`. Dua proses Chrome dengan profil baru, hanya HTTPS loopback, tanpa pengiriman bot. Gunakan label HOME baru untuk setiap perintah.
+
+```bash
+set -eu
+for view in list preview; do
+  set --
+  if [ "$view" = preview ]; then set -- --links --reconnect --direct; fi
+  label="oc-v47-recover-$$-$view"
+  test ! -e "$lab/homes/$label"
+  "$lab/run" core "$label" env -u HERMES_HOME OC_DISPOSABLE_TEST=yes \
+    python -Bu tests/reading_panel.py "$lab/build/engine" --gestures --stop-reconnect "$@"
+done
+```
+
+[Hasil](G4.md#stop-setelah-tersambung-kembali-saat-langkah-belum-selesai). Per putaran: dua respons langkah sengaja ditahan di penampil, dua putus-sambung, dua pembaruan revisi, satu Stop, nol pengulangan. Periksa juga [interupsi tanpa putus jaringan](#v47--stop-saat-langkah-belum-dijawab) dan [audit antar-kanal](#v29v30v35--pesan-keluar-dari-adapter-hermes), bukan hanya exit code.

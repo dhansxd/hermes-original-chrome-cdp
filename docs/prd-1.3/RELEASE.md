@@ -61,7 +61,7 @@ Rujukan V di bawah menunjuk [bukti per skenario](VERIFICATION.md). Uji lama teta
 | R11 · P0 | V30, V34–V35 | **V35 gagal:** tanda tangan peluncuran uji ada di profil Chrome bahkan sebelum skrip klien. Bukan bukti bahwa isian pengguna ditemukan atau WebView HP berperilaku sama. |
 | R12 · P0 | V36–V40 | Uji pemulihan dan pengukuran di lab. [V38 pada 5e47a2b](G5.md#hasil-90-kasus-flagship-pada-5e47a2b): 90 pilihan sesuai mode. Bukan pengukuran tanpa interupsi atau bukti biaya total. Lima paket pada akun nyata, kanal dan masa observasi belum lengkap. |
 | R13 · P0 | V41–V42 | Pada pin awal, popup situs dan permukaan tertentu teruji. Bukti [Google Save dan Update](G4.md#simpan-dan-perbarui-di-google-password-manager) baru ada setelahnya, pada 758eba7. |
-| R14 · P1 | V43–V47 | Jeda, Resume, Stop dan serah terima di lab. [Panel HP](G4.md#panel-lima-tab-di-telegram-hp) bukan bukti seluruh interaksi fisik. |
+| R14 · P1 | V43–V47 | Jeda, Resume, Stop dan serah terima di lab. [6ed21a0](G5.md#regresi-sambung-ulang-saat-menunggu): koreksi pemulihan Stop sesudah arsip 5e47a2b. [Panel HP](G4.md#panel-lima-tab-di-telegram-hp) bukan bukti seluruh interaksi fisik. |
 
 ## Pemakaian dan pemulihan
 
