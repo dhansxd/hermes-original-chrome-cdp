@@ -58,6 +58,7 @@ def run(runtime, profile, peer_profile=None, layout='separate'):
             # lookup, ownership and identity checks in the exact corresponding data root.
             if not shared and len(labs) > 1:
                 inventory, lookup, verify = adapter.list_profiles, adapter.get_profile, adapter.verify_profile
+                bind = adapter.live_profile
 
                 def all_profiles(data):
                     assert data == lab.data
@@ -71,10 +72,25 @@ def run(runtime, profile, peer_profile=None, layout='separate'):
                     assert data == lab.data
                     return verify(item, labs[item.id].data)
 
+                def bind_current(item, data):
+                    assert data == lab.data
+                    return bind(item, labs[item.id].data)
+
                 stack.enter_context(patch.object(adapter, 'list_profiles', all_profiles))
                 stack.enter_context(patch.object(adapter, 'get_profile', selected_profile))
                 stack.enter_context(patch.object(adapter, 'verify_profile', verify_current))
-                assert len({p.identity for p in all_profiles(lab.data)}) == 2
+                stack.enter_context(patch.object(adapter, 'live_profile', bind_current))
+                items = all_profiles(lab.data)
+                assert len({p.identity for p in items}) == 2
+                for item in items:
+                    adapter.live_profile(item, lab.data)()
+                    other, = (entry for key, entry in labs.items() if key != item.id)
+                    try:
+                        bind(item, other.data)()
+                    except RuntimeError:
+                        pass
+                    else:
+                        raise AssertionError('profile accepted in a different test root')
 
             def factory(data, selected, *, profile_identity, desktop, check_device):
                 assert data == lab.data and selected in labs and desktop is None
