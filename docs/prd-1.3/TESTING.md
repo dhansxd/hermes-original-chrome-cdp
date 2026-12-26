@@ -682,3 +682,19 @@ Di core tanpa HERMES_HOME, jalankan owner_links_chrome.py dan reading_panel.py -
 ### V35 · Ekspor publik dari profil uji
 
 Pada H1–H4, jalankan `main python -Bu tests/main_channels.py "$lab/engine" --interruptions --exports` dengan HOME/TMPDIR uji baru. Jangan memberikan lokasi profil, argumen model atau data produksi. Pemeriksa mengharuskan SessionDB hasil percobaan di bawah TMPDIR, membuat dua ekspor lokal lewat CLI setelah basis data ditutup, memeriksa pasangan ID dan memindai isi kedua format. Output per pin: jsonl_sessions = archived_sessions = 12, archived_tool_results = 44, local_model_calls = raw_markers = unreadable_files = 0. Kontrol negatif: test_channel_audit.py.
+
+### V41/V45–V47 · Revisi tampilan, putus jaringan dan pengembalian
+
+Gunakan HOME, TMPDIR dan runtime uji baru per putaran sesuai awal dokumen. Dua Chrome headless terpisah, penandatangan uji dan AppKit uji. Pemutusan jaringan melalui CDP hanya di penampil; bukan pada antarmuka jaringan Mac. OC_VIEW_AUDIT hanya untuk gambar halaman uji buatan, jangan digunakan pada sesi pemilik.
+
+```bash
+labrun core python -Bu tests/viewport_chrome.py "$lab/engine"
+labrun core env OC_VIEW_AUDIT=yes python -Bu tests/reading_panel.py "$lab/engine" --links --reconnect
+main python -Bu tests/main_monitor.py "$lab/engine" --reading
+main python -Bu tests/main_handoff_turn.py "$lab/engine" --reconnect
+main python -Bu tests/probe_handback.py "$lab/engine" --catalog-control --reconnect
+# H3 saja. HOME di argumen ini diekspansi sebelum masuk ke lingkungan terisolasi.
+main python -Bu tests/probe_handback.py "$lab/engine" --live-catalog-flagship "$HOME/.hermes" --reconnect
+```
+
+Tiga perintah pertama tanpa model; dua kontrol giliran memakai transport terprogram tanpa inferensi. Uji Flagship hanya untuk dua keputusan berikutnya dan pencarian skema opsional. Periksa transient_recovery, lost_step_reply, stale_resume_denied, same_tab, satu kunjungan dan pencabutan akses. Tidak memindahkan model bila gagal.
