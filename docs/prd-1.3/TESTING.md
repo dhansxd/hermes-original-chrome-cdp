@@ -1013,3 +1013,17 @@ fresh_probe main python -Bu tests/main_channels.py "$lab/engine" --interruptions
 ```
 
 Hasil pada Mac: 6 + 6 + 3 kasus; secondary, headers dan values semuanya nol. Pada acuan 0e78346 dengan ketiga berkas uji f959cd6, jumlahnya 12, 12 dan 6 sebelum assert gagal. Nilai spent_launch pada keluaran main_channels harus diperiksa terpisah dari exit code.
+
+### V29 · HTTPS di Mac dan ponsel melalui Tailscale
+
+[Uji transport](../../tests/telegram_https.py) memakai MiniApp pengembangan asli, tanpa izin untuk membuka tugas. Prasyarat: port uji kosong di IP Tailscale Mac, MagicDNS aktif, [sertifikat Tailscale](https://tailscale.com/docs/how-to/set-up-https-certificates) yang sah untuk nama itu dan berkas kunci privat milik pengguna berizin 0600. Tidak memasang gateway atau mengubah BotFather, Serve maupun Funnel.
+
+Gunakan berkas JSON di luar repositori, direktori 0700. Hanya enam kunci dari pengaturan Mini App: `origin` (HTTPS, nama lengkap .ts.net dan port eksplisit, tanpa path), `listen` (IPv4 Tailscale Mac), `certificate`, `private_key` (keduanya path absolut), `bot_username` (tanpa @) dan `bot_id` (angka sebagai string). Tidak memakai token atau menyertakan kunci privat dalam JSON.
+
+```bash
+fresh_probe core env -u HERMES_HOME python -Bu tests/telegram_https.py "$lab/https-telegram/https.json" --seconds 900
+```
+
+1. Verifikasi sertifikat dan nama host menggunakan ca-store normal, rute awal 200, permintaan tanpa tanda tangan 403 dan nol izin. Pastikan hanya IPv4 privat yang mendengarkan, bukan semua antarmuka.
+2. Selama proses ini aktif, buka origin itu dari HP melalui jaringan seluler dan Tailscale. Halaman tanpa tugas menampilkan “Permintaan tidak tersedia.”, tanpa kolom aktif. Ini hanya bukti keterjangkauan, bukan uji WebView Telegram.
+3. Proses menutup port saat waktu habis atau menerima SIGINT/TERM. Periksa pelepasan port. Jangan menimpa listener yang ada, jangan mengarahkan bot harian ke layanan sementara. Bukti DM pemilik, pilihan formulir, pembatalan, kondisi Mac offline dan V35 dilaporkan terpisah.
