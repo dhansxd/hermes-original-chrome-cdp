@@ -117,13 +117,34 @@ def _check(request):
         raise jobs._Inactive()
 
 
-# Re-evaluate the router's page predicate inside the worker. A modal or a private
-# field can appear during IPC without changing the URL or the document.
-_STEP_PAGE = f"""(() => {{
-    const state = {DOM}({{mode: 'page'}});
-    if (state.status !== 'page') return null;
-    return [state.page.origin, state.page.path, state.page.document];
-}})()"""
+def _step_query(view, request):
+    """Recheck the router's scope on arrival, before importing any site code."""
+    packages = view.packages(request['origin'], request['path'])
+    package = next(item for item in packages if item['id'] == request['package'])
+    control = package.get('controls', {}).get(request['job'])
+    reading = request['effect'] == 'read'
+    # Like Router._run_site, a read without a namesake control relies on its
+    # approved inspector for site evidence, never on a matching page heading.
+    if reading and not control:
+        spec = {'mode': 'page'}
+        allowed = ['page']
+    else:
+        spec = {
+            'mode': 'proof',
+            'page': {'origin': request['origin'], 'frame': 'main'},
+            'control': {k: v for k, v in (control or {}).items() if k in ('account', 'target')},
+            'account': request['inputs']['account'],
+            'object': request['inputs']['target'],
+            'area': request['area'],
+            'expect': request['expect'],
+        }
+        # A receipt that arrived during IPC is for reconciliation, not another click.
+        allowed = ['ready', 'verified'] if reading else ['ready']
+    return f"""(() => {{
+        const state = {DOM}({json.dumps(spec)});
+        if (!{json.dumps(allowed)}.includes(state.status)) return null;
+        return [location.origin, location.pathname, String(performance.timeOrigin)];
+    }})()"""
 
 
 class _ProfileCheck:
@@ -166,7 +187,8 @@ def _execute(request, helpers, view):
     if mode == 'step':
         identity, source = view.step(request['origin'], request['path'], name, job)
         expected = [request['origin'], request['path'], request['document']]
-        if identity['version'] != version or js(_STEP_PAGE) != expected:
+        query = _step_query(view, request)
+        if identity['version'] != version or js(query) != expected:
             raise jobs._Inactive()
 
         profile = None
@@ -194,7 +216,7 @@ def _execute(request, helpers, view):
                 raise jobs._Inactive()
             profile = _ProfileCheck(js, request)
             # Reconsult the editor after the profile and the grant after both browser reads.
-            if not active() or js(_STEP_PAGE) != expected or not authorized():
+            if not active() or js(query) != expected or not authorized():
                 raise jobs._Inactive()
         context = SimpleNamespace(js=profile or js, active=active, identity=identity, session=request['attempt'])
         result = jobs._invoke(source, name, version, job, context, inputs)

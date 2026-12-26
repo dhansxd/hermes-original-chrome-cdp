@@ -101,6 +101,8 @@ def workflow(router, page, package, intent):
             workspace=str(view.root.parent),
             binding_home=str(view.binding_home),
             document=page['document'],
+            area=intent.area,
+            expect=intent.expect,
             attempt=key(router.identity.task),
             inputs=dict(account=intent.account, target=intent.object),
         )
