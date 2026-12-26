@@ -85,7 +85,7 @@ def browser(*, initialized=False, public_example=False, public_iana=False, publi
             public_metadata=False, local_cert_pin=None, profile=None,
             paired=False, after_close=None, recover=None, abrupt=False, graceful=False, visible=False):
     if visible and (not __debug__ or sys.platform != 'darwin' or not paired or public_example
-                    or public_iana or public_selenium or public_metadata or local_cert_pin
+                    or public_iana or public_selenium or public_metadata
                     or recover or after_close or abrupt or graceful):
         raise ValueError('Visible test requires two fresh local-only Mac profiles')
     if public_metadata and (public_selenium or public_example or public_iana or local_cert_pin

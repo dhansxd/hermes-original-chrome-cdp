@@ -145,7 +145,7 @@ def exercise(lab, process, profile, anchors):
     )
 
 
-def relay_window(lab, process, profile, anchors):
+def relay_window(lab, process, profile, anchors, *, probe=None):
     """Real running-browser startup. Scope OS discovery to our one child, never open another app."""
     assert lab.visible and identity(lab) == process and lab.pages() == anchors
     assert startup.accessibility_trusted()
@@ -190,6 +190,8 @@ def relay_window(lab, process, profile, anchors):
             assert lab.pages() == anchors | {key} and window(key) not in windows.values()
             assert [t['targetId'] for t in session._inventory() if t['type'] == 'page'] == [key]
             assert get_profile(profile, lab.data).identity == selected.identity
+            if probe is not None:
+                probe(session)
         finally:
             closed = session.close()
         assert closed and sends == 1
