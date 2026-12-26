@@ -406,6 +406,8 @@ _PANEL = """if(d.panel){
     'Periksa dialog di Chrome pada perangkat asal. Panel tidak menampilkan isi dialog.':
     code==='native_surface_unverified'?'Jendela Chrome belum dapat dipastikan. Periksa perangkat asal.':'';
  const progress={checking:'Memeriksa hasil',not_ready:'Menunggu hasil situs',
+    form_ready:'Menunggu input privat',form_open:'Formulir privat sudah dibuka',
+    form_processing:'Memproses input privat',
     native_dialog_pending:'Dialog Chrome',native_surface_unverified:'Jendela belum terverifikasi',
     verification_pending:'Menunggu verifikasi di situs',child_pending:'Ada jendela popup',
     dialog_pending:'Ada dialog terbuka',paused:'Dijeda',idle:'Aktif',disconnected:'Sasaran tidak tersedia',
@@ -610,6 +612,31 @@ _PANEL = """if(d.panel){
     }
     scope.textContent='Koneksi terputus. Memeriksa status kembali tanpa mengulang tindakan…';
  }
+ function formNotice(r){
+   if(!d.live||!r.private||!r.connected||r.attention!=='form_ready'||
+      !/^https:[/][/]t[.]me[/][a-zA-Z0-9_]{5,32}[?]startapp=[a-zA-Z0-9_-]{32}$/.test(r.form_link))return;
+   // No link in the DOM, prefetch or panel-to-form credential exchange.
+   const el=document.createElement('button');
+   el.type='button';el.className='primary';el.dataset.action='open_form';
+   el.textContent='Buka formulir privat';box.append(el);
+   el.onclick=async event=>{
+     if(!event.isTrusted||el.disabled||busy||inactive()||hidden()||!el.isConnected)return;
+     el.disabled=true;
+     const current=()=>el.isConnected&&!busy&&!inactive()&&!hidden();
+     try{
+       // Claiming the form on another device or retiring the task can race this tap.
+       // Re-read status, never obtain a grant or follow a replacement request.
+       const raw=await send('status');
+       if(!current())return;
+       if(raw==='inactive'||raw==='unavailable'){finish(expired);return}
+       const now=JSON.parse(raw);
+       if(now.connected&&now.private&&now.attention==='form_ready'&&
+          now.revision===r.revision&&now.form_link===r.form_link)location.assign(r.form_link);
+       else{el.remove();snapshot='';refresh()}
+     }catch{if(current())disconnected()}
+     finally{el.disabled=false}
+   };
+ }
  function button(label,action,data,style='',group=box){
    const el=document.createElement('button');
    el.textContent=label; el.dataset.action=action;el.className=style;el.type='button';group.append(el);
@@ -688,6 +715,9 @@ _PANEL = """if(d.panel){
      if(r.connected&&selected)row(r.takeover?'Tab kendali':'Pilihan',(selected.child?'Popup ':'Tab ')+selected.slot);
      if(d.live&&r.changed)row('Perubahan terakhir',(r.followed?'Halaman baru di Tab ':'Tampilan Tab ')+r.change_slot);
      scope.textContent=!r.connected?'Sasaran terputus. Tugas tidak dialihkan ke tab lain.':
+       r.attention==='form_ready'?'Gunakan formulir yang sama dengan tautan di DM. Jangan kirim nilai ke chat.':
+       r.attention==='form_open'?'Lanjutkan di formulir privat yang sudah dibuka.':
+       r.attention==='form_processing'?'Tunggu hasilnya. Tidak perlu mengirim ulang.':
        r.selection_lost?'Tab pilihan ditutup. Pilih tab lain untuk melihat status.':
        deviceNotice(r.attention)||notice||(r.takeover?'Anda memegang kendali baca. Pilih tab untuk melihat bagian lain.':
        r.may_take?'Agen dijeda. Ambil alih untuk menggulir, membuka bagian atau mengikuti tautan situs.':
@@ -695,6 +725,7 @@ _PANEL = """if(d.panel){
        r.phase==='unconfirmed'?'Periksa hasil sebelumnya. Tindakan tidak diulang.':
        'Memilih tab tidak mengubah sasaran tugas.');
      box.replaceChildren();
+     formNotice(r);
      for(const t of r.tabs)button((t.child?'Popup ':'Tab ')+t.slot+
        (t.current?' · sasaran tugas':''),'select',{revision:r.revision,slot:t.slot},t.view?'selected':'');
      if(r.may_take)button('Ambil alih','takeover',{revision:r.revision},'primary');

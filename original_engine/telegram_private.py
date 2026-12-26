@@ -12,9 +12,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import parse_qsl, urlsplit
 
-from .private import _Handler, _PrivateHTTPServer
+from .private import Request, _Handler, _PrivateHTTPServer
 from .private_ui import MINI_PAGE
-from .panel import Panel
+from .panel import Panel, _Control
 from .harness import EngineError
 
 # https://core.telegram.org/bots/webapps#validating-data-for-third-party-use
@@ -68,6 +68,7 @@ class Pending:
     created: int
     session: str | None = None
     controller: object | None = None
+    notice: str | None = None
 
 
 class Launches:
@@ -132,6 +133,42 @@ class Launches:
             if item and item.session and secrets.compare_digest(item.session.encode(), session.encode()):
                 return item.controller or item.request
 
+    def form_status(self, control, raw):
+        """Only the authenticated Mini App may see the same public link as its owner's DM."""
+        panel = control.panel
+        if not panel.live or not raw.startswith('{'):
+            return raw
+        view = json.loads(raw)
+        if not view['private'] or not view['connected'] or view['attention'] != 'idle':
+            return raw
+        task = panel.task
+        with panel.lock, task._state:
+            request = task.pending
+            if (
+                not panel._current(control) or view['revision'] != panel.seq or task.phase != 'active'
+                or not task.engine.relay.private_phase or not isinstance(request, Request)
+            ):
+                return raw
+            d = request.destination
+            if (
+                d.owner != panel.destination.owner or d.task != task.identity.task
+                or d.profile != task.identity.profile or d.target != panel.target or d.target != task.engine.target
+            ):
+                return raw
+        # Never take the registry lock while holding a panel or task lock.
+        with self.lock:
+            item = next((i for i in self.pending.values() if i.request is request), None)
+            if not item or not item.notice or not any(i.controller is control for i in self.pending.values()):
+                return raw
+            status = request.status
+            if status == 'processing':
+                view['attention'] = 'form_processing'
+            elif status == 'waiting' and item.session:
+                view['attention'] = 'form_open'
+            elif status == 'waiting':
+                view.update(attention='form_ready', form_link=item.notice)
+        return json.dumps(view)
+
     def drop(self, start):
         with self.lock:
             item = self.pending.pop(start, None)
@@ -169,6 +206,8 @@ class MiniHandler(_Handler):
             if request is None:
                 return self._reply(403)
             status = request.receive(request.destination.owner, body['action'], body.get('value'))
+            if isinstance(request, _Control) and body['action'] in ('status', 'resync'):
+                status = form.launches.form_status(request, status)
             self._reply(200, status)
         except (TypeError, ValueError, OSError, RecursionError, KeyError, ImportError):
             return self._reply(403)
@@ -238,6 +277,11 @@ class MiniApp:
         if not sent or self.launches.closed:
             self.launches.drop(start)
             raise EngineError('channel_offline')
+        if isinstance(request, Request):
+            with self.launches.lock:
+                item = self.launches.pending.get(start)
+                if item and item.request is request:
+                    item.notice = link
         return start
 
     def present(self, request, post):

@@ -50,6 +50,52 @@ class ViewTests(unittest.TestCase):
     def frame(self, client=None, revision=0):
         return (client or self.client).receive('42', 'preview', dict(revision=revision))
 
+    def test_form_notice_requires_current_controller_and_exact_pending_destination(self):
+        from dataclasses import replace
+        from original_engine.private import Destination, Request
+        from original_engine.telegram_private import Launches
+
+        launches = Launches('123456')
+        watch = launches.add(self.panel)
+        launches.pending[watch].controller = self.client
+        self.relay.private_phase = True
+        raw = self.client.receive('42', 'status')
+        self.assertTrue(json.loads(raw)['private'])
+        d = Destination('42', 'task', 'Default', 'A', 'document', ORIGIN, 'document', 'passphrase')
+
+        def publish(destination):
+            request = Request(destination, Mock(), Mock(), clock=lambda: self.now, ttl=5)
+            self.task.pending = request
+            start = launches.add(request)
+            link = 'https://t.me/test_bot?startapp=' + start
+            launches.pending[start].notice = link
+            return link
+
+        def notice():
+            return json.loads(launches.form_status(self.client, raw)).get('form_link')
+
+        for field in ('owner', 'task', 'profile', 'target'):
+            with self.subTest(field=field):
+                publish(replace(d, **{field: 'other'}))
+                self.assertIsNone(notice())
+        link = publish(d)
+        self.assertEqual(notice(), link)
+        self.assertNotIn(link, raw)
+        self.panel.seq += 1
+        self.assertIsNone(notice())
+        raw = self.client.receive('42', 'resync')
+        self.assertEqual(notice(), link)
+        self.relay.private_phase = False
+        self.assertIsNone(notice())
+        self.relay.private_phase = True
+        self.now = 5
+        self.assertIsNone(notice())
+        self.assertEqual(self.task.pending.status, 'expired')
+        current = publish(d)
+        self.assertEqual(notice(), current)
+        self.client.receive('42', 'cancel')
+        self.assertIsNone(notice())
+
     def test_geometry_has_no_string_or_extra_channels(self):
         self.assertEqual(validated([125, LAYOUT['boxes']]), LAYOUT)
         for value in (

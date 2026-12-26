@@ -20,8 +20,8 @@ def exercise(home, provider, lab, post, identity, notices, *, site_tls):
     owner = {'platform': 'telegram', 'chat_id': '42', 'user_id': '42', 'chat_type': 'dm'}
     before = lab.pages()
 
-    def claim():
-        identity.start = notices.get(timeout=4).split('=')[-1]
+    def claim(notice=None):
+        identity.start = (notice or notices.get(timeout=4)).split('=')[-1]
         identity.now = int(time.time())
         code, body = post(identity.launch(), 'describe')
         assert code == 200
@@ -69,8 +69,27 @@ def exercise(home, provider, lab, post, identity, notices, *, site_tls):
             with patch.object(backend, 'Keychain', return_value=store):
                 pending = worker.submit(ask, 'private_input', private=spec)
                 try:
-                    form = claim()
+                    notice = notices.get(timeout=4)
+                    link = notice.splitlines()[-1]
+                    # Delivery to the queue can precede the positive transport acknowledgement.
+                    deadline = time.monotonic() + 3
+                    while True:
+                        code, body = post(panel, 'status')
+                        view = json.loads(body)
+                        assert code == 200 and view['private']
+                        if view['attention'] != 'idle' or time.monotonic() >= deadline:
+                            break
+                        time.sleep(0.05)
+                    assert view['attention'] == 'form_ready' and view.get('form_link') == link
+                    assert link.startswith('https://t.me/test_bot?startapp=') and origin not in body
+                    assert 'Document passphrase' not in body and 'form_link' not in task.panel.view()
+                    assert post(panel, 'preview', {'revision': 0}) == (200, 'hidden')
+                    assert post(link.split('=')[-1], 'status')[0] == 403
+                    form = claim(link)
                     assert form != panel and relay.private_phase
+                    code, body = post(panel, 'status')
+                    assert code == 200 and json.loads(body)['attention'] == 'form_open'
+                    assert 'form_link' not in body and link not in body and form not in body
                     code, body = post(form, 'prepare_delete')
                     assert code == 200 and body.startswith('confirm:')
                     confirmation = {'confirmation': body.partition(':')[2]}
@@ -80,6 +99,8 @@ def exercise(home, provider, lab, post, identity, notices, *, site_tls):
                             assert reached.wait(4) and task.pending.status == 'processing'
                             code, state = post(panel, 'status')
                             assert code == 200 and json.loads(state)['private']
+                            assert json.loads(state)['attention'] == 'form_processing'
+                            assert 'form_link' not in state and confirmation['confirmation'] not in state
                             assert post(panel, 'preview', {'revision': 0}) == (200, 'hidden')
                             expected = 'paused' if command == 'pause' else 'stopped'
                             assert post(panel, command, {'revision': 0}) == (200, expected)
@@ -115,6 +136,7 @@ def exercise(home, provider, lab, post, identity, notices, *, site_tls):
             check(command, origin, worker)
     return {
         'controls': ['pause', 'stop'],
+        'linked_forms': 2,
         'late_store_operations': 0,
         'hidden': 2,
         'revoked': 4,
