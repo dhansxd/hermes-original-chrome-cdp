@@ -1122,3 +1122,19 @@ permission_check --immediate && permission_check --after-ms 180 && permission_ch
 ```
 
 Tiga uji awal memerlukan withheld=true, actions=0 dan pending/default, lalu dialog harus teramati. Run peer memakai kriteria pada uji izin. Jangan menggunakan keberhasilan sesudah popup muncul untuk menggantikan hasil --immediate. [Sebelum dan sesudah](G4.md#perintah-saat-popup-mulai-muncul).
+
+### V45 dan V47 · Pemulihan status popup
+
+Dari root pengembangan, gunakan runtime dan fresh_probe sebelumnya. Pengamatan AppKit uji memerlukan izin yang sudah tersedia. Tidak ada pengiriman ke bot atau server luar.
+
+```bash
+fresh_probe core env -u HERMES_HOME python -Bu tests/reading_panel.py "$lab/engine"
+fresh_probe core env -u HERMES_HOME python -Bu tests/reading_panel.py "$lab/engine" --gestures --direct --links --reconnect
+for check in viewport_chrome handoff_chrome view_handback_chrome owner_links_chrome private_surfaces_chrome; do
+  fresh_probe core env -u HERMES_HOME python -Bu "tests/$check.py" "$lab/engine" || exit 1
+done
+# Per pin H1–H4
+fresh_probe main python -B -c 'from hermes_agent.compat import install; install(); import sys, unittest; sys.path.insert(0, "tests"); unittest.main(module=None)' test_native_surface test_viewport test_continuity test_action_envelope test_reading
+```
+
+Harus tercatat writer_notice_cleared=true dan replayed_actions=0 sebelum pengujian aksi pemilik. Pastikan tombol Detail dan status tugas muncul kembali; hasil Status saja tanpa kanvas tidak cukup. [Bukti](G4.md#panel-pulih-setelah-popup-ditutup).
