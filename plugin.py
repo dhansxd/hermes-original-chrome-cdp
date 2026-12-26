@@ -642,8 +642,6 @@ class ChromeProvider(BrowserProvider):
                                 and not session.closed and not session.disconnected
                                 and (bool(session.owned) if target is None else target in session.owned))
 
-            if task is not None and system_action:
-                raise ValueError('Complete personal verification on the selected device.')
             passive = (focus is False and account is None and choice_ref is None
                        and verification_secret is None and verification_keychain is None)
             guard = (task.native_focus(observe_target=target if passive else None)
