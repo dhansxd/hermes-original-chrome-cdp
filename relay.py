@@ -210,7 +210,7 @@ class ChromeSession:
             fd = getattr(self.server, name, None)
             if isinstance(fd, int):
                 self.wakeup_pipe[fd] = os.fstat(fd)
-        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True,
+        self.thread = threading.Thread(target=self._serve_endpoint, daemon=True,
                                        name='chrome-session-endpoint')
         try:
             self.thread.start()
@@ -778,6 +778,15 @@ class ChromeSession:
                 return not close_task_targets(wire, lambda: self._inventory(wire))
             finally:
                 wire.close()
+
+    def _serve_endpoint(self):
+        try:
+            self.server.serve_forever()
+        except OSError as exc:
+            # websockets handles shutdown before fileno() (ValueError). On
+            # kqueue, shutdown between fileno() and registration gives EBADF.
+            if exc.errno != errno.EBADF or not self.closed or self.server.socket.fileno() != -1:
+                raise
 
     def _stop_endpoint(self):
         if self.thread.is_alive():
