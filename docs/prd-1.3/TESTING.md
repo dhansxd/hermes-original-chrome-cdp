@@ -1037,3 +1037,11 @@ fresh_probe main python -Bu tests/main_channels.py "$lab/engine" --interruptions
 ```
 
 Periksa `telegram_adapter_payloads`, `raw_markers`, `spent_launch`, `argv_missed` dan jumlah berkas gagal dibaca secara terpisah. Mode ini menjalankan TelegramAdapter, tetapi mengganti Bot.send_message dengan pengamat lokal. Tidak ada pengiriman Bot API. Pemeriksaan ini tidak mengubah atau membutuhkan pengaturan BotFather.
+
+### V45 · Satu pesan panel ke Telegram pemilik
+
+[Pengujian ponsel](../../tests/telegram_phone_panel.py) ini **mengirim satu DM sungguhan**. Bukan bagian suite otomatis. Memerlukan persetujuan pengiriman khusus dan konfigurasi Main Mini App pada bot yang benar. Tidak ada perintah BotFather di program ini. Gunakan H3, runtime dan argument JSON V29 yang sama. Hentikan uji HTTPS tanpa tugas terlebih dahulu agar tidak ada dua listener. Hanya pengujian panel, tidak meminta isian privat.
+
+Entrypoint `tests/telegram_phone_panel.py` menerima direktori Distribution, path JSON dan flag eksplisit `--send-one`. Masukan standar harus pipe privat berisi dua baris: ID akun pemilik yang telah diverifikasi, kemudian token bot terkait. Keduanya dipasok oleh proses induk dari sumber lokal terotorisasi, bukan argumen, pesan chat, riwayat shell atau variabel konfigurasi uji. Jangan salin token ke repositori atau mencetak isi pipe. Uji dijalankan dengan `OC_DISPOSABLE_TEST=yes` hanya pada HOME baru.
+
+Pengujian membuka lima tab example.com di Chrome terpisah, memakai dispatcher dan adapter Telegram pin host, mengecek nama dan ID bot lalu mengirim tautan. Gateway harian tidak dimulai ulang atau diambil alih. Buka dari DM di HP, pilih tab berbeda, Jeda, Lanjutkan tugas, Hentikan tugas. Periksa hasil pada Mac: lima tab, pratinjau, urutan perintah, target agen, sesi dan tab awal setelah cleanup. Jika pengiriman sudah dimulai dan hasil belum diketahui, **jangan ulangi**. Hentikan putaran tanpa menyatakan interaksi yang tidak tercatat sebagai sukses.
