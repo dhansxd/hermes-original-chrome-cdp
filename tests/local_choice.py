@@ -2,12 +2,17 @@
 
 import ast
 import json
+import os
+from pathlib import Path
 import re
 import sys
 
 from mlx_lm import generate, load
 
-request = json.load(sys.stdin)
+worker = sys.argv[2:] == ['--worker']
+if worker and (os.getenv('OC_DISPOSABLE_TEST') != 'yes' or not Path(sys.argv[1]).is_dir()):
+    raise RuntimeError('requires disposable HOME and local model')
+request = None if worker else json.load(sys.stdin)
 model, tokenizer = load(sys.argv[1])
 
 
@@ -73,7 +78,21 @@ def describe(message, system):
         return ['no_valid_call', False, False]
 
 
-if 'contexts' in request:
+if worker:
+    # Keep the weights only. No conversation or prompt cache is passed to the next generation.
+    for line in sys.stdin:
+        request = json.loads(line)
+        if set(request) != {'schemas', 'prompt', 'message', 'history'}:
+            raise ValueError('unexpected selection probe')
+        try:
+            invocation = infer(request['message'])
+        except RuntimeError as error:
+            if not str(error).startswith('No tool chosen'):
+                raise
+            invocation = {}
+        print(json.dumps(invocation), flush=True)
+        del invocation, request
+elif 'contexts' in request:
     print(
         json.dumps(
             [describe(m, system) for m, system in zip(request['batch'], request['contexts'], strict=True)]

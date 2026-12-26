@@ -1,13 +1,16 @@
 """V04: a real Main session's model-facing schemas, no execution of generated actions."""
 
+import argparse
 import ast
+from contextlib import contextmanager
+from functools import partial
 import hashlib
 import json
 import os
 from pathlib import Path
 import re
+import select
 import subprocess
-import sys
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 
@@ -56,6 +59,46 @@ def proposed(python, model, request):
     return data if isinstance(data, dict) else {}
 
 
+@contextmanager
+def choices(python, model, reuse):
+    if not reuse:
+        yield partial(proposed, python, model)
+        return
+    if os.getenv('OC_DISPOSABLE_TEST') != 'yes' or not Path(model).is_dir():
+        raise ValueError('requires disposable HOME and local model')
+    # The child has no host API, tools or credentials; only the synthetic prompt/schema stream.
+    env = {k: os.environ[k] for k in ('HOME', 'TMPDIR', 'PATH', 'LANG') if k in os.environ}
+    env.update(OC_DISPOSABLE_TEST='yes', HF_HUB_OFFLINE='1', TRANSFORMERS_OFFLINE='1')
+    launcher = Path(__file__).resolve().with_name('local_choice.py')
+    with subprocess.Popen(
+        [python, '-I', '-Bu', launcher, model, '--worker'],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+        env=env,
+    ) as child:
+
+        def generate(request):
+            child.stdin.write(json.dumps(request).encode() + b'\n')
+            child.stdin.flush()
+            if not select.select([child.stdout], [], [], 120)[0]:
+                raise RuntimeError('local choice timeout')
+            data = child.stdout.readline()
+            if not data:
+                raise RuntimeError('local choice worker exited without a result')
+            invocation = json.loads(data)
+            return invocation if isinstance(invocation, dict) else {}
+
+        try:
+            yield generate
+            child.stdin.close()
+            if child.wait(timeout=15):
+                raise RuntimeError('local choice worker failed')
+        finally:
+            if child.poll() is None:
+                child.kill()
+
+
 def host_resolution(client, defs, surfaces, name, args, expected, exact):
     """Separate, read-only measurement. Main decides how to normalize names and arguments."""
     from agent.turn_tool_validation import validate_tool_calls
@@ -99,7 +142,7 @@ def host_resolution(client, defs, surfaces, name, args, expected, exact):
     return dict(resolved=resolved, host_exact=resolved and parsed.args == exact)
 
 
-def measure(client, mode, surfaces, python, model, channel, message=MESSAGE):
+def measure(client, mode, surfaces, generate, channel, message=MESSAGE):
     sections = get_plugin_manager().render_system_prompt_sections(
         {'session_id': client.id, 'platform': channel}
     )
@@ -129,7 +172,7 @@ def measure(client, mode, surfaces, python, model, channel, message=MESSAGE):
     if expected == NATIVE and NATIVE not in defs:
         raise ValueError('native browser not available to this session')
     for _ in range(3):
-        proposal = proposed(python, model, request)
+        proposal = generate(request)
         name = proposal.get('name')
         args = proposal.get('arguments')
         steps.append(name if isinstance(name, str) and name in defs else 'unavailable' if name else 'invalid')
@@ -211,7 +254,7 @@ def measure(client, mode, surfaces, python, model, channel, message=MESSAGE):
     return result
 
 
-def run(python, model, mode, corpus='pilot'):
+def run(python, model, mode, corpus='pilot', reuse_model=False):
     if (
         not __debug__
         or os.environ.get('OC_DISPOSABLE_TEST') != 'yes'
@@ -219,7 +262,7 @@ def run(python, model, mode, corpus='pilot'):
     ):
         raise ValueError('requires dedicated test host and explicit mode')
     root = Path(__file__).resolve().parents[1]
-    with TemporaryDirectory() as tmp:
+    with TemporaryDirectory() as tmp, choices(python, model, reuse_model) as generate:
         home = Path(tmp) / 'host'
         with test_host(home, root, settings=dict(execution_mode=mode), discover=True) as provider:
             for tools in (
@@ -229,7 +272,7 @@ def run(python, model, mode, corpus='pilot'):
                     client = Task(home)
                     token = set_session_vars(session_id=client.id, session_key=client.id, **ROUTES[channel])
                     try:
-                        row = measure(client, mode, tools, python, model, channel, message)
+                        row = measure(client, mode, tools, generate, channel, message)
                     finally:
                         clear_session_vars(token)
                         client.end()
@@ -239,4 +282,10 @@ def run(python, model, mode, corpus='pilot'):
 
 
 if __name__ == '__main__':
-    run(*sys.argv[1:])
+    parser = argparse.ArgumentParser()
+    parser.add_argument('python')
+    parser.add_argument('model')
+    parser.add_argument('mode', choices=['native', 'independent'])
+    parser.add_argument('corpus', nargs='?', default='pilot', choices=['pilot', 'visible'])
+    parser.add_argument('--reuse-model', action='store_true')
+    run(**vars(parser.parse_args()))

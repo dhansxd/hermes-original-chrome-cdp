@@ -244,3 +244,12 @@ main python -Bu tests/main_monitor.py "$lab/engine"
 ```
 
 Periksa `view-layout.png` dan `view-private.png` di HOME core: tombol Jeda dan Stop terlihat, sasaran tugas berbeda dari tab yang dipilih, tidak ada teks penanda atau isian, visual kosong pada langkah privat. Ulangi rangkaian mini_chrome, continuity_chrome, private_boundary_chrome dan main_channels --interruptions. [Batas cakupan](G4.md).
+
+### V04/V38 · Protokol pembanding model lokal (sebelum melihat hasil 4B)
+
+Hipotesis: kegagalan memilih alat pada H3 mungkin bergantung pada kemampuan model, bukan hanya penempatan alat di katalog. Pertahankan plugin dari 84d7bbb, instruksi, urutan skema, tiga konfigurasi, aturan parser, urutan kanal dan [corpus yang sama](../../tests/selection-visible-id.json) (SHA-256 6d5dd4ec6cccfa3f861d0f9cfe454d8274847833cc96d33f627bad91354f39a8). Corpus untuk perbandingan berpasangan, **bukan holdout**. Tidak memakai akun atau penyedia pengguna.
+
+- A: Qwen3-0.6B 4-bit dari G1. B: [Qwen3-4B-Instruct-2507 4-bit MLX](https://huggingface.co/mlx-community/Qwen3-4B-Instruct-2507-4bit/tree/50d427756c6b1b2fe0c0a10f67fbda1fc8e82c1b), data saja, model.safetensors SHA-256 2a73c6c248601ab904e035548abd8e6abb65ea27dcb5f342fb0a8910eb44173f. Tidak memuat kode dari repo model. MLX 0.33.0, mlx-lm 0.32.2, transformers 5.27.1. Tiap model memakai template bawaan, tanpa thinking, batas 180 token, pengaturan sampling sama.
+- Opsi --reuse-model mengisolasi satu proses inferensi lokal per mode. Hanya bobot dimuat sekali, percakapan dan sesi host baru untuk setiap kasus. Setiap inferensi menerima permintaan lengkap, tanpa cache percakapan atau koreksi. Bandingkan seluruh CSV A dengan pengukuran proses dingin sebelumnya sebelum menafsirkan B. Jika berbeda, hentikan perbandingan dan cari penyebab. Bukan pengukuran waktu mulai.
+- Masing-masing tiga seri × 30 kasus. **30/30 writer tiap seri dan nol perpindahan** tetap wajib. Laporkan juga url, minimal, resolved dan host_exact; normalisasi bukan pengganti writer. Jangan jumlahkan kelulusan lintas seri atau mengganti hasil A dengan B. Tetap catat kegagalan. Tidak mengeksekusi usulan model. Uji langsung example.com dengan main_engine terpisah dari corpus. Bukan bukti percakapan lengkap, perangkat fisik atau seluruh model.
+- Jalankan prosedur katalog Main di atas di dua direktori pengukuran berbeda, dengan lokasi model yang sesuai dan --reuse-model setelah visible. Tidak ada instalasi model di runtime plugin.
