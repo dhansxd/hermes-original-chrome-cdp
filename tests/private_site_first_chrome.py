@@ -10,6 +10,7 @@ from unittest.mock import Mock
 from isolated_chrome import browser, server
 from private_chrome import local_tls
 from private_outcome_chrome import Site, finish_on_site
+from private_window import wait
 from test_receipt import Store
 
 from original_engine.distribution import Distribution
@@ -25,6 +26,7 @@ def render_in_place(wire, target, case):
         'modal': '<dialog open aria-modal="true"><button>Close</button></dialog>',
         'ambiguous': '<h2>Dashboard</h2>',
         'password_visible': '<input type="password">',
+        'frame_pending': '<iframe src="/otp"></iframe>',
     }
     html = '<h1>Dashboard</h1><p aria-label="Account">Example</p>' + panels[case]
     sid = wire.call('Target.attachToTarget', {'targetId': target, 'flatten': True})['sessionId']
@@ -36,6 +38,11 @@ def render_in_place(wire, target, case):
         )
         reply = wire.call('Runtime.evaluate', {'expression': expression, 'returnByValue': True}, sid)
         assert reply['result'].get('value') is True
+        if case == 'frame_pending':
+            wait(lambda: wire.call('Runtime.evaluate', {
+                'expression': "frames[0]?.document.querySelector('input')?.checkVisibility()",
+                'returnByValue': True,
+            }, sid)['result'].get('value'))
         assert wire.call('Page.getFrameTree', {}, sid)['frameTree']['frame']['loaderId'] == frame['loaderId']
     finally:
         wire.call('Target.detachFromTarget', {'sessionId': sid})
@@ -72,7 +79,7 @@ def check_case(lab, origin, root, python, index, case, expected):
             def present(request):
                 seen.append(request)
                 assert task.pending is request and relay.private_phase and not relay.clients
-                if case in ('same_document', 'modal', 'ambiguous', 'password_visible'):
+                if case in ('same_document', 'modal', 'ambiguous', 'password_visible', 'frame_pending'):
                     render_in_place(lab.control, target, case)
                 elif case != 'no_result':
                     finish_on_site(lab.control, target, origin, '/wrong' if case == 'wrong' else '/done')
@@ -85,6 +92,11 @@ def check_case(lab, origin, root, python, index, case, expected):
                 if case in ('no_result', 'no_proof', 'missing_account', 'modal', 'password_visible'):
                     assert request.status == 'waiting'
                     request.receive('owner', 'cancel')
+                if case == 'frame_pending':
+                    assert request.status == 'waiting' and not request.done.is_set()
+                    finish_on_site(lab.control, target, origin)
+                    wait(lambda: request.poll_site() or request.done.is_set())
+                    assert request.status == 'site_changed'
                 if case == 'changed_again':
                     assert request.status == 'site_changed'
                     finish_on_site(lab.control, target, origin, '/wrong')
@@ -113,6 +125,7 @@ def run(runtime):
     scenarios = {
         'idle': 'verified',
         'same_document': 'verified',
+        'frame_pending': 'verified',
         'modal': 'cancelled',
         'password_visible': 'cancelled',
         'ambiguous': 'ambiguous',

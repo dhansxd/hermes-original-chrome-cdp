@@ -215,11 +215,9 @@ def leave_private(task, url):
 _FRESH = with_surfaces(r"""(()=>{
  if(self!==top||document.readyState!=='complete'||document.prerendering||
     !['https:','http:'].includes(location.protocol)||document.wasDiscarded)return null;
- const privateFields=document.querySelectorAll('input[type=password],input[autocomplete~=one-time-code i],input[autocomplete~=new-password i],input[autocomplete~=current-password i]');
- if([...privateFields].some(n=>n.value.length))return null;
- const state={ready:document.readyState,elements:document.querySelectorAll('button,a,input').length};
- if(__SURFACES__(document).blocked)state.interruption='dialog_pending';
- return state;
+ const layers=__SURFACES__(document);
+ if([...document.querySelectorAll(layers.privateInputs)].some(n=>n.value.length))return null;
+ return layers.summary();
 })()""")
 
 
@@ -561,7 +559,7 @@ _BIND = with_surfaces(r"""spec => {
        (!form || !tagged(first,'new-password') ||
         associated.some(n=>n!==first && n.type==='password' && visible(n))))return false;
     const layers=__SURFACES__(document);
-    if(layers.shadowPrivate)return false;
+    if(layers.shadowPrivate||layers.embeddedPrivate)return false;
     if(layers.blocked){
       const modal=layers.front();
       if(!modal || !modal.matches('dialog[open],[role=dialog],[aria-modal=true]') ||

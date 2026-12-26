@@ -429,7 +429,8 @@ class Task:
                 if interruption:
                     result['state']['interruption'] = interruption
                 elif (
-                    result['state'].get('interruption') and self.router.dialog_preferences and self._active()
+                    result['state'].get('interruption') == 'dialog_pending'
+                    and self.router.dialog_preferences and self._active()
                 ):
                     # Navigation is complete, but page activity must wait until all choices have proof.
                     try:

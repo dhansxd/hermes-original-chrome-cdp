@@ -225,15 +225,13 @@ _PROOF = with_surfaces(r"""spec=>{
  });
  const layers=__SURFACES__(document);
  if(layers.blocked)return 'dialog_pending';
- if(layers.shadowPrivate)return 'verification_pending';
- const fields='input[type=password],input[autocomplete~=one-time-code i],input[autocomplete~=new-password i],input[autocomplete~=current-password i]';
+ if(layers.privateControls())return 'verification_pending';
  // Showing a filled password as text does not make the document public.
  if(spec.protectedLabels && [...document.querySelectorAll('input')].some(n=>n.value.length &&
    (spec.protectedLabels.includes(n.getAttribute('aria-label')) ||
     [...(n.labels||[])].some(label=>spec.protectedLabels.includes(label.textContent.trim())))))
    return 'verification_pending';
- if([...document.querySelectorAll(fields)].some(n=>n.value.length)||
-    visible(fields+',iframe[src*="captcha" i],iframe[title*="challenge" i]').length)
+ if([...document.querySelectorAll(layers.privateInputs)].some(n=>n.value.length))
     return 'verification_pending';
  const hits=visible('h1,h2,h3,h4,h5,h6,[role=heading],[role=status]').filter(n=>
     !n.closest('form,[contenteditable=true]') && n.innerText.trim()===spec.expect);

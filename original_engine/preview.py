@@ -75,14 +75,12 @@ def display_origin(url):
 _LAYOUT_FUNCTION = with_surfaces(r"""(anchors=>{
  if(self!==top||location.protocol!=='https:'||document.prerendering||document.wasDiscarded||
     document.readyState!=='complete'||document.contentType!=='text/html'||!document.body)return null;
- const protectedContent='input[type=password],input[autocomplete~=one-time-code i],'+
-   'input[autocomplete~=current-password i],input[autocomplete~=new-password i],'+
-   'input[autocomplete^="cc-" i],[contenteditable]:not([contenteditable=false]),'+
+ const protectedContent='input[autocomplete^="cc-" i],[contenteditable]:not([contenteditable=false]),'+
    'iframe,frame,object,embed,dialog[open],[aria-modal=true],[role=dialog],[role=alertdialog]';
  if(document.querySelector(protectedContent)||document.designMode==='on'||
     document.getElementsByTagName('*').length>12000)return null;
  const layers=__SURFACES__(document);
- if(layers.blocked||layers.shadowLayout)return null;
+ if(layers.blocked||layers.shadowLayout||document.querySelector(layers.privateInputs))return null;
  for(const n of document.querySelectorAll('textarea,input:not([type=hidden])')){
    if(n.value&& !['button','submit','radio','checkbox','reset'].includes(n.type))return null;
  }
@@ -294,9 +292,8 @@ _CHECKPOINT = with_surfaces(r"""async ([nonce,returning,count])=>{
        return null;
      names.push([n.getAttribute('name'),n.getAttribute('title')]);
    }
-   if(returning&&(layers.blocked||layers.shadowPrivate||
-       document.querySelector('dialog[open],[aria-modal=true],[role=alertdialog],'+
-          'input[type=password],input[autocomplete~=one-time-code i]')))return null;
+   if(returning&&(layers.blocked||layers.privateControls()||
+       document.querySelector('dialog[open],[aria-modal=true],[role=alertdialog],'+layers.privateInputs)))return null;
    const found=layers.accounts();
    if(!found.length)return count?JSON.stringify([null,names]):'';
    if(found.length!==1)return null;

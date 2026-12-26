@@ -63,9 +63,14 @@ _SURFACES = r"""((doc,identifyFrame=false)=>{
   const scopes=[doc], surfaces=new Set(), embeds=[], visited=new Set([doc]);
   const across=selector=>scopes.flatMap(scope=>[...scope.querySelectorAll(selector)]);
   const accounts=()=>across('[aria-label="Account"],[aria-label="Akun"]');
-  const protectedFields='input[type=password],input[autocomplete~=one-time-code i],'+
-    'input[autocomplete~=new-password i],input[autocomplete~=current-password i],'+
-    'iframe[src*="captcha" i],iframe[title*="challenge" i]';
+  // Match whole autocomplete tokens, including a section or billing prefix.
+  // A revealed password can be a text field. Do not inspect values for this guard.
+  const privateInputs='input[type=password],:is(input,textarea,select):is('+
+    '[autocomplete~=one-time-code i],[autocomplete~=new-password i],[autocomplete~=current-password i],'+
+    '[autocomplete~=cc-number i],[autocomplete~=cc-csc i],[autocomplete~=cc-exp i],'+
+    '[autocomplete~=cc-exp-month i],[autocomplete~=cc-exp-year i])';
+  const protectedFields=privateInputs+',iframe[src*="captcha" i],iframe[title*="challenge" i]';
+  const hasPrivate=scope=>[...scope.querySelectorAll(protectedFields)].some(visible);
   let shadowPrivate=false, shadowLayout=false;
   const candidates=dialogs+','+other;
   const parent=v=>v.assignedSlot||v.parentElement||v.getRootNode().host;
@@ -159,14 +164,16 @@ _SURFACES = r"""((doc,identifyFrame=false)=>{
   for(const scope of scopes){
     scan(scope,scopes,surfaces);
     if(scope===doc)continue;
-    if(!shadowPrivate)shadowPrivate=[...scope.querySelectorAll(protectedFields)].some(visible);
+    if(!shadowPrivate)shadowPrivate=hasPrivate(scope);
     if(!shadowLayout)shadowLayout=!!scope.querySelector('input,textarea,[contenteditable],iframe,object,embed');
   }
   // A decision in a reachable frame blocks the page and sibling frames.
   // Never mix embedded labels, controls, accounts or evidence into the parent.
   let embedded=false, decisionFrame=null, embeddedPrivate=false;
   for(const scope of embeds){
-    if(identifyFrame && [...scope.querySelectorAll(protectedFields)].some(visible))embeddedPrivate=true;
+    // Identifying the owner of a dialog is optional. Waiting for a private
+    // field in a visible, reachable child is not. Only the boolean propagates.
+    if(!embeddedPrivate)embeddedPrivate=hasPrivate(scope);
     if(scan(scope,embeds).size){
       // Only a configured frame lookup needs to distinguish owners. A second
       // active document or a nested owner must not be treated as the first one.
@@ -234,8 +241,15 @@ _SURFACES = r"""((doc,identifyFrame=false)=>{
       v===n || encloses(v,n) || (!encloses(n,v)&&encloses(n,hits[j]))));
     return top.length===1?top[0]:null;
   }
-  const privateControls=()=>shadowPrivate || embeddedPrivate || [...doc.querySelectorAll(protectedFields)].some(visible);
-  return {nodes,blocked,embedded,decisionFrame,title,referenced,heading,notices,front,center,point,privateControls,shadowPrivate,shadowLayout,accounts,inside,parts,visible,across,encloses};
+  const privateControls=()=>shadowPrivate || embeddedPrivate || hasPrivate(doc);
+  const summary=()=>{
+    const state={ready:doc.readyState,elements:doc.querySelectorAll('button,a,input').length};
+    if(blocked)state.interruption='dialog_pending';
+    else if(privateControls())state.interruption='private_or_verification';
+    return state;
+  };
+  return {nodes,blocked,embedded,decisionFrame,title,referenced,heading,notices,front,center,point,
+    privateControls,privateInputs,embeddedPrivate,shadowPrivate,shadowLayout,summary,accounts,inside,parts,visible,across,encloses};
 })"""
 
 

@@ -4,11 +4,7 @@ from .surfaces import with_surfaces
 
 DOM = with_surfaces(r"""(spec => {
   const surfaces=__SURFACES__;
-  if(spec.mode==='summary'){
-    const state={ready:document.readyState,elements:document.querySelectorAll('button,a,input').length};
-    if(surfaces(document).blocked)state.interruption='dialog_pending';
-    return state;
-  }
+  if(spec.mode==='summary')return surfaces(document).summary();
   const visible = n => n.checkVisibility({opacityProperty:true,visibilityProperty:true})
       && !n.closest('[hidden],[aria-hidden="true"],[inert]');
   const find = (root,selector) => [...root.querySelectorAll(selector)].filter(visible);
@@ -118,8 +114,7 @@ DOM = with_surfaces(r"""(spec => {
     if(spec.mode==='page'&&!title)return {status:'dialog_pending',origin:page.origin,document:page.document};
     return status('dialog_pending');
   }
-  if (layers.shadowPrivate || find(document,'input[type=password],input[autocomplete~=one-time-code i],iframe[src*="captcha" i]').length)
-    return status('private_or_verification');
+  if(layers.privateControls())return status('private_or_verification');
   if (spec.mode==='page') return {status:'page',page};
   const previous=spec.page;
   if (page.origin!==previous.origin || page.frame!==previous.frame || page.parent!==previous.parent) return status('origin_changed');
@@ -235,9 +230,7 @@ DOM = with_surfaces(r"""(spec => {
   if(!title)return query(document,location,performance,innerWidth);
   if(outer.blocked && (!framedChoice || outer.nodes.length || !outer.decisionFrame))
     return status('dialog_pending');
-  if(outer.shadowPrivate || find(document,'input[type=password],input[autocomplete~=one-time-code i],iframe[src*="captcha" i]').length)
-    return status('private_or_verification');
-  if(framedChoice && (location.protocol!=='https:' || outer.privateControls()))
+  if(outer.privateControls() || (framedChoice && location.protocol!=='https:'))
     return status('private_or_verification');
   const frames=(framedChoice ? outer.across('iframe[title]').filter(outer.visible) :
     find(document,'iframe[title]')).filter(n=>n.title===title);
