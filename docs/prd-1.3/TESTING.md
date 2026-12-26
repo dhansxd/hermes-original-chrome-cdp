@@ -1202,7 +1202,7 @@ Harapkan `resumed` hanya untuk anonymous dan account, `reconcile` untuk new_docu
 
 ### V11 dan V13 · Pemeriksaan editor melalui paket
 
-H1–H4, satu HOME uji bersih per perintah. Main memasang paket hanya di workspace sementara melalui PackageView. Uji memilih fungsi pemeriksa dari paket lama, bukan menjalankan kelas pengunggah di live_tiktok_upload.
+H1–H4, satu HOME uji bersih per perintah. Main memasang paket hanya di workspace sementara melalui PackageView. Uji memilih fungsi pemeriksa dari paket lama, bukan menjalankan kelas pengunggah. Inventaris memakai salinan terpasang sementara dari manifest asli, terpisah dari pengujian modul dengan origin HTTPS loopback.
 
 ```bash
 fresh_probe main python -Bu tests/main_editor_read.py "$lab/engine"
@@ -1212,7 +1212,7 @@ for check in intent_chrome catalog_chrome jobs_chrome; do
 done
 ```
 
-Harapkan ready=2, wrong_account=1, missing_account=1, busy=1, different_step_denied=1, revoked=1, revoked_in_flight=3, late_menu_opens=0, private_denied=1, file_changes=0, posts=0, module_unchanged=true. V18: izin dicabut sebelum worker menerima permintaan, termasuk saat izin pengganti berbeda maupun sama. Hanya panggilan baru yang bisa memakai izin baru. Regresi jobs_chrome memakai fungsi penghitung lokal sesuai tes G3, bukan inferensi. Hasil ini bukan bukti akun sosial nyata.
+Harapkan unchanged_manifests: packages=5, legacy=1, controls=22, steps=18, origin_steps=22. YouTube: ready=2, separate_grants=2, denied=9, file_changes=0, submits=0. TikTok: ready=2, wrong_account=1, missing_account=1, busy=1, different_step_denied=1, revoked=1, revoked_in_flight=3, late_menu_opens=0, private_denied=1, file_changes=0, posts=0, module_unchanged=true. V18: izin dicabut sebelum worker menerima permintaan, termasuk saat izin pengganti berbeda maupun sama. Hanya panggilan baru yang bisa memakai izin baru. Regresi jobs_chrome memakai fungsi penghitung lokal sesuai tes G3, bukan inferensi. Hasil ini bukan bukti akun sosial nyata.
 
 ### T40 · Inventaris calon kode tanpa instalasi
 

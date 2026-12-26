@@ -16,13 +16,13 @@ LULUS = bukti pada ruang lingkup skenario di bawah. PARSIAL = ada pengujian teta
 | V10 | TERHALANG | Dilewati atas instruksi Dani. Tidak ada koneksi SSH ke perangkat uji. Jangan hitung sebagai lulus. |
 | V11 | LULUS | [Pemeriksaan editor](G3.md#memeriksa-kesiapan-editor-tanpa-memilih-berkas): modul TikTok 1.1 lewat act di empat pin dengan origin lokal. [G3](G3.md) intent_chrome: 4 rute via act, 3 draf, 0 publikasi. Workflow submit yang terlalu luas tidak dijalankan. |
 | V12 | LULUS | catalog_chrome kontrol berpindah → dom_repair, verifikasi hasil tanpa memulai ulang workflow. reuse_chrome mengubah DOM tepat sebelum pengiriman, 12 kasus, tanpa replay. |
-| V13 | LULUS | catalog_chrome duplikat dan salah akun; variant_chrome menolak frame asing/ambigu; private_chrome konfirmasi dan label ganda, target hilang. |
+| V13 | LULUS | [Editor Studio](G3.md#pemeriksaan-kanal-dan-editor-studio): sembilan hasil negatif dibedakan tanpa memilih berkas. catalog_chrome duplikat dan salah akun; variant_chrome menolak frame asing/ambigu; private_chrome konfirmasi dan label ganda, target hilang. |
 | V14 | LULUS | [G3](G3.md) late_submit_chrome: client habis waktu setelah POST, pemeriksaan lintas tugas, bukti terlambat. Enam perubahan ditolak. Tepat satu POST di situs lokal. |
 | V15 | LULUS | Kandidat pertama dan promosi dokumen berikutnya; 30/30 pemakaian ulang cocok, tanpa menyimpan nilai periode. |
 | V16 | LULUS | [G3](G3.md) variant_layout dan variant_chrome: layout dan ikon, locale, SPA dalam dokumen yang sama, dua origin/rute, karantina duplikat, versi baik tetap aktif. |
 | V17 | LULUS | test_catalog_router kebijakan pause/forget dan pencabutan saat perbaikan mendahului observasi lama, impor tidak aktif, data efek terpisah. Tidak merekam tab di luar tugas. |
 | V18 | LULUS | [Pencabutan saat pengiriman](G3.md#pencabutan-izin-sebelum-langkah-langsung-dimulai): 0/12 pembukaan menu terlambat pada empat pin. Snapshot di test_catalog_router dan test_site_automation: update, revoke, hapus, instalasi ulang dan restore. |
-| V19 | LULUS | Kedua format di jobs_chrome; digest, lookup tanpa import, restore dan paket baru di suite katalog. |
+| V19 | LULUS | [Lima paket dan satu katalog legacy](G5.md#inventaris-lima-paket-dan-katalog-legacy): 22 kontrol, 18 fungsi, dua format dalam satu workspace sementara per pin. Kedua format di jobs_chrome; digest, lookup tanpa import, restore dan paket baru di suite katalog. |
 | V20 | LULUS | [G3](G3.md) intent_chrome tiga tugas, satu draf, nilai baru tanpa salinan atau jadwal. jobs_chrome jalur kode nol panggilan model. |
 | V21 | LULUS | test_job_boundaries tiket tunggal dan pemilik; jobs_chrome satu pemanggilan model uji, nol pada jalur kode, outage ditahan. |
 | V22 | LULUS | test_site_automation pilihan profil dan ganti akun; scheduled_main 8 kombinasi, pause dan ID penjadwalan tetap. |
