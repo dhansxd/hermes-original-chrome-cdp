@@ -429,3 +429,15 @@ Masing-masing versi memakai tab baru: 500, 2.000 lalu 10.000 div di induk, terma
 - Pakai --eager pada main_selection, probe_visible dan report_visible. Jalankan kontrol transport di keempat pin. Uji permintaan individual main_selection --offline pada H3 A/B; hanya skrip tetap menuju example.com setelah pemeriksaan usulan. Uji corpus H3 seperti di atas **tanpa menjalankan keluaran**; model, hash corpus, bahasa, kanal, skema dari Main dan suhu tetap. Satu usulan per sesi langsung, tidak ada langkah pencarian atau retry. Simpan keluaran tereduksi dengan penanda direct.
 - Tiga seri terpisah pada tiap model: native campuran, mandiri browser, mandiri campuran. Model harus memilih penulis yang benar 30/30 **di setiap seri** dengan nol usulan penulis lawan. Ukur juga URL, navigasi minimal, hasil parser dan argumen persis. Jangan menaikkan status V38 bawaan walau pengaturan tambahan ini lulus. Bandingkan dengan SELECTION-NESTED-06 dan SELECTION-CURRENT-4B. Tingginya skor penulis tanpa argumen sah tidak cukup untuk menyarankan perubahan konfigurasi.
 - Bila diperlukan, uji panduan langsung **hanya** saat "off" eksplisit dalam salinan terpisah. Jangan mengubah panduan bawaan. Sebelum adopsi, wajib ada perbaikan pada navigasi minimal tanpa penurunan jumlah kelima metrik pada satu seri pun di kedua model, tanpa tambahan usulan penulis lain dan tanpa regresi navigasi individual. Catat perubahan per kasus, buat ulang hash masukan bawaan dan periksa kontrol kedua jalur.
+
+### V39 · Katalog hidup di situs publik
+
+Perlu Google Chrome dan akses HTTPS ke www.iana.org saja. Tidak ada akun, unggahan, konsol model atau input formulir. Untuk setiap pin H3/H4, gunakan dua HOME terpisah dan profil Chrome baru. Jangan jalankan dua profil pada direktori data yang sama.
+
+```bash
+labrun core python tests/reveal_chrome.py "$lab/engine"
+main python tests/main_public_catalog.py "$lab/engine"
+main python tests/main_public_catalog.py "$lab/engine" --eager
+```
+
+[Penguji](../../tests/main_public_catalog.py) memanggil aksi tetap lewat dispatcher, menguji lagi setelah pemuatan ulang plugin dalam proses yang sama, serta memeriksa jumlah dan status kontrol lewat capabilities. Periksa URL, judul dan pertambahan riwayat tepat satu pada setiap navigasi. Tautan ketiga harus berada di bawah layar saat mulai. Bila halaman berubah atau label menjadi ambigu, jangan mengganti tujuan secara otomatis. Situs tidak dipakai untuk corpus pemilihan alat.
