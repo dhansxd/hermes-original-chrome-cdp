@@ -53,8 +53,13 @@ def covered(lab, pane, sid, js, *, freeze=False):
     before = lab.pages()
     wire('Target.activateTarget', dict(targetId=pane))
     wait(lambda: js('!document.hidden'))
-    js("""window.sawCover=window.sawFreeze=false;
-          document.addEventListener('visibilitychange',e=>{if(e.isTrusted&&document.hidden)sawCover=true});
+    js("""window.sawCover=window.sawFreeze=window.sawResume=window.sawReturn=false;
+          document.addEventListener('visibilitychange',e=>{
+             if(!e.isTrusted)return;
+             if(document.hidden)sawCover=true;
+             else if(sawCover)sawReturn=true;
+          });
+          document.addEventListener('resume',e=>{if(e.isTrusted&&sawFreeze)sawResume=true});
           document.addEventListener('freeze',e=>{if(e.isTrusted)sawFreeze=true});void 0""")
     wire(
         'Runtime.evaluate',
@@ -80,9 +85,9 @@ def covered(lab, pane, sid, js, *, freeze=False):
             wire('Page.setWebLifecycleState', dict(state='active'), sid)
         wire('Target.closeTarget', dict(targetId=cover))
         wire('Target.activateTarget', dict(targetId=pane))
-    wait(lambda: js('!document.hidden'))
+    wait(lambda: js('!document.hidden && sawReturn'))
     if freeze:
-        assert js('sawFreeze')
+        assert js('sawFreeze && sawResume')
 
 
 def delayed_return(lab, channel, case):

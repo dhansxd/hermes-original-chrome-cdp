@@ -145,6 +145,8 @@ def exercise(app, identity, lab, case):
         release.set()
         wire('Target.closeTarget', {'targetId': tab})
         app.launches.drop(identity.start)
+        # Acknowledging close is not the same as retiring the window.
+        wait(lambda: tab not in lab.pages())
 
 
 @contextmanager
