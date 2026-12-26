@@ -35,7 +35,7 @@ def visible(surfaces):
     }
 
 
-def call(client, surfaces, name, **args):
+def call(client, surfaces, name, /, **args):
     result = handle_function_call(
         name,
         args,
@@ -64,6 +64,7 @@ def run(engine):
         inspect=0,
         writer_denied=0,
         scope_denied=0,
+        wrong_bridge_denied=0,
         invalid_denied=0,
         url_denied=0,
     )
@@ -106,6 +107,17 @@ def run(engine):
                             denied = wrapped(client, ['terminal'], action='inspect')
                             assert denied.get('error') and not provider.sessions
                             counts['scope_denied'] += 1
+                            # A bridge envelope can name the native writer, even
+                            # when the session does not offer it. Neither an old
+                            # single call nor a mixed batch gets a browser lease.
+                            wrong = dict(name=NATIVE, arguments=dict(code='print(1)'))
+                            own = dict(name=TOOL, arguments=dict(action='open', url='https://example.com'))
+                            for payload in (dict(calls=[wrong]), wrong, dict(calls=[own, wrong])):
+                                rejected = call(client, surfaces, 'tool_call', **payload)
+                                assert rejected.get('error') and not rejected.get('success')
+                                assert not provider.sessions and not provider.independent
+                                assert not provider.profile_choices and lab.pages() == before
+                                counts['wrong_bridge_denied'] += 1
                             found = call(client, surfaces, 'tool_search', queries=[TOOL])
                             assert TOOL in found['results'][0]['matches']
                             counts['search'] += 1
