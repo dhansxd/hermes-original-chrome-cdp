@@ -1045,3 +1045,14 @@ Periksa `telegram_adapter_payloads`, `raw_markers`, `spent_launch`, `argv_missed
 Entrypoint `tests/telegram_phone_panel.py` menerima direktori Distribution, path JSON dan flag eksplisit `--send-one`. Masukan standar harus pipe privat berisi dua baris: ID akun pemilik yang telah diverifikasi, kemudian token bot terkait. Keduanya dipasok oleh proses induk dari sumber lokal terotorisasi, bukan argumen, pesan chat, riwayat shell atau variabel konfigurasi uji. Jangan salin token ke repositori atau mencetak isi pipe. Uji dijalankan dengan `OC_DISPOSABLE_TEST=yes` hanya pada HOME baru.
 
 Pengujian membuka lima tab example.com di Chrome terpisah, memakai dispatcher dan adapter Telegram pin host, mengecek nama dan ID bot lalu mengirim tautan. Gateway harian tidak dimulai ulang atau diambil alih. Buka dari DM di HP, pilih tab berbeda, Jeda, Lanjutkan tugas, Hentikan tugas. Periksa hasil pada Mac: lima tab, pratinjau, urutan perintah, target agen, sesi dan tab awal setelah cleanup. Jika pengiriman sudah dimulai dan hasil belum diketahui, **jangan ulangi**. Hentikan putaran tanpa menyatakan interaksi yang tidak tercatat sebagai sukses.
+
+### V44 dan V47 · Stop dari panel sebelum akhir giliran
+
+Jalankan untuk setiap pin H1–H4 dari lingkungan pengembangan, terpisah dari uji HP. Gunakan `fresh_probe` dan Distribution yang sudah disiapkan di atas. Semua halaman dan endpoint pengujian di loopback, bukan Telegram pemilik. Tidak memerlukan model, token, atau pengubahan konfigurasi bot.
+
+```bash
+fresh_probe main python -B -c 'from hermes_agent.compat import install; install(); import sys, unittest; sys.path.insert(0, "tests"); unittest.main(module=None)' test_runtime_lifecycle test_continuity test_reading test_viewport test_action_envelope test_independent test_profile_live
+fresh_probe main python -Bu tests/main_panel_stop.py "$lab/engine"
+```
+
+Per pin: 112 tes unit pada 0fcba46, lima Stop, 15 tab ditutup sebelum akhir giliran, lima sesi sejawat tetap dapat digunakan, 20 permintaan terlambat ditolak. Satu penutupan yang sengaja dibuat gagal **harus** menghasilkan satu peringatan cleanup sebelum sukses di hook akhir. Periksa `cleanup_recovered=1`, `kept_deferred=1` dan exit 0. Jangan hitung cleanup pada teardown sebagai sukses Stop dini. [Hasil dan batas](G4.md#stop-sebelum-giliran-hermes-berakhir).
