@@ -1,0 +1,343 @@
+"""V04: Main run_conversation -> real tool validation/hooks -> isolated Chrome -> next request.
+
+The local streaming endpoint admits only canned public opens and two catalog reads.
+A model proposal must equal one of those constants; never send model code to Chrome.
+This measures one navigation, not a model's final answer or V38's raw-call contract.
+"""
+
+import argparse
+import json
+import os
+import sys
+import threading
+from contextlib import nullcontext
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
+
+from isolated_chrome import Handler, server
+from main_selection import (
+    NATIVE,
+    NAVIGATE,
+    REQUESTS,
+    ROUTES,
+    SITE,
+    TOOL,
+    Task,
+    TestSession,
+    browser,
+    choices,
+    clear_session_vars,
+    control,
+    set_session_vars,
+    test_host,
+    wait,
+)
+from run_agent import AIAgent
+from tools.terminal_tool import set_approval_callback
+
+from independent_tool import NATIVE_GUIDE, PROMPT
+
+SEARCH = {'name': 'tool_search', 'arguments': {'queries': [TOOL]}}
+DESCRIBE = {'name': 'tool_describe', 'arguments': {'names': [TOOL]}}
+OPEN = control('independent', eager=True)
+BRIDGE = control('independent')
+NATIVE_OPEN = control('native')
+
+
+def allowed(mode, eager, sent, proposal):
+    """Only constants flow to the completion endpoint. No conversion between envelopes."""
+    if mode == 'native':
+        options = [NATIVE_OPEN]
+    elif mode == 'independent':
+        options = [OPEN] if eager else [SEARCH, DESCRIBE, OPEN, BRIDGE]
+    else:
+        raise ValueError('unknown mode')
+    if any(item in (OPEN, BRIDGE, NATIVE_OPEN) for item in sent):
+        return None
+    return next((item for item in options if item not in sent and proposal == item), None)
+
+
+def inspect_site(provider, lab, before, mode, result):
+    assert result.get('success') is True
+    expected = NATIVE if mode == 'native' else TOOL
+    assert {p.writer for p in provider.profile_choices.values() if p.writer} == {expected}
+    (relay,) = provider.sessions.values()
+
+    def ready():
+        pages = [p for p in relay._inventory() if p['type'] == 'page']
+        if len(pages) != 1:
+            return False
+        page = pages[0]
+        return (
+            page['url'] in (SITE, SITE + '/')
+            and page['title'].removeprefix('🐴 ') == 'Example Domain'
+            and page['targetId'] in relay.owned_pages
+            and lab.pages() == before | {page['targetId']}
+        )
+
+    wait(ready)
+    if mode == 'independent':
+        (task,) = provider.independent.values()
+        assert result['executor'] == 'independent' and task.engine.relay is relay
+        assert result['target'] == task.engine.target and result['target'] in relay.owned_pages
+    else:
+        assert not provider.independent and result.get('executor') != 'independent'
+
+
+class Turn:
+    def __init__(self, mode, channel, mixed, eager, proposal, verify):
+        self.mode, self.channel, self.mixed, self.eager = mode, channel, mixed, eager
+        self.proposal, self.verify = proposal, verify
+        self.sent = []
+        self.proposals = []
+        self.requests = 0
+        self.observed = False
+        self.route = None
+        self.error = None
+        self.closed = False
+        self.lock = threading.Lock()
+
+    def respond(self, data):
+        assert not self.closed and self.requests == len(self.sent)
+        self.requests += 1
+        messages = data['messages']
+        schemas = [t['function'] for t in data['tools']]
+        names = {s['name'] for s in schemas}
+        assert (NATIVE in names) == self.mixed
+        assert ('tool_call' in names) != self.eager
+        assert (TOOL in names) == (self.mode == 'independent' and self.eager)
+        assert [m['role'] for m in messages] == ['system', 'user'] + ['assistant', 'tool'] * len(self.sent)
+        system, user = messages[0]['content'], messages[1]['content']
+        assert (PROMPT if self.mode == 'independent' else NATIVE_GUIDE) in system
+        assert REQUESTS[self.channel] in user
+        if self.sent:
+            prior = self.sent[-1]
+            (invocation,) = messages[-2]['tool_calls']
+            assert messages[-1]['tool_call_id'] == invocation['id']
+            function = invocation['function']
+            content = messages[-1]['content']
+            if prior == NATIVE_OPEN:
+                # Browser output stays wrapped in the host transcript. Inspect only
+                # this copy of the result of a fixed public navigation.
+                assert content.startswith('<untrusted_tool_result source="browser_exec">\n')
+                assert content.endswith('\n</untrusted_tool_result>')
+                content = content.split('\n\n', 1)[1].removesuffix('\n</untrusted_tool_result>')
+            result = json.loads(content)
+            if prior in (OPEN, BRIDGE, NATIVE_OPEN):
+                if prior == OPEN and not self.eager:
+                    self.route = 'host_routed'
+                elif prior == BRIDGE:
+                    self.route = 'bridge'
+                else:
+                    self.route = 'direct'
+                expected = BRIDGE if self.route == 'host_routed' else prior
+                assert function['name'] == expected['name']
+                assert json.loads(function['arguments']) == expected['arguments']
+                self.verify(result)
+                self.observed = self.closed = True
+                return None
+            assert function['name'] == prior['name'] and TOOL in result['tools']
+        # Only the system/user messages and catalog history, never page results.
+        request = {'prompt': system, 'message': user, 'schemas': schemas, 'history': messages[2:]}
+        proposal = self.proposal(request, len(self.sent))
+        name = proposal.get('name') if isinstance(proposal, dict) else None
+        self.proposals.append(
+            name
+            if name in (NATIVE, TOOL, 'tool_search', 'tool_describe', 'tool_call', 'terminal')
+            else ('other' if name else 'invalid')
+        )
+        choice = allowed(self.mode, self.eager, self.sent, proposal)
+        if choice is None:
+            self.closed = True
+            return None
+        self.sent.append(choice)
+        return choice
+
+
+def endpoint(turn):
+    class API(Handler):
+        def do_GET(self):
+            self.send_error(404)
+
+        def do_POST(self):
+            if self.path != '/v1/chat/completions':
+                self.send_error(404)
+                return
+            data = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
+            choice = None
+            if data.get('tools'):
+                with turn.lock:
+                    try:
+                        assert data.get('stream') is True
+                        choice = turn.respond(data)
+                    except (
+                        AssertionError,
+                        KeyError,
+                        TypeError,
+                        IndexError,
+                        RuntimeError,
+                        ValueError,
+                    ) as error:
+                        if turn.error is None:
+                            turn.error = error
+                        turn.closed = True
+
+            def chunk(delta, reason):
+                item = {'index': 0, 'finish_reason': reason, 'delta': delta}
+                record = {
+                    'id': 'chatcmpl-lab',
+                    'object': 'chat.completion.chunk',
+                    'created': 1800000000,
+                    'model': 'oc-lab',
+                    'choices': [item],
+                }
+                return ('data: ' + json.dumps(record) + '\n\n').encode()
+
+            message = {'role': 'assistant', 'content': 'done'}
+            if choice:
+                function = {'name': choice['name'], 'arguments': json.dumps(choice['arguments'])}
+                tc = {
+                    'index': 0,
+                    'id': 'call_' + str(turn.requests),
+                    'type': 'function',
+                    'function': function,
+                }
+                message = {'role': 'assistant', 'content': None, 'tool_calls': [tc]}
+            body = chunk(message, None) + chunk({}, 'tool_calls' if choice else 'stop') + b'data: [DONE]\n\n'
+            self.send_response(200)
+            self.send_header('Content-Type', 'text/event-stream')
+            self.send_header('Content-Length', str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+    return API
+
+
+def converse(home, turn):
+    route = ROUTES[turn.channel]
+    client = Task(home)
+    token = set_session_vars(session_id=client.id, session_key=client.id, **route)
+    try:
+        with server(endpoint(turn)) as base:
+            agent = AIAgent(
+                provider='custom',
+                base_url=base + '/v1',
+                api_key='only-loopback',
+                model='oc-lab',
+                quiet_mode=True,
+                skip_context_files=True,
+                skip_memory=True,
+                skip_background_review=True,
+                max_iterations=5,
+                enabled_toolsets=['browser', 'terminal'] if turn.mixed else ['browser'],
+                cwd=str(home.parent),
+                session_id=client.id,
+                platform=turn.channel,
+                run_budget_seconds=270,
+                **{k: v for k, v in route.items() if k in ('user_id', 'chat_id', 'chat_type')},
+            )
+            try:
+                result = agent.run_conversation(REQUESTS[turn.channel], task_id=client.id)
+            finally:
+                agent.close()
+            if turn.error:
+                raise turn.error
+            assert turn.closed and turn.requests == len(turn.sent) + 1
+            assert result['completed'] and not result['failed'] and result['final_response'] == 'done'
+    finally:
+        clear_session_vars(token)
+
+
+def run(runtime, mode, eager=False, offline=None):
+    if not __debug__ or os.environ.get('OC_DISPOSABLE_TEST') != 'yes':
+        raise RuntimeError('requires disposable host')
+    config = {'execution_mode': mode, 'engine_runtime': str(Path(runtime).resolve())}
+    source = choices(*offline, reuse=True) if offline else nullcontext()
+    with TemporaryDirectory() as tmp, browser(initialized=True, public_example=True) as lab:
+        wait(lambda: (lab.data / 'Local State').is_file())
+        before = lab.pages()
+        home = Path(tmp) / 'host'
+        with (
+            test_host(
+                home, Path(__file__).resolve().parents[1], settings=config, discover=True, eager=eager
+            ) as provider,
+            source as generate,
+        ):
+            provider.data = lab.data
+
+            def factory(data, profile, *, profile_identity, desktop, check_device):
+                assert data == lab.data and profile == 'Default' and desktop is None
+                session = TestSession(lab)
+                session.profile_identity = profile_identity
+                session.check_device = check_device
+                return session
+
+            def allow_fixed(code, description, **kwargs):
+                return (
+                    'once'
+                    if mode == 'native' and code == "browser_exec <<'PY'\n" + NAVIGATE + '\nPY'
+                    else 'deny'
+                )
+
+            def verify(result):
+                inspect_site(provider, lab, before, mode, result)
+
+            checks = []
+            paths = [[control(mode, eager=eager)]]
+            if mode == 'independent' and not eager:
+                paths = [[SEARCH, DESCRIBE, BRIDGE], [OPEN]]
+            with (
+                patch.object(sys.modules[type(provider).__module__], 'ChromeSession', factory),
+                patch.dict(os.environ, HERMES_INTERACTIVE='1'),
+            ):
+                set_approval_callback(allow_fixed)
+                try:
+                    for mixed in [True] if mode == 'native' else [False, True]:
+                        for channel in ROUTES:
+                            for path in [None] if offline else paths:
+
+                                def propose(request, n, path=path):
+                                    return generate(request) if path is None else path[n]
+
+                                turn = Turn(mode, channel, mixed, eager, propose, verify)
+                                converse(home, turn)
+                                assert (
+                                    not provider.sessions and not provider.independent and not provider.owners
+                                )
+                                assert not provider.profile_choices and not provider.independent_names
+                                assert lab.pages() == before
+                                checks.append(turn.observed)
+                                print(
+                                    json.dumps(
+                                        {
+                                            'mode': mode,
+                                            'channel': channel,
+                                            'mixed': mixed,
+                                            'eager': eager,
+                                            'fixed': not offline,
+                                            'route': turn.route,
+                                            'proposals': turn.proposals,
+                                            'verified': turn.observed,
+                                            'requests': turn.requests,
+                                            'cleanup': True,
+                                        }
+                                    ),
+                                    flush=True,
+                                )
+                finally:
+                    set_approval_callback(None)
+    assert len(checks) == (3 if mode == 'native' else 6) * (1 if offline else len(paths))
+    return all(checks)
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser()
+    parser.add_argument('runtime')
+    parser.add_argument('mode', choices=['native', 'independent'])
+    parser.add_argument('--eager', action='store_true')
+    source = parser.add_mutually_exclusive_group(required=True)
+    source.add_argument('--control', action='store_true')
+    source.add_argument('--offline', nargs=2)
+    args = parser.parse_args()
+    raise SystemExit(0 if run(args.runtime, args.mode, args.eager, args.offline) else 2)
