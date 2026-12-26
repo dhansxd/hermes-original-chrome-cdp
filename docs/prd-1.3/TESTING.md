@@ -1318,6 +1318,8 @@ fresh_probe main python -B -c 'from hermes_agent.compat import install; install(
 fresh_probe main python -Bu tests/main_channels.py "$lab/engine" --interruptions --exports --webkit --telegram-adapter
 ```
 
+Pada [uji ketukan](../../tests/reading_panel.py) dengan keempat opsi di atas, periksa `late_frame_retired=true`, `old_buttons_removed=[true,true]` dan `stale_steps=0`. Perubahan jam hanya di konteks penampil uji. Periksa juga bahwa tampilan baru bekerja sesudahnya, tanpa menganggapnya sebagai bukti tidur dan bangun HP fisik. [Hasil](G4.md#umur-pratinjau-saat-layar-berhenti).
+
 [Uji panel](../../tests/panel_expiry_chrome.py) harus memberi `[true,true,true,0]` per kasus: kosong sebelum balasan dilepas, tetap kosong sesudahnya, pesan akhir sesuai, nol permintaan terlambat. Setelah penutupan normal periksa tujuh akses sesi dan tujuh tanda tangan peluncuran secara terpisah. Exit 0 memverifikasi perilaku panel dan keberhasilan pengukuran, **bukan** kelulusan V35. Jejak apa pun dari tanda tangan pembuka tetap temuan meski tugas sudah berakhir. [Hasil](G5.md#jejak-pembuka-panel-setelah-kedaluwarsa).
 
 ### V42 · Tawaran Google Password Manager

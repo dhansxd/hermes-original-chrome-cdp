@@ -39,7 +39,7 @@ Checked = scope of task delivered, not full live scenario coverage. Gates are se
 - [ ] **T35** Audit integrasi privasi · [bukti parsial](G5.md)
 - [ ] **T42** Popup lintas permukaan dan provider · [jendela bertumpuk dan restart](G4.md#tawaran-google-saat-jendela-bertumpuk-dan-setelah-restart), [Google Save dan Update](G4.md#simpan-dan-perbarui-di-google-password-manager), [interupsi sebelum Perbarui](G4.md#perubahan-saat-chrome-menawarkan-penyimpanan), [dialog di luar pilihan](G4.md#dialog-yang-tetap-terlihat-meski-dikecualikan)
 - [x] **T43** Jeda nonblokir dan kontrol tugas · [G4](G4.md)
-- [ ] **T44** Tampilan langsung dan daftar tab · [pemeriksaan profil dan Stop](G4.md#stop-saat-status-panel-memeriksa-profil), [bukti parsial](G4.md)
+- [ ] **T44** Tampilan langsung dan daftar tab · [umur pratinjau](G4.md#umur-pratinjau-saat-layar-berhenti), [pemeriksaan profil dan Stop](G4.md#stop-saat-status-panel-memeriksa-profil), [bukti parsial](G4.md)
 - [ ] **T45** Take Over dan pengembalian kendali · [bukti parsial](G4.md#ketuk-langsung-dari-pratinjau), [IANA](G5.md#ketukan-pada-situs-publik), [lintas tab](G4.md#membuktikan-ulang-tab-yang-digulir)
 - [x] **T36** Matriks kompatibilitas · [G5](G5.md)
 - [x] **T37** Latihan migrasi dan rollback · [G5](G5.md)
