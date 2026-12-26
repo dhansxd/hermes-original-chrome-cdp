@@ -15,6 +15,7 @@ from private_window import wait
 from profile_singleton_chrome import discover, identity, relay_window
 
 from original_engine.distribution import Distribution
+from original_engine.harness import EngineError
 from original_engine.native_surface import _reader
 from original_engine.panel import Panel
 from original_engine.task import Identity, Task
@@ -67,13 +68,26 @@ def place(session, left):
     session.wire.call('Browser.setWindowBounds', {'windowId': info['windowId'], 'bounds': bounds})
 
 
-def check(lab, task, origin, peer):
+def check(lab, task, origin, peer, immediate):
     target = task.perform('open', url=origin + '/passive')['target']
     surface = task.engine.surface
     assert surface.check(target) is None, surface.status
     assert evaluate(lab, task, 'actions') == []
     before = window_roles(lab)
+    intent = {'origin': origin, 'action': 'reports.open', 'label': 'Report', 'expect': 'Report ready'}
     request(lab, target)
+    if immediate:
+        # Do not pre-poll the observer: the next action can arrive while Chrome paints.
+        started = time.monotonic()
+        try:
+            outcome = task.perform('act', intent=intent)
+            reason = outcome.get('status')
+        except EngineError as error:
+            reason = str(error)
+        elapsed = round((time.monotonic() - started) * 1000)
+        count = len(evaluate(lab, task, 'actions'))
+        allowed = ('native_dialog_pending', 'native_surface_unverified')
+        print(json.dumps({'immediate_ms': elapsed, 'withheld': reason in allowed, 'actions': count}), flush=True)
     until = time.monotonic() + 4
     observed = []
     while time.monotonic() < until:
@@ -87,11 +101,15 @@ def check(lab, task, origin, peer):
     result = evaluate(lab, task, state)
     print(json.dumps({'before': before, 'during': window_roles(lab), 'status': observed, 'site': result}),
           flush=True)
+    if immediate:
+        assert count == 0 and reason in allowed, 'action not withheld during permission startup'
+        assert result == ['pending', 'default']
+        assert observed[-1] == 'native_dialog_pending'
+        return
     assert result == ['pending', 'default'], 'no pending notification request'
     assert observed[-1] == 'native_dialog_pending', 'Chrome permission not confirmed by native observer'
     panel = Panel(task, 'owner')
     try:
-        intent = {'origin': origin, 'action': 'reports.open', 'label': 'Report', 'expect': 'Report ready'}
         blocked(task, 'native_dialog_pending', 'act', intent=intent)
         blocked(task, 'native_dialog_pending', 'inspect')
         assert panel.view()['private'] and panel.view()['attention'] == 'dialog_pending'
@@ -116,7 +134,9 @@ def run():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('runtime', type=Path)
     parser.add_argument('--visible', action='store_true', required=True)
-    parser.add_argument('--peer', action='store_true', help='Exercise a second disposable profile')
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--peer', action='store_true', help='Exercise a second disposable profile')
+    mode.add_argument('--immediate', action='store_true', help='Try the next action before polling the UI')
     args = parser.parse_args()
     if not __debug__ or sys.platform != 'darwin' or os.getenv('OC_DISPOSABLE_TEST') != 'yes':
         raise RuntimeError('requires a disposable Mac test home')
@@ -140,7 +160,7 @@ def run():
                 place(session, 0)
             task = Task(Identity(workspace, 'owner', 'permission', 'local', 'Default'), python, session)
             try:
-                check(lab, task, origin, peer)
+                check(lab, task, origin, peer, args.immediate)
             finally:
                 task.stop()
 
