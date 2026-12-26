@@ -1460,3 +1460,17 @@ fresh_probe main python -Bu tests/main_channels.py "$lab/engine" --interruptions
 ```
 
 Periksa satu navigasi tepat dan nol navigasi dari ketukan lama pada dua tugas. Pisahkan jejak izin sesi, ID publik pemberitahuan dan tanda tangan pembuka. Pada dispatcher periksa `linked_forms=2`, Jeda dan Stop, dua sesi lain utuh, nol operasi penyimpanan terlambat. Lulusnya perilaku tidak meluluskan V35. [Bukti](G5.md#regresi-formulir-di-panel).
+
+### V47 · Stop saat langkah belum dijawab
+
+Dari direktori pengembangan, gunakan `fresh_probe` dengan HOME baru untuk setiap perintah. Dua Chrome uji, hanya HTTPS loopback, tanpa bot. Kedua opsi interupsi menjalankan cabang uji tersendiri. Ulangi juga regresi normal tanpa interupsi.
+
+```bash
+for flag in --stop-before-step --stop-pending; do
+  fresh_probe core env -u HERMES_HOME OC_DISPOSABLE_TEST=yes python -Bu tests/reading_panel.py "$lab/engine" --gestures "$flag" || exit 1
+  fresh_probe core env -u HERMES_HOME OC_DISPOSABLE_TEST=yes python -Bu tests/reading_panel.py "$lab/engine" --links --reconnect --gestures --direct "$flag" || exit 1
+done
+fresh_probe core env -u HERMES_HOME OC_DISPOSABLE_TEST=yes python -Bu tests/reading_panel.py "$lab/engine" --links --reconnect --gestures --direct
+```
+
+Tiap putaran interupsi: dua permintaan langkah, dua respons terbaca, satu Stop, nol pengulangan, tugas lain aktif. Satu perubahan saat pemeriksaan ditahan, dua jika hanya balasan yang ditahan. [Hasil dan batas bukti](G4.md#stop-saat-menunggu-langkah-ambil-alih).
