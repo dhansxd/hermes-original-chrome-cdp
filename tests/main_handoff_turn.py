@@ -91,7 +91,12 @@ def exercise(
             frame = json.loads(raw)
             choice = ['follow', labels.index('Domains')]
             assert frame['choices'].count(choice) == 1
-            args = {'index': frame['choices'].index(choice), 'serial': frame['serial']}
+            index = frame['choices'].index(choice)
+            anchor = frame['anchors'][index]
+            assert type(anchor) is int and 0 <= anchor < len(frame['boxes'])
+            role, *_, name, state = frame['boxes'][anchor]
+            assert role == 4 and name == choice[1] and state != 1
+            args = {'index': index, 'serial': frame['serial']}
             assert send('read_step', 2, **args) in ('view_changed', 'reconcile')
             assert send('read_step', 2, **args) == 'stale'
             wait(lambda: history(lab, task) == (start + 1, ORIGIN + '/domains'))
@@ -214,6 +219,7 @@ def exercise(
         'stream_requests': steps.requests,
         'user_messages': 1,
         'owner_links': 1,
+        'public_link_anchors': 1,
         'resync_while_waiting': int(reconnect),
         'stale_resume_denied': int(reconnect),
         'stale_commands_denied': int(challenge_stale),

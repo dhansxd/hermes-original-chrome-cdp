@@ -10,7 +10,7 @@ from dataclasses import dataclass, field
 
 from .native_surface import NativeSurface
 from .panel import CONTROL_IDLE_SECONDS
-from .preview import LABELS, _LAYOUT, _clear_native, _observe, _ticket, checkpoint, validated
+from .preview import LABELS, _LAYOUT_FUNCTION, _clear_native, _observe, _ticket, checkpoint, validated
 from .surfaces import with_surfaces
 
 
@@ -44,7 +44,7 @@ _READ = (
  const labels=__LABELS__.map(s=>s.toLowerCase());
  const now=()=>performance.timeOrigin+performance.now();
  const sample=()=>{
-   const layout=__LAYOUT__;
+   const positions=new Map(), layout=__LAYOUT_FUNCTION__(positions);
    if(!layout||document.querySelector('form,input,textarea,select,[contenteditable],[role=textbox]'))
        return null;
    const layers=__SURFACES__(document);
@@ -98,9 +98,12 @@ _READ = (
      seenLinks.set(label,n);
    }
    for(const [label,n] of seenLinks)if(n && choices.length<14)add('follow',label,n);
+   // Never infer a location by matching text. Bind the exact offered element
+   // to its reduced box and cover that relationship with the existing stamp.
+   const anchors=elements.map(n=>positions.get(n)??null);
    const mark=JSON.stringify([spec.salt,performance.timeOrigin,location.href,account,
-        innerWidth,innerHeight,scrollX,scrollY,root.scrollHeight,layout,choices,urls]);
-   return {layout,choices,elements,mark,urls,account};
+        innerWidth,innerHeight,scrollX,scrollY,root.scrollHeight,layout,choices,urls,anchors]);
+   return {layout,choices,elements,mark,urls,account,anchors};
  };
  const first=sample();
  if(!first)return false;
@@ -115,7 +118,7 @@ _READ = (
  if(!current||first.mark!==current.mark||
     first.elements.some((el,i)=>el!==current.elements[i]))return false;
  if(spec.proof)return stamp;
- if(!spec.apply)return [current.layout,current.choices,stamp,targets];
+ if(!spec.apply)return [current.layout,current.choices,stamp,targets,current.anchors];
  const i=spec.index;
  if(stamp!==spec.stamp||!current.choices[i]||now()>=spec.until)return false;
  const [verb]=current.choices[i];
@@ -134,7 +137,7 @@ _READ = (
 }""")
     .replace('__LABELS__', json.dumps(LABELS))
     .replace('__LINKS__', json.dumps(LINKS))
-    .replace('__LAYOUT__', _LAYOUT)
+    .replace('__LAYOUT_FUNCTION__', _LAYOUT_FUNCTION)
 )
 
 
@@ -370,7 +373,7 @@ class Reading:
                             del task._handoff.visits[tab]
                 self.visit = None
             return data is True
-        if not isinstance(data, list) or len(data) not in (3, 4):
+        if not isinstance(data, list) or len(data) not in (3, 4, 5):
             return None
         layout, choices, stamp = data[:3]
         frame = validated(layout)
@@ -382,7 +385,7 @@ class Reading:
             or not re.fullmatch('[0-9a-f]{64}', stamp)
         ):
             return None
-        receipts = data[3] if len(data) == 4 else [None] * len(choices)
+        receipts = data[3] if len(data) >= 4 else [None] * len(choices)
         if not isinstance(receipts, list) or len(receipts) != len(choices):
             return None
         for choice, receipt in zip(choices, receipts):
@@ -402,6 +405,22 @@ class Reading:
                 or (verb in ('expand', 'collapse') and 0 < label < len(LABELS))
             ):
                 return None
+        if len(data) == 5:
+            anchors, boxes = data[4], frame['boxes']
+            if not isinstance(anchors, list) or len(anchors) != len(choices):
+                return None
+            used = set()
+            for pos, (verb, label) in zip(anchors, choices):
+                if pos is None:
+                    continue
+                if type(pos) is not int or not 0 <= pos < len(boxes) or pos in used:
+                    return None
+                role, *_, name, state = boxes[pos]
+                if not label or label != name or state == 1 or role != (4 if verb == 'follow' else 6):
+                    return None
+                used.add(pos)
+            if used:
+                frame['anchors'] = anchors
         return frame, choices, stamp, loader, tuple(receipts)
 
 

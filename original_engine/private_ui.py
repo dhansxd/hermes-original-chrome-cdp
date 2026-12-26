@@ -75,6 +75,12 @@ figure p{padding:8px 12px;font-size:12px;margin:0}
 .watch .reading button[data-kind=follow]{grid-column:1/-1}
 .reading button{color:var(--accent);background:var(--light);border-color:transparent}
 .watch figure.manual{border-color:var(--accent)}
+.viewport{position:relative}
+.spots{position:absolute;inset:0;pointer-events:none}
+.watch .spots button{position:absolute;width:max-content;min-width:44px;min-height:44px;
+font-size:13px;line-height:1.15;white-space:nowrap;padding:6px 10px;border-radius:12px;
+border:2px solid var(--card);background:var(--accent);color:var(--fg);pointer-events:auto;
+box-shadow:0 1px 4px #0003}
 .manual figcaption{color:var(--accent);background:var(--light)}
 </style></head>
 <body><main>
@@ -401,9 +407,12 @@ _PANEL = """if(d.panel){
  let recoverUntil=0, recoveryTimer=0;
  const figure=document.createElement('figure'), caption=document.createElement('figcaption'),
    canvas=document.createElement('canvas'), note=document.createElement('p');
- const reader=document.createElement('div');
+ const reader=document.createElement('div'), viewport=document.createElement('div'),
+   spots=document.createElement('div');
+ viewport.className='viewport';spots.className='spots';
  reader.className='reading';reader.setAttribute('aria-label','Kendali baca');
- let paintVersion=0, clearFrame=0, previewing=false, source='';
+ let paintVersion=0, clearFrame=0, previewing=false, source='', dimensions=null, offered=null;
+ const fallback='Pilih tautan atau bagian halaman. Agen tetap dijeda.';
  if(d.live){
    heading.closest('main').classList.add('watch');
    heading.textContent='Pantau Chrome';
@@ -411,15 +420,69 @@ _PANEL = """if(d.panel){
    canvas.setAttribute('aria-label','Tata letak tab, tanpa isi privat');
    // Preview size and arrival are asynchronous. Keep task controls above
    // it so that rendering or hiding a frame cannot move Resume or Stop.
-   figure.append(caption,canvas,reader,note);box.after(figure);
+   viewport.append(canvas,spots);
+   figure.append(caption,viewport,reader,note);box.after(figure);
+   // A WebView can resize the actual canvas without a window event.
+   // Rebuild, never move a held button. The original offer and expiry do not change.
+   function resized(){
+     if(!dimensions||!offered||hidden()||ended)return;
+     const rect=canvas.getBoundingClientRect();
+     if(dimensions.width!==rect.width||dimensions.height!==rect.height){
+       positionChoices(offered);
+     }
+   }
+   if(typeof ResizeObserver==='function'){
+     const observer=new ResizeObserver(resized);
+     observer.observe(canvas);events.signal.addEventListener('abort',()=>observer.disconnect());
+   }else listen('resize',resized);
  }
  function wipe(message=''){
    paintVersion++;previewing=false;source='';erase(message);
  }
  function erase(message=''){
-   clearTimeout(clearFrame);reader.replaceChildren();
+   clearTimeout(clearFrame);offered=dimensions=null;
+   reader.replaceChildren();spots.replaceChildren();
    canvas.width=0;canvas.height=0;canvas.hidden=true;caption.textContent=message;
    figure.hidden=!message;note.hidden=true;
+ }
+ function positionChoices(frame){
+   spots.replaceChildren();
+   offered=Array.isArray(frame.anchors)?frame:null;
+   if(!offered)return;
+   note.textContent=fallback;
+   // Respect object-fit:contain, including letterboxing in landscape.
+   const rect=canvas.getBoundingClientRect();
+   dimensions=rect;
+   const scale=Math.min(rect.width/canvas.width,rect.height/canvas.height);
+   const w=canvas.width*scale,h=canvas.height*scale;
+   if(w<52||h<52)return;
+   const pending=[];
+   frame.anchors.forEach((pos,i)=>{
+      if(pos===null)return;
+      const [,x,y,r,b]=frame.boxes[pos], [op,label]=frame.choices[i];
+      const icon={expand:'＋',collapse:'−',follow:'↗'}[op];
+      if(!icon)return;
+      // Same one-use offer as the list. Never send a pointer location or a box.
+      const el=button(icon+' '+d.labels[label],'read_step',
+          {revision:frame.revision,serial:frame.serial,index:i},'',spots);
+      el.setAttribute('aria-label',reader.children[i].textContent);
+      el.dataset.direct=op;
+      const size=el.getBoundingClientRect();
+      if(size.width+8>w||size.height+8>h){el.remove();return}
+      // Keep headings above and below a wide row readable.
+      const start=(r-x)*w/256>size.width*2+48?r*w/256-size.width-6:(x+r)*w/512-size.width/2;
+      const left=Math.max(4,Math.min(w-size.width-4,start));
+      const top=Math.max(4,Math.min(h-size.height-4,(y+b)*h/512-size.height/2));
+      pending.push({el,left,top,right:left+size.width,bottom:top+size.height});
+   });
+   for(const a of pending){
+      if(pending.some(b=>a!==b&&a.left<b.right+5&&a.right+5>b.left&&a.top<b.bottom+5&&a.bottom+5>b.top)){
+         a.el.remove();continue;
+      }
+      a.el.style.left=((rect.width-w)/2+a.left)+'px';
+      a.el.style.top=((rect.height-h)/2+a.top)+'px';
+   }
+   if(spots.childElementCount)note.textContent='Ketuk tombol pada tampilan atau pilih dari daftar. Agen tetap dijeda.';
  }
  function paint(frame,slot){
    canvas.width=900;canvas.height=Math.round(90000/frame.aspect);
@@ -441,7 +504,7 @@ _PANEL = """if(d.panel){
    const manual=Array.isArray(frame.choices);
    figure.classList.toggle('manual',manual);
    caption.textContent=(manual?'Kendali Anda · ':'')+'Tab '+slot+' · '+frame.site;
-   note.textContent=manual?'Pilih tautan atau bagian halaman. Agen tetap dijeda.':
+   note.textContent=manual?fallback:
        'Tata letak langsung. Teks bebas, gambar dan isian tidak ditampilkan.';
    reader.replaceChildren();
    if(manual){
@@ -454,6 +517,7 @@ _PANEL = """if(d.panel){
      if(!frame.choices.length)note.textContent='Tidak ada langkah baca di layar ini. Agen tetap dijeda.';
    }
    figure.hidden=canvas.hidden=note.hidden=false;
+   positionChoices(frame);
  }
  async function showLive(r,started){
     if(!d.live)return;
@@ -520,13 +584,17 @@ _PANEL = """if(d.panel){
    }
    el.onclick=async()=>{
      if(busy||ended||hidden()||!el.isConnected)return;
+     if(el.dataset.direct){
+       const rect=canvas.getBoundingClientRect();
+       if(rect.width!==dimensions.width||rect.height!==dimensions.height)return;
+     }
      viewEpoch++;polling=false;busy=true;wipe();box.replaceChildren();notice='';snapshot='';
      try{
        const result=await send(action,data);
        if(result==='stopped')finish('Tugas dihentikan.');
        else if(result==='inactive')finish(expired);
        else if(result==='reconcile')notice='Masih dijeda. Periksa tab tugas, akun, popup, dan dialog di Chrome.';
-       else if(result==='view_changed')notice=el.dataset.kind==='follow'?
+       else if(result==='view_changed')notice=(el.dataset.kind||el.dataset.direct)==='follow'?
           'Halaman tujuan terbuka. Agen tetap dijeda.':'Tampilan diperbarui. Agen masih dijeda.';
        else if(result==='resumed')notice='Kendali kembali ke agen.';
        else if(['unavailable','unknown_tab','stale'].includes(result))

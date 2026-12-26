@@ -72,7 +72,7 @@ def display_origin(url):
 
 # Coordinates are quantized to a fixed grid and clipped to the current viewport.
 # No selectors, field/attribute values, colors, link targets or arbitrary strings in the result.
-_LAYOUT = with_surfaces(r"""(()=>{
+_LAYOUT_FUNCTION = with_surfaces(r"""(anchors=>{
  if(self!==top||location.protocol!=='https:'||document.prerendering||document.wasDiscarded||
     document.readyState!=='complete'||document.contentType!=='text/html'||!document.body)return null;
  const protectedContent='input[type=password],input[autocomplete~=one-time-code i],'+
@@ -110,12 +110,16 @@ _LAYOUT = with_surfaces(r"""(()=>{
    }
    const state=n.matches(':disabled,[aria-disabled=true]')?1:
      n.matches('[aria-selected=true],[aria-current=page],:checked')?2:0;
+   // Optional identity map stays inside this isolated world, never in the frame.
+   if(anchors&&label&&state!==1&&((k===4&&n.localName==='a')||(k===6&&n.localName==='summary')))
+     anchors.set(n,out.length);
    out.push([k,x,y,r,d,label,state]);
    if(out.length>240)return null;
   }
  }
  return out.length?[Math.round(w/h*100),out]:null;
-})()""").replace('__LABELS__', json.dumps(LABELS))
+})""").replace('__LABELS__', json.dumps(LABELS))
+_LAYOUT = _LAYOUT_FUNCTION + '()'
 
 
 def validated(data):

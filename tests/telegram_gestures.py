@@ -108,11 +108,11 @@ class Touch:
             )
 
 
-def panel_gestures(wire, sid, js, selected, control):
+def panel_gestures(wire, sid, js, selected, control, *, direct=False):
     touch = Touch(wire, sid, js)
-    button = '[data-kind=expand]'
-    visible = "document.querySelector('[data-kind=expand]')?.innerText"
-    assert js(visible).endswith('Detail')
+    button = '[data-direct=expand]' if direct else '[data-kind=expand]'
+    visible = f"document.querySelector('{button}')?.innerText"
+    wait(lambda: (js(visible) or '').endswith('Detail'))
     calls = []
     gate, release = threading.Event(), threading.Event()
     receive = control.receive

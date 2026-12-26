@@ -186,6 +186,41 @@ class ReadingTests(unittest.TestCase):
         self.assertNotIn(self.ctl.offer.stamp, status)
         self.assertNotIn(str(self.ctl.offer.serial), status)
 
+    def test_preview_anchor_binds_one_offered_label_and_role_not_coordinates(self):
+        self.take()
+        self.offer()
+        op = reading.Reading(self.ctl, self.ctl.offer.ticket, self.panel.seq)
+        label = reading.LABELS.index('Help')
+        boxes = [
+            [6, 1, 1, 128, 28, label, 0],
+            [4, 2, 40, 60, 51, label, 0],
+            [6, 2, 65, 99, 88, label, 1],
+            [6, 1, 90, 100, 121, reading.LABELS.index('Detail'), 0],
+        ]
+        choices = [['expand', label], ['follow', label], ['down', 0]]
+        prefix = [[125, boxes], choices, 'a' * 64, [None, 'b' * 64, None]]
+        anchors = [0, 1, None]
+        frame = op.result([*prefix, anchors], 'doc')[0]
+        self.assertEqual(frame, {'aspect': 125, 'boxes': boxes, 'anchors': anchors})
+        self.assertNotIn('anchors', op.result([*prefix, [None] * 3], 'doc')[0])
+        for bad in (
+            None, {}, 'raw', [], [0, 1], [0, 1, 2, 3], [True, 1, None], [0, -1, None],
+            [[2, 3], 1, None], [4, 1, None], [1, 0, None], [2, 1, None], [3, 1, None],
+            [0, 1, 3], [0, 'url', None],
+        ):
+            self.assertIsNone(op.result([*prefix, bad], 'doc'))
+        twice = [['expand', label], ['collapse', label]]
+        self.assertIsNone(op.result([[125, boxes], twice, 'a' * 64, [None, None], [0, 0]], 'doc'))
+
+    def test_same_serial_from_preview_and_list_can_only_apply_once(self):
+        self.take()
+        offer = self.offer()
+        for extra in ({'x': 1, 'y': 2}, {'box': 0}, {'anchors': [1]}, {'selector': 'details'}):
+            self.assertEqual(self.step({**offer, **extra}), 'stale')
+        self.assertEqual(self.step(offer), 'view_changed')
+        self.assertEqual(self.step(offer.copy()), 'stale')
+        self.assertEqual(len(self.seen), 1)
+
     def test_only_fixed_link_labels_with_matching_local_receipts(self):
         self.take()
         self.offer()

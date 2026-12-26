@@ -31,7 +31,43 @@ from original_engine.task import Identity, Task
 from original_engine.telegram_private import MiniHandler, verify
 
 
-def run(runtime, links=False, reconnect=False, gestures=False):
+def check_direct_layout(js, selected):
+    # Same labels elsewhere in the page are never enough to locate a control.
+    # Two different offers can be a few pixels apart in a phone-sized preview.
+    assert selected("""(()=>{
+      const near=document.createElement('details');
+      near.id='adjacent';
+      near.innerHTML='<summary>Ringkasan</summary>';
+      report.after(near);return true
+    })()""")
+    wait(lambda: js("document.querySelectorAll('[data-kind=expand]').length===2"))
+    assert js("!document.querySelector('[data-direct]')"), 'overlapping buttons must use the list'
+    assert selected("adjacent.querySelector('summary').textContent='Detail';true")
+    wait(lambda: js("!!document.querySelector('[data-kind=down]') && !document.querySelector('[data-kind=expand]')"))
+    assert js("!document.querySelector('[data-direct]')")
+    assert selected("adjacent.remove();true")
+    wait(lambda: js("!!document.querySelector('[data-direct=expand]')"))
+    # The WebView changed width, without a window resize. Even before the
+    # observer runs, an event from the old layout must not dispatch anything.
+    assert js("""(()=>{
+      window.oldSpot=document.querySelector('[data-direct=expand]');
+      const parent=document.querySelector('.viewport');
+      parent.style.width='70%';oldSpot.click();
+      return !!document.querySelector('[data-kind=expand]') && oldSpot.isConnected
+    })()""")
+    wait(lambda: js("!oldSpot.isConnected"))
+    assert js("""(()=>{
+       const parent=document.querySelector('.viewport');
+       oldSpot.click();delete window.oldSpot;parent.style.width='';
+       return !!document.querySelector('[data-kind=expand]')
+    })()""")
+    wait(lambda: js("!!document.querySelector('[data-direct=expand]')"))
+    assert selected("!report.open && !openings && !presses")
+
+
+def run(runtime, links=False, reconnect=False, gestures=False, direct=False):
+    if direct and not (gestures and links and reconnect):
+        raise ValueError('direct requires the full gestural recovery test')
     if not __debug__ or os.environ.get('OC_DISPOSABLE_TEST') != 'yes':
         raise RuntimeError('requires disposable host')
     auth = PrivateIdentity()
@@ -100,6 +136,8 @@ def run(runtime, links=False, reconnect=False, gestures=False):
                 touch = None
 
                 def choose(selector):
+                    if direct and selector in ('[data-kind=expand]', '[data-kind=follow]'):
+                        selector = selector.replace('data-kind', 'data-direct')
                     wait(lambda: js('!!document.querySelector(' + json.dumps(selector) + ')'))
                     if touch:
                         touch.tap(selector)
@@ -146,6 +184,17 @@ def run(runtime, links=False, reconnect=False, gestures=False):
                 wait(lambda: panel.selected == slot and js("!!document.querySelector('[data-kind=expand]')"))
                 assert js("document.querySelector('figcaption').innerText").endswith(sibling)
                 assert 'Kendali Anda' in js("document.querySelector('figcaption').innerText")
+                if direct:
+                    assert js("!!document.querySelector('[data-direct=expand]')"), 'missing tap on the preview'
+                    assert js("""(()=>{
+                        const btn=document.querySelector('[data-direct=expand]');
+                        const area=document.querySelector('canvas').getBoundingClientRect();
+                        const b=btn.getBoundingClientRect();
+                        return b.width>=44 && b.height>=44 && b.left>=area.left && b.right<=area.right &&
+                           b.top>=area.top && b.bottom<=area.bottom && btn.innerText.includes('Detail') &&
+                           !document.querySelector('[data-direct=down]') &&
+                           document.querySelectorAll('[data-direct]').length===1;
+                    })()""")
                 audit('selected')
                 ctl = panel.controller
                 # Even another signed launch on the same account cannot take a live lease.
@@ -159,7 +208,9 @@ def run(runtime, links=False, reconnect=False, gestures=False):
                 if gestures:
                     from telegram_gestures import panel_gestures
 
-                    touch = panel_gestures(wire.call, sid, js, selected, ctl)
+                    if direct:
+                        check_direct_layout(js, selected)
+                    touch = panel_gestures(wire.call, sid, js, selected, ctl, direct=direct)
                     assert task.phase == 'paused' and panel.selected == slot and panel.view()['takeover']
                 if reconnect:
                     js("window.oldExpand=document.querySelector('[data-kind=expand]');void 0")
@@ -213,6 +264,8 @@ def run(runtime, links=False, reconnect=False, gestures=False):
                     )
                 )
                 assert js("document.querySelectorAll('[data-kind=collapse]').length===1")
+                if direct:
+                    assert js("document.querySelectorAll('[data-direct=collapse]').length===1")
                 assert task.phase == 'paused' and task.engine.target == agent
                 assert current('scrollY===0&&!report.open&&!presses')
                 assert panel.view()['change_slot'] == slot
@@ -315,6 +368,9 @@ def run(runtime, links=False, reconnect=False, gestures=False):
                 wait(lambda: task.phase == 'active' and js("!!document.querySelector('[data-action=pause]')"))
                 inspected = task.perform('inspect')
                 assert not panel.view()['takeover'] and inspected['target'] == agent
+                if direct:
+                    wait(lambda: js("!!document.querySelector('canvas')?.width"))
+                    assert js("!document.querySelector('[data-direct], [data-action=read_step]')")
                 assert inspected['handback'] == {'other_tabs': 'view_requested'}
                 assert selected('report.open && !presses && openings===1')
                 assert current('scrollY===0&&!report.open&&!presses')
@@ -336,6 +392,8 @@ def run(runtime, links=False, reconnect=False, gestures=False):
                         lambda: js("document.querySelector('[data-kind=follow]')?.innerText.includes('Help')")
                     )
                     assert js("!document.body.innerText.includes('/manual-help')")
+                    if direct:
+                        assert js("document.querySelector('[data-direct=follow]')?.innerText.includes('Help')")
                     audit('offered')
                     choose('[data-kind=follow]')
                     wait(
@@ -416,6 +474,8 @@ def run(runtime, links=False, reconnect=False, gestures=False):
                             peer_active=True,
                             learning=0,
                             clicks_on_site=int(links),
+                            direct_steps=2 if direct else 0,
+                            collision_and_resize=direct,
                             verified_targets=True,
                             cleanup=True,
                             screens=len(screens),
@@ -435,4 +495,5 @@ if __name__ == '__main__':
         '--links' in sys.argv[2:],
         '--reconnect' in sys.argv[2:],
         '--gestures' in sys.argv[2:],
+        '--direct' in sys.argv[2:],
     )
