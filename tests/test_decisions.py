@@ -35,6 +35,33 @@ class DecisionTests(unittest.TestCase):
                 self.d.prioritize(self.engine, lambda: True, prefs, state)
         self.engine.ui.assert_not_called()
 
+    def test_heading_source_must_be_explicit_and_exact(self):
+        for value in ('', 'Heading', 'auto', True, None, 'heading ', ['heading']):
+            prefs = {self.origin: {'Cookies': dict(self.rule, title_source=value)}}
+            with self.assertRaisesRegex(EngineError, 'dialog_pending'):
+                self.d.prioritize(self.engine, lambda: True, prefs, self.state)
+        self.engine.ui.assert_not_called()
+
+    def test_title_source_follows_its_rule_after_filtering(self):
+        rules = {
+            'Other': self.rule,
+            'Ignored': dict(self.rule, title_source='auto'),
+            'Cookies': dict(self.rule, title_source='heading', frame='Notice'),
+        }
+        self.engine.ui.side_effect = [
+            {'status': 'matched', 'index': 1, 'document': '1:2'},
+            {'status': 'dialog_conflict'},
+        ]
+        with self.assertRaisesRegex(EngineError, 'dialog_pending'):
+            self.d.prioritize(self.engine, lambda: True, {self.origin: rules}, self.state)
+        lookup, spec = (c.args[0] for c in self.engine.ui.call_args_list)
+        self.assertEqual(lookup['names'], ['Other', 'Cookies'])
+        self.assertEqual(lookup['frames'], ['', 'Notice'])
+        self.assertEqual(lookup['headings'], [False, True])
+        self.assertIs(spec['heading'], True)
+        self.assertEqual((spec['area'], spec['frame'], spec['document']), ('Cookies', 'Notice', '1:2'))
+        self.assertIsNone(self.d.pending)
+
     def test_frame_rule_needs_a_real_name_and_a_child_of_the_selected_document(self):
         for value in ('', ' ', True, 123, 'too long' * 30):
             rules = {self.origin: {'Cookies': dict(self.rule, frame=value)}}

@@ -36,10 +36,12 @@ class Decisions:
         self.pending = None
         return True
 
-    def choose(self, engine, active, origin, area, label, expect, *, document=None, frame=''):
+    def choose(self, engine, active, origin, area, label, expect, *, document=None, frame='', heading=False):
         if self.pending and not self.reconcile(engine, active):
             return dict(route='dialog', status='dialog_outcome_pending')
         spec = dict(mode='dialog', origin=origin, area=area, label=label, expect=expect)
+        if heading:
+            spec['heading'] = True
         if frame:
             spec['frame'] = frame
         if document:
@@ -123,7 +125,8 @@ class Decisions:
                 area
                 for area, rule in rules.items()
                 if isinstance(rule, dict)
-                and set(rule) in ({'button', 'expect'}, {'button', 'expect', 'frame'})
+                and set(rule) - {'title_source'} in ({'button', 'expect'}, {'button', 'expect', 'frame'})
+                and ('title_source' not in rule or rule['title_source'] == 'heading')
                 and all(
                     isinstance(v, str) and v.isprintable() and v.strip() and len(v) <= 180
                     for v in (area, *rule.values())
@@ -133,6 +136,9 @@ class Decisions:
                 break
             lookup = dict(mode='preference', origin=origin, document=document, names=names)
             frames = [rules[name].get('frame', '') for name in names]
+            headings = [rules[name].get('title_source') == 'heading' for name in names]
+            if any(headings):
+                lookup['headings'] = headings
             if any(frames):
                 lookup['frames'] = frames
             target = engine.target
@@ -157,7 +163,15 @@ class Decisions:
                 if parent != document or not child or ':' in child:
                     break
             result = self.choose(
-                engine, active, origin, area, rule['button'], rule['expect'], document=binding, frame=frame
+                engine,
+                active,
+                origin,
+                area,
+                rule['button'],
+                rule['expect'],
+                document=binding,
+                frame=frame,
+                heading=headings[index],
             )
             if result['status'] != 'verified':
                 break

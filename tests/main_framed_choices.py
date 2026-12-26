@@ -1,4 +1,4 @@
-"""V41: exercise a frame-only preference through the actual Main adapter and dispatcher."""
+"""V41: frame-only and heading-only preferences through the actual Main adapter and dispatcher."""
 
 import argparse
 import json
@@ -20,6 +20,7 @@ from main_bridge import (
 )
 from main_selection import independent
 from frame_decisions_chrome import INSTALL
+from heading_decisions_chrome import HEADING
 from isolated_chrome import server
 from overlays_chrome import Site, evaluate
 from private_chrome import local_tls
@@ -37,6 +38,7 @@ def run(runtime, eager):
         home = Path(tmp) / 'host'
         root = Path(__file__).resolve().parents[1]
         prefs = {origin: {'Cookies': dict(frame='Notice', button='Necessary', expect='Saved')}}
+        prefs[origin]['Pilihan kuki'] = {'button': 'Necessary', 'expect': 'Saved', 'title_source': 'heading'}
         settings = dict(execution_mode='independent', engine_runtime=str(runtime), dialog_preferences=prefs)
         tools = ['browser', 'terminal']
         wait(lambda: (lab.data / 'Local State').is_file())
@@ -117,6 +119,25 @@ def run(runtime, eager):
                             [],
                         ]
                         assert dispatch('inspect')['target'] == target and lab.pages() == before | {target}
+                        # A second choice in the same tab, with a different title source.
+                        assert js("""
+                            notice.remove();work.remove();out.innerText='Welcome';
+                            document.body.append(document.querySelector('template').content.cloneNode(true));
+                            document.querySelector('section').setAttribute('aria-label','Pilihan kuki');true""")
+                        mismatch = dispatch('act', intent=report)
+                        assert not mismatch['success'] and mismatch['error'] == 'dialog_pending', mismatch
+                        assert js('actions') == ['report']
+                        assert js(HEADING + '(document)')
+                        assert js("document.querySelector('section h2').innerText='Pilihan kuki';true")
+                        assert dispatch('inspect')['state']['interruption'] == 'dialog_pending'
+                        if name == 'desktop':
+                            explicit = dispatch('act', intent=dict(intent, area='Pilihan kuki'))
+                            assert explicit['success'] and explicit['status'] == 'verified', explicit
+                            assert js('actions') == ['report', 'cookie']
+                        again = dispatch('act', intent=report)
+                        assert again['success'] and again.get('decisions', 0) == int(name != 'desktop'), again
+                        assert js('actions') == ['report', 'cookie', 'report']
+                        assert dispatch('inspect')['target'] == target and lab.pages() == before | {target}
                         signals.append(name)
                     finally:
                         clear_session_vars(token)
@@ -126,7 +147,7 @@ def run(runtime, eager):
         print(
             json.dumps(
                 dict(
-                    direct=eager, channels=signals, denied=3, explicit=1, automatic=2, reports=3, cleanup=True
+                    direct=eager, channels=signals, denied=6, explicit=2, automatic=4, reports=6, cleanup=True
                 )
             )
         )

@@ -5,17 +5,16 @@ browser chrome, extension windows, or OS prompts; those have separate ownership 
 """
 
 _SURFACES = r"""((doc,identifyFrame=false)=>{
-  const title=n=>{
-    const label=n.getAttribute('aria-label');
-    if(label)return label.trim();
+  const referenced=(n,strict=true)=>{
     const ids=(n.getAttribute('aria-labelledby')||'').trim().split(/\s+/);
     if(!ids[0]||ids.length>8)return '';
     // ID references are local to the component; a document label can be a decoy.
     const scope=n.getRootNode();
     const items=ids.map(id=>scope.getElementById(id));
-    if(items.some(v=>!v))return '';
+    if(items.some(v=>!v) || (strict&&ids.some(id=>scope.querySelectorAll('#'+CSS.escape(id)).length!==1)))return '';
     return items.map(v=>v.textContent.trim()).join(' ');
   };
+  const label=n=>(n.getAttribute('aria-label')||referenced(n,false)).trim();
   function inside(n,selector){
     const visited=new Set();
     for(let v=n;v;v=v.assignedSlot||v.parentElement||v.getRootNode().host){
@@ -46,19 +45,22 @@ _SURFACES = r"""((doc,identifyFrame=false)=>{
   const other='[role=alert],[role=status],[popover]:popover-open,[role=banner],'+
     '[role=region][aria-label],[role=region][aria-labelledby],aside[aria-label],'+
     'section[aria-label],div[aria-label*="cookie" i],div[aria-label*="consent" i]';
+  const headingTags=new Set(['h1','h2','h3','h4','h5','h6']);
+  const headings=[...headingTags,'[role=heading]'].join(',');
+  const consent=/\b(cookies?|consent|privacy choices|kuki|persetujuan)\b/i;
   const isSurface=n=>{
     if(!visible(n))return false;
     if(n.matches(dialogs))return true;
     if(n.parentElement?.closest(dialogs))return false;
     // Do not classify an ordinary sticky header or navigation as a consent prompt.
     if(!n.matches('[role=alert],[role=status],[popover]:popover-open')&&
-       !/\b(cookies?|consent|privacy choices|kuki|persetujuan)\b/i.test(title(n)))return false;
+       !consent.test(label(n))&&!consent.test(referenced(n,false)))return false;
     return parts(n,choices).some(visible);
   };
   // Open components are separate selector scopes. Walk host links anew at each
   // check: a site may attach a root to an existing element without a DOM mutation.
   // No listener, cached element handles, user values or page text leave this call.
-  const scopes=[doc], nodes=[], embeds=[], visited=new Set([doc]);
+  const scopes=[doc], surfaces=new Set(), embeds=[], visited=new Set([doc]);
   const across=selector=>scopes.flatMap(scope=>[...scope.querySelectorAll(selector)]);
   const accounts=()=>across('[aria-label="Account"],[aria-label="Akun"]');
   const protectedFields='input[type=password],input[autocomplete~=one-time-code i],'+
@@ -66,13 +68,40 @@ _SURFACES = r"""((doc,identifyFrame=false)=>{
     'iframe[src*="captcha" i],iframe[title*="challenge" i]';
   let shadowPrivate=false, shadowLayout=false;
   const candidates=dialogs+','+other;
+  // A newly recognized floating notice can block but must not inherit an
+  // existing preference for a named region. Never infer a choice from prose.
+  function scan(scope,roots,found=new Set()){
+    const titles=collect(scope,roots);
+    for(const n of scope.querySelectorAll(candidates))if(isSurface(n))found.add(n);
+    for(const h of titles){
+      if(!visible(h)||!consent.test(h.innerText))continue;
+      const parent=v=>v.assignedSlot||v.parentElement||v.getRootNode().host;
+      for(let n=parent(h);n&&!n.matches('body,html');n=parent(n)){
+        if(found.has(n)||n.matches(dialogs))break;
+        if(!['fixed','sticky'].includes(n.ownerDocument.defaultView.getComputedStyle(n).position))continue;
+        if(visible(n)&&parts(n,choices).some(visible)){
+          found.add(n);
+          break;
+        }
+      }
+    }
+    return found;
+  }
+  const title=n=>n.matches(candidates)&&isSurface(n)?label(n):'';
+  function heading(n){
+    if(n.hasAttribute('aria-label')||n.hasAttribute('aria-labelledby'))return null;
+    const list=parts(n,headings).filter(visible);
+    return list.length===1&&consent.test(list[0].innerText)?list[0]:null;
+  }
   function collect(scope,roots){
-    const walker=doc.createTreeWalker(scope,1);
+    // Reuse the component walk instead of matching seven more selectors on every element.
+    const walker=doc.createTreeWalker(scope,1), titles=[];
     for(let host=walker.nextNode();host;host=walker.nextNode()){
-      const root=host.shadowRoot;
+      const type=host.localName, root=host.shadowRoot;
+      if(headingTags.has(type)||Element.prototype.getAttribute.call(host,'role')==='heading')titles.push(host);
       if(root && root.host===host && !host.closest('[hidden],[inert],[aria-hidden=true]'))
         roots.push(root);
-      if((host.localName==='iframe'||host.localName==='frame') && visible(host)){
+      if((type==='iframe'||type==='frame') && visible(host)){
         const child=host.contentDocument;
         if(!child||visited.has(child))continue;
         const b=host.getBoundingClientRect();
@@ -82,10 +111,10 @@ _SURFACES = r"""((doc,identifyFrame=false)=>{
         }
       }
     }
+    return titles;
   }
   for(const scope of scopes){
-    collect(scope,scopes);
-    for(const n of scope.querySelectorAll(candidates))if(isSurface(n))nodes.push(n);
+    scan(scope,scopes,surfaces);
     if(scope===doc)continue;
     if(!shadowPrivate)shadowPrivate=[...scope.querySelectorAll(protectedFields)].some(visible);
     if(!shadowLayout)shadowLayout=!!scope.querySelector('input,textarea,[contenteditable],iframe,object,embed');
@@ -94,9 +123,8 @@ _SURFACES = r"""((doc,identifyFrame=false)=>{
   // Never mix embedded labels, controls, accounts or evidence into the parent.
   let embedded=false, decisionFrame=null, embeddedPrivate=false;
   for(const scope of embeds){
-    collect(scope,embeds);
     if(identifyFrame && [...scope.querySelectorAll(protectedFields)].some(visible))embeddedPrivate=true;
-    if([...scope.querySelectorAll(candidates)].some(isSurface)){
+    if(scan(scope,embeds).size){
       // Only a configured frame lookup needs to distinguish owners. A second
       // active document or a nested owner must not be treated as the first one.
       if(identifyFrame){
@@ -107,6 +135,7 @@ _SURFACES = r"""((doc,identifyFrame=false)=>{
       if(!identifyFrame)break;
     }
   }
+  const nodes=[...surfaces];
   const blocked=embedded||nodes.length>0;
   // Node.contains stops at a shadow boundary; compare the rendered ancestry instead.
   function encloses(parent,node){
@@ -163,7 +192,7 @@ _SURFACES = r"""((doc,identifyFrame=false)=>{
     return top.length===1?top[0]:null;
   }
   const privateControls=()=>shadowPrivate || embeddedPrivate || [...doc.querySelectorAll(protectedFields)].some(visible);
-  return {nodes,blocked,embedded,decisionFrame,title,front,center,point,privateControls,shadowPrivate,shadowLayout,accounts,inside,parts,visible,across,encloses};
+  return {nodes,blocked,embedded,decisionFrame,title,referenced,heading,front,center,point,privateControls,shadowPrivate,shadowLayout,accounts,inside,parts,visible,across,encloses};
 })"""
 
 

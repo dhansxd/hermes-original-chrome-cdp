@@ -37,13 +37,15 @@ DOM = with_surfaces(r"""(spec => {
     page.section=selected.map(n=>items.indexOf(n)).join(',');
   }
   const layers=surfaces(document);
+  const area=n=>layers.title(n)||layers.heading(n)?.innerText.trim();
   if(spec.mode==='preference'){
     if(location.protocol!=='https:' || location.origin!==spec.origin || String(top.performance.timeOrigin)!==spec.document)
       return status('document_changed');
     const modal=layers.front();
     if(!modal)return status('ambiguous_dialog');
-    const index=spec.names.indexOf(layers.title(modal));
-    if(index<0 || (spec.frames?.[index]||'')!==title)return status('dialog_needs_decision');
+    const index=spec.names.indexOf(area(modal));
+    if(index<0 || (spec.frames?.[index]||'')!==title || !!spec.headings?.[index]!==!!layers.heading(modal))
+      return status('dialog_needs_decision');
     return {status:'matched',index,document:page.document};
   }
   if(spec.mode==='dialog'){
@@ -51,15 +53,29 @@ DOM = with_surfaces(r"""(spec => {
     if(spec.document && page.document!==spec.document)return status('document_changed');
     if(layers.embedded)return status('dialog_pending');
     const modals=layers.nodes;
-    const text=n=>(n.getAttribute('aria-label')||n.innerText||'').trim();
+    // Never authorize a choice or confirm its receipt from a conflicting accessible
+    // name. A contradictory candidate cannot be ignored in favor of a second one.
+    const matching=(nodes,expected)=>{
+      const matches=[];
+      for(const n of nodes){
+        if(!layers.visible(n))continue;
+        const text=(n.innerText||'').trim(), label=n.getAttribute('aria-label');
+        const ref=n.hasAttribute('aria-labelledby')?layers.referenced(n):null;
+        const name=(label||text).trim();
+        if(name!==expected && text!==expected && ref!==expected)continue;
+        if(name!==expected || (text&&text!==expected) || (ref!==null&&ref!==expected))return null;
+        matches.push(n);
+      }
+      return matches;
+    };
     if(layers.privateControls())
       return status('private_or_verification');
     // Check the same component scopes both before a press and when confirming it.
-    const proof=layers.across('h1,h2,h3,[role=heading],[role=status]')
-      .filter(n=>layers.visible(n)&&text(n)===spec.expect);
+    const proof=matching(layers.across('h1,h2,h3,[role=heading],[role=status]'),spec.expect);
+    if(!proof)return status('ambiguous_result');
     const modal=layers.front();
     if(modals.length&&!modal)return status('ambiguous_dialog');
-    const same=modals.filter(n=>layers.title(n)===spec.area);
+    const same=modals.filter(n=>area(n)===spec.area);
     if(!same.length && (!modal || spec.document)){
       if(proof.length===1 && (!modal||layers.encloses(modal,proof[0])) && exposed(proof[0],layers))
         return modal?{status:'verified',interruption:'dialog_pending'}:status('verified');
@@ -68,8 +84,13 @@ DOM = with_surfaces(r"""(spec => {
     if(same.length>1 || proof.length)return status('ambiguous_dialog');
     if(!modal || same[0]!==modal || layers.parts(modal,'input,textarea,select,form,iframe,[contenteditable]').length)
        return status('dialog_conflict');
-    const options=layers.parts(modal,'button').filter(n=>layers.visible(n)&&text(n)===spec.label);
-    if(options.length!==1)return status('ambiguous_control');
+    const heading=layers.heading(modal);
+    if(!!heading!==!!spec.heading || (heading && (!matching([heading],spec.area)?.length||!exposed(heading,layers))))
+       return status('dialog_conflict');
+    if(modal.hasAttribute('aria-labelledby')&&layers.referenced(modal)!==spec.area)
+       return status('dialog_conflict');
+    const options=matching(layers.parts(modal,'button'),spec.label);
+    if(!options||options.length!==1)return status('ambiguous_control');
     const n=options[0];
     if(n.form || n.disabled || layers.inside(n,'form,:disabled,[aria-disabled=true],[contenteditable]') ||
        !exposed(n,layers))return status('obstructed');
