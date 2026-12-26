@@ -1174,7 +1174,7 @@ for check in private_cancel_chrome private_manage_chrome private_storage_chrome 
 done
 ```
 
-`private_cancel_chrome`: cases=20, late_operations=[], backend=memory. Periksa juga empat hasil tersimpan yang tidak boleh dibatalkan secara fiktif dan enam catatan niat yang harus dicabut tanpa mengubah bukti sebelumnya. Ini menguji kontrol panel di proses lokal, bukan jaringan HP.
+`private_cancel_chrome`: cases=20, late_operations=[], backend=memory, lalu delapan kasus [pengiriman privat](G4.md#jeda-sebelum-pengiriman-nilai-ke-chrome). Untuk `otp` dan `passphrase`, `sends` dan `filled` harus nol pada Jeda, Stop dan tenggat, masing-masing satu pada `current`. Tiga kasus OTP di luar `current` juga menyertakan permintaan bukti situs. Periksa juga empat hasil tersimpan yang tidak boleh dibatalkan secara fiktif dan enam catatan niat yang harus dicabut tanpa mengubah bukti sebelumnya. Ini menguji kontrol panel di proses lokal, bukan jaringan HP.
 
 ### V43 dan V47 · Panel dan formulir bersamaan
 
@@ -1322,11 +1322,11 @@ fresh_probe main python -Bu tests/main_channels.py "$lab/engine" --interruptions
 
 ### V42 · Tawaran Google Password Manager
 
-Mac, Google Chrome terpasang, izin Accessibility yang sudah tersedia, runtime terkunci dan `fresh_probe` seperti di atas. Hanya profil sementara tanpa akun dan sinkronisasi, loopback HTTPS, data uji acak. Jangan berinteraksi dengan Chrome saat pengukuran. `cycle` memilih tombol Google untuk Simpan dan Perbarui pada penyimpanan profil uji yang langsung dimusnahkan. Tiga pengujian lain tidak menekan tombol manager.
+Mac, Google Chrome terpasang, izin Accessibility yang sudah tersedia, runtime terkunci dan `fresh_probe` seperti di atas. Hanya profil sementara tanpa akun dan sinkronisasi, loopback HTTPS, data uji acak. Jangan berinteraksi dengan Chrome saat pengukuran. `cycle` memilih tombol Google untuk Simpan dan Perbarui pada profil uji sementara. Tiga pengujian tanpa awalan `keep-` lainnya tidak menekan tombol manager. Setiap kasus `keep-` menyimpan satu penanda awal dan menguji apakah ia tetap dipakai, tanpa membaca isi penyimpanan.
 
 ```bash
 fresh_probe core env -u HERMES_HOME python -B -c 'import sys,unittest;sys.path.insert(0,"tests");unittest.main(module=None)' test_password_offer
-for c in cycle changed mismatch use; do
+for c in cycle changed mismatch use keep-use keep-mismatch keep-pause keep-stop; do
   fresh_probe core env -u HERMES_HOME OC_DISPOSABLE_TEST=yes python -Bu tests/save_surface_chrome.py "$lab/engine" --visible --choice "$c" || exit 1
 done
 fresh_probe core env -u HERMES_HOME OC_DISPOSABLE_TEST=yes python -Bu tests/private_ui_chrome.py
@@ -1335,7 +1335,7 @@ for t in private_outcome_chrome private_storage_chrome signup_chrome; do
 done
 ```
 
-`cycle`: tiga POST tanpa nilai, masing-masing satu tekanan pada dua langkah pertama dan nol pada langkah ketiga. `changed` dan `mismatch` harus menghasilkan `offer_mismatch`; `use` menghasilkan `not_requested`. Ketiganya tetap menampilkan tawaran asli yang diperiksa pada jendela tugas. Setiap proses harus menutup sesi dan menyelesaikan tiga pemindaian tanpa penanda atau berkas tak terbaca. Hasil [G4](G4.md#simpan-dan-perbarui-di-google-password-manager) berbeda dari pengujian [kanal dan jejak pembuka](G5.md#pemeriksaan-setelah-tawaran-google).
+`cycle`: tiga POST tanpa nilai, masing-masing satu tekanan pada dua langkah pertama dan nol pada langkah ketiga. `changed` dan `mismatch` harus menghasilkan `offer_mismatch`; `use` menghasilkan `not_requested`. Ketiganya tetap menampilkan tawaran asli yang diperiksa pada jendela tugas. Sesudah penutupan tugas, formulir login baru harus tetap kosong selama tiga detik untuk ketiganya. Pada `keep-*`, tugas kedua tidak boleh menekan Perbarui. Tunggu dua pembacaan tawaran untuk Jeda dan Stop. Tugas ketiga harus berhasil login hanya dengan penanda awal. Periksa tiga pemindaian untuk `cycle`, empat untuk setiap uji formulir kosong dan lima untuk setiap `keep-*`, tanpa penanda atau berkas tak terbaca. [Hasil interupsi](G4.md#perubahan-saat-chrome-menawarkan-penyimpanan) dan hasil [G4](G4.md#simpan-dan-perbarui-di-google-password-manager) berbeda dari pengujian [kanal dan jejak pembuka](G5.md#pemeriksaan-setelah-tawaran-google).
 
 ### V25 dan V42 · Login ulang
 
