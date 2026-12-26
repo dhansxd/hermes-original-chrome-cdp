@@ -16,7 +16,7 @@ from private_chrome import local_tls
 from private_window import edit_test_marker, wait
 from profile_singleton_chrome import discover, identity, relay_window
 
-from original_engine import password_offer
+from original_engine import native_surface, password_offer
 from original_engine.continuity import observe_attached
 from original_engine.distribution import Distribution
 from original_engine.native_surface import _reader, _frame
@@ -213,7 +213,18 @@ def exercise(task, lab, client, origin, choice, markers):
             assert len(calls) == 1 and accepted and Site.submissions == old + 1
             return press(ax, button)
 
-        with patch.object(password_offer, '_press', trace):
+        blocked = native_surface._blocked
+        overlaps = 0
+
+        def observe(ax, root, pid, **kwargs):
+            nonlocal overlaps
+            result = blocked(ax, root, pid, **kwargs)
+            if result and kwargs.get('match_alert') is not None:
+                assert pid == lab.pid
+                overlaps += 1
+            return result
+
+        with patch.object(password_offer, '_press', trace), patch.object(native_surface, '_blocked', observe):
             if interrupt:
                 # Deliver a real panel command at a deterministic boundary: Chrome
                 # has exposed the same Update controls twice, but no press has run.
@@ -240,7 +251,7 @@ def exercise(task, lab, client, origin, choice, markers):
                 result = prompt(task, 'owner', spec, present, proof=proof if accepted else None)
         wait(lambda: Site.submissions == old + 1)
         assert marker not in json.dumps(result)
-        print(json.dumps(dict(path=path, choice=action, storage=result['storage'], dispatch_ms=calls,
+        print(json.dumps(dict(path=path, choice=action, storage=result['storage'], dispatch_ms=calls, links=overlaps,
                               posts=Site.submissions, site=result['site_result'])), flush=True)
         assert result['storage'] == expected and len(calls) == int(accepted)
         assert target == task.engine.target
@@ -288,7 +299,7 @@ def run():
     parser.add_argument('runtime', type=Path)
     parser.add_argument('--visible', action='store_true', required=True)
     parser.add_argument('--choice', required=True, choices=(
-        'use', 'mismatch', 'changed', 'cycle', 'retention',
+        'use', 'mismatch', 'changed', 'cycle', 'retention', 'restart-save', 'restart-update',
         'keep-use', 'keep-mismatch', 'keep-pause', 'keep-stop',
     ))
     args = parser.parse_args()
@@ -307,19 +318,15 @@ def run():
         if markers:
             audit('form_closed', root)
 
-    with (
-        TemporaryDirectory() as folder,
-        local_tls() as (tls, pin),
-        server(Site, tls=tls) as origin,
-        browser(after_close=closed, graceful=True) as client,
-        browser(paired=True, local_cert_pin=pin, visible=True) as lab,
-    ):
-        assert client.pid != lab.pid and client.data != lab.data
-        print(json.dumps(dict(browser=lab.control.call('Browser.getVersion')['product'])), flush=True)
-        process = identity(lab)
-        for view in discover(lab).values():
-            assert lab.control.call('Target.closeTarget', {'targetId': view.anchor})['success']
-        wait(lambda: not lab.pages())
+    def run_stages(current, stages):
+        process = identity(current)
+        views = discover(current)
+        anchors = {view.anchor for view in views.values()}
+        if not restart:
+            for anchor in anchors:
+                assert current.control.call('Target.closeTarget', {'targetId': anchor})['success']
+            wait(lambda: not current.pages())
+            anchors.clear()
 
         def check(session):
             task = Task(Identity(Path(folder).resolve(), 'owner', stage, 'local', profile), python, session)
@@ -327,12 +334,38 @@ def run():
                 if stage in ('after_save', 'after_update', 'peer', 'empty'):
                     return_login(task, origin, expect_fill=stage in ('after_save', 'after_update'))
                 else:
-                    exercise(task, lab, client, origin, stage, markers)
-                audit('task_active', Path(folder), lab.data, client.data)
+                    exercise(task, current, client, origin, stage, markers)
+                audit('task_active', Path(folder), current.data, client.data)
             finally:
                 task.stop()
 
-        if args.choice == 'retention':
+        for stage in stages:
+            profile = 'Profile 1' if stage == 'peer' else 'Default'
+            relay_window(current, process, profile, anchors, probe=check)
+
+    def reopened(fresh):
+        assert fresh.data == lab.data and fresh.pid not in (client.pid, lab.pid)
+        assert len(scans) == len(stages) + 2 and Site.expected
+        print(json.dumps(dict(new_process=True, same_test_root=True)), flush=True)
+        run_stages(fresh, ('peer', 'after_save' if args.choice == 'restart-save' else 'after_update'))
+        count = len(markers)
+        assert Site.submissions == count and Site.checks == [True] * count and not Site.expected
+
+    restart = args.choice.startswith('restart-')
+    lifecycle = dict(reopen_pair=reopened, graceful=True,
+                     after_close=lambda root: audit('manager_closed', root)) if restart else {}
+    with (
+        TemporaryDirectory() as folder,
+        local_tls() as (tls, pin),
+        server(Site, tls=tls) as origin,
+        browser(after_close=closed, graceful=True) as client,
+        browser(paired=True, local_cert_pin=pin, visible=True, **lifecycle) as lab,
+    ):
+        assert client.pid != lab.pid and client.data != lab.data
+        print(json.dumps(dict(browser=lab.control.call('Browser.getVersion')['product'])), flush=True)
+        if restart:
+            stages = ('retain_save',) if args.choice == 'restart-save' else ('retain_save', 'after_save', 'retain_update')
+        elif args.choice == 'retention':
             stages = ('retain_save', 'after_save', 'retain_update', 'peer', 'after_update')
         elif args.choice.startswith('keep-'):
             stages = ('retain_save', args.choice, 'after_save')
@@ -340,9 +373,7 @@ def run():
             stages = (args.choice,)
         else:
             stages = (args.choice, 'empty')
-        for stage in stages:
-            profile = 'Profile 1' if stage == 'peer' else 'Default'
-            relay_window(lab, process, profile, set(), probe=check)
+        run_stages(lab, stages)
         if args.choice == 'retention':
             assert Site.submissions == 2 and Site.checks == [True, True] and not Site.expected
         elif args.choice.startswith('keep-'):
@@ -353,7 +384,8 @@ def run():
         # unreadable counts, and finish the client shutdown scan before evaluating.
         time.sleep(1)
         audit('task_closed', Path(folder), lab.data, client.data)
-    assert len(scans) == len(stages) + 2 and all(s['files_checked'] and not s['unreadable_files'] for s in scans)
+    assert len(scans) == len(stages) + (6 if restart else 2)
+    assert all(s['files_checked'] and not s['unreadable_files'] for s in scans)
 
 
 if __name__ == '__main__':

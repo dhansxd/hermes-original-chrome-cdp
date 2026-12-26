@@ -118,6 +118,38 @@ class Surface(unittest.TestCase):
         self.assertEqual(self.probe(), 'native_surface_unverified')
         self.assertIsNone(self.observer.held)
 
+    def test_overlapping_windows_same_alert_in_task_toolbar_and_bubble(self):
+        self.notification(bounds=(100, 50, 300, 120))
+        self.roles['toolbar'] = 'AXToolbar'
+        self.tree.update(root=['toolbar', 'web'], toolbar=['group'], group=['alert'])
+        self.assertEqual(self.probe(), 'native_dialog_pending')
+        self.assertEqual(self.observer.held, (8, 42, 'tab', 2))
+        visited = {call.args[0] for call in self.ax.children.call_args_list}
+        self.assertTrue(visited.isdisjoint({'peer', 'web', 'alert'}))
+        self.assertEqual({name for _, name in self.attrs}, {'AXRole', 'AXSubrole'})
+
+    def test_overlapping_windows_unrelated_alert_or_sheet_is_not_ownership(self):
+        self.notification(bounds=(100, 50, 300, 120))
+        self.roles['different'] = 'AXGroup'
+        read = self.ax.text.side_effect
+        self.ax.text.side_effect = lambda n, a: (
+            'AXApplicationAlertDialog' if (n, a) == ('different', 'AXSubrole') else read(n, a)
+        )
+        for node in ('different', 'dialog'):
+            with self.subTest(node=node):
+                self.tree['group'] = [node]
+                self.assertEqual(self.probe(), 'native_surface_unverified')
+                self.assertIsNone(self.observer.held)
+        self.ax.cf.CFEqual.assert_any_call('different', 'alert')
+
+    def test_overlapping_windows_link_lost_during_second_check(self):
+        self.notification(bounds=(100, 50, 300, 120))
+        alerts = iter([['alert'], []])
+        self.ax.children.side_effect = lambda node: next(alerts) if node == 'group' else self.tree[node]
+        self.assertEqual(self.probe(), 'native_surface_unverified')
+        self.assertIsNone(self.observer.held)
+        self.assertEqual(self.ax.roots.call_count, 2)
+
     def test_alert_from_different_pid_cannot_be_claimed(self):
         self.notification()
         self.ax.control_pid.side_effect = lambda node: 9 if node == 'alert' else 8

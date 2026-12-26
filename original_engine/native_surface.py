@@ -72,8 +72,15 @@ def _alert_pending(ax, pid, frame, windows, bubbles):
                 ax.text(child, 'AXRole') == 'AXGroup'
                 and ax.text(child, 'AXSubrole') == 'AXApplicationAlertDialog'
             ):
-                if hosts != [frame] or ax.control_pid(child) != pid:
+                if frame not in hosts or ax.control_pid(child) != pid:
                     raise ValueError
+                if len(hosts) > 1:
+                    # Cascaded Chrome windows can all contain the bubble. Require
+                    # the very same AX object under the unique task window, never
+                    # inspect the other windows' contents or infer from focus.
+                    root, = [n for n, bounds in windows if bounds == frame]
+                    if not _blocked(ax, root, pid, match_alert=child):
+                        raise ValueError
                 return True
     return False
 
@@ -87,7 +94,7 @@ def _same_focus(ax, before, after):
     return all(a == b or (a and b and ax.cf.CFEqual(a, b)) for a, b in zip(before, after))
 
 
-def _blocked(ax, root, pid):
+def _blocked(ax, root, pid, *, match_alert=None):
     # Only inspect menus and sheets reached through the identified window.
     remaining = 160
     chips = []
@@ -103,12 +110,14 @@ def _blocked(ax, root, pid):
         if not role or ax.control_pid(node) != pid:
             raise ValueError
         if role in ('AXSheet', 'AXPopover', 'AXMenu', 'AXDialog'):
-            return True
+            return match_alert is None
         if role not in ('AXWindow', 'AXGroup', 'AXToolbar', 'AXSplitGroup', 'AXUnknown'):
             continue
         subrole = ax.text(node, 'AXSubrole')
         if subrole in ('AXApplicationAlertDialog', 'AXApplicationDialog', 'AXSystemDialog', 'AXDialog'):
-            return True
+            return match_alert is None or (
+                subrole == 'AXApplicationAlertDialog' and ax.cf.CFEqual(node, match_alert)
+            )
         children = ax.children(node)
         if not depth and not children:
             raise ValueError

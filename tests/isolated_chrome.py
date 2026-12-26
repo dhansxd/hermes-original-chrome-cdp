@@ -83,10 +83,14 @@ def different_profile(lab):
 @contextmanager
 def browser(*, initialized=False, public_example=False, public_iana=False, public_selenium=False,
             public_metadata=False, local_cert_pin=None, profile=None,
-            paired=False, after_close=None, recover=None, abrupt=False, graceful=False, visible=False):
+            paired=False, after_close=None, recover=None, abrupt=False, graceful=False, visible=False,
+            reopen_pair=None):
+    if reopen_pair is not None and (not callable(reopen_pair) or not visible or not local_cert_pin
+                                    or not graceful or not callable(after_close)):
+        raise ValueError('Paired restart requires a local TLS test and two clean shutdown audits')
     if visible and (not __debug__ or sys.platform != 'darwin' or not paired
                     or public_iana or public_selenium or public_metadata or (public_example and local_cert_pin)
-                    or recover or after_close or abrupt or graceful):
+                    or recover is not None or abrupt or (reopen_pair is None and (after_close or graceful))):
         raise ValueError('Visible test requires two fresh Mac profiles, loopback or example.com only')
     if public_metadata and (public_selenium or public_example or public_iana or local_cert_pin
                             or initialized or profile or paired or recover or after_close):
@@ -198,6 +202,15 @@ def browser(*, initialized=False, public_example=False, public_iana=False, publi
 
         with running(paired, restart=recover is not None) as lab:
             yield lab
+        if reopen_pair is not None:
+            # The first child exited cleanly. Reuse only its two test profiles,
+            # without reseeding them or rewriting Chrome's session preferences.
+            assert data.resolve() == home / 'data' and not (data / 'SingletonLock').is_symlink()
+            assert not (data / 'SingletonLock').exists()
+            (data / 'DevToolsActivePort').unlink(missing_ok=True)
+            with running(True) as fresh:
+                assert fresh.pid != lab.pid and fresh.ws != lab.ws
+                reopen_pair(fresh)
         if recover is not None:
             (data / 'DevToolsActivePort').unlink(missing_ok=True)
             with running(True) as fresh:
