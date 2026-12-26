@@ -896,3 +896,23 @@ fresh_probe main python -Bu tests/main_handoff_turn.py "$lab/engine" --reconnect
 - Putaran pertama: direct_steps=2, collision_and_resize=true, satu kali perluasan dan satu klik situs. Putaran kedua memakai daftar saja, bukan menonaktifkan produk. Masing-masing 12 ketukan, dua diblokir. Periksa tujuh read-*.png di HOME uji: tab kendali, tanda + dan −, pemulihan, pilihan tautan, hasil, keadaan dialog native dan putus. Jangan taruh tangkapan layar atau tiket di git.
 - main_tap menguji tombol aktual di pratinjau, bukan mengirim indeks langsung. Dua browser/profil, pemilik yang ditentukan pengujian, halaman bantuan domain contoh IANA. Periksa tap-before.png dan tap-arrived.png. Domains dan About terpisah dan muat, navigasi menuju /domains tepat sekali, kontrol lama tidak dapat mengulanginya, Resume mengembalikan tab yang sama. Bila sumber atau tujuan tidak sesuai, pengujian harus gagal.
 - main_handoff_turn menguji siklus giliran Main melalui protokol panel, bukan ketukan. public_link_anchors=1 dan penolakan Resume lama harus dibuktikan terpisah. Jalankan uji Flagship hanya dengan perintah --live-catalog-flagship yang sudah dicatat di atas.
+
+## Verifikasi masih terbuka di iframe · 9c52175
+
+Gunakan fungsi fresh_probe dan mesin terpin di atas. Jalankan dari checkout terpisah tanpa model. Setiap perintah memakai profil uji baru. Pada bagian host ganti main dengan masing-masing pin H1–H4 sesuai lab.
+
+```bash
+for t in private_surfaces_chrome private_site_first_chrome handoff_chrome frame_handoff_chrome viewport_chrome; do
+  fresh_probe core env -u HERMES_HOME python -Bu "tests/$t.py" "$lab/engine" || exit 1
+done
+fresh_probe core env -u HERMES_HOME python -Bu tests/reading_panel.py "$lab/engine" --links --reconnect --gestures --direct
+fresh_probe main python -Bu tests/main_verification_frame.py "$lab/engine"
+fresh_probe main python -Bu tests/main_channels.py "$lab/engine" --interruptions --exports --webkit
+fresh_probe main python -Bu tests/main_channels.py "$lab/engine" --exports --site-first --webkit
+fresh_probe main python -Bu tests/main_tap.py "$lab/engine"
+for n in 0 2; do
+  fresh_probe core env -u HERMES_HOME python -Bu tests/measure_surfaces.py --frames "$n" || exit 1
+done
+```
+
+Untuk mereproduksi masalah, salin hanya tests/private_surfaces_chrome.py ke arsip 691158a yang terpisah. Kasus frame_code harus gagal karena hasil sudah verified. Versi sesudah perbaikan: 12 penahanan hasil, tampilan, dan Resume, ditambah tiga kontrol. Dispatcher harus melaporkan enam penahanan, tiga hasil sesuai, tiga salah akun, nol submit, dua pemberitahuan dan cleanup per pin. Periksa spent_launch terpisah dari hasil perintah: penanda pembuka Mini App di luar batas privat membuat V35 gagal. Jalankan pengukuran waktu terakhir tanpa matriks lain, juga pada arsip acuan tanpa perubahan.
