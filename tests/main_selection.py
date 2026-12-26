@@ -98,6 +98,27 @@ def check_site(client, surfaces, mode, provider):
         assert result['target'] == task.engine.target and task.engine.relay is relay
 
 
+def check_native_first(home, provider, lab, before):
+    """Both registered: a native first step is native, not an independent success."""
+    tools = ['browser', 'terminal']
+    for channel, route in ROUTES.items():
+        client = Task(home)
+        token = set_session_vars(session_id=client.id, session_key=client.id, **route)
+        try:
+            check_site(client, tools, 'native', provider)
+            pages = lab.pages()
+            (session,) = provider.sessions.values()
+            refused = wrapped(client, tools, action='inspect')
+            assert not refused.get('success') and 'writer' in str(refused)
+            assert not provider.independent and list(provider.sessions.values()) == [session]
+            assert lab.pages() == pages
+        finally:
+            clear_session_vars(token)
+            client.end()
+        assert not provider.sessions and not provider.independent and lab.pages() == before
+        print(json.dumps(dict(native_first=True, channel=channel, second_writer_denied=True, cleanup=True)))
+
+
 def run(runtime, mode, *, control_only=False, offline=None):
     if not __debug__ or os.getenv('OC_DISPOSABLE_TEST') != 'yes' or mode not in ('independent', 'native'):
         raise RuntimeError('requires isolated host and explicit mode')
@@ -150,6 +171,8 @@ def run(runtime, mode, *, control_only=False, offline=None):
                             ),
                             flush=True,
                         )
+                if control_only and mode == 'independent':
+                    check_native_first(home, provider, lab, before)
     assert len(checks) == 3 * len(surfaces)
     return all(checks)
 
