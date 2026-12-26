@@ -20,6 +20,7 @@ from original_engine import password_offer
 from original_engine.continuity import observe_attached
 from original_engine.distribution import Distribution
 from original_engine.native_surface import _reader, _frame
+from original_engine.panel import Panel
 from original_engine.private import LocalForm
 from original_engine.private_session import private_page, prompt
 from original_engine.task import Identity, Task
@@ -190,7 +191,7 @@ def return_login(task, origin, *, expect_fill):
 
 
 def exercise(task, lab, client, origin, choice, markers):
-    def attempt(path, manager, action, marker, expected):
+    def attempt(path, manager, action, marker, expected, *, interrupt=None):
         markers.add(marker)
         old = Site.submissions
         target = task.perform('open', url=origin + path)['target']
@@ -208,12 +209,35 @@ def exercise(task, lab, client, origin, choice, markers):
             owner_form(client, request, action, marker)
 
         def trace(ax, button):
-            assert not calls and accepted and Site.submissions == old + 1
             calls.append(round(1000 * (time.monotonic() - Site.sent)))
+            assert len(calls) == 1 and accepted and Site.submissions == old + 1
             return press(ax, button)
 
         with patch.object(password_offer, '_press', trace):
-            result = prompt(task, 'owner', spec, present, proof=proof if accepted else None)
+            if interrupt:
+                # Deliver a real panel command at a deterministic boundary: Chrome
+                # has exposed the same Update controls twice, but no press has run.
+                control = Panel(task, 'owner', revoke=lambda _: None).bind(1, 1)
+                match = password_offer._match
+                replies = []
+                matches = 0
+
+                def settled(*args):
+                    nonlocal matches
+                    found = match(*args)
+                    if found:
+                        matches += 1
+                        if matches == 2:
+                            replies.append(control.receive('owner', interrupt, {'revision': 0}))
+                    return found
+
+                with patch.object(password_offer, '_match', settled):
+                    result = prompt(task, 'owner', spec, present)
+                phase = 'paused' if interrupt == 'pause' else 'stopped'
+                assert replies == [phase] and task.phase == phase and not calls
+                print(json.dumps(dict(interrupt=interrupt, phase=phase, matches=matches)), flush=True)
+            else:
+                result = prompt(task, 'owner', spec, present, proof=proof if accepted else None)
         wait(lambda: Site.submissions == old + 1)
         assert marker not in json.dumps(result)
         print(json.dumps(dict(path=path, choice=action, storage=result['storage'], dispatch_ms=calls,
@@ -236,6 +260,16 @@ def exercise(task, lab, client, origin, choice, markers):
         operation = 'google_save' if first else 'google_update'
         attempt('/late' if first else '/new', operation, operation, marker, operation + '_unverified')
         Site.expected = marker.encode()
+    elif choice.startswith('keep-'):
+        assert marker not in markers and Site.expected and Site.expected != marker.encode()
+        mode = choice.removeprefix('keep-')
+        if mode == 'use':
+            attempt('/new', 'google_update', 'use', marker, 'not_requested')
+        elif mode == 'mismatch':
+            attempt('/new', 'google_save', 'google_save', marker, 'offer_mismatch')
+        else:
+            assert mode in ('pause', 'stop')
+            attempt('/new', 'google_update', 'google_update', marker, 'offer_unconfirmed', interrupt=mode)
     elif choice == 'cycle':
         attempt('/late', 'google_save', 'google_save', marker, 'google_save_unverified')
         attempt('/new', 'google_update', 'google_update', secrets.token_urlsafe(21), 'google_update_unverified')
@@ -253,7 +287,10 @@ def run():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('runtime', type=Path)
     parser.add_argument('--visible', action='store_true', required=True)
-    parser.add_argument('--choice', choices=('use', 'mismatch', 'changed', 'cycle', 'retention'), required=True)
+    parser.add_argument('--choice', required=True, choices=(
+        'use', 'mismatch', 'changed', 'cycle', 'retention',
+        'keep-use', 'keep-mismatch', 'keep-pause', 'keep-stop',
+    ))
     args = parser.parse_args()
     if not __debug__ or sys.platform != 'darwin' or os.getenv('OC_DISPOSABLE_TEST') != 'yes':
         raise RuntimeError('requires a disposable Mac test home')
@@ -287,22 +324,31 @@ def run():
         def check(session):
             task = Task(Identity(Path(folder).resolve(), 'owner', stage, 'local', profile), python, session)
             try:
-                if stage in ('after_save', 'after_update', 'peer'):
-                    return_login(task, origin, expect_fill=stage != 'peer')
+                if stage in ('after_save', 'after_update', 'peer', 'empty'):
+                    return_login(task, origin, expect_fill=stage in ('after_save', 'after_update'))
                 else:
                     exercise(task, lab, client, origin, stage, markers)
                 audit('task_active', Path(folder), lab.data, client.data)
             finally:
                 task.stop()
 
-        stages = ('retain_save', 'after_save', 'retain_update', 'peer', 'after_update') if (
-            args.choice == 'retention'
-        ) else (args.choice,)
+        if args.choice == 'retention':
+            stages = ('retain_save', 'after_save', 'retain_update', 'peer', 'after_update')
+        elif args.choice.startswith('keep-'):
+            stages = ('retain_save', args.choice, 'after_save')
+        elif args.choice == 'cycle':
+            stages = (args.choice,)
+        else:
+            stages = (args.choice, 'empty')
         for stage in stages:
             profile = 'Profile 1' if stage == 'peer' else 'Default'
             relay_window(lab, process, profile, set(), probe=check)
         if args.choice == 'retention':
             assert Site.submissions == 2 and Site.checks == [True, True] and not Site.expected
+        elif args.choice.startswith('keep-'):
+            assert Site.submissions == 2 and Site.checks == [True] and not Site.expected
+        elif 'empty' in stages:
+            assert Site.submissions == 1 and not Site.checks
         # Distinguish the active session from the post-cleanup sample. Keep all
         # unreadable counts, and finish the client shutdown scan before evaluating.
         time.sleep(1)

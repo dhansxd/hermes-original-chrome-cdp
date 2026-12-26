@@ -131,6 +131,23 @@ class OfferIdentity(unittest.TestCase):
         self.assertIsNone(self.match())
 
 
+class OfferPage(unittest.TestCase):
+    def test_document_changes_during_visibility_probe(self):
+        origin = 'https://app.example'
+        frame = dict(id='tab', securityOrigin=origin, loaderId='first')
+        for change in (dict(loaderId='next'), dict(id='other'), dict(securityOrigin='https://other.example')):
+            with self.subTest(change=change):
+                field = Mock(target='tab')
+                field._call.side_effect = [
+                    dict(frameTree=dict(frame=frame)),
+                    dict(executionContextId=4),
+                    dict(result=dict(value=True)),
+                    dict(frameTree=dict(frame=dict(frame, **change))),
+                ]
+                with self.assertRaises(ValueError):
+                    offer._page(field, origin)
+
+
 class Dispatch(unittest.TestCase):
     def setUp(self):
         self.enterContext(patch.object(offer.sys, 'platform', 'darwin'))
@@ -204,6 +221,31 @@ class Dispatch(unittest.TestCase):
 
     def test_ownership_change_during_final_device_check(self):
         self.relay.check_device.side_effect = lambda: self.relay.owned_pages.clear()
+        self.assertEqual(self.resolve(), 'offer_unconfirmed')
+        self.press.assert_not_called()
+
+    def test_navigation_during_device_check(self):
+        self.relay.check_device.side_effect = lambda: setattr(self.page, 'return_value', 'other')
+        self.assertEqual(self.resolve(), 'offer_unconfirmed')
+        self.press.assert_not_called()
+
+    def test_navigation_while_reading_settled_button(self):
+        def match(*args):
+            if self.match.call_count == 2:
+                self.page.return_value = 'new'
+            return self.nodes
+
+        self.match.side_effect = match
+        self.assertEqual(self.resolve(), 'offer_unconfirmed')
+        self.press.assert_not_called()
+
+    def test_account_change_during_device_check(self):
+        self.relay.check_device.side_effect = lambda: setattr(self.match, 'return_value', None)
+        self.assertEqual(self.resolve(), 'offer_unconfirmed')
+        self.press.assert_not_called()
+
+    def test_child_opened_during_device_check(self):
+        self.relay.check_device.side_effect = lambda: setattr(self.task, 'popup', lambda: True)
         self.assertEqual(self.resolve(), 'offer_unconfirmed')
         self.press.assert_not_called()
 

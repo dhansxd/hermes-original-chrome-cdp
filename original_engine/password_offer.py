@@ -93,17 +93,21 @@ def _match(ax, pid, frame, choice, account):
 
 
 def _page(field, origin):
-    frame = field._call('Page.getFrameTree')['frameTree']['frame']
-    if frame['securityOrigin'] != origin or frame['id'] != field.target:
-        raise ValueError
-    ctx = field._call('Page.createIsolatedWorld', {'frameId': frame['id']})
+    def document():
+        frame = field._call('Page.getFrameTree')['frameTree']['frame']
+        if frame['securityOrigin'] != origin or frame['id'] != field.target or not frame['loaderId']:
+            raise ValueError
+        return frame['loaderId']
+
+    before = document()
+    ctx = field._call('Page.createIsolatedWorld', {'frameId': field.target})
     reply = field._call('Runtime.evaluate', {
         'contextId': ctx['executionContextId'], 'returnByValue': True,
         'expression': 'document.visibilityState==="visible" && !document.prerendering',
     })
-    if reply['result'].get('value') is not True:
+    if reply['result'].get('value') is not True or document() != before:
         raise ValueError
-    return frame['loaderId']
+    return before
 
 
 def _press(ax, button):
@@ -157,22 +161,31 @@ def resolve(task, field, request, account, admit):
                     # anything. Match the same settled controls before acting once.
                     bounds = ax.geometry(first[1]), ax.geometry(first[-1])
                     focus = _focus(ax, first[0])
+
+                    def same_button():
+                        if not current() or _frame(relay, target) != (window, frame) or task.popup():
+                            return None
+                        found = _match(ax, pid, frame, choice, account)
+                        if (
+                            found and all(ax.cf.CFEqual(a, b) for a, b in zip(first, found))
+                            and bounds == (ax.geometry(found[1]), ax.geometry(found[-1]))
+                            and _same_focus(ax, focus, _focus(ax, found[0]))
+                        ):
+                            return found[-1]
+                        return None
+
                     time.sleep(1)
-                    if not current() or _frame(relay, target) != (window, frame) or task.popup():
+                    if not same_button():
                         return 'offer_unconfirmed'
-                    second = _match(ax, pid, frame, choice, account)
-                    if not second or not all(ax.cf.CFEqual(a, b) for a, b in zip(first, second)):
-                        return 'offer_unconfirmed'
-                    if (
-                        bounds != (ax.geometry(second[1]), ax.geometry(second[-1]))
-                        or not _same_focus(ax, focus, _focus(ax, second[0]))
-                        or _page(field, origin) != doc
-                    ):
-                        return 'offer_unconfirmed'
+                    # Profile checks can wait for disk. Inspect the document, children
+                    # and exact account/button again after that wait, not before it.
                     relay.check_device()
-                    if not _same_process(identity) or not current():
+                    if not current() or _page(field, origin) != doc:
                         return 'offer_unconfirmed'
-                    status = _press(ax, second[-1])
+                    button = same_button()
+                    if not button or not _same_process(identity) or not current():
+                        return 'offer_unconfirmed'
+                    status = _press(ax, button)
                 finally:
                     ax.clear()
             if status or _page(field, origin) != doc or _frame(relay, target) != (window, frame):
