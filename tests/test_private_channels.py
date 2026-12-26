@@ -217,6 +217,32 @@ class PrivateChannels(unittest.TestCase):
                 finally:
                     request.receive(destination.owner, 'cancel')
 
+    def test_tty_choice_requires_a_complete_line_before_use_or_generation(self):
+        from dataclasses import replace
+
+        dest = replace(self.d, purpose='signup', kind='password')
+        for reply in (b'3\x04', b'4\x04', b'3' + b' ' * 15 + b'no\n', b'4' + b' ' * 15 + b'no\n'):
+            with self.subTest(reply=reply), ThreadPoolExecutor(1) as pool:
+                master, slave = pty.openpty()
+                original = termios.tcgetattr(slave)
+                consume = Mock(return_value=True)
+                choose = Mock(return_value=True)
+                request = Request(dest, lambda: dest, consume, allow_save=True, choose=choose, label='local')
+                try:
+                    job = pool.submit(terminal, request, fd=slave)
+                    self.assertTrue(select.select([master], [], [], 2)[0])
+                    self.assertIn(b'generate', os.read(master, 2048))
+                    os.write(master, reply)
+                    self.assertEqual(job.result(3), 'cancelled')
+                    choose.assert_not_called()
+                    consume.assert_not_called()
+                    self.assertEqual(termios.tcgetattr(slave), original)
+                    self.assertFalse(select.select([slave], [], [], 0.02)[0])
+                finally:
+                    request.receive(dest.owner, 'cancel')
+                    os.close(master)
+                    os.close(slave)
+
     def test_tui_hidden_input_on_raw_pty_collects_a_line_and_restores_mode(self):
         import tty
         import time

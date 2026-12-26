@@ -262,7 +262,12 @@ def _terminal(request, *, fd=None, save=False):
                 pass
             if request.status != 'waiting':
                 return request.status
-            reply = os.read(fd, 16).strip()
+            # A canonical read can stop on VEOF or at the byte limit without
+            # Enter. A truncated prefix must never select a stored item or save.
+            line = os.read(fd, 16)
+            if not line.endswith(b'\n'):
+                return request.receive(request.destination.owner, 'cancel')
+            reply = line[:-1].strip(b' \t')
             if (reply == b'3' and request.describe()['stored']) or (
                 reply == b'4' and request.describe()['generate']
             ):
