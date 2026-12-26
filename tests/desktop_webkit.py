@@ -18,12 +18,26 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from original_engine import channels
 from original_engine.private import Destination, Request
 
+ACTIONS = (
+    'use',
+    'save',
+    'stored',
+    'generate',
+    'cancel',
+    'close',
+    'loss',
+    'update',
+    'delete',
+    'changed',
+    'expired',
+)
+
 
 @contextmanager
 def viewer(module, marker, old, action, opened, observed, scans):
     if not __debug__ or os.environ.get('OC_DISPOSABLE_TEST') != 'yes' or sys.platform != 'darwin':
         raise RuntimeError('requires isolated Mac host')
-    assert action in {'use', 'save', 'generate', 'stored', 'cancel', 'close', 'loss'}
+    assert action in ACTIONS
     root = Path(__file__).resolve().parents[1]
     source = root / 'original_engine' / 'desktop_view.js'
     probe = Path(__file__).with_name('desktop_probe.js').read_text()
@@ -142,11 +156,22 @@ def exercise(action, states, observed, tickets, scans):
         accepted.append(how)
         return True
 
+    def manage(where, command, value):
+        assert where == dest and command == action
+        assert value == (marker if command == 'update' else None)
+        accepted.append(command)
+        return 'updated' if command == 'update' else 'deleted'
+
     def current():
         checks.append(1)
+        if len(checks) == 2:
+            if action == 'changed':
+                return None
+            if action == 'expired':
+                req.deadline = req._clock() - 1
         return dest
 
-    req = Request(dest, current, consume, ttl=10, allow_save=True, choose=choose)
+    req = Request(dest, current, consume, ttl=10, allow_save=True, choose=choose, manage=manage, label='Test')
     original = channels.LocalForm._claim
 
     def claim(window, ticket):
@@ -164,6 +189,14 @@ def exercise(action, states, observed, tickets, scans):
         assert states[action] == 'channel_offline' and req.status == 'cancelled'
         assert not accepted and len(checks) == 1
         return
+    if action in ('changed', 'expired'):
+        assert states[action] == req.status == ('expired' if action == 'expired' else 'destination_changed')
+        assert not accepted and len(checks) == 2
+        return
+    if action in ('update', 'delete'):
+        assert states[action] == req.status == ('updated' if action == 'update' else 'deleted')
+        assert accepted == [action] and len(checks) == 3
+        return
     cancelled = action in ('cancel', 'close')
     assert states[action] == req.status == ('cancelled' if cancelled else 'used')
     assert accepted == ([] if cancelled else [action]) and len(checks) >= 2
@@ -174,9 +207,9 @@ def run():
     observed = []
     states = {}
     scans = []
-    for action in ('use', 'save', 'stored', 'generate', 'cancel', 'close', 'loss'):
+    for action in ACTIONS:
         exercise(action, states, observed, tickets, scans)
-    assert len(set(observed)) == 21 and len(set(tickets)) == 7
+    assert len(set(observed)) == 3 * len(ACTIONS) and len(set(tickets)) == len(ACTIONS)
     check(json.dumps(states), observed + tickets)
     assert len(scans) == len(tickets)
     print(json.dumps({'states': states, 'claims': len(tickets), 'closed': len(scans), 'home_files': scans}))

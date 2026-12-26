@@ -14,7 +14,8 @@ function prepare(window) {
 function probe(window, view, app, test) {
     if (app.active || !window.ignoresMouseEvents || Number(window.contentView.alphaValue) !== 0 ||
         view.configuration.websiteDataStore.persistent || window.restorable) throw Error('unsafe viewer');
-    if (checking || view.loading || phase > 2) return;
+    const manage = test.action === 'update' || test.action === 'delete';
+    if (checking || view.loading || phase > (manage ? 3 : 2)) return;
     const script = '(' + String(checkForm) + ')(' + phase + ',' + JSON.stringify(test.action) + ',' +
         JSON.stringify(phase === 0 ? test.old : test.marker) + ')';
     checking = true;
@@ -58,12 +59,27 @@ function checkForm(step, op, marker) {
             ? 'ok' : 'invalid';
     }
     if (document.hidden || form.hidden) return 'wait';
+    if (step === 3) {
+        const confirm = form.querySelector('button[value="' + op + '"]');
+        if (!confirm || confirm.hidden || confirm.disabled) return 'wait';
+        if (input.value || input.disabled !== (op === 'delete')) return 'invalid';
+        if (op === 'update') input.value = marker;
+        confirm.click();
+        return 'ok';
+    }
     if (input.disabled || input.value) return 'invalid';
     if (step === 0) {
         input.value = marker;
         return input.value.length === marker.length ? 'ok' : 'invalid';
     }
     if (op === 'close') return 'ok';
+    if (op === 'update' || op === 'delete') {
+        form.querySelector('button[value=manage]').click();
+        const prepare = form.querySelector('button[value="prepare_' + op + '"]');
+        if (prepare.disabled || prepare.hidden) return 'invalid';
+        prepare.click();
+        return 'ok';
+    }
     const button = form.querySelector('button[value="' + op + '"]');
     if (!button || button.disabled || button.hidden) return 'invalid';
     if (op === 'use' || op === 'save') input.value = marker;
