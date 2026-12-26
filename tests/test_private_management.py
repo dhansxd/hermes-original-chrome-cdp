@@ -7,6 +7,7 @@ import secrets
 import select
 import sys
 import termios
+import threading
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
@@ -126,6 +127,66 @@ class Management(unittest.TestCase):
             )
         self.assertCountEqual(replies, ['inactive', 'updated'])
         self.manage.assert_called_once_with(self.d, 'update', self.marker)
+        self.consume.assert_not_called()
+
+    def test_foreground_revokes_confirmation_but_not_the_request_or_its_deadline(self):
+        req = self.request
+        deadline = req.deadline
+        old = self.plan()
+        self.now += 10
+        self.assertEqual(req.receive('guest', 'resume_input'), 'not_authorized')
+        self.assertEqual(req.receive('42', 'resume_input', self.marker), 'invalid_action')
+        self.assertEqual(req.receive('42', 'prepare_delete'), 'invalid_action')
+        self.assertEqual(req.receive('42', 'resume_input'), 'waiting')
+        self.assertEqual(req.deadline, deadline)
+        self.assertEqual(req.receive('42', 'delete', old), 'invalid_action')
+        fresh = self.plan()
+        self.assertNotEqual(old, fresh)
+        self.assertEqual(req.receive('42', 'delete', old), 'invalid_action')
+        self.manage.assert_not_called()
+        self.assertEqual(req.receive('42', 'delete', fresh), 'deleted')
+        self.assertEqual(req.receive('42', 'resume_input'), 'inactive')
+        self.manage.assert_called_once_with(self.d, 'delete', None)
+        self.consume.assert_not_called()
+
+    def test_destination_must_still_match_before_showing_an_empty_form(self):
+        for current in (None, replace(self.d, document='next'), OSError(self.marker)):
+            req = Request(self.d, Mock(side_effect=[current]), self.consume)
+            self.assertEqual(req.receive('42', 'resume_input'), 'destination_changed')
+            self.assertTrue(req.done.is_set())
+            self.assertEqual(req.receive('42', 'use', self.marker), 'inactive')
+        self.consume.assert_not_called()
+
+    def test_foreground_does_not_block_cancel_or_admit_overlapping_operations(self):
+        for reason in ('cancelled', 'expired', 'waiting'):
+            started, release = threading.Event(), threading.Event()
+
+            def slow_check():
+                started.set()
+                release.wait(3)
+                return self.d
+
+            req = Request(self.d, slow_check, self.consume, clock=lambda: self.now)
+            with ThreadPoolExecutor(1) as pool:
+                future = pool.submit(req.receive, '42', 'resume_input')
+                try:
+                    self.assertTrue(started.wait(2))
+                    self.assertEqual(req.receive('42', 'status'), 'waiting')
+                    for action in ('use', 'resume_input', 'prepare_update'):
+                        self.assertEqual(
+                            req.receive('42', action, self.marker if action == 'use' else ''),
+                            'invalid_action',
+                        )
+                    if reason == 'cancelled':
+                        self.assertEqual(req.receive('42', 'cancel'), 'cancelled')
+                    if reason == 'expired':
+                        self.now = req.deadline
+                    self.assertFalse(future.done())
+                finally:
+                    release.set()
+                expected = 'inactive' if reason == 'cancelled' else reason
+                self.assertEqual(future.result(2), expected)
+                self.assertEqual(req.status, reason)
         self.consume.assert_not_called()
 
     def test_terminal_two_steps_are_hidden_and_restore_flags(self):

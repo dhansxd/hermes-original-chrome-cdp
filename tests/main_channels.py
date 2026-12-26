@@ -31,7 +31,7 @@ from isolated_chrome import browser, server, TestSession
 from native_host import Task, test_host
 from private_chrome import local_tls
 from private_outcome_chrome import Site
-from private_window import wait
+from private_window import covered, wait
 from test_private_identity import PrivateIdentity
 from gateway.plugin_messages import bind_live_source
 from gateway.session_context import set_session_vars, clear_session_vars
@@ -97,7 +97,8 @@ def run(runtime, local_model=(), *, interruptions=False):
         cases = {'verified': '/login'}
         if interruptions:
             cases.update(cancelled='/idle', account_mismatch='/changed', expired='/idle')
-        markers = [secrets.token_urlsafe(23) for _ in range(3 * len(cases))]
+        # One per task plus a distinct abandoned input per browser form.
+        markers = [secrets.token_urlsafe(23) for _ in range(5 * len(cases))]
         audit = Audit(markers)
         flushed = {}
 
@@ -282,6 +283,21 @@ def run(runtime, local_model=(), *, interruptions=False):
                                     assert js(
                                         "document.querySelector('input').type==='password' && !location.hash"
                                     )
+                                    old = markers[3 * len(cases) + storage_checks]
+                                    js("document.querySelector('input').value=" + json.dumps(old) + ';void 0')
+                                    pending = task.pending
+                                    deadline = pending.deadline
+                                    with covered(lab, pane, ui, js, freeze=name == 'telegram'):
+                                        assert not job.done() and pending.status == 'waiting'
+                                        assert (
+                                            task.engine.relay.private_phase and not task.engine.relay.clients
+                                        )
+                                    wait(lambda: js("!document.querySelector('form').hidden"))
+                                    assert js("""!document.querySelector('input').value &&
+                                        !document.querySelector('input').disabled &&
+                                        !document.querySelector('dl').hidden""")
+                                    assert task.pending is pending and pending.deadline == deadline
+                                    assert task.engine.target == target and not job.done()
                                     js(
                                         "document.querySelector('input').value="
                                         + json.dumps(marker)
@@ -339,7 +355,7 @@ def run(runtime, local_model=(), *, interruptions=False):
                         assert not provider.sessions
             assert Site.submissions == 0 and Site.loaded == (6 if interruptions else 3)
             assert denials == (6 if interruptions else 0)
-            assert len(done) == len(markers) and storage_checks == 2 * len(cases)
+            assert len(done) + storage_checks == len(markers) and storage_checks == 2 * len(cases)
             check_markers(json.dumps(public), markers)
             files = file_scan((root, lab.data), markers)
             results = audit.finish(local_model, cases=3 * len(cases), events=8 * len(cases) + 2 * denials)
@@ -356,6 +372,8 @@ def run(runtime, local_model=(), *, interruptions=False):
                     plugin_submits=0,
                     host_launch_events=dict(audit.launch_events),
                     ui_storage_checks=storage_checks,
+                    fresh_forms=storage_checks,
+                    markers=len(markers),
                     closed_chrome_files=flushed['files_checked'],
                     **files,
                     **results,

@@ -76,6 +76,7 @@ class Request:
             raise ValueError('invalid_management_scope')
         self._manage = manage
         self._approval = None
+        self._rechecking = False
         self.device = device
         self.label = label
         for text in (field, project, account, label, device):
@@ -143,18 +144,48 @@ class Request:
                 self._finish('expired')
             return self._status
 
-    def receive(self, owner, action, value=''):
+    def _refusal(self, owner):
+        # Called with the request lock, including after a slow browser check.
+        if owner != self.destination.owner:
+            return 'not_authorized'
+        if self._status != 'waiting':
+            return 'inactive'
+        if self.deadline <= self._clock():
+            return self._finish('expired')
+
+    def _resume_input(self, owner, value):
+        """Reopen an empty form, never a previous confirmation or its payload."""
         with self._lock:
-            if owner != self.destination.owner:
-                return 'not_authorized'
-            if self._status != 'waiting':
-                return 'inactive'
-            if self.deadline <= self._clock():
-                return self._finish('expired')
+            if refusal := self._refusal(owner):
+                return refusal
+            if value not in (None, '') or self._rechecking:
+                return 'invalid_action'
+            self._approval = None
+            self._rechecking = True
+        # Do not hold the request lock while checking the original task/document.
+        # Stop, expiry and cancellation must still win without waiting for Chrome.
+        try:
+            current = self._current() == self.destination
+        except Exception:
+            current = False
+        with self._lock:
+            self._rechecking = False
+            if refusal := self._refusal(owner):
+                return refusal
+            return 'waiting' if current else self._finish('destination_changed')
+
+    def receive(self, owner, action, value=''):
+        if action == 'resume_input':
+            return self._resume_input(owner, value)
+        with self._lock:
+            if refusal := self._refusal(owner):
+                return refusal
             if action == 'status':
                 return self._status
             if action == 'cancel':
                 return self._finish('cancelled')
+            if self._rechecking:
+                return 'invalid_action'
             if action in ('prepare_update', 'prepare_delete'):
                 if not self._manage or value not in (None, '') or self._approval:
                     return 'invalid_action'

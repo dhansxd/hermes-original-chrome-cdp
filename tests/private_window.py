@@ -2,7 +2,9 @@
 
 import json
 import secrets
+import threading
 import time
+from contextlib import contextmanager
 
 from isolated_chrome import browser
 from original_engine.private import Destination, LocalForm, Request
@@ -16,10 +18,141 @@ def wait(predicate):
         time.sleep(0.03)
 
 
+@contextmanager
+def covered(lab, pane, sid, js, *, freeze=False):
+    """Use a real tab transition in the disposable Chrome, not an injected visibility event."""
+    wire = lab.control.call
+    before = lab.pages()
+    wire('Target.activateTarget', dict(targetId=pane))
+    wait(lambda: js('!document.hidden'))
+    js("""window.sawCover=window.sawFreeze=false;
+          document.addEventListener('visibilitychange',e=>{if(e.isTrusted&&document.hidden)sawCover=true});
+          document.addEventListener('freeze',e=>{if(e.isTrusted)sawFreeze=true});void 0""")
+    wire(
+        'Runtime.evaluate',
+        dict(
+            expression="window.open('about:blank#private-cover','_blank','noopener');void 0", userGesture=True
+        ),
+        sid,
+    )
+    wait(lambda: len(lab.pages() - before) == 1)
+    (cover,) = lab.pages() - before
+    try:
+        wire('Target.activateTarget', dict(targetId=cover))
+        wait(lambda: js('document.hidden && sawCover'))
+        assert js("""document.querySelector('form').hidden && document.querySelector('input').disabled &&
+            !document.querySelector('input').value && document.querySelector('dl').hidden &&
+            !document.querySelector('dl').textContent && document.querySelector('time').hidden &&
+            !location.hash && !localStorage.length && !sessionStorage.length""")
+        if freeze:
+            wire('Page.setWebLifecycleState', dict(state='frozen'), sid)
+        yield
+    finally:
+        if freeze:
+            wire('Page.setWebLifecycleState', dict(state='active'), sid)
+        wire('Target.closeTarget', dict(targetId=cover))
+        wire('Target.activateTarget', dict(targetId=pane))
+    wait(lambda: js('!document.hidden'))
+    if freeze:
+        assert js('sawFreeze')
+
+
+def delayed_return(lab, channel, case):
+    """A late initial description or first return must never unhide the wrong form."""
+    d = Destination('owner', 'task', 'test', channel, 'doc', 'https://app.example', 'verification', 'otp')
+    started, release = threading.Event(), threading.Event()
+    checks, accepted = [], []
+    old, fresh = secrets.token_urlsafe(18), secrets.token_urlsafe(18)
+
+    def current():
+        checks.append(True)
+        if case == 'second_return':
+            if len(checks) != 1:
+                return None
+            started.set()
+            release.wait(6)
+        return d
+
+    def consume(context, value, save):
+        accepted.append(context == d and value == fresh and not save)
+        return accepted[-1]
+
+    req = Request(d, current, consume, ttl=90)
+    if case == 'late_description':
+        describe = req.describe
+
+        def delayed():
+            payload = describe()
+            started.set()
+            release.wait(6)
+            return payload
+
+        req.describe = delayed
+    with LocalForm(req) as form:
+        links = []
+        form.open_private(links.append)
+        wire = lab.control.call
+        pane = wire('Target.createTarget', dict(url=links.pop(), newWindow=True))['targetId']
+        sid = wire('Target.attachToTarget', dict(targetId=pane, flatten=True))['sessionId']
+
+        def js(source):
+            return wire('Runtime.evaluate', dict(expression=source, returnByValue=True), sid)['result'].get(
+                'value'
+            )
+
+        try:
+            if case == 'late_description':
+                assert started.wait(3)
+            else:
+                wait(lambda: js("document.querySelector('form')?.hidden===false"))
+                js("document.querySelector('input').value=" + json.dumps(old) + ';void 0')
+            with covered(lab, pane, sid, js, freeze=case == 'expire'):
+                if case == 'late_description':
+                    assert req.receive('owner', 'cancel') == 'cancelled'
+                elif case == 'expire':
+                    req.deadline = time.monotonic() - 1
+                if case != 'expire':
+                    js("""window.shown=0;
+                       new MutationObserver(rows=>{if(rows.some(r=>r.oldValue===null||!r.target.hidden))shown++})
+                       .observe(document.querySelector('form'),{attributes:true,attributeFilter:['hidden'],attributeOldValue:true});
+                       void 0""")
+            if case == 'second_return':
+                assert started.wait(3)
+                with covered(lab, pane, sid, js):
+                    assert req.status == 'waiting' and len(checks) == 1
+            release.set()
+            if case == 'fresh':
+                wait(lambda: js("!document.querySelector('form').hidden"))
+                assert js("!document.querySelector('input').value && shown===1")
+                js(
+                    "document.querySelector('input').value="
+                    + json.dumps(fresh)
+                    + ";document.querySelector('[value=use]').click()"
+                )
+                assert req.done.wait(3) and req.status == 'used' and accepted == [True]
+                assert len(checks) == 2
+            else:
+                expected, text = {
+                    'late_description': ('cancelled', 'Permintaan sudah berakhir'),
+                    'second_return': ('destination_changed', 'Tujuan berubah'),
+                    'expire': ('expired', 'Waktu habis'),
+                }[case]
+                wait(lambda: js('document.body.innerText.includes(' + json.dumps(text) + ')'))
+                assert req.status == expected and not accepted
+                assert js("""document.querySelector('form').hidden && !document.querySelector('input').value &&
+                    !document.querySelector('dl').textContent && !window.shown""")
+            assert req.receive('owner', 'use', old) == 'inactive'
+        finally:
+            release.set()
+            wire('Target.closeTarget', dict(targetId=pane))
+
+
 def run():
     with browser() as lab, lab.task() as session:
         session._start()
         original = set(session.owned_pages)
+        for case in ('late_description', 'second_return', 'expire', 'fresh'):
+            delayed_return(lab, session.initial_target, case)
         d = Destination(
             'owner',
             'task',
@@ -80,6 +213,7 @@ def run():
                     cancelled=True,
                     closed=True,
                     agent_visibility=False,
+                    protected_returns=4,
                 )
             )
         )

@@ -7,7 +7,7 @@ import secrets
 import sys
 from pathlib import Path
 from isolated_chrome import browser
-from private_window import wait
+from private_window import covered, wait
 from original_engine.private import Destination, LocalForm, Request
 
 
@@ -20,6 +20,7 @@ def run(output=None):
     with browser() as lab, lab.task() as relay:
         relay._start()
         original = set(relay.owned_pages)
+        screens = 0
         for kind, size, theme in [
             ('password', (390, 844), 'light'),
             ('otp', (320, 640), 'dark'),
@@ -89,12 +90,28 @@ def run(output=None):
                     assert marker not in js(source)
                 assert js('!localStorage.length && !sessionStorage.length')
                 assert page not in relay.owned and set(relay.owned_pages) == original
-                if output:
+
+                def capture(suffix):
+                    nonlocal screens
+                    if not output:
+                        return
                     png = base64.b64decode(
                         wire.call('Page.captureScreenshot', dict(format='png'), sid)['data']
                     )
                     assert marker.encode() not in png
-                    (output / (kind + '.png')).write_bytes(png)
+                    (output / (kind + suffix + '.png')).write_bytes(png)
+                    screens += 1
+
+                capture('')
+                with covered(lab, page, sid, js):
+                    capture('-hidden')
+                    assert js('document.hidden')
+                wait(lambda: js("!document.querySelector('form').hidden"))
+                assert js("!document.querySelector('input').value && !document.querySelector('dl').hidden")
+                assert js("document.querySelector('dl').innerText") == context
+                assert request.status == 'waiting'
+                capture('-returned')
+                js("document.querySelector('input').value=" + json.dumps(marker) + ';void 0')
                 # No second form submission, page navigation or interaction is needed to clear a stopped task.
                 assert request.receive('owner', 'cancel') == 'cancelled'
                 wait(
@@ -111,7 +128,7 @@ def run(output=None):
                     masked_hints=3,
                     server_cancels=3,
                     storage_entries=0,
-                    screens=3 if output else 0,
+                    screens=screens,
                 )
             )
         )

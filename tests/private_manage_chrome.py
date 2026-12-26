@@ -22,7 +22,7 @@ from original_engine.vault import Vault
 from private_chrome import local_tls
 from private_outcome_chrome import Site
 from private_storage_chrome import Memory
-from private_window import wait
+from private_window import covered, wait
 from test_private_identity import PrivateIdentity
 
 
@@ -144,6 +144,20 @@ def run(runtime, output=None):
                     click('manage')
                     click('prepare_' + action)
                     wait(lambda: js(f"!document.querySelector('[value={action}]').hidden"))
+                    assert request._approval
+                    if action == 'update':
+                        abandoned = secrets.token_urlsafe(21)
+                        markers.append(abandoned)
+                        js("document.querySelector('input').value=" + json.dumps(abandoned) + ';void 0')
+                    with covered(lab, pane, sid, js):
+                        assert request.status == 'waiting'
+                    wait(lambda: js("!document.querySelector('form').hidden"))
+                    assert request._approval is None
+                    assert js(f"""!document.querySelector('input').value &&
+                        document.querySelector('[value={action}]').disabled""")
+                    click('manage')
+                    click('prepare_' + action)
+                    wait(lambda: js(f"!document.querySelector('[value={action}]').hidden"))
                     assert memory.values == before and request.status == 'waiting'
                     assert js('document.documentElement.scrollWidth<=innerWidth')
                     if action == 'update':
@@ -214,6 +228,7 @@ def run(runtime, output=None):
                     site_changes=0,
                     workspace_markers=0,
                     backend='memory',
+                    revoked_on_return=len(events),
                     local=2,
                     mini=3,
                 )

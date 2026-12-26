@@ -21,7 +21,7 @@ from original_engine.task import Task, Identity
 from original_engine.telegram_private import verify
 from private_chrome import local_tls
 from private_outcome_chrome import Site
-from private_window import wait
+from private_window import covered, wait
 from test_private_identity import PrivateIdentity
 
 
@@ -44,7 +44,8 @@ def run(runtime):
                 side_effect=lambda s, b, n: verify(s, b, n, public_key=auth.public),
             ),
         ):
-            for case in ('delivery_failed', 'delivery_error', 'status_error', 'shutdown', 'cancel'):
+            hidden = ('new_document', 'new_account', 'cancel_hidden', 'shutdown_hidden')
+            for case in ('delivery_failed', 'delivery_error', 'status_error', 'shutdown', 'cancel', *hidden):
                 notices = Queue()
                 marker = secrets.token_urlsafe(24)
                 samples.append(marker)
@@ -102,7 +103,7 @@ def run(runtime):
                         auth.start = notice.partition('?startapp=')[2]
                         assert auth.start and notices.empty()
                         app = channel._app
-                        if case in ('shutdown', 'cancel'):
+                        if case in ('shutdown', 'cancel', *hidden):
                             auth.now = int(time.time())
                             link = surface + '/#' + urlencode(dict(tgWebAppData=auth.launch()))
                             tab = lab.control.call(
@@ -125,7 +126,49 @@ def run(runtime):
                             wait(lambda: js(tab, "document.querySelector('form')?.hidden===false"))
                             assert tab not in relay.owned_pages
                             js(tab, "document.querySelector('input').value=" + json.dumps(marker) + ';void 0')
-                            if case == 'shutdown':
+                            if case in hidden:
+                                sid = lab.control.call(
+                                    'Target.attachToTarget', dict(targetId=tab, flatten=True)
+                                )['sessionId']
+
+                                def view(script):
+                                    return js(tab, script)
+
+                                pending = task.pending
+                                with covered(lab, tab, sid, view, freeze=True):
+                                    assert pending.status == 'waiting'
+                                    if case == 'new_document':
+                                        js(target, 'window.oldDocument=true;location.reload();void 0')
+                                        wait(
+                                            lambda: js(
+                                                target,
+                                                "!window.oldDocument && !!document.querySelector('form')",
+                                            )
+                                        )
+                                    elif case == 'new_account':
+                                        js(
+                                            target,
+                                            "document.querySelector('[autocomplete=username]').value='Other';void 0",
+                                        )
+                                    elif case == 'cancel_hidden':
+                                        assert pending.receive('42', 'cancel') == 'cancelled'
+                                        wait(lambda: not app.launches.pending)
+                                    else:
+                                        channel.close()
+                                message = {
+                                    'shutdown_hidden': 'Koneksi terputus',
+                                    'cancel_hidden': 'Permintaan sudah berakhir',
+                                }.get(case, 'Tujuan berubah')
+                                wait(
+                                    lambda: view(
+                                        'document.body.innerText.includes(' + json.dumps(message) + ')'
+                                    )
+                                )
+                                assert view("""document.querySelector('form').hidden && !document.querySelector('input').value &&
+                                    !document.querySelector('dl').textContent""")
+                                assert pending.receive('42', 'resume_input') == 'inactive'
+                                lab.control.call('Target.detachFromTarget', dict(sessionId=sid))
+                            elif case == 'shutdown':
                                 channel.close()
                                 wait(
                                     lambda: js(
@@ -158,7 +201,13 @@ def run(runtime):
         print(
             json.dumps(dict(states=results, submits=Site.submissions, markers=len(samples), workspace_hits=0))
         )
-        assert results == ['channel_offline'] * 4 + ['cancelled']
+        assert results == ['channel_offline'] * 4 + [
+            'cancelled',
+            'destination_changed',
+            'destination_changed',
+            'cancelled',
+            'channel_offline',
+        ]
 
 
 if __name__ == '__main__':

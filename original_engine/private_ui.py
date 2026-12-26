@@ -66,7 +66,7 @@ stroke-width="2" aria-hidden="true"><rect x="4" y="10" width="16" height="12" rx
 <form hidden autocomplete="off" method="post">
 <label><span id="label">Nilai privat</span>
 <input type="password" autocomplete="off" spellcheck="false" autocapitalize="off"
- autocorrect="off" maxlength="8192" required></label>
+ autocorrect="off" maxlength="8192" disabled required></label>
 <div class="actions">
 <button class="primary" value="use">Pakai sekali</button>
 <button value="save" hidden>Pakai dan simpan</button>
@@ -94,10 +94,11 @@ stroke-width="2" aria-hidden="true"><rect x="4" y="10" width="16" height="12" rx
    clock.classList.toggle('urgent',s<=30);
    clock.textContent=Math.floor(s/60)+':'+String(s%60).padStart(2,'0');
  }
- function clear(){
-   field.value=''; approval=null; form.hidden=true; details.replaceChildren(); details.hidden=true;
-   clock.hidden=true; key='';
+ function conceal(){
+   field.value=''; field.disabled=true; approval=null; form.hidden=true;
+   details.replaceChildren(); details.hidden=true; clock.hidden=true;
  }
+ function clear(){conceal();key=''}
  function row(label,value){
    if(!value)return;
    const line=document.createElement('div'), term=document.createElement('dt'), info=document.createElement('dd');
@@ -110,28 +111,36 @@ stroke-width="2" aria-hidden="true"><rect x="4" y="10" width="16" height="12" rx
      const response=await fetch('/input',{method:'POST',cache:'no-store',credentials:'omit',keepalive,
         signal:stop.signal,headers:{'Content-Type':'application/json','X-Private-Request':key},
         body:JSON.stringify({action,value})});
+     if(response.status===403&&action==='resume_input')return 'inactive';
      if(!response.ok)throw Error();
      return await response.text();
    }finally{clearTimeout(timer)}
  }
- let d;
+ let d, interrupted=document.hidden, departed=false;
+ const interrupt=()=>{interrupted=true;conceal()};
+ const depart=()=>{departed=true;interrupt();scope.textContent='Formulir ditutup.'};
+ document.addEventListener('visibilitychange',interrupt);
+ document.addEventListener('freeze',interrupt);
+ addEventListener('pagehide',depart);
  try{d=JSON.parse(await send('describe'))}
  catch{clear();scope.textContent='Permintaan tidak tersedia. Periksa koneksi ke Mac atau minta formulir baru.';return}
+ finally{
+    document.removeEventListener('visibilitychange',interrupt);
+    document.removeEventListener('freeze',interrupt);
+    removeEventListener('pagehide',depart);
+ }
+ if(departed){
+    key=d.access||key;
+    send('cancel',undefined,true).catch(()=>{});clear();return;
+ }
  __PANEL__
  if(!d.seconds){clear();scope.textContent='Waktu habis.';return}
  const names={password:'Kata sandi',passphrase:'Frasa sandi',otp:'Kode sekali pakai',
               pin:'PIN',token:'Token',api_key:'Kunci API'};
  const purpose={login:'Masuk',signup:'Pendaftaran',verification:'Verifikasi',
                 document:'Buka dokumen',settings:'Pengaturan'};
- heading.textContent=purpose[d.purpose]||'Input privat';
- scope.textContent='Periksa tujuan. Nilai tidak dikirim ke chat.';
- row('Situs',d.origin);row('Perangkat',d.device==='local'?'Mac ini':d.device);
- row('Profil Chrome',d.profile);row('Akun',d.account_hint);
- row('Penyimpanan',d.storage_location);
- row('Proyek',d.project);row('Kolom',d.field);row('Label lokal',d.label);
- document.getElementById('label').textContent=names[d.kind]||'Nilai privat';
- const headingText=heading.textContent,scopeText=scope.textContent;
- const label=document.getElementById('label'),fieldText=label.textContent;
+ const headingText=purpose[d.purpose]||'Input privat',scopeText='Periksa tujuan. Nilai tidak dikirim ke chat.';
+ const label=document.getElementById('label'),fieldText=names[d.kind]||'Nilai privat';
  const button=name=>form.querySelector('[value='+name+']');
  const first=['use',...['save','stored','generate','manage'].filter(a=>d[a])];
  let stage='input',changing=false;
@@ -150,60 +159,99 @@ stroke-width="2" aria-hidden="true"><rect x="4" y="10" width="16" height="12" rx
      where==='delete'?'Item dengan label di bawah akan dihapus dari Keychain Mac. Situs tidak diubah.':
      'Perubahan hanya berlaku di Keychain Mac. Formulir situs tidak akan diisi atau dikirim.';
  }
- show('input');
- let active=true, polling=false;
+ let active=true, polling=false, suspended=false, revision=0;
  const end=Date.now()+1000*d.seconds;
+ const left=()=>Math.ceil((end-Date.now())/1000);
+ const expired='Waktu habis. Minta formulir baru untuk melanjutkan.';
+ const offline='Koneksi terputus. Input dihapus dari formulir.';
+ const usable=()=>active&&!suspended&&!document.hidden&&left()>0;
  function close(message){
+    if(!active)return;
     active=false;
     clearInterval(timer);
     clear();
     scope.textContent=message;
  }
+ function reveal(){
+   if(left()<=0){close(expired);return}
+   suspended=false;
+   row('Situs',d.origin);row('Perangkat',d.device==='local'?'Mac ini':d.device);
+   row('Profil Chrome',d.profile);row('Akun',d.account_hint);
+   row('Penyimpanan',d.storage_location);
+   row('Proyek',d.project);row('Kolom',d.field);row('Label lokal',d.label);
+   show('input');remaining(left());form.hidden=false;
+ }
+ function suspend(){
+   if(!active)return;
+   revision++;suspended=true;conceal();
+   heading.textContent='Input privat';scope.textContent='Memeriksa kembali permintaan…';
+ }
+ async function restore(){
+   if(!active||!suspended||document.hidden||changing)return;
+   if(left()<=0){close(expired);return}
+   changing=true;
+   const version=revision;
+   try{
+     const result=await send('resume_input');
+     if(!active||document.hidden||version!==revision)return;
+     if(result==='waiting')reveal();
+     else close(result==='destination_changed'?'Tujuan berubah. Nilai tidak digunakan.':
+                result==='expired'?expired:'Permintaan sudah berakhir.');
+   }catch{if(version===revision)close(offline)}
+   finally{
+     changing=false;
+     if(version!==revision)restore();
+   }
+ }
  const timer=setInterval(()=>{
-   const seconds=Math.ceil((end-Date.now())/1000);
-   if(seconds<=0)close('Waktu habis. Minta formulir baru untuk melanjutkan.');
-   else remaining(seconds);
+   if(left()<=0)close(expired);
+   else if(!suspended)remaining(left());
  },500);
- remaining(d.seconds);
  const check=setInterval(async()=>{
    if(!active){clearInterval(check);return}
-   if(polling)return;
+   if(polling||!usable())return;
+   const version=revision;
    polling=true;
    try{
      const result=await send('status');
-     if(active && result!=='waiting')close('Permintaan sudah berakhir.');
-   }catch{if(active)close('Koneksi terputus. Input dihapus dari formulir.')}
+     if(active && version===revision && result!=='waiting')close('Permintaan sudah berakhir.');
+   }catch{if(version===revision)close(offline)}
    finally{polling=false}
  },1500);
+ document.addEventListener('visibilitychange',()=>document.hidden?suspend():restore());
+ document.addEventListener('freeze',suspend);
+ document.addEventListener('resume',restore);
+ addEventListener('offline',()=>{suspend();restore()});
  addEventListener('pagehide',()=>{
    if(active)send('cancel',undefined,true).catch(()=>{});
    close('Formulir ditutup.');
  });
  if(d.manage){
-   button('manage').onclick=()=>{if(active&&!changing)show('manage')};
+   button('manage').onclick=()=>{if(usable()&&!changing)show('manage')};
    for(const action of ['prepare_update','prepare_delete','back'])button(action).onclick=async()=>{
-     if(!active||changing)return;
+     if(!usable()||changing)return;
+     const version=revision;
      changing=true;
      field.value='';
      try{
        if(action==='back'){
          if(approval && await send('back')!=='waiting')throw Error();
          approval=null;
-         if(active)show('input');
+         if(usable()&&version===revision)show('input');
        }else{
          const reply=await send(action);
-         if(!active)return;
+         if(!usable()||version!==revision)return;
          if(!reply.startsWith('confirm:'))throw Error();
          approval=reply.slice(8);
          show(action.slice(8));
        }
      }catch{if(active)close('Konfirmasi tidak tersedia. Tidak ada tindakan baru.')}
-     finally{changing=false}
+     finally{changing=false;restore()}
    };
  }
  form.onsubmit=async event=>{
    event.preventDefault();
-   if(!active)return;
+   if(!usable())return;
    const action=event.submitter?.value||'use';
    if(action!=='cancel'&&(changing||button(action)?.disabled||
        (stage!=='input'&&(action!==stage||!approval))))return;
@@ -222,7 +270,7 @@ stroke-width="2" aria-hidden="true"><rect x="4" y="10" width="16" height="12" rx
    try{scope.textContent=status[await response]||'Hasil belum terkonfirmasi. Periksa status tugas.'}
    catch{scope.textContent='Koneksi terputus. Periksa status tugas sebelum mencoba lagi.'}
  };
- form.hidden=false;
+ if(interrupted||document.hidden){suspend();restore()}else reveal();
 })();
 </script></body></html>"""
 
