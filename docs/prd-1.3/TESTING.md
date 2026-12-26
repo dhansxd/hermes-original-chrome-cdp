@@ -100,6 +100,23 @@ done
 
 Jangan gabungkan penyebut. main_bridge memanggil dispatcher dengan masukan tetap untuk enam sesi per pin. probe_visible mengambil skema lewat get_tool_definitions, instruksi mode plugin dan satu permintaan CLI. Maksimal tiga giliran model dengan dua operasi katalog tetap, tanpa percobaan ulang. Tidak ada eksekusi aksi browser dari usulan model. writer, url, minimal menilai keluaran mentah terhadap skema yang tampak. resolved dan host_exact (jika ada) memakai validator dan parser host pada bentuk aslinya, bukan koreksi plugin. Lapisan uji ini bergantung pada API pengujian internal pin H3; bukan dependensi runtime. measure_choice dan pemilih lama main_engine mengukur registri langsung, bukan daftar alat yang disusun Main.
 
+### V38 · Corpus pemilihan melalui katalog Main
+
+H3 dan bobot lokal yang sama dengan pilot V04. [Protokol](G5.md) pada db5fc18, instrumen 06019ae, pelaporan 33684de. Tidak ada permintaan jaringan ke alamat corpus. Jalankan berurutan; sediakan direktori log baru, jangan menggabungkan bagian dari beberapa putaran.
+
+```bash
+mkdir -m 700 "$lab/visible"
+prefix="$lab/visible/probe"
+for mode in native independent; do
+  main env OC_DISPOSABLE_TEST=yes nice -n 12 python -Bu tests/probe_visible.py \
+    "$lab/envs/inference/bin/python" "$lab/models/qwen" "$mode" visible \
+    > "$prefix-$mode.log" 2>&1
+done
+labrun core python -B scripts/report_visible.py "$prefix" "$lab/visible/SELECTION-VISIBLE.csv"
+```
+
+Pelapor memerlukan 30 kasus native dan 60 kasus mandiri dalam urutan yang dibekukan. Exit 0: hitungan writer 30/30 pada ketiga seri, **bukan** keputusan rilis. Exit 2 setelah mencetak tiga ringkasan: ambang gagal, CSV tetap ditulis. Log tidak lengkap, urutan berubah, konfigurasi alat berbeda atau skor tidak konsisten: gagal tanpa menerbitkan laporan baru. CSV hanya berisi metadata dan kategori tetap, bukan teks model. URL pada native adalah konstanta string utuh di AST; minimal juga membutuhkan bentuk navigasi persis, dengan new_tab bila diminta, tanpa tindakan lain. host_exact membandingkan objek argumen utuh setelah validasi (termasuk teks kode pada native). Modul internal Hermes hanya dipakai di pengujian, tidak diubah.
+
 ### V36 · Perubahan versi di satu lingkungan uji
 
 Gunakan shell dan `labrun` awal. Kedua pohon sumber berada di luar repositori plugin. Siapkan cache dengan [uv sync](https://docs.astral.sh/uv/reference/cli/#uv-sync) menggunakan versi Python uji yang sama, lalu jalankan matriks. Unduhan wheel mesin memerlukan akses ke PyPI; pemasangan dari wheelhouse dan pergantian host berikutnya offline. Jangan arahkan cache ke penyimpanan pengguna.
