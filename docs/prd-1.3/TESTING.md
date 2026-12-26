@@ -1001,3 +1001,15 @@ fresh_probe main python -Bu tests/main_verification_frame.py "$lab/engine"
 
 - Bandingkan dengan arsip Git 63bee78 di direktori baru, salin hanya tests/modal_visibility_chrome.py dari 55e9fa2. Pada arsip lama, periksa daftar kegagalan sebelum assert: sebelas klik Report dan satu obstructed pada dua belas kasus. Dua kondisi inline ditambahkan setelah pembandingan pertama dan diuji kembali di arsip lama. Pada kandidat, periksa **12** penahanan dan **7** kontrol serta kedua urutan dialog. Kotak uji tidak menutupi tombol Report secara geometris kecuali penghalang modal Chrome.
 - H1–H4 untuk tiga perintah terakhir. Per panggilan main_framed_choices: tiga konteks, 12 penolakan termasuk tiga penahanan baru, tiga pilihan eksplisit, enam otomatis menurut preferensi dan sembilan Report. Periksa penghitung di dokumen induk dan kedua iframe, bukan hanya status API. Per panggilan main_verification_frame: enam penahanan, tiga akun cocok, tiga selisih dan nol submit. Perbandingan pasif dua acuan untuk R08 memakai bagian T11/T13/T43 di atas, bukan uji dialog sistem.
+
+### T25/T35 · Tujuan formulir dan respons 3xx
+
+Gunakan `fresh_probe` di atas dengan HOME baru tiap proses, tanpa optimasi Python. Chrome dan WebKit di Mac, identitas uji, hanya loopback. Ulangi dua perintah host pada setiap pin H1–H4.
+
+```bash
+fresh_probe core env -u HERMES_HOME python -Bu tests/private_redirect_chrome.py
+fresh_probe main python -B -c 'from hermes_agent.compat import install;install();import unittest,sys;sys.path.insert(0,"tests");unittest.main(module=None,verbosity=2)' test_private_channels test_private_identity test_private_management test_desktop_view test_channel_audit
+fresh_probe main python -Bu tests/main_channels.py "$lab/engine" --interruptions --exports --webkit
+```
+
+Hasil pada Mac: 6 + 6 + 3 kasus; secondary, headers dan values semuanya nol. Pada acuan 0e78346 dengan ketiga berkas uji f959cd6, jumlahnya 12, 12 dan 6 sebelum assert gagal. Nilai spent_launch pada keluaran main_channels harus diperiksa terpisah dari exit code.
