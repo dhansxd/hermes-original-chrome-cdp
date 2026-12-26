@@ -20,6 +20,7 @@ from main_bridge import (
 )
 from main_selection import independent
 from frame_decisions_chrome import INSTALL
+from modal_visibility_chrome import MOUNT
 from heading_decisions_chrome import HEADING
 from notice_decisions_chrome import NOTICE, TEXT
 from isolated_chrome import server
@@ -105,13 +106,25 @@ def run(runtime, eager):
                             [],
                             [],
                         ]
+                        report = dict(
+                            origin=origin, action='reports.open', label='Report', expect='Report ready'
+                        )
+                        # An excluded modal is not a second authorization for
+                        # the configured button, nor permission to act below it.
+                        kind = {'cli': 'inert', 'desktop': 'shadow', 'telegram': 'shadow-frame'}[name]
+                        assert js('(' + MOUNT + ')(' + json.dumps(kind) + ')')
+                        pending = dispatch('act', intent=report)
+                        assert not pending['success'] and pending['error'] == 'dialog_pending', pending
+                        assert js('[actions,notice.contentWindow.actions,work.contentWindow.actions]') == [
+                            [],
+                            [],
+                            [],
+                        ]
+                        assert js('holder.remove();true')
                         if name == 'cli':
                             decision = dispatch('act', intent=dict(intent, frame='Notice'))
                             assert decision['success'] and decision['status'] == 'verified'
                             assert js('[actions,notice.contentWindow.actions]') == [[], ['cookie']]
-                        report = dict(
-                            origin=origin, action='reports.open', label='Report', expect='Report ready'
-                        )
                         result = dispatch('act', intent=report)
                         assert result['success'] and result['executor'] == 'independent'
                         assert result.get('decisions', 0) == int(name != 'cli')
@@ -171,7 +184,8 @@ def run(runtime, eager):
         print(
             json.dumps(
                 dict(
-                    direct=eager, channels=signals, denied=9, explicit=3, automatic=6, reports=9, cleanup=True
+                    direct=eager, channels=signals, denied=12, modal_holds=3,
+                    explicit=3, automatic=6, reports=9, cleanup=True
                 )
             )
         )

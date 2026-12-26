@@ -61,7 +61,7 @@ DOM = with_surfaces(r"""(spec => {
   if(spec.mode==='dialog'){
     if(location.protocol!=='https:' || location.origin!==spec.origin)return status('origin_changed');
     if(spec.document && page.document!==spec.document)return status('document_changed');
-    if(layers.embedded)return status('dialog_pending');
+    if(layers.embedded||layers.modalVeto)return status('dialog_pending');
     const modals=layers.nodes;
     // Never authorize a choice or confirm its receipt from a conflicting accessible
     // name. A contradictory candidate cannot be ignored in favor of a second one.

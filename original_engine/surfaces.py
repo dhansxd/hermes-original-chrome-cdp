@@ -42,6 +42,37 @@ _SURFACES = r"""((doc,identifyFrame=false)=>{
     return found;
   }
   const dialogs='dialog[open],[role=dialog],[role=alertdialog],[aria-modal=true]';
+  // An excluded modal is never a choice, but it can still cover the page.
+  // Distinguish parked markup from a rendered question. An HTML modal can
+  // keep its document inert even while fading out at zero opacity.
+  let modalVeto=false;
+  function inView(n){
+    const b=n.getBoundingClientRect(), w=n.ownerDocument.defaultView;
+    return b.width>0&&b.height>0&&b.right>0&&b.bottom>0&&b.left<w.innerWidth&&b.top<w.innerHeight;
+  }
+  function floating(n){
+    for(let v=n;v;v=parent(v)){
+      const position=v.ownerDocument.defaultView.getComputedStyle(v).position;
+      if(position==='fixed'||position==='sticky')return true;
+    }
+    return false;
+  }
+  function obstructs(n){
+    const modal=n.matches('dialog:modal');
+    if(!modal&&(!rendered(n)||!inView(n)))return false;
+    // A nonmodal, inline child of an inactive frame is not an overlay
+    // on the parent. A floating frame or an explicit modal is different.
+    let local=n.ownerDocument!==doc&&!modal&&!n.matches('[role=alertdialog],[aria-modal=true]')&&!floating(n);
+    for(let f=n.ownerDocument.defaultView.frameElement;f;f=f.ownerDocument.defaultView.frameElement){
+      if(!inView(f))return false;
+      if(local&&floating(f))local=false;
+    }
+    if(local)return false;
+    // A page may explicitly hide an older layer behind a new showModal().
+    // Only Chrome's own top layer with a confirmed hit can take precedence.
+    const above=n.ownerDocument===doc&&center(n,true)?.closest('dialog:modal');
+    return !(above&&above!==n&&!encloses(above,n)&&visible(above));
+  }
   const choices='button,[role=button],input,select,textarea,a[href]';
   const other='[role=alert],[role=status],[popover]:popover-open,[role=banner],'+
     '[role=region][aria-label],[role=region][aria-labelledby],aside[aria-label],'+
@@ -106,7 +137,10 @@ _SURFACES = r"""((doc,identifyFrame=false)=>{
   // existing preference for a named region. Never infer a choice from prose.
   function scan(scope,roots,found=new Set()){
     const buttons=[], titles=collect(scope,roots,buttons);
-    for(const n of scope.querySelectorAll(candidates))if(isSurface(n))found.add(n);
+    for(const n of scope.querySelectorAll(candidates)){
+      if(isSurface(n))found.add(n);
+      else if(!modalVeto&&n.matches(dialogs)&&obstructs(n))modalVeto=true;
+    }
     for(const h of titles){
       if(!visible(h)||!consent.test(h.innerText))continue;
       for(let n=parent(h);n&&!n.matches('body,html');n=parent(n)){
@@ -192,12 +226,14 @@ _SURFACES = r"""((doc,identifyFrame=false)=>{
   }
   // Walk excluded descendants for a veto only, never for a dialog decision.
   for(const scope of privateOnly){
-    if(nestedPrivate)break;
-    nestedPrivate=hasPrivate(scope);
-    if(!nestedPrivate)collect(scope,privateOnly,[]);
+    if(nestedPrivate&&modalVeto)break;
+    if(!nestedPrivate)nestedPrivate=hasPrivate(scope);
+    if(!modalVeto)modalVeto=[...scope.querySelectorAll(dialogs)].some(obstructs);
+    if(!nestedPrivate||!modalVeto)collect(scope,privateOnly,[]);
   }
   const nodes=[...surfaces];
-  const blocked=embedded||nodes.length>0;
+  if(modalVeto)decisionFrame=null;
+  const blocked=modalVeto||embedded||nodes.length>0;
   // Node.contains stops at a shadow boundary; compare the rendered ancestry instead.
   function encloses(parent,node){
     const visited=new Set();
@@ -244,7 +280,7 @@ _SURFACES = r"""((doc,identifyFrame=false)=>{
   // DOM order and z-index alone are not evidence. A native modal's backdrop can
   // also own the hit at the center of another dialog. Disjoint choices are ambiguous.
   function front(){
-    if(embedded)return null;
+    if(modalVeto||embedded)return null;
     if(nodes.length===1)return nodes[0];
     if(!nodes.length || nodes.length>12)return null;
     const hits=nodes.map(v=>center(v,true));
@@ -259,7 +295,7 @@ _SURFACES = r"""((doc,identifyFrame=false)=>{
     else if(privateControls())state.interruption='private_or_verification';
     return state;
   };
-  return {nodes,blocked,embedded,decisionFrame,title,referenced,heading,notices,front,center,point,
+  return {nodes,blocked,embedded,modalVeto,decisionFrame,title,referenced,heading,notices,front,center,point,
     privateControls,privateInputs,nestedPrivate,shadowLayout,summary,accounts,inside,parts,visible,across,encloses};
 })"""
 
