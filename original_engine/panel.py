@@ -76,7 +76,6 @@ class Panel:
         self.revoke = revoke
         self.announced = False
         self._waiter = None
-        self.moving = False
         self.change_slot = 0
         self.followed = False
         self.lock = threading.RLock()
@@ -101,6 +100,13 @@ class Panel:
             if self.observation is not None:
                 self.deadline = min(self.observation, self.deadline)
             task.panel = self
+
+    @property
+    def moving(self):
+        # The exclusive input reservation outlives a particular viewer. A
+        # read-only preview is revocable by revision and must not block Resume.
+        with self.task._state:
+            return bool(self.task._handoff and self.task._handoff.moving)
 
     @property
     def handoff(self):
@@ -423,7 +429,6 @@ class Panel:
                         or controller is None
                         or controller is not self.controller
                         or self.view()['selection_lost']
-                        or task._viewer.locked()
                         or not _native_ready(relay, self.target)
                         or not ready(task, self.target)
                     ):
@@ -458,6 +463,7 @@ class Panel:
                     or relay.dialog_sessions
                     or self.target not in relay.owned_pages
                     or task._handoff is not handoff
+                    or (handoff and handoff.moving)
                     or (handoff and not handoff.visits.keys() <= (relay.owned_pages & task._tabs))
                     or (
                         handoff

@@ -473,6 +473,48 @@ class ReadingTests(unittest.TestCase):
         self.assertFalse(self.panel.moving)
         self.assertFalse(self.task._viewer.locked())
 
+    def test_passive_frame_cannot_prevent_handback_or_publish_an_old_offer(self):
+        self.take()
+        previous = self.offer()
+        entered, release = Event(), Event()
+
+        def slow(*args, **kwargs):
+            entered.set()
+            self.assertTrue(release.wait(3))
+            return self.observe(*args, **kwargs)
+
+        with (
+            patch('original_engine.reading._observe', side_effect=slow),
+            ThreadPoolExecutor(max_workers=1) as pool,
+        ):
+            preview = pool.submit(self.command, 'preview')
+            try:
+                self.assertTrue(entered.wait(2))
+                self.assertTrue(self.task._viewer.locked())
+                self.assertFalse(self.panel.moving)
+                self.assertEqual(self.command('resume'), 'resumed')
+                self.assertFalse(preview.done())
+                self.assertEqual(self.step(previous), 'stale')
+            finally:
+                release.set()
+            self.assertEqual(preview.result(2), 'hidden')
+        self.assertIsNone(self.ctl.offer)
+        self.assertFalse(self.seen)
+        self.assertFalse(self.task._viewer.locked())
+
+    def test_replacement_panel_does_not_lose_the_inflight_manual_step(self):
+        def replace():
+            self.panel.close()
+            self.panel = Panel(self.task, '42', revoke=Mock())
+            self.ctl = self.panel.bind(102, 102)
+            self.assertTrue(self.panel.moving)
+            self.assertEqual(self.command('takeover'), 'unavailable')
+            return self.command('resume')
+
+        self.stalled(replace, 'unavailable')
+        self.assertEqual(self.command('resume'), 'resumed')
+        self.assertFalse(self.seen)
+
     def test_stop_wins_before_queued_dispatch(self):
         self.stalled(lambda: self.command('stop'), 'stopped')
         self.assertTrue(self.task.engine.aborted.is_set())

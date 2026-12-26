@@ -225,7 +225,9 @@ def run(runtime, links=False):
                 )
                 act('resume')
                 wait(lambda: task.phase == 'active' and js("!!document.querySelector('[data-action=pause]')"))
-                assert not panel.view()['takeover'] and task.perform('inspect')['target'] == agent
+                inspected = task.perform('inspect')
+                assert not panel.view()['takeover'] and inspected['target'] == agent
+                assert inspected['handback'] == {'other_tabs': 'view_requested'}
                 assert selected('report.open && !presses && openings===1')
                 assert current('scrollY===0&&!report.open&&!presses')
                 if links:
@@ -269,7 +271,10 @@ def run(runtime, links=False):
                             task.phase == 'active' and js("!!document.querySelector('[data-action=pause]')")
                         )
                     )
-                    assert task.perform('inspect')['target'] == agent and task._handoff is None
+                    inspected = task.perform('inspect')
+                    assert inspected['target'] == agent and task._handoff is None
+                    assert inspected['handback'] == {'other_tabs': 'navigation_verified'}
+                    assert 'handback' not in task.perform('inspect')
                     assert selected("sessionStorage.visits==='1' && location.pathname==='/manual-help'")
                 act('stop')
                 wait(

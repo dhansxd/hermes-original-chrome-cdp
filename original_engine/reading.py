@@ -180,6 +180,7 @@ class Handoff:
     owner: str
     visits: dict = field(default_factory=dict)
     views: set = field(default_factory=set, repr=False)
+    moving: bool = False
 
     def summary(self, target, previous):
         """After ready() only. No URLs, slots, controls, identifiers or interaction history."""
@@ -429,12 +430,14 @@ def step(control, owner, value):
         or any(type(v) is not int for v in value.values())
     ):
         return 'stale'
-    with panel.lock:
+    with panel.lock, task._state:
         offer = control.offer
+        handoff = task._handoff
         if (
             not control.reading
             or not offer
-            or panel.moving
+            or not handoff
+            or handoff.moving
             or not 0 <= value['index'] < offer.size
             or value['serial'] != offer.serial
             or task.clock() >= offer.expires
@@ -442,7 +445,7 @@ def step(control, owner, value):
             or not task._viewer.acquire(blocking=False)
         ):
             return 'stale'
-        panel.moving = True
+        handoff.moving = True
         control.offer = None
         panel.seq += 1
         op = Reading(control, offer.ticket, panel.seq, offer=offer, index=value['index'])
@@ -476,6 +479,6 @@ def step(control, owner, value):
     except Exception:
         return 'reconcile'
     finally:
-        with panel.lock:
-            panel.moving = False
+        with panel.lock, task._state:
+            handoff.moving = False
             task._viewer.release()
