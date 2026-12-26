@@ -6,6 +6,7 @@ import os
 import ssl
 import sys
 import time
+from functools import partial
 from pathlib import Path
 from queue import Queue
 from tempfile import TemporaryDirectory
@@ -132,7 +133,7 @@ def link_roundtrip(lab, root, post, access, task, client, owner, target, labels)
         return result
 
 
-def run(runtime, reading=False, links=False, *, turn=None):
+def run(runtime, reading=False, links=False, *, turn=None, mobile=None):
     if not __debug__ or os.getenv('OC_DISPOSABLE_TEST') != 'yes':
         raise RuntimeError('requires dedicated host')
     if reading and links:
@@ -147,7 +148,7 @@ def run(runtime, reading=False, links=False, *, turn=None):
         notices = Queue()
         owner = dict(platform='telegram', chat_id='42', user_id='42', chat_type='dm')
         with (
-            local_tls(export=pem),
+            local_tls(export=pem) as (_, pin),
             browser(initialized=True, public_example=not links, public_iana=links) as lab,
             transport(notices),
         ):
@@ -155,6 +156,9 @@ def run(runtime, reading=False, links=False, *, turn=None):
             config = settings(pem)
             url = config['origin']
             tls = ssl.create_default_context(cafile=str(pem))
+            if mobile is not None:
+                assert links and turn is None
+                turn = partial(mobile, endpoint=url, pin=pin)
 
             def post(access, action, value=None):
                 conn = http.client.HTTPSConnection(

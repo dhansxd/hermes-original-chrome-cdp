@@ -473,8 +473,20 @@ _PANEL = """if(d.panel){
       const start=(r-x)*w/256>size.width*2+48?r*w/256-size.width-6:(x+r)*w/512-size.width/2;
       const left=Math.max(4,Math.min(w-size.width-4,start));
       const top=Math.max(4,Math.min(h-size.height-4,(y+b)*h/512-size.height/2));
-      pending.push({el,left,top,right:left+size.width,bottom:top+size.height});
+      pending.push({el,left,top,right:left+size.width,bottom:top+size.height,
+                    x:x*w/256,r:r*w/256,cy:(y+b)*h/512});
    });
+   // Compact links on one line may need more space than their painted
+   // text. Separate the buttons only if each still covers its own center.
+   pending.sort((a,b)=>a.x-b.x);
+   for(const a of pending){
+      for(const b of pending){
+         if(b.r+5>a.x||Math.abs(b.cy-a.cy)>4||b.right+6<=a.left)continue;
+         const shift=b.right+6-a.left;
+         if(a.right+shift>w-4||a.left+shift+8>(a.x+a.r)/2)continue;
+         a.left+=shift;a.right+=shift;
+      }
+   }
    for(const a of pending){
       if(pending.some(b=>a!==b&&a.left<b.right+5&&a.right+5>b.left&&a.top<b.bottom+5&&a.bottom+5>b.top)){
          a.el.remove();continue;
