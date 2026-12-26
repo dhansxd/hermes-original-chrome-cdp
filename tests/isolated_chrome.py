@@ -1,4 +1,4 @@
-"""Integration-only: installed Chrome binary, disposable data, no desktop or existing profile."""
+"""Integration-only: installed Chrome binary, disposable data, headless unless explicitly selected."""
 import json
 import os
 import secrets
@@ -83,7 +83,11 @@ def different_profile(lab):
 @contextmanager
 def browser(*, initialized=False, public_example=False, public_iana=False, public_selenium=False,
             public_metadata=False, local_cert_pin=None, profile=None,
-            paired=False, after_close=None, recover=None, abrupt=False, graceful=False):
+            paired=False, after_close=None, recover=None, abrupt=False, graceful=False, visible=False):
+    if visible and (not __debug__ or sys.platform != 'darwin' or not paired or public_example
+                    or public_iana or public_selenium or public_metadata or local_cert_pin
+                    or recover or after_close or abrupt or graceful):
+        raise ValueError('Visible test requires two fresh local-only Mac profiles')
     if public_metadata and (public_selenium or public_example or public_iana or local_cert_pin
                             or initialized or profile or paired or recover or after_close):
         raise ValueError('File analysis requires its own fresh test profile')
@@ -107,7 +111,9 @@ def browser(*, initialized=False, public_example=False, public_iana=False, publi
         data = home / 'data'
         def launch(current=profile, *, restore=False):
             return subprocess.Popen([
-                CHROME, '--user-data-dir=' + str(data), '--headless=new', '--remote-debugging-port=0',
+                CHROME, '--user-data-dir=' + str(data),
+                # Prepare profiles headlessly. Only their restored test process can be visible.
+                *([] if visible and restore else ['--headless=new']), '--remote-debugging-port=0',
                 *(['--profile-directory='+current] if current else []),
                 *(['--ignore-certificate-errors-spki-list='+local_cert_pin] if local_cert_pin else []),
                 '--no-first-run', '--no-default-browser-check', '--disable-sync', '--disable-extensions',
@@ -160,6 +166,7 @@ def browser(*, initialized=False, public_example=False, public_iana=False, publi
                     time.sleep(.05)
                 port, path = port_file.read_text().splitlines()[:2]
                 lab = Lab(data, 'ws://127.0.0.1:' + str(int(port)) + path)
+                lab.pid, lab.visible = proc.pid, visible
                 try:
                     yield lab
                     if restart and abrupt:
