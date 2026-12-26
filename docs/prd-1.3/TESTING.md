@@ -530,3 +530,13 @@ main python -Bu tests/main_monitor.py "$lab/engine" --reading
 ```
 
 Gunakan HOME baru untuk setiap putaran audit gambar; nama berkas tidak ditimpa. Periksa tombol sebelum navigasi, nomor tab saat tiba, kanvas saat offline dan pemisahan sasaran. Jangan komit gambar profil. Pada pengujian publik, satu tautan bernama Domains pada Example Domains harus mengarah ke /domains. Periksa alamat lengkap dan h1 tujuan, pertambahan riwayat satu, tidak ada tab pengganti, penolakan permintaan yang sama, serta tidak ada entri katalog yang dipelajari. Jalankan terpisah pada tiap pin host. Ulangi pengujian pratinjau, Jeda, batas privat, kegagalan koneksi, tab hilang dan audit kanal.
+
+### V44 · Jeda di antara pengiriman inspeksi dan jawaban
+
+```bash
+labrun core python -B -m unittest discover -s tests -p 'test_viewport.py'
+labrun core python -Bu tests/inspect_pause_chrome.py "$lab/engine"
+labrun core python -Bu tests/native_surface_chrome.py "$lab/engine"
+```
+
+[Uji Chrome](../../tests/inspect_pause_chrome.py) memakai dua tab HTTPS lokal. Biarkan permintaan keluar melalui IPC asli, tahan pengambilan jawaban dengan Event, lalu jeda lewat panel yang memilih tampilan tab kedua. Selama jeda, verifikasi pratinjau tersembunyi, penolakan Take Over, Resume dan inspeksi tambahan. Catat tepat satu pengiriman. Lepaskan jawaban dan bandingkan pengembalian kendali untuk tujuan semula, perubahan akun lalu pemulihan, serta inspeksi eksplisit ke tab berbeda. Uji terpisah native_surface_chrome memastikan Pause yang **lebih awal** tetap mencegah pengiriman tindakan. AX memakai aplikasi uji, bukan dialog Chrome harian.
