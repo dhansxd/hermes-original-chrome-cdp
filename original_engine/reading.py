@@ -112,8 +112,14 @@ _READ = (
     return Array.from(new Uint8Array(hash),b=>b.toString(16).padStart(2,'0')).join('');
  };
  const receipt=url=>digest(JSON.stringify([spec.salt,url,first.account]));
- const stamp=await (spec.proof?receipt(location.href):digest(first.mark));
- const targets=spec.apply||spec.proof?null:await Promise.all(first.urls.map(url=>url&&receipt(url)));
+ // A scroll or disclosure stays in the same loader. Its receipt binds the
+ // account and origin, not scroll position, layout or history.replaceState.
+ const stamp=await (spec.proof?receipt(spec.view?location.origin:location.href):digest(first.mark));
+ let targets=null;
+ if(!spec.apply&&!spec.proof){
+   const view=first.urls.includes(null)?{view:await receipt(location.origin)}:null;
+   targets=await Promise.all(first.urls.map(url=>url?receipt(url):view));
+ }
  const current=sample();
  if(!current||first.mark!==current.mark||
     first.elements.some((el,i)=>el!==current.elements[i]))return false;
@@ -164,18 +170,19 @@ def _current(control, revision):
 
 @dataclass(eq=False)
 class Visit:
-    """In-memory proof of the address and account seen by the owner. No raw page strings."""
+    """Owner navigation or same-document view. No account text or page paths."""
 
     origin: str
     salt: str = field(repr=False)
     receipt: str = field(repr=False)
     loader: str | None = field(default=None, repr=False)
+    view: bool = False
 
     def dispatch(self, loader):
         return nullcontext()
 
     def expression(self):
-        return '(' + _READ + ')(' + json.dumps(dict(salt=self.salt, proof=True)) + ')'
+        return '(' + _READ + ')(' + json.dumps(dict(salt=self.salt, proof=True, view=self.view)) + ')'
 
     def result(self, data, loader):
         return loader if isinstance(data, str) and secrets.compare_digest(data, self.receipt) else None
@@ -186,13 +193,23 @@ class Handoff:
     # Tied to the pause, not the launch ticket. Closing a panel cannot release a pending visit.
     owner: str
     visits: dict = field(default_factory=dict)
-    views: set = field(default_factory=set, repr=False)
+    views: dict = field(default_factory=dict, repr=False)
     moving: bool = False
+
+    def proof(self, tab):
+        # A deliberate navigation supersedes this tab's prior view. If a
+        # press is declined before dispatch the earlier view is still binding.
+        return self.visits.get(tab) or self.views.get(tab)
+
+    def required(self, owned):
+        # A closed, view-only secondary tab has no remaining writer. Selection
+        # loss still needs an explicit new selection. Never drop a navigation.
+        return {tab: self.views[tab] for tab in self.views.keys() & owned} | self.visits
 
     def summary(self, target, previous):
         """After ready() only. No URLs, slots, controls, identifiers or interaction history."""
         changes = dict(previous or {})
-        for tab in self.views | self.visits.keys():
+        for tab in self.views.keys() | self.visits.keys():
             key = 'agent_tab' if tab == target else 'other_tabs'
             if tab in self.visits:
                 changes[key] = 'navigation_verified'
@@ -207,7 +224,7 @@ def _arrived(task, target, visit):
         if (
             task.phase != 'paused'
             or not task._handoff
-            or task._handoff.visits.get(target) is not visit
+            or task._handoff.proof(target) is not visit
             or task._private_binding
             or task.pending
             or task.lock.locked()
@@ -225,7 +242,7 @@ def _arrived(task, target, visit):
         return None
     loader = _observe(task.engine, target, visit.origin, reading=visit)
     with task._state:
-        if not loader or not task._handoff or task._handoff.visits.get(target) is not visit:
+        if not loader or not task._handoff or task._handoff.proof(target) is not visit:
             return None
         if visit.loader is None:
             visit.loader = loader
@@ -233,11 +250,12 @@ def _arrived(task, target, visit):
 
 
 def ready(task, target):
-    """Recheck every manually followed route, even after the viewer switches back to the agent tab."""
-    with task._state:
+    """Recheck every touched tab, not just the selected one or the agent's tab."""
+    relay = task.engine.relay
+    with task._state, relay.lock:
         handoff = task._handoff
         previous = task._pause_identity
-        visits = dict(handoff.visits) if handoff else {}
+        visits = handoff.required(relay.owned_pages) if handoff else {}
     if not previous:
         return False
     arrived = {}
@@ -251,8 +269,9 @@ def ready(task, target):
             not current
             or task._pause_identity != previous
             or task._handoff is not handoff
-            or (handoff and visits != handoff.visits)
-            or not visits.keys() <= task.engine.relay.owned_pages
+            or task.engine.relay is not relay
+            or (handoff and visits != handoff.required(relay.owned_pages))
+            or not visits.keys() <= relay.owned_pages
         ):
             return False
     if current == previous:
@@ -261,6 +280,7 @@ def ready(task, target):
     # accept a lost/changed account marker or apply a sibling tab's receipt.
     return (
         target in arrived
+        and not visits[target].view
         and current[:3] == previous[:3]
         and previous[-1][0] == 'same_document'
         and current[-1] == ('same_document', arrived[target])
@@ -335,16 +355,18 @@ class Reading:
                 raise ValueError('stale')
             tab = self.ticket[1]
             receipt = self.offer.receipts[self.index]
-            if receipt:
+            if isinstance(receipt, str):
                 # Reserve before the browser call: navigation can destroy the execution
                 # context before its reply. Never retry the press on a lost response.
                 self.previous = task._handoff.visits.get(tab)
                 self.visit = Visit(self.ticket[2], self.salt, receipt)
                 task._handoff.visits[tab] = self.visit
             else:
-                # A scroll/detail command may take effect even if its reply is lost.
-                # Record the request, not a successful outcome.
-                task._handoff.views.add(tab)
+                # Reserve before a potentially lost reply, without overwriting
+                # the original proof on a later request or claiming success.
+                task._handoff.views.setdefault(
+                    tab, Visit(self.ticket[2], self.salt, receipt['view'], loader, view=True)
+                )
             yield
 
     def expression(self):
@@ -400,7 +422,14 @@ class Reading:
                 ):
                     return None
                 continue
-            if receipt is not None or not (
+            if not (
+                isinstance(receipt, dict)
+                and set(receipt) == {'view'}
+                and isinstance(receipt['view'], str)
+                and re.fullmatch('[0-9a-f]{64}', receipt['view'])
+            ):
+                return None
+            if not (
                 (verb in ('up', 'down') and label == 0)
                 or (verb in ('expand', 'collapse') and 0 < label < len(LABELS))
             ):
@@ -430,7 +459,7 @@ def present(control, ticket, revision, start):
         return None
     task = control.panel.task
     with task._state:
-        visit = task._handoff and task._handoff.visits.get(target)
+        visit = task._handoff and task._handoff.proof(target)
     if visit and not _arrived(task, target, visit):
         return None
     reading = Reading(control, ticket, revision)

@@ -364,6 +364,23 @@ def run(runtime, links=False, reconnect=False, gestures=False, direct=False):
                 wait(
                     lambda: selected('scrollY===0') and js("!!document.querySelector('[data-kind=collapse]')")
                 )
+                if direct:
+                    # The resumed controller still owes proof of the account on
+                    # the tab it scrolled, even though the agent is on another tab.
+                    assert selected("document.querySelector('p').textContent='Different';true")
+                    wait(lambda: js(
+                        "!document.querySelector('canvas').width && "
+                        "!document.querySelector('[data-action=read_step]') && "
+                        "document.body.innerText.includes('Tampilan dilindungi')"
+                    ))
+                    act('resume')
+                    wait(lambda: js("document.body.innerText.includes('Masih dijeda')"))
+                    assert task.phase == 'paused' and panel.view()['takeover']
+                    assert task.engine.target == agent and peer.perform('inspect')['success']
+                    audit('account-changed')
+                    assert selected("document.querySelector('p').textContent=" + json.dumps(Page.marker) + ";true")
+                    wait(lambda: js("!!document.querySelector('[data-kind=collapse]')"))
+                    assert task.phase == 'paused' and selected('report.open && openings===1 && !presses')
                 act('resume')
                 wait(lambda: task.phase == 'active' and js("!!document.querySelector('[data-action=pause]')"))
                 inspected = task.perform('inspect')
@@ -474,6 +491,7 @@ def run(runtime, links=False, reconnect=False, gestures=False, direct=False):
                             peer_active=True,
                             learning=0,
                             clicks_on_site=int(links),
+                            account_change_held=direct,
                             direct_steps=2 if direct else 0,
                             collision_and_resize=direct,
                             verified_targets=True,

@@ -51,8 +51,13 @@ class ReadingTests(unittest.TestCase):
         self.enterContext(patch('original_engine.reading._observe', side_effect=self.observe))
 
     def observe(self, engine, target, origin, *, reading, report=False):
+        if hasattr(reading, 'receipt'):
+            return reading.result('d' * 64, self.loader)
         if not reading.offer:
-            return reading.result([[125, [[3, 1, 1, 128, 28, 0, 0]]], [['down', 0]], 'a' * 64], self.loader)
+            return reading.result(
+                [[125, [[3, 1, 1, 128, 28, 0, 0]]], [['down', 0]], 'a' * 64, [{'view': 'd' * 64}]],
+                self.loader,
+            )
         self.before()
         with reading.dispatch(self.loader):
             self.seen.append((target, reading.index))
@@ -198,7 +203,8 @@ class ReadingTests(unittest.TestCase):
             [6, 1, 90, 100, 121, reading.LABELS.index('Detail'), 0],
         ]
         choices = [['expand', label], ['follow', label], ['down', 0]]
-        prefix = [[125, boxes], choices, 'a' * 64, [None, 'b' * 64, None]]
+        view = {'view': 'd' * 64}
+        prefix = [[125, boxes], choices, 'a' * 64, [view, 'b' * 64, view]]
         anchors = [0, 1, None]
         frame = op.result([*prefix, anchors], 'doc')[0]
         self.assertEqual(frame, {'aspect': 125, 'boxes': boxes, 'anchors': anchors})
@@ -210,7 +216,7 @@ class ReadingTests(unittest.TestCase):
         ):
             self.assertIsNone(op.result([*prefix, bad], 'doc'))
         twice = [['expand', label], ['collapse', label]]
-        self.assertIsNone(op.result([[125, boxes], twice, 'a' * 64, [None, None], [0, 0]], 'doc'))
+        self.assertIsNone(op.result([[125, boxes], twice, 'a' * 64, [view, view], [0, 0]], 'doc'))
 
     def test_same_serial_from_preview_and_list_can_only_apply_once(self):
         self.take()
@@ -220,6 +226,55 @@ class ReadingTests(unittest.TestCase):
         self.assertEqual(self.step(offer), 'view_changed')
         self.assertEqual(self.step(offer.copy()), 'stale')
         self.assertEqual(len(self.seen), 1)
+
+    def test_view_receipt_is_required_scoped_to_view_and_private(self):
+        self.take()
+        self.offer()
+        op = reading.Reading(self.ctl, self.ctl.offer.ticket, self.panel.seq)
+        label = reading.LABELS.index('Help')
+        layout = [125, [[4, 1, 1, 128, 28, label, 0]]]
+        view = {'view': 'd' * 64}
+        for bad in (None, {}, 'a' * 64, {'view': False}, {'view': 'raw'}, {**view, 'url': 'hidden'}):
+            self.assertIsNone(op.result([layout, [['down', 0]], 'a' * 64, [bad]], 'doc'))
+        self.assertIsNone(op.result([layout, [['follow', label]], 'a' * 64, [view]], 'doc'))
+        self.assertNotIn(view['view'], self.command('preview'))
+        self.assertNotIn(view['view'], repr(self.ctl.offer))
+
+    def test_lost_view_reply_still_protects_the_other_tab(self):
+        self.take()
+        self.assertEqual(self.command('select', slot=self.panel.slots['B']), 'selected')
+        command = self.offer()
+
+        def lost(engine, target, origin, *, reading, report=False):
+            with reading.dispatch(self.loader):
+                self.seen.append((target, reading.index))
+                raise TimeoutError()
+
+        with patch('original_engine.reading._observe', side_effect=lost):
+            self.assertEqual(self.step(command), 'reconcile')
+        self.assertEqual(self.command('select', slot=self.panel.slots['A']), 'selected')
+        self.loader = 'replacement'
+        self.assertEqual(self.command('resume'), 'reconcile')
+        self.assertEqual(self.task.phase, 'paused')
+        self.assertEqual(self.step(command), 'stale')
+        self.loader = 'doc'
+        self.assertEqual(self.command('resume'), 'resumed')
+        self.assertEqual(self.task._handback, {'other_tabs': 'view_requested'})
+        self.assertEqual(self.seen, [('B', 0)])
+
+    def test_view_receipt_cannot_replace_a_navigation_proof(self):
+        self.take()
+        self.assertEqual(self.step(self.offer()), 'view_changed')
+        proof = self.task._handoff.views['A']
+        self.assertTrue(proof.view)
+        self.assertNotIn(proof.receipt, repr(proof))
+        self.assertNotIn(proof.salt, self.command('status'))
+        self.task._pause_identity = ('A', 'origin', 'nonce', ('same_document', 'before'))
+        current = ('A', 'origin', 'nonce', ('same_document', self.loader))
+        with patch('original_engine.reading.checkpoint', return_value=current):
+            self.assertEqual(self.command('resume'), 'reconcile')
+        self.assertEqual(self.task.phase, 'paused')
+        self.assertIsNone(self.task._handback)
 
     def test_only_fixed_link_labels_with_matching_local_receipts(self):
         self.take()
