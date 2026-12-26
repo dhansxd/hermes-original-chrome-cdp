@@ -12,7 +12,7 @@ from threading import get_ident
 from .effects import effect, key
 from .private import Destination
 from .receipt_log import evidence, prepare
-from .vault import Vault
+from .vault import Keychain, Vault
 
 
 @dataclass(frozen=True)
@@ -28,8 +28,8 @@ class Creation:
 
     def __post_init__(self):
         if self.kind not in ('api_key', 'token') or not all(
-            isinstance(v, str) and v.strip() and v.isprintable() and len(v) <= 120
-            for v in vars(self).values()
+            isinstance(v, str) and v.strip() and v.isprintable() and len(v) <= (100 if k == 'label' else 120)
+            for k, v in vars(self).items()
         ):
             raise ValueError('invalid_receipt')
 
@@ -143,9 +143,7 @@ def receive_new(identity, target, document, order, source, *, active, vault=None
                     masked
                     or not isinstance(value, str)
                     or not value.strip()
-                    or '…' in value
-                    or '***' in value
-                    or '••' in value
+                    or any(mask in value for mask in ('…', '...', '***', '••', '●●'))
                 ):
                     record('not_available')
                     return False
@@ -209,6 +207,11 @@ def receive_new(identity, target, document, order, source, *, active, vault=None
             creation=site,
             storage=storage,
             label=order.label,
+            **(
+                {'location': 'local_keychain'}
+                if current == 'verified_at_delivery' and isinstance(vault.backend, Keychain)
+                else {}
+            ),
         )
 
 
@@ -219,13 +222,25 @@ def provision(task, order, source, *, vault=None):
 
     spec = dict(origin=order.origin, expect=order.project, account=order.account)
     with private_page(task) as (relay, sid, target):
+        with task._state:
+            epoch = task.pause_epoch
+
+        def current():
+            with task._state:
+                return task.phase == 'active' and task.pause_epoch == epoch and task.engine.target == target
+
         status, document = page_status(task, relay, sid, spec)
-        if status != 'verified' or source.authorized(order, task.identity) is not True:
+        try:
+            permitted = status == 'verified' and current() and source.authorized(order, task.identity) is True
+        except Exception:
+            # The connector can include private data in an exception. Never forward its diagnostics.
+            permitted = False
+        if not permitted or not current():
             return dict(
                 success=False, creation='not_authorized', storage='not_received', current_storage='unverified'
             )
 
         def matches():
-            return task.phase == 'active' and page_status(task, relay, sid, spec) == (status, document)
+            return current() and page_status(task, relay, sid, spec) == (status, document) and current()
 
         return receive_new(task.identity, target, key(*document), order, source, active=matches, vault=vault)

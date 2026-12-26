@@ -2,13 +2,15 @@ import secrets
 import sys
 import tempfile
 import unittest
+from contextlib import nullcontext
+from threading import RLock
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from pathlib import Path
 from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from original_engine.receipt import Creation, receive_new
+from original_engine.receipt import Creation, provision, receive_new
 from original_engine.task import Identity
 from original_engine.vault import Vault
 
@@ -283,6 +285,58 @@ class Receipts(unittest.TestCase):
         store = Store()
         self.assertEqual(self.issue(Issuer('masked'), store)['storage'], 'not_available')
         self.assertEqual(store.count, 0)
+
+    def test_unflagged_truncated_value_is_not_a_delivery(self):
+        for i, mask in enumerate(('...', '…', '***', '•••', '●●●')):
+            issuer, store = Issuer(), Store()
+            issuer.marker = 'prefix' + mask + 'suffix'
+            order = replace(self.order, event=str(i))
+            self.assertEqual(self.issue(issuer, store, order)['storage'], 'not_available')
+            self.assertEqual((issuer.calls, store.count), (1, 0))
+
+    def test_invalid_label_is_rejected_before_calling_a_connector(self):
+        with self.assertRaisesRegex(ValueError, 'invalid_receipt'):
+            replace(self.order, label='x' * 101)
+
+    def test_authorization_errors_or_intervening_pause_never_issue(self):
+        task = Mock(identity=self.identity, _state=RLock(), phase='active', pause_epoch=0)
+        task.engine.target = 'tab'
+        for mode in ('error', 'auth_pause', 'probe_pause', 'delivery_pause'):
+            issuer, store = Issuer(), Store()
+
+            def authorized(*_):
+                if mode == 'error':
+                    raise RuntimeError(issuer.marker)
+                if mode == 'auth_pause':
+                    task.pause_epoch += 1
+                return True
+
+            def state(*_):
+                if mode == 'probe_pause':
+                    task.pause_epoch += 1
+                return 'verified' if issuer.calls else 'ready'
+
+            def interrupted(order, deliver):
+                issuer.calls += 1
+                task.pause_epoch += 1
+                self.assertFalse(deliver(order.event, issuer.marker))
+
+            issuer.authorized = authorized
+            issuer.state = state
+            issuer.create_once = interrupted
+            with (
+                patch(
+                    'original_engine.private_session.private_page',
+                    return_value=nullcontext((Mock(), 'session', 'tab')),
+                ),
+                patch('original_engine.continuity.page_status', return_value=('verified', ('doc',))),
+            ):
+                result = provision(task, self.order, issuer, vault=Vault(self.root, store))
+            self.assertNotIn(issuer.marker, str(result))
+            self.assertFalse(result['success'])
+            self.assertEqual((issuer.calls, store.count), (int(mode == 'delivery_pause'), 0))
+            if mode in ('error', 'auth_pause'):
+                self.assertEqual(result['creation'], 'not_authorized')
 
     def test_cancel_before_issue(self):
         issuer = Issuer()

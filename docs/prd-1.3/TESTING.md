@@ -121,3 +121,7 @@ Empat hasil per kanal: terverifikasi, dibatalkan, akun berbeda dan waktu habis. 
 ### V32 · macOS, pilihan terpisah
 
 Dalam shell Bash lab di atas, gunakan `labrun core python tests/keychain_chrome.py "$lab/engine"`. Tidak termasuk discovery umum. Memerlukan lab privat, tanpa HERMES_HOME, Python tanpa -O dan izin membuat file sementara. Menggunakan Security.framework dengan dua file Keychain sementara baru, bukan Keychain pengguna. Semua nilai uji dihasilkan lokal; tidak ada argumen sandi atau data pengguna. Hasil akhir: 16 permintaan, 5 pemulihan, 1 hasil situs independen dari status simpan. Jika API tidak tersedia, jangan arahkan pengujian ke penyimpanan harian.
+
+### V33–V34 · Proyek HTTPS uji dan file Keychain terpisah
+
+Jalankan `labrun core python tests/receipt_keychain_chrome.py "$lab/engine"` di lab macOS yang sama. Diharapkan 6 penolakan, 5 permintaan tulis untuk 5 niat, 5 reload, 1 referensi baru tervalidasi, 0 duplikat. Uji putus koneksi bukan pengganti penghentian paksa: jalankan juga `labrun core python tests/receipt_restart.py` (8 kill pada pekerja uji, 16 pemeriksaan, backend memori).
