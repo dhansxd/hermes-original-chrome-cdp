@@ -1,19 +1,15 @@
 """Chrome CDP and an independently controlled AppKit AX peer; no visible macOS windows."""
 
 import json
-import os
-import select
-import subprocess
 import sys
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-import psutil
+from ax_peer import ax_peer
 
 from isolated_chrome import browser, server
 from private_chrome import local_tls
@@ -24,57 +20,6 @@ from original_engine.panel import Panel
 from original_engine.continuity import wait_for
 from original_engine.private_session import prompt
 from original_engine.harness import EngineError
-
-
-@contextmanager
-def ax_peer(root, relay, target):
-    # Headless Chrome exposes no AXWindows. Use actual target bounds and a separate
-    # test application's AX tree. No AX connection to a daily process or the desktop.
-    assert sys.platform == 'darwin' and os.environ.get('OC_DISPOSABLE_TEST') == 'yes'
-    assert __debug__ and relay.identity is None
-    frame = relay.wire.call('Browser.getWindowForTarget', {'targetId': target})['bounds']
-    exe = root / 'surface'
-    subprocess.run(
-        [
-            '/usr/bin/clang',
-            '-fobjc-arc',
-            '-framework',
-            'AppKit',
-            '-o',
-            exe,
-            Path(__file__).with_name('ax_surface.m'),
-        ],
-        check=True,
-        timeout=25,
-    )
-    with subprocess.Popen(
-        [exe, *(str(frame[k]) for k in ('left', 'top', 'width', 'height'))],
-        stdin=subprocess.PIPE,
-        stdout=subprocess.PIPE,
-    ) as proc:
-
-        def expect(line):
-            ready, _, _ = select.select([proc.stdout], [], [], 4)
-            assert ready and proc.stdout.readline() == line
-
-        def update(action):
-            proc.stdin.write(action)
-            proc.stdin.flush()
-            expect(b'updated\n')
-
-        try:
-            expect(b'ready\n')
-            identity = dict(pid=proc.pid, started=psutil.Process(proc.pid).create_time())
-            with patch.object(relay, 'identity', identity):
-                yield update
-        finally:
-            try:
-                proc.communicate(b'q', timeout=3)
-            except subprocess.TimeoutExpired:
-                proc.kill()
-                proc.wait()
-                raise
-            assert proc.returncode == 0
 
 
 def permission_negative(lab, target):

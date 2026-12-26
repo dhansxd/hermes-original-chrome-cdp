@@ -47,6 +47,16 @@ int main(int argc, const char **argv) {
             NSString *role = op=='s' ? @"AXSheet" : op=='p' ? @"AXPopover" : op=='a' ? @"AXGroup" : nil;
             choice = role ? node(role, group, rect) : nil;
             if (op=='a') [choice setAccessibilitySubrole:@"AXApplicationDialog"];
+            if (op=='l' || op=='g') {
+                // Accessibility labels only. These are not interactive controls.
+                choice = node(@"AXList", group, rect);
+                [choice setAccessibilityTitle:@"Autofill suggestions"];
+                NSAccessibilityElement *first = node(@"AXStaticText", choice, rect);
+                NSAccessibilityElement *second = node(@"AXStaticText", choice, rect);
+                [first setAccessibilityValue:@"ada@example.org Passkey • Apple Passwords"];
+                [second setAccessibilityValue:@"Password for ada@example.org, example.com"];
+                [choice setAccessibilityChildren:op=='l' ? @[first, second] : @[second]];
+            }
             [group setAccessibilityChildren:choice ? @[choice] : @[]];
             puts("updated"); fflush(stdout);
         }

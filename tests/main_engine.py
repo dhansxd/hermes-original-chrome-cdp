@@ -34,7 +34,8 @@ def choose(interpreter, model, url):
 
 
 def run(options):
-    if options.prompt_binding and (options.model or not __debug__):
+    probe = options.prompt_binding or options.prompt_parity
+    if probe and (options.model or not __debug__):
         raise RuntimeError('Read-only prompt probe requires a disposable host without a model')
     with TemporaryDirectory() as folder, browser(initialized=True, public_example=True, public_iana=options.mode == 'independent') as lab, server() as local_url:
         url = 'https://example.com'
@@ -64,7 +65,9 @@ def run(options):
                         raise AssertionError('Model did not propose only the requested navigation')
                     print('Model selection:', selected['name'], flush=True)
                 try:
-                    if options.mode == 'independent' and options.prompt_binding:
+                    # Neither historical provider had an independent writer registry.
+                    legacy = options.prompt_parity and options.mode == 'native' and not hasattr(provider, 'independent')
+                    if options.mode == 'independent' and probe:
                         client.call('original_chrome', action='open', url=url)
                     elif options.mode == 'independent':
                         if selected:
@@ -165,7 +168,7 @@ def run(options):
                         assert independent.engine.proc.poll() is not None
                     else:
                         # Even with a syntax-checked proposal, only execute our reviewed command.
-                        assert not provider.independent
+                        assert legacy or not provider.independent
                         from tools.terminal_tool import set_approval_callback
                         reviewed = '''goto_url('https://example.com');wait_for_load();assert "Example Domain" in page_info()["title"];print("OC_CHECK")'''
                         if options.check_skill:
@@ -189,12 +192,12 @@ def run(options):
                         assert len(provider.sessions) == 1
                         session = next(iter(provider.sessions.values()))
                         assert any(page['url'].rstrip('/') == url for page in session._inventory())
-                    if options.prompt_binding:
+                    if probe:
                         from prompt_binding_chrome import exercise
-                        exercise(client, provider, lab, Path(folder), options.mode)
+                        exercise(client, provider, lab, Path(folder), options.mode, parity=options.prompt_parity)
                 finally:
                     client.end()
-                assert not provider.sessions and not provider.independent and lab.pages() == before
+                assert not provider.sessions and (legacy or not provider.independent) and lab.pages() == before
                 print(json.dumps(dict(mode=options.mode, real_dispatch=True, real_site_check=True,
                                       local_model=bool(selected), cleanup=True)))
 
@@ -206,5 +209,7 @@ if __name__ == '__main__':
     parser.add_argument('--inference', type=Path)
     parser.add_argument('--model', type=Path)
     parser.add_argument('--check-skill', action='store_true')
-    parser.add_argument('--prompt-binding', action='store_true')
+    exclusive = parser.add_mutually_exclusive_group()
+    exclusive.add_argument('--prompt-binding', action='store_true')
+    exclusive.add_argument('--prompt-parity', action='store_true')
     run(parser.parse_args())
