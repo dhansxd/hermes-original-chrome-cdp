@@ -1360,3 +1360,17 @@ done
 ```
 
 [Penguji tombol](../../tests/private_submitter_chrome.py) menuntut 45/45 kasus dan pemindaian direktori uji setelah proses tertutup. Lima belas variasi per tujuan (login, daftar, OTP): enam kontrol positif, tiga penolakan sebelum formulir pemilik dibuka, lima perubahan selama menunggu, satu perubahan pada pemeriksaan perangkat terakhir. Situs uji membatalkan navigasi pada event submit dan memasang CSP `form-action 'none'`. Alamat dengan port 0 hanya untuk membedakan origin, bukan target koneksi. Keluaran tidak memuat isi kolom. Pengiriman POST oleh situs dan verifikasi akun ada di `signup_chrome`, bukan dari pengujian tombol yang dibatalkan.
+
+### V29 V30 V35 V46 · Akses Mini App yang terlambat
+
+Satu HOME uji per perintah. Hanya loopback HTTPS dengan sertifikat uji, identitas dan penanda sintetis, Chrome terpasang dengan profil baru. Tidak perlu token bot, konfigurasi produksi atau jaringan HP.
+
+```bash
+fresh_probe core env -u HERMES_HOME python -B -c 'import sys,unittest;sys.path.insert(0,"tests");unittest.main(module=None)' test_private_identity test_continuity test_viewport
+for check in telegram_claim_chrome telegram_visibility telegram_relaunch telegram_gestures; do
+  fresh_probe core env -u HERMES_HOME OC_DISPOSABLE_TEST=yes python -Bu "tests/$check.py" || exit 1
+done
+fresh_probe core env -u HERMES_HOME OC_DISPOSABLE_TEST=yes python -Bu tests/panel_expiry_chrome.py "$lab/engine"
+```
+
+[Penguji waktu nyata](../../tests/telegram_claim_chrome.py) membutuhkan lebih dari 90 detik. Jangan ubah jam atau tidurkan Mac selama pengukuran. Pembuka pertama mencapai pemeriksaan server sebelum detik ke-90 tetapi persiapan respons selesai sesudahnya. Periksa formulir pertama tetap tersembunyi, pembuka baru tetap dapat dipakai selama permintaan aktif dan tidak menggeser tenggat asli. Periksa juga permintaan yang kedaluwarsa atau dibatalkan tanpa penerbitan akses dan dua tampilan bersamaan dengan satu pengiriman. Hitung `spent_launch` terpisah dari akses sesi serta isian; uji fungsional hijau tidak meluluskan V35.
