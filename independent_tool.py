@@ -427,7 +427,9 @@ def register_independent(ctx, provider, *, mode=None):
                         ctx.state.data_dir, session_id, name, choice.device, choice.profile.id
                     )
                     session = provider.allocate_independent(choice)
-                    task = provider.independent[name] = Task(identity, python, session)
+                    task = provider.independent[name] = Task(
+                        identity, python, session, on_owner_stop=provider.release_stopped
+                    )
                 task.router.dialog_preferences = ctx.get_config('dialog_preferences') or {}
                 limit = ctx.get_config('site_wait_seconds')
                 if limit is not None:

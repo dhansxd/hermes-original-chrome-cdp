@@ -39,8 +39,9 @@ class Identity:
 
 
 class Task:
-    def __init__(self, identity, python, session, *, clock=time.monotonic):
+    def __init__(self, identity, python, session, *, clock=time.monotonic, on_owner_stop=None):
         self.identity = identity
+        self.on_owner_stop = on_owner_stop
         self.engine = Harness(python, session)
         self.router = Router(identity, self.engine, clock=clock)
         self.clock = clock

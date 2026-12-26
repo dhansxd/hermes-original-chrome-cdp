@@ -133,9 +133,11 @@ def link_roundtrip(lab, root, post, access, task, client, owner, target, labels)
         return result
 
 
-def run(runtime, reading=False, links=False, *, turn=None, mobile=None):
+def run(runtime, reading=False, links=False, *, turn=None, mobile=None, local=False):
     if not __debug__ or os.getenv('OC_DISPOSABLE_TEST') != 'yes':
         raise RuntimeError('requires dedicated host')
+    if local and (turn is None or links or reading or mobile is not None):
+        raise ValueError('local turn requires the loopback harness only')
     if reading and links:
         raise ValueError('run one mode per clean profile')
     origin = 'https://www.iana.org' if links else 'https://example.com'
@@ -148,8 +150,11 @@ def run(runtime, reading=False, links=False, *, turn=None, mobile=None):
         notices = Queue()
         owner = dict(platform='telegram', chat_id='42', user_id='42', chat_type='dm')
         with (
-            local_tls(export=pem) as (_, pin),
-            browser(initialized=True, public_example=not links, public_iana=links) as lab,
+            local_tls(export=pem) as (site_tls, pin),
+            browser(
+                initialized=True, public_example=not (links or local), public_iana=links,
+                local_cert_pin=pin if local else None,
+            ) as lab,
             transport(notices),
         ):
             wait(lambda: (lab.data / 'Local State').is_file())
@@ -180,7 +185,10 @@ def run(runtime, reading=False, links=False, *, turn=None, mobile=None):
 
             config = dict(execution_mode='independent', engine_runtime=str(runtime), private_telegram=config)
             if turn:
-                assert links and not reading
+                if local:
+                    turn = partial(turn, site_tls=site_tls)
+                else:
+                    assert links and not reading
                 config['site_wait_seconds'] = 18
             before = lab.pages()
             with test_host(home, source, settings=config, discover=True) as provider:

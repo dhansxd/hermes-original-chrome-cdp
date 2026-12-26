@@ -169,6 +169,28 @@ class EnvelopeTests(unittest.TestCase):
         finally:
             provider.owners.clear()
 
+    def test_late_owner_stop_never_follows_reused_name_or_replaced_relay(self):
+        provider = ChromeProvider()
+        self.addCleanup(provider.unload)
+        name = 'work'
+        choice = SessionProfile(('task', 'chat', 'chat'), browser_name=name, writer=TOOL)
+        provider.profile_choices[name] = choice
+        provider.profile_routes[name] = name
+        retired = Mock(phase='stopped')
+        retired.identity.task = name
+        provider.independent_names['new'] = name
+        with (
+            patch.dict(provider.sessions, new=retired.engine.relay),
+            patch.dict(provider.independent, {name: Mock()}),
+            patch.object(provider, 'close_session') as close,
+        ):
+            provider.release_stopped(retired)
+            provider.sessions['new'] = Mock()
+            provider.independent[name] = retired
+            provider.release_stopped(retired)
+            self.assertFalse(choice.finished)
+            close.assert_not_called()
+
     def test_parked_writer_is_not_disclosed_to_a_different_conversation(self):
         provider = ChromeProvider(lambda k: 'independent' if k == 'execution_mode' else None)
         self.addCleanup(provider.unload)

@@ -228,6 +228,24 @@ class ChromeProvider(BrowserProvider):
         self.independent_names[identifier] = name
         return session
 
+    def release_stopped(self, task):
+        """Release only the stopped panel's ordinary window, without ending its Hermes turn."""
+        name = task.identity.task
+        with self.lock:
+            choice = self.profile_choices.get(self.profile_routes.get(name))
+            if (self.independent.get(name) is not task or task.phase != 'stopped'
+                    or not choice or choice.browser_name != name or choice.kept_title is not None
+                    or choice.finished or choice.switching or name in self.finishing):
+                return
+            identifier = next((key for key, registered in self.independent_names.items()
+                               if registered == name and self.sessions.get(key) is task.engine.relay), None)
+            if identifier is None:
+                return
+            # Retain the finished admission until the normal end hook. Otherwise
+            # a late inspect on the same alias could allocate a fresh writer.
+            choice.finished = True
+        self.close_session(identifier)
+
     def create_session(self, task_id):
         # Startup failures stay on this provider's CDP endpoint. A create_session
         # exception would make Hermes fall back to packaged Chromium.

@@ -380,6 +380,32 @@ class ReadingTests(unittest.TestCase):
         result['handback'].clear()
         self.assertEqual(self.task._handback, {'agent_tab': 'view_requested'})
 
+    def test_only_owner_stop_releases_once_without_blocking_other_callbacks(self):
+        entered, finish = Event(), Event()
+        released = []
+
+        def release(task):
+            released.append((task, task.phase, task.panel))
+            entered.set()
+            finish.wait(3)
+
+        self.task.on_owner_stop = release
+        self.assertEqual(self.ctl.receive('43', 'stop', {'revision': 0}), 'not_authorized')
+        self.assertEqual(self.ctl.receive('42', 'stop', {'revision': 1}), 'stale')
+        self.assertFalse(released)
+        with ThreadPoolExecutor(2) as pool:
+            first = pool.submit(self.command, 'stop')
+            try:
+                self.assertTrue(entered.wait(1))
+                again = pool.submit(self.ctl.receive, '42', 'stop', {'revision': 0})
+                self.assertEqual(again.result(1), 'inactive')
+                self.assertFalse(first.done())
+            finally:
+                finish.set()
+            self.assertEqual(first.result(1), 'stopped')
+        self.task.stop()
+        self.assertEqual(released, [(self.task, 'stopped', None)])
+
     def test_stop_wakes_monitor_and_does_not_report_a_return(self):
         self.take()
         with ThreadPoolExecutor(max_workers=1) as pool:

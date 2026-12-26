@@ -71,7 +71,11 @@ class _Control:
                 'taken',
             ):
                 self.seen = started
-            return result
+        # Stop is final before releasing the panel lock. Do not take the
+        # provider lock or wait for Chrome cleanup while holding that lock.
+        if result == 'stopped' and panel.task.on_owner_stop is not None:
+            panel.task.on_owner_stop(panel.task)
+        return result
 
 
 class Panel:
