@@ -152,7 +152,79 @@ def check_preview_age(js, selected, control, touch):
     wait(lambda: js(fresh))
 
 
-def run(runtime, links=False, reconnect=False, gestures=False, direct=False):
+def check_pending_stop(js, selected, ctl, choose, task, *, before):
+    """Delay the reply or hold the final check before a disclosure."""
+    from original_engine import reading
+
+    held, release = threading.Event(), threading.Event()
+    calls = []
+    receive = ctl.receive
+    ready = reading.ready
+
+    def pending():
+        held.set()
+        assert release.wait(9)
+
+    def check(*args):
+        if before and step == 'collapse':
+            pending()
+        return ready(*args)
+
+    def delay(owner, action, value=None):
+        if action not in ('status', 'preview'):
+            calls.append(action)
+        result = receive(owner, action, value)
+        if action == 'read_step':
+            if before and step == 'collapse':
+                assert result == 'reconcile'
+            else:
+                assert result == 'view_changed'
+                pending()
+        return result
+
+    assert js("""(()=>{
+      const text=Response.prototype.text;
+      window.stepReplies=0;
+      Response.prototype.text=async function(){
+        const body=await text.call(this);
+        if(body==='view_changed'||body==='reconcile')stepReplies++;
+        return body;
+      };
+      return true;
+    })()""")
+    stopped = "document.body.innerText.includes('Tugas dihentikan') && !document.querySelector('[data-action]')"
+    with patch.object(ctl, 'receive', side_effect=delay), patch.object(reading, 'ready', check):
+        for step in ('expand', 'collapse'):
+            held.clear()
+            release.clear()
+            try:
+                choose('[data-kind=' + step + ']')
+                assert held.wait(3) and task.phase == 'paused'
+                expected = 'true' if step == 'expand' or before else 'false'
+                wait(lambda: selected('openings===1&&report.open===' + expected))
+                assert ctl.panel.moving == (before and step == 'collapse')
+                wait(lambda: js("!!document.querySelector('[data-action=stop]')"))
+                assert js("""document.querySelectorAll('[data-action]').length===1 &&
+                    !document.querySelector('canvas').width &&
+                    document.body.innerText.includes('Menunggu hasil tindakan')""")
+                assert js('stepReplies') == int(step == 'collapse')
+                if step == 'expand':
+                    assert js("window.heldStop=document.querySelector('[data-action=stop]');true")
+                else:
+                    choose('[data-action=stop]')
+                    wait(lambda: task.phase == 'stopped' and js(stopped))
+            finally:
+                release.set()
+            if step == 'expand':
+                wait(lambda: js("stepReplies===1 && !!document.querySelector('[data-kind=collapse]')"))
+                assert js("heldStop.click();!heldStop.isConnected") and task.phase == 'paused'
+        wait(lambda: js('stepReplies===2'))
+        # The next heartbeat must not repaint or resume after the old reply.
+        time.sleep(1.3)
+        assert js(stopped) and calls == ['read_step', 'read_step', 'stop'], calls
+
+
+def run(runtime, links=False, reconnect=False, gestures=False, direct=False, stop_pending=None):
     if direct and not (gestures and links and reconnect):
         raise ValueError('direct requires the full gestural recovery test')
     if not __debug__ or os.environ.get('OC_DISPOSABLE_TEST') != 'yes':
@@ -302,6 +374,15 @@ def run(runtime, links=False, reconnect=False, gestures=False, direct=False):
                     if direct:
                         check_preview_age(js, selected, ctl, touch)
                     assert task.phase == 'paused' and panel.selected == slot and panel.view()['takeover']
+                if stop_pending:
+                    before_step = stop_pending == 'before'
+                    check_pending_stop(js, selected, ctl, choose, task, before=before_step)
+                    assert not channels._app.launches.pending
+                    assert first.close() and lab.pages() == private | other.owned_pages
+                    assert peer.perform('inspect')['success']
+                    print(json.dumps(dict(requests=2, changes=1 if before_step else 2,
+                                          step_replies=2, stops=1, replays=0, peer_active=True)))
+                    return
                 if reconnect:
                     js("window.oldExpand=document.querySelector('[data-kind=expand]');void 0")
                     signal(js, False)
@@ -604,4 +685,5 @@ if __name__ == '__main__':
         '--reconnect' in sys.argv[2:],
         '--gestures' in sys.argv[2:],
         '--direct' in sys.argv[2:],
+        'before' if '--stop-before-step' in sys.argv[2:] else 'reply' if '--stop-pending' in sys.argv[2:] else None,
     )

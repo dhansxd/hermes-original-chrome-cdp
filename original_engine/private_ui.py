@@ -412,7 +412,8 @@ _PANEL = """if(d.panel){
     verification_pending:'Menunggu verifikasi di situs',child_pending:'Ada jendela popup',
     dialog_pending:'Ada dialog terbuka',paused:'Dijeda',idle:'Aktif',disconnected:'Sasaran tidak tersedia',
     unconfirmed:'Hasil belum terverifikasi'};
- let busy=false, polling=false, ended=false, notice='', snapshot='', viewEpoch=0;
+ const pollDelay=1200;
+ let busy=null, stopAfter=0, polling=false, ended=false, notice='', snapshot='', viewEpoch=0;
  const expired='Akses panel berakhir. Buka lagi tautan status jika tugas masih berjalan.';
  const offline='Koneksi terputus. Buka kembali tautan status jika tugas dijeda.';
  let recoverUntil=0, recoveryTimer=0, expiryTimer=0;
@@ -649,15 +650,18 @@ _PANEL = """if(d.panel){
      }
    }
    el.onclick=async()=>{
-     if(busy||inactive()||hidden()||!el.isConnected)return;
+     if(inactive()||hidden()||!el.isConnected)return;
+     if(busy && !(busy.dataset.action==='read_step' && action==='stop'))return;
      if(action==='read_step'&&expireFrame())return;
      if(el.dataset.direct){
        const rect=canvas.getBoundingClientRect();
        if(rect.width!==dimensions.width||rect.height!==dimensions.height)return;
      }
-     viewEpoch++;polling=false;busy=true;wipe();box.replaceChildren();notice='';snapshot='';
+     viewEpoch++;polling=false;busy=el;wipe();box.replaceChildren();notice='';snapshot='';
+     stopAfter=performance.now()+pollDelay;
      try{
        const result=await send(action,data);
+       if(busy!==el)return;
        if(result==='stopped'){
           // A Stop already committed by the server may outlast this view's timer.
           if(!ended)finish('Tugas dihentikan.');
@@ -671,15 +675,24 @@ _PANEL = """if(d.panel){
        else if(result==='resumed')notice='Kendali kembali ke agen.';
        else if(['unavailable','unknown_tab','stale'].includes(result))
           notice='Status berubah. Periksa lagi sebelum memilih tindakan.';
-     }catch{disconnected()}
-     finally{busy=false}
+     }catch{if(busy!==el)return;disconnected()}
+     finally{
+       if(busy===el){
+         busy=null;
+         if(action==='read_step'){
+           // Retire both the pending Stop and any status still on the wire.
+           viewEpoch++;polling=false;box.replaceChildren();snapshot='';
+         }
+       }
+     }
      if(!ended)refresh();
    };
    return el;
  }
  async function refresh(){
    expireFrame();
-   if(inactive()||busy||polling||hidden())return;
+   if(inactive()||polling||hidden())return;
+   if(busy && (busy.dataset.action!=='read_step'||performance.now()<stopAfter||recoverUntil))return;
    if(recoverUntil&&Date.now()>=recoverUntil){finish(offline);return}
    if(recoverUntil&&!navigator.onLine)return;
    polling=true;
@@ -701,7 +714,7 @@ _PANEL = """if(d.panel){
           'Koneksi pulih. Periksa hasil terakhir. Tidak ada tindakan yang diulang.';
      }
      remaining(Math.min(r.remaining,Math.ceil(millis()/1000)));
-     showLive(r,left);
+     if(!busy)showLive(r,left);
      const next=JSON.stringify({...r,remaining:0});
      if(snapshot===next)return;
      snapshot=next;
@@ -719,18 +732,23 @@ _PANEL = """if(d.panel){
        r.attention==='form_open'?'Lanjutkan di formulir privat yang sudah dibuka.':
        r.attention==='form_processing'?'Tunggu hasilnya. Tidak perlu mengirim ulang.':
        r.selection_lost?'Tab pilihan ditutup. Pilih tab lain untuk melihat status.':
-       deviceNotice(r.attention)||notice||(r.takeover?'Anda memegang kendali baca. Pilih tab untuk melihat bagian lain.':
+       deviceNotice(r.attention)||notice||(busy?'Menunggu hasil tindakan. Agen tetap dijeda.':
+       r.takeover?'Anda memegang kendali baca. Pilih tab untuk melihat bagian lain.':
        r.may_take?'Agen dijeda. Ambil alih untuk menggulir, membuka bagian atau mengikuti tautan situs.':
        r.phase==='paused'?'Dijeda. Lanjutkan hanya setelah selesai di Chrome.':
        r.phase==='unconfirmed'?'Periksa hasil sebelumnya. Tindakan tidak diulang.':
        'Memilih tab tidak mengubah sasaran tugas.');
      box.replaceChildren();
-     formNotice(r);
-     for(const t of r.tabs)button((t.child?'Popup ':'Tab ')+t.slot+
-       (t.current?' · sasaran tugas':''),'select',{revision:r.revision,slot:t.slot},t.view?'selected':'');
-     if(r.may_take)button('Ambil alih','takeover',{revision:r.revision},'primary');
-     if(r.connected&&r.phase!=='unconfirmed'&&!(r.takeover&&r.selection_lost))button(r.takeover?'Kembalikan ke agen':r.phase==='paused'?(d.live?'Lanjutkan tugas':'Lanjutkan pemeriksaan'):'Jeda untuk memakai Chrome',
-       r.phase==='paused'?'resume':'pause',{revision:r.revision},'primary');
+     // A read step may have committed before its reply. Only offer Stop,
+     // bound to the server's current revision, never a guessed next one.
+     if(!busy){
+       formNotice(r);
+       for(const t of r.tabs)button((t.child?'Popup ':'Tab ')+t.slot+
+         (t.current?' · sasaran tugas':''),'select',{revision:r.revision,slot:t.slot},t.view?'selected':'');
+       if(r.may_take)button('Ambil alih','takeover',{revision:r.revision},'primary');
+       if(r.connected&&r.phase!=='unconfirmed'&&!(r.takeover&&r.selection_lost))button(r.takeover?'Kembalikan ke agen':r.phase==='paused'?(d.live?'Lanjutkan tugas':'Lanjutkan pemeriksaan'):'Jeda untuk memakai Chrome',
+         r.phase==='paused'?'resume':'pause',{revision:r.revision},'primary');
+     }
      button('Hentikan tugas','stop',{revision:r.revision},'danger');
    }catch{if(updating===viewEpoch)finish('Koneksi terputus atau tugas selesai. Buka lagi tautan status jika tugas dijeda.')}
    finally{if(updating===viewEpoch)polling=false}
@@ -750,7 +768,7 @@ _PANEL = """if(d.panel){
  };
  expire();
  await refresh();
- if(!ended)pollTimer=setInterval(()=>ended?clearInterval(pollTimer):refresh(),1200);
+ if(!ended)pollTimer=setInterval(()=>ended?clearInterval(pollTimer):refresh(),pollDelay);
  return;
 }"""
 
