@@ -8,6 +8,7 @@ import base64
 import json
 import os
 import sys
+import threading
 import time
 from contextlib import ExitStack
 from pathlib import Path
@@ -92,6 +93,63 @@ def check_direct_layout(js, selected):
     })()""")
     wait(lambda: js("!!document.querySelector('[data-direct=expand]')"))
     assert selected("!report.open && !openings && !presses")
+
+
+def check_preview_age(js, selected, control, touch):
+    """Simulate elapsed sleep in the viewer only, never change the task or OS clock."""
+    ready, release = threading.Event(), threading.Event()
+    receive = control.receive
+    sent, cleared = [], []
+
+    def hold(owner, action, value=None):
+        if action == 'read_step':
+            sent.append(action)
+        result = receive(owner, action, value)
+        if action == 'preview' and not ready.is_set():
+            assert json.loads(result)['choices']
+            ready.set()
+            assert release.wait(3)
+        return result
+
+    empty = """!document.querySelector('canvas').width &&
+        !document.querySelector('[data-action=read_step]') &&
+        !!document.querySelector('[data-action=resume]') && !!document.querySelector('[data-action=stop]')"""
+    fresh = "!!document.querySelector('[data-direct=expand]')"
+    signal(js, False)
+    with patch.object(control, 'receive', side_effect=hold):
+        try:
+            signal(js, True)
+            assert ready.wait(3) and js(empty)
+            assert js("window.testWall=Date.now;Date.now=()=>testWall()+3000;true")
+            release.set()
+            wait(lambda: js(fresh) or js("document.querySelector('figcaption').innerText.includes('Menunggu')"))
+            retired = js(empty)
+            for selector in ('[data-direct=expand]', '[data-kind=expand]'):
+                signal(js, False)
+                assert js("Date.now=testWall;true")
+                signal(js, True)
+                wait(lambda: js(fresh))
+                # Release a trusted touch before a suspended erase timer can run.
+                touch.start(selector)
+                if selector == '[data-direct=expand]':
+                    assert js("Date.now=()=>testWall()+3000;true")
+                else:
+                    # A wall clock rollback cannot extend the monotonic budget.
+                    assert js("""Date.now=()=>testWall()-60000;
+                        const tick=performance.now.bind(performance);
+                        performance.now=()=>tick()+3000;performance.now()>tick()+2500""")
+                touch.end()
+                wait(lambda: sent or js(empty))
+                cleared.append(js(empty))
+                if sent:
+                    break
+        finally:
+            release.set()
+            js("delete performance.now;if(window.testWall){Date.now=testWall;delete window.testWall}")
+    print(json.dumps(dict(late_frame_retired=retired, old_buttons_removed=cleared, stale_steps=len(sent))), flush=True)
+    assert retired and cleared == [True, True] and not sent
+    assert selected('!report.open && !openings && !presses')
+    wait(lambda: js(fresh))
 
 
 def run(runtime, links=False, reconnect=False, gestures=False, direct=False):
@@ -241,6 +299,8 @@ def run(runtime, links=False, reconnect=False, gestures=False, direct=False):
                     if direct:
                         check_direct_layout(js, selected)
                     touch = panel_gestures(wire.call, sid, js, selected, ctl, direct=direct)
+                    if direct:
+                        check_preview_age(js, selected, ctl, touch)
                     assert task.phase == 'paused' and panel.selected == slot and panel.view()['takeover']
                 if reconnect:
                     js("window.oldExpand=document.querySelector('[data-kind=expand]');void 0")

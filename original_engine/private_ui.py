@@ -421,6 +421,8 @@ _PANEL = """if(d.panel){
  viewport.className='viewport';spots.className='spots';
  reader.className='reading';reader.setAttribute('aria-label','Kendali baca');
  let paintVersion=0, clearFrame=0, previewing=false, source='', dimensions=null, offered=null;
+ let frameLeft=null;
+ const stale='Tampilan tidak tersedia. Menunggu keadaan baru…';
  const fallback='Pilih tautan atau bagian halaman. Agen tetap dijeda.';
  if(d.live){
    heading.closest('main').classList.add('watch');
@@ -434,7 +436,7 @@ _PANEL = """if(d.panel){
    // A WebView can resize the actual canvas without a window event.
    // Rebuild, never move a held button. The original offer and expiry do not change.
    function resized(){
-     if(!dimensions||!offered||hidden()||inactive())return;
+     if(!dimensions||!offered||hidden()||inactive()||expireFrame())return;
      const rect=canvas.getBoundingClientRect();
      if(dimensions.width!==rect.width||dimensions.height!==rect.height){
        positionChoices(offered);
@@ -449,10 +451,16 @@ _PANEL = """if(d.panel){
    paintVersion++;previewing=false;source='';erase(message);
  }
  function erase(message=''){
-   clearTimeout(clearFrame);offered=dimensions=null;
+   clearTimeout(clearFrame);offered=dimensions=frameLeft=null;
    reader.replaceChildren();spots.replaceChildren();
    canvas.width=0;canvas.height=0;canvas.hidden=true;caption.textContent=message;
    figure.hidden=!message;note.hidden=true;
+ }
+ function expireFrame(){
+   if(!frameLeft||frameLeft()>0)return false;
+   // Discard only this display, not a new response already in flight.
+   erase(stale);
+   return true;
  }
  function positionChoices(frame){
    spots.replaceChildren();
@@ -540,7 +548,7 @@ _PANEL = """if(d.panel){
    figure.hidden=canvas.hidden=note.hidden=false;
    positionChoices(frame);
  }
- async function showLive(r,started){
+ async function showLive(r,left){
     if(!d.live)return;
     const selected=r.tabs.find(t=>t.view);
     if(!r.connected||r.private||!selected||selected.child||r.tabs.some(t=>t.child)||
@@ -551,21 +559,21 @@ _PANEL = """if(d.panel){
     const binding=[r.revision,selected.slot,r.phase,r.takeover].join(':');
     if(binding!==source){wipe();source=binding}
     if(previewing)return;
+    if(left()<200){wipe(stale);return}
     previewing=true;
     const version=paintVersion;
     const current=()=>!inactive()&&!hidden()&&version===paintVersion;
-    const stale='Tampilan tidak tersedia. Menunggu keadaan baru…';
     try{
        const body=await send('preview',{revision:r.revision,notice:true});
        if(!current())return;
        if(deviceNotice(body)){wipe(deviceNotice(body));return}
        if(body==='hidden'){wipe('Tampilan dilindungi atau belum tersedia.');return}
        const frame=JSON.parse(body);
-       const left=1850-(performance.now()-started);
-       if(frame.revision!==r.revision||left<200){wipe(stale);return}
+       if(frame.revision!==r.revision||left()<200){wipe(stale);return}
+       frameLeft=left;
        paint(frame,selected.slot);
-       // Expiry removes only the displayed frame, not the next response in flight.
-       clearTimeout(clearFrame);clearFrame=setTimeout(()=>erase(stale),left);
+       if(expireFrame())return;
+       clearTimeout(clearFrame);clearFrame=setTimeout(()=>erase(stale),left());
     }catch{if(current())wipe(stale)}
     finally{if(version===paintVersion)previewing=false}
  }
@@ -615,6 +623,7 @@ _PANEL = """if(d.panel){
    }
    el.onclick=async()=>{
      if(busy||inactive()||hidden()||!el.isConnected)return;
+     if(action==='read_step'&&expireFrame())return;
      if(el.dataset.direct){
        const rect=canvas.getBoundingClientRect();
        if(rect.width!==dimensions.width||rect.height!==dimensions.height)return;
@@ -642,11 +651,15 @@ _PANEL = """if(d.panel){
    return el;
  }
  async function refresh(){
+   expireFrame();
    if(inactive()||busy||polling||hidden())return;
    if(recoverUntil&&Date.now()>=recoverUntil){finish(offline);return}
    if(recoverUntil&&!navigator.onLine)return;
    polling=true;
-   const updating=viewEpoch, started=performance.now();
+   // A WebView can suspend its monotonic clock and timers during sleep.
+   // Count from the status request, never from receipt or paint.
+   const updating=viewEpoch, started=performance.now(), wall=Date.now();
+   const left=()=>1850-Math.max(performance.now()-started,Date.now()-wall);
    try{
      let raw;
      try{raw=await send(recoverUntil?'resync':'status')}
@@ -661,7 +674,7 @@ _PANEL = """if(d.panel){
           'Koneksi pulih. Periksa hasil terakhir. Tidak ada tindakan yang diulang.';
      }
      remaining(Math.min(r.remaining,Math.ceil(millis()/1000)));
-     showLive(r,started);
+     showLive(r,left);
      const next=JSON.stringify({...r,remaining:0});
      if(snapshot===next)return;
      snapshot=next;
