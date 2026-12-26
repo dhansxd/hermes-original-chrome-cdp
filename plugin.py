@@ -22,7 +22,7 @@ if __package__:
     from .native_auth import auth_prompt
     from .relay import ChromeSession, DISCONNECTED
     from .startup import CHROME, PERSONAL
-    from .profiles import ChromeProfile, get_profile, list_profiles, profile_directory, verify_profile
+    from .profiles import ChromeProfile, get_profile, list_profiles, live_profile, profile_directory, verify_profile
     from .profile_rules import ProfileRules
     from .windows_chrome import WindowsChrome
 else:
@@ -30,7 +30,7 @@ else:
     from native_auth import auth_prompt
     from relay import ChromeSession, DISCONNECTED
     from startup import CHROME, PERSONAL
-    from profiles import ChromeProfile, get_profile, list_profiles, profile_directory, verify_profile
+    from profiles import ChromeProfile, get_profile, list_profiles, live_profile, profile_directory, verify_profile
     from profile_rules import ProfileRules
     from windows_chrome import WindowsChrome
 
@@ -193,9 +193,26 @@ class ChromeProvider(BrowserProvider):
         cleanup_file = (self.cleanup_directory() / desktop.guard_key.name / (identifier + '.json')
                         if desktop and self.cleanup_directory is not None else None)
         settings_context = copy_context()
-        session = ChromeSession(self.data, directory, profile_identity=profile.identity if profile else None,
+        data = self.data
+        check_profile = live_profile(profile, data) if profile and desktop is None else None
+
+        def check_binding():
+            # Panel and private callbacks can run long after pre_tool_call,
+            # with no new host admission. Never resolve a replacement session.
+            self.require_device(device)
+            if desktop is not None:
+                settings = self.configured_devices().get(device)
+                key = (device, json.dumps(settings, sort_keys=True))
+                if self.windows_devices.get(key) is not desktop:
+                    raise RuntimeError('The selected Chrome device configuration changed.')
+            elif check_profile is not None:
+                if self.data != data:
+                    raise RuntimeError('The selected Chrome profile location changed.')
+                check_profile()
+
+        session = ChromeSession(data, directory, profile_identity=profile.identity if profile else None,
                                 desktop=desktop,
-                                check_device=lambda: settings_context.copy().run(self.require_device, device))
+                                check_device=lambda: settings_context.copy().run(check_binding))
         session.cleanup_file = cleanup_file
         return session
 

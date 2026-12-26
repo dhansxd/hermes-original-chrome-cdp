@@ -22,15 +22,20 @@ def profile_directory(value):
     return value
 
 
-def list_profiles(data):
-    """Read current metadata and directory identities without opening Chrome."""
+def _identity(info):
+    return info.st_dev, info.st_ino, getattr(info, 'st_birthtime', None)
+
+
+def _version(info):
+    return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
+
+
+def _inventory(data):
+    """Return profiles and the version of the metadata actually read."""
     root = os.open(Path(data), os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
         if os.fstat(root).st_uid != os.getuid():
             raise RuntimeError('Chrome directory ownership is unavailable.')
-        def signature(info):
-            return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns
-
         # Chrome publishes Local State with an atomic rename while it is running.
         for _ in range(2):
             descriptor = os.open('Local State', os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=root)
@@ -41,7 +46,7 @@ def list_profiles(data):
                 rows = json.load(stream)['profile']['info_cache']
                 after = os.fstat(stream.fileno())
                 current = os.stat('Local State', dir_fd=root, follow_symlinks=False)
-                if signature(before) == signature(after) == signature(current):
+                if _version(before) == _version(after) == _version(current):
                     break
         else:
             raise RuntimeError('Chrome metadata changed. Refresh the profile inventory.')
@@ -65,7 +70,7 @@ def list_profiles(data):
             name = row.get('name')
             profiles.append(ChromeProfile(
                 identifier, name if isinstance(name, str) and name else identifier,
-                (info.st_dev, info.st_ino, getattr(info, 'st_birthtime', None))))
+                _identity(info)))
         def order(profile):
             match = re.fullmatch(r'Profile (\d+)', profile.id)
             if profile.id == 'Default':
@@ -73,9 +78,49 @@ def list_profiles(data):
             if match:
                 return (1, int(match[1]))
             return (2, profile.id)
-        return sorted(profiles, key=order)
+        return sorted(profiles, key=order), _version(current)
     finally:
         os.close(root)
+
+
+def list_profiles(data):
+    """Read current metadata and directory identities without opening Chrome."""
+    return _inventory(data)[0]
+
+
+def live_profile(profile, data):
+    """Revalidate the admitted directory even between calls from the host.
+
+    CDP commands can be frequent. Reuse only a successful metadata check of
+    this exact file version, never a directory check or a failed decision.
+    """
+    directory = profile_directory(profile.id)
+    verified = None
+    uid = os.getuid()
+    message = 'The selected Chrome profile was replaced or is unavailable. Refresh chrome_profiles.'
+
+    def check():
+        nonlocal verified
+        try:
+            root = os.open(data, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+            try:
+                folder = os.stat(directory, dir_fd=root, follow_symlinks=False)
+                state = os.stat('Local State', dir_fd=root, follow_symlinks=False)
+                if (os.fstat(root).st_uid != uid or not stat.S_ISDIR(folder.st_mode)
+                        or folder.st_uid != uid or _identity(folder) != profile.identity
+                        or not stat.S_ISREG(state.st_mode) or state.st_uid != uid):
+                    raise RuntimeError(message)
+            finally:
+                os.close(root)
+            if _version(state) != verified:
+                rows, version = _inventory(data)
+                if not any(row.id == profile.id and row.identity == profile.identity for row in rows):
+                    raise RuntimeError(message)
+                verified = version
+        except (OSError, ValueError, KeyError, TypeError, RuntimeError):
+            raise RuntimeError(message) from None
+
+    return check
 
 
 def get_profile(identifier, data):
