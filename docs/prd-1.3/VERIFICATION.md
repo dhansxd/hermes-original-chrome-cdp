@@ -15,12 +15,12 @@ LULUS = bukti pada ruang lingkup skenario di bawah. PARSIAL = ada pengujian teta
 | V09 | LULUS | [G2](G2.md) H3/H4 keep dan Stop antarpercakapan. Freeze nyata menahan, resume target sama setelah thaw; discard, restart worker dan relay putus tidak mengadopsi pengganti. |
 | V10 | TERHALANG | Unit Windows tidak menggantikan SSH, reconnect dan cleanup perangkat nyata. |
 | V11 | LULUS | [G3](G3.md) intent_chrome: 4 rute via act, 3 draf, 0 publikasi. Workflow submit yang terlalu luas tidak dijalankan. |
-| V12 | LULUS | catalog_chrome kontrol berpindah → dom_repair, verifikasi hasil tanpa memulai ulang workflow. |
+| V12 | LULUS | catalog_chrome kontrol berpindah → dom_repair, verifikasi hasil tanpa memulai ulang workflow. reuse_chrome mengubah DOM tepat sebelum pengiriman, 12 kasus, tanpa replay. |
 | V13 | LULUS | catalog_chrome duplikat dan salah akun; variant_chrome menolak frame asing/ambigu; private_chrome konfirmasi dan label ganda, target hilang. |
 | V14 | LULUS | [G3](G3.md) late_submit_chrome: client habis waktu setelah POST, pemeriksaan lintas tugas, bukti terlambat. Enam perubahan ditolak. Tepat satu POST di situs lokal. |
 | V15 | LULUS | Kandidat pertama dan promosi dokumen berikutnya; 30/30 pemakaian ulang cocok, tanpa menyimpan nilai periode. |
 | V16 | LULUS | [G3](G3.md) variant_layout dan variant_chrome: layout dan ikon, locale, SPA dalam dokumen yang sama, dua origin/rute, karantina duplikat, versi baik tetap aktif. |
-| V17 | LULUS | test_catalog_router kebijakan pause/forget mendahului aksi tertunda, impor tidak aktif, data efek terpisah. Tidak merekam tab di luar tugas. |
+| V17 | LULUS | test_catalog_router kebijakan pause/forget dan pencabutan saat perbaikan mendahului observasi lama, impor tidak aktif, data efek terpisah. Tidak merekam tab di luar tugas. |
 | V18 | LULUS | Snapshot di test_catalog_router dan test_site_automation: update, revoke, hapus, instalasi ulang dan restore. |
 | V19 | LULUS | Kedua format di jobs_chrome; digest, lookup tanpa import, restore dan paket baru di suite katalog. |
 | V20 | LULUS | [G3](G3.md) intent_chrome tiga tugas, satu draf, nilai baru tanpa salinan atau jadwal. jobs_chrome jalur kode nol panggilan model. |
