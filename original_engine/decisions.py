@@ -36,10 +36,12 @@ class Decisions:
         self.pending = None
         return True
 
-    def choose(self, engine, active, origin, area, label, expect, *, document=None):
+    def choose(self, engine, active, origin, area, label, expect, *, document=None, frame=''):
         if self.pending and not self.reconcile(engine, active):
             return dict(route='dialog', status='dialog_outcome_pending')
         spec = dict(mode='dialog', origin=origin, area=area, label=label, expect=expect)
+        if frame:
+            spec['frame'] = frame
         if document:
             spec['document'] = document
         if not active():
@@ -50,12 +52,15 @@ class Decisions:
             return dict(route='dialog', status='inactive')
         if first['status'] != 'ready':
             return dict(route='dialog', status=first['status'])
+        if document and first.get('document') != document:
+            return dict(route='dialog', status='document_changed')
         spec['document'] = first['document']
         ledger = (
             self.identity.prepare_workspace(),
             origin,
             key(self.identity.device, self.identity.profile),
             'dialog',
+            # An unresolved choice still blocks the same area after a frame is renamed.
             key(area),
             key(label, expect, spec['document']),
         )
@@ -103,6 +108,7 @@ class Decisions:
             document = state.get('document')
             if (
                 not active()
+                or not isinstance(document, str)
                 or not document
                 or not origin
                 or not origin.startswith('https://')
@@ -117,22 +123,41 @@ class Decisions:
                 area
                 for area, rule in rules.items()
                 if isinstance(rule, dict)
-                and set(rule) == {'button', 'expect'}
+                and set(rule) in ({'button', 'expect'}, {'button', 'expect', 'frame'})
                 and all(
                     isinstance(v, str) and v.isprintable() and v.strip() and len(v) <= 180
-                    for v in (area, rule['button'], rule['expect'])
+                    for v in (area, *rule.values())
                 )
             ]
             if not names:
                 break
-            selected = engine.ui(dict(mode='preference', origin=origin, document=document, names=names))
+            lookup = dict(mode='preference', origin=origin, document=document, names=names)
+            frames = [rules[name].get('frame', '') for name in names]
+            if any(frames):
+                lookup['frames'] = frames
+            target = engine.target
+            selected = engine.ui(lookup)
             index = selected.get('index')
-            if selected.get('status') != 'matched' or type(index) is not int or not 0 <= index < len(names):
+            if (
+                engine.target != target
+                or selected.get('status') != 'matched'
+                or type(index) is not int
+                or not 0 <= index < len(names)
+            ):
                 break
             area = names[index]
             rule = rules[area]
+            frame = frames[index]
+            binding = document
+            if frame:
+                binding = selected.get('document')
+                if not isinstance(binding, str):
+                    break
+                parent, _, child = binding.partition(':')
+                if parent != document or not child or ':' in child:
+                    break
             result = self.choose(
-                engine, active, origin, area, rule['button'], rule['expect'], document=document
+                engine, active, origin, area, rule['button'], rule['expect'], document=binding, frame=frame
             )
             if result['status'] != 'verified':
                 break

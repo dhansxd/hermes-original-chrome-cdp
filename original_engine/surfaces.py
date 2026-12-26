@@ -4,7 +4,7 @@ No page strings or geometry are returned to the caller. It deliberately cannot i
 browser chrome, extension windows, or OS prompts; those have separate ownership checks.
 """
 
-_SURFACES = r"""(doc=>{
+_SURFACES = r"""((doc,identifyFrame=false)=>{
   const title=n=>{
     const label=n.getAttribute('aria-label');
     if(label)return label.trim();
@@ -92,12 +92,19 @@ _SURFACES = r"""(doc=>{
   }
   // A decision in a reachable frame blocks the page and sibling frames.
   // Never mix embedded labels, controls, accounts or evidence into the parent.
-  let embedded=false;
+  let embedded=false, decisionFrame=null, embeddedPrivate=false;
   for(const scope of embeds){
     collect(scope,embeds);
+    if(identifyFrame && [...scope.querySelectorAll(protectedFields)].some(visible))embeddedPrivate=true;
     if([...scope.querySelectorAll(candidates)].some(isSurface)){
+      // Only a configured frame lookup needs to distinguish owners. A second
+      // active document or a nested owner must not be treated as the first one.
+      if(identifyFrame){
+        const owner=(scope.ownerDocument||scope).defaultView?.frameElement;
+        decisionFrame=embedded && decisionFrame!==owner ? null : owner;
+      }
       embedded=true;
-      break;
+      if(!identifyFrame)break;
     }
   }
   const blocked=embedded||nodes.length>0;
@@ -114,7 +121,10 @@ _SURFACES = r"""(doc=>{
   function center(n,deep=false){
     const b=n.getBoundingClientRect();
     if(!(b.width>0&&b.height>0))return null;
-    const x=b.x+b.width/2,y=b.y+b.height/2, chain=[];
+    return point(n,b.x+b.width/2,b.y+b.height/2,deep);
+  }
+  function point(n,x,y,deep=false){
+    const chain=[];
     // For stacked components the hit can be in a different root than n.
     if(deep){
       let hit=doc.elementFromPoint(x,y);
@@ -152,7 +162,8 @@ _SURFACES = r"""(doc=>{
       v===n || encloses(v,n) || (!encloses(n,v)&&encloses(n,hits[j]))));
     return top.length===1?top[0]:null;
   }
-  return {nodes,blocked,embedded,title,front,center,shadowPrivate,shadowLayout,accounts,inside,parts,visible,across,encloses};
+  const privateControls=()=>shadowPrivate || embeddedPrivate || [...doc.querySelectorAll(protectedFields)].some(visible);
+  return {nodes,blocked,embedded,decisionFrame,title,front,center,point,privateControls,shadowPrivate,shadowLayout,accounts,inside,parts,visible,across,encloses};
 })"""
 
 

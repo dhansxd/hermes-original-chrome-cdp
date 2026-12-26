@@ -13,12 +13,24 @@ DOM = with_surfaces(r"""(spec => {
       && !n.closest('[hidden],[aria-hidden="true"],[inert]');
   const find = (root,selector) => [...root.querySelectorAll(selector)].filter(visible);
   const status = status => ({status});
-  const title=spec.frame||'';
+  const lookup=spec.mode==='preference' && spec.frames;
+  const outer=(lookup || spec.frame) ? surfaces(document,!!lookup || spec.mode==='dialog') : null;
+  const owner=lookup && outer.decisionFrame?.title;
+  const title=spec.frame||(owner && lookup.includes(owner) ? owner : '');
+  const framedChoice=title && (spec.mode==='dialog' || spec.mode==='preference');
+  // Both the child and the top page must expose the same click or proof point.
+  function exposed(n,layers){
+    if(!n.contains(layers.center(n)))return false;
+    if(!framedChoice)return true;
+    const f=n.ownerDocument.defaultView.frameElement, b=f.getBoundingClientRect(), r=n.getBoundingClientRect();
+    return outer.point(f,b.x+f.clientLeft+r.x+r.width/2,b.y+f.clientTop+r.y+r.height/2)===f;
+  }
   const query=(document,location,performance,innerWidth,checked=null)=>{
   const page = {origin:location.origin,path:location.pathname,document:String(performance.timeOrigin),
                 language:document.documentElement.lang.slice(0,24),layout:innerWidth<720?'compact':'wide',
                 frame:title?'same:'+title:'main'};
   if(title) page.parent=top.location.pathname;
+  if(framedChoice)page.document=String(top.performance.timeOrigin)+':'+page.document;
   const selected=[...document.querySelectorAll('[aria-current=page],[role=tab][aria-selected=true]')];
   if(selected.length){
     const items=[...document.querySelectorAll('[role=tab],nav a,nav button')];
@@ -26,12 +38,13 @@ DOM = with_surfaces(r"""(spec => {
   }
   const layers=surfaces(document);
   if(spec.mode==='preference'){
-    if(location.protocol!=='https:' || location.origin!==spec.origin || page.document!==spec.document)
+    if(location.protocol!=='https:' || location.origin!==spec.origin || String(top.performance.timeOrigin)!==spec.document)
       return status('document_changed');
     const modal=layers.front();
     if(!modal)return status('ambiguous_dialog');
     const index=spec.names.indexOf(layers.title(modal));
-    return index<0?status('dialog_needs_decision'):{status:'matched',index};
+    if(index<0 || (spec.frames?.[index]||'')!==title)return status('dialog_needs_decision');
+    return {status:'matched',index,document:page.document};
   }
   if(spec.mode==='dialog'){
     if(location.protocol!=='https:' || location.origin!==spec.origin)return status('origin_changed');
@@ -39,7 +52,7 @@ DOM = with_surfaces(r"""(spec => {
     if(layers.embedded)return status('dialog_pending');
     const modals=layers.nodes;
     const text=n=>(n.getAttribute('aria-label')||n.innerText||'').trim();
-    if(layers.shadowPrivate || find(document,'input[type=password],input[autocomplete~=one-time-code i],iframe[src*="captcha" i],iframe[title*="challenge" i]').length)
+    if(layers.privateControls())
       return status('private_or_verification');
     // Check the same component scopes both before a press and when confirming it.
     const proof=layers.across('h1,h2,h3,[role=heading],[role=status]')
@@ -48,7 +61,7 @@ DOM = with_surfaces(r"""(spec => {
     if(modals.length&&!modal)return status('ambiguous_dialog');
     const same=modals.filter(n=>layers.title(n)===spec.area);
     if(!same.length && (!modal || spec.document)){
-      if(proof.length===1 && (!modal||layers.encloses(modal,proof[0])) && proof[0].contains(layers.center(proof[0])))
+      if(proof.length===1 && (!modal||layers.encloses(modal,proof[0])) && exposed(proof[0],layers))
         return modal?{status:'verified',interruption:'dialog_pending'}:status('verified');
       return status('missing_dialog');
     }
@@ -59,7 +72,7 @@ DOM = with_surfaces(r"""(spec => {
     if(options.length!==1)return status('ambiguous_control');
     const n=options[0];
     if(n.form || n.disabled || layers.inside(n,'form,:disabled,[aria-disabled=true],[contenteditable]') ||
-       !n.contains(layers.center(n)))return status('obstructed');
+       !exposed(n,layers))return status('obstructed');
     if(!spec.press)return {status:'ready',document:page.document};
     n.click();
     return status('dispatched');
@@ -183,19 +196,30 @@ DOM = with_surfaces(r"""(spec => {
   };
   if(window!==top)return status('unsupported_page');
   if(!title)return query(document,location,performance,innerWidth);
-  const outer=surfaces(document);
-  if(outer.blocked)
+  if(outer.blocked && (!framedChoice || outer.nodes.length || !outer.decisionFrame))
     return status('dialog_pending');
   if(outer.shadowPrivate || find(document,'input[type=password],input[autocomplete~=one-time-code i],iframe[src*="captcha" i]').length)
     return status('private_or_verification');
-  const frames=find(document,'iframe[title]').filter(n=>n.title===title);
+  if(framedChoice && (location.protocol!=='https:' || outer.privateControls()))
+    return status('private_or_verification');
+  const frames=(framedChoice ? outer.across('iframe[title]').filter(outer.visible) :
+    find(document,'iframe[title]')).filter(n=>n.title===title);
   if(frames.length!==1)return status('frame_unavailable');
   const f=frames[0], d=f.contentDocument;
   if(!d || !d.defaultView || d.readyState!=='complete' || d.location.origin!==location.origin ||
      f.hasAttribute('sandbox') || f.hasAttribute('srcdoc') || !/^https?:$/.test(d.location.protocol))
     return status('frame_unavailable');
   const b=f.getBoundingClientRect();
-  if(!b.width || !b.height || document.elementFromPoint(b.x+b.width/2,b.y+b.height/2)!==f)
-    return status('obstructed');
+  if(!b.width || !b.height || outer.center(f)!==f)return status('obstructed');
+  if(framedChoice){
+    if(outer.embedded && outer.decisionFrame!==f)return status('dialog_pending');
+    // A CSS transform, zoom or padding invalidates the offset between hit tests.
+    for(let n=f;n;n=n.assignedSlot||n.parentElement||n.getRootNode().host){
+      const s=getComputedStyle(n);
+      if(s.transform!=='none'||s.rotate!=='none'||s.scale!=='none'||s.translate!=='none'||
+         s.zoom!=='1'||(n===f && (s.paddingLeft!=='0px'||s.paddingTop!=='0px')))
+        return status('obstructed');
+    }
+  }
   return query(d,d.location,d.defaultView.performance,d.defaultView.innerWidth);
 })""")

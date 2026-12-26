@@ -129,19 +129,21 @@ class Router:
         prefs = self.dialog_preferences
         site = prefs.get(intent.origin) if isinstance(prefs, dict) else None
         rule = site.get(intent.area) if isinstance(site, dict) else None
+        expected = {'button': intent.label, 'expect': intent.expect}
+        if intent.frame:
+            expected['frame'] = intent.frame
         if (
-            rule != {'button': intent.label, 'expect': intent.expect}
+            rule != expected
             or not intent.area
             or intent.role != 'button'
             or intent.effect != 'navigate'
-            or intent.frame
             or intent.event
             or intent.account
             or intent.object
         ):
             return {'status': 'dialog_needs_decision'}
         return self.decisions.choose(
-            self.engine, active, intent.origin, intent.area, intent.label, intent.expect
+            self.engine, active, intent.origin, intent.area, intent.label, intent.expect, frame=intent.frame
         )
 
     def can_reconcile(self, intent):

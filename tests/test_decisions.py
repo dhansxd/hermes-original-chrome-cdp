@@ -35,6 +35,55 @@ class DecisionTests(unittest.TestCase):
                 self.d.prioritize(self.engine, lambda: True, prefs, state)
         self.engine.ui.assert_not_called()
 
+    def test_frame_rule_needs_a_real_name_and_a_child_of_the_selected_document(self):
+        for value in ('', ' ', True, 123, 'too long' * 30):
+            rules = {self.origin: {'Cookies': dict(self.rule, frame=value)}}
+            with self.assertRaisesRegex(EngineError, 'dialog_pending'):
+                self.d.prioritize(self.engine, lambda: True, rules, self.state)
+        self.engine.ui.assert_not_called()
+        self.rule['frame'] = 'Notice'
+        for doc in (None, '1', '1:', '12:20', '1:2:3', 0):
+            self.engine.ui.return_value = dict(status='matched', index=0, document=doc)
+            with self.assertRaisesRegex(EngineError, 'dialog_pending'):
+                self.d.prioritize(self.engine, lambda: True, self.prefs, self.state)
+        self.assertEqual(self.engine.ui.call_count, 6)
+        for invocation in self.engine.ui.call_args_list:
+            self.assertEqual(invocation.args[0]['frames'], ['Notice'])
+            self.assertEqual(invocation.args[0]['mode'], 'preference')
+
+    def test_frame_name_lookup_cannot_retarget_or_swap_the_child_before_consent(self):
+        self.rule['frame'] = 'Notice'
+        for change_target in (True, False):
+            steps = []
+            self.engine.target = 'tab'
+
+            def observe(spec):
+                steps.append(spec)
+                if spec['mode'] == 'preference':
+                    if change_target:
+                        self.engine.target = 'second'
+                    return dict(status='matched', index=0, document='1:2')
+                self.assertEqual(
+                    spec,
+                    dict(
+                        mode='dialog',
+                        frame='Notice',
+                        document='1:2',
+                        origin=self.origin,
+                        area='Cookies',
+                        label='Necessary',
+                        expect='Saved',
+                    ),
+                )
+                return dict(status='ready', document='1:3')
+
+            self.engine.ui.side_effect = observe
+            with self.assertRaisesRegex(EngineError, 'dialog_pending'):
+                self.d.prioritize(self.engine, lambda: True, self.prefs, self.state)
+            self.assertEqual(len(steps), 1 if change_target else 2)
+            self.assertIsNone(self.d.pending)
+            self.assertFalse((self.d.identity.workspace / 'automations.sqlite3').exists())
+
     def test_lookup_can_only_select_a_configured_ordinal(self):
         for selection in (False, -1, 1, '0', None):
             self.engine.ui.return_value = dict(status='matched', index=selection)
