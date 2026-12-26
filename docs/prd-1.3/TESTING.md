@@ -1442,3 +1442,21 @@ done
 ```
 
 Pada uji pertama, periksa 20/20 kasus, 0 POST. Pada login dan pendaftaran, lima kontrol positif per jenis. Satu akun salah sebelum pembukaan, tiga perubahan penerima saat menunggu dan satu perubahan pada pemeriksaan profil terakhir per jenis: nol kolom terisi. Jangan menyimpulkan keberhasilan login dari status `used`. [Hasil](G4.md#identitas-akun-pada-login-dan-pendaftaran). Regresi [pemakaian ulang Google](#v25-dan-v42--login-ulang) memakai perintah `retention` saja, terpisah dari empat pin [audit kanal](#v29v30v35--pesan-keluar-dari-adapter-hermes).
+
+### V29 V45 V47 · Formulir di panel
+
+Di lab pengembangan macOS, `fresh_probe` dengan HOME dan direktori profil baru setiap kali. Chrome terpasang, situs dan Mini App lokal HTTPS, tanpa bot, model atau identitas nyata. Navigasi Telegram pada uji sentuh dicegat; jangan menonaktifkan pencegatan.
+
+```bash
+fresh_probe core env -u HERMES_HOME python -Bu tests/panel_form_chrome.py "$lab/engine"
+fresh_probe core env -u HERMES_HOME python -B -c 'import sys,unittest;sys.path.insert(0,"tests");unittest.main(module=None)' test_viewport test_private_identity test_continuity
+for t in mini_chrome panel_expiry_chrome channel_offline_chrome viewport_chrome; do
+  fresh_probe core env -u HERMES_HOME python -Bu "tests/$t.py" "$lab/engine" || exit 1
+done
+fresh_probe core env -u HERMES_HOME python -Bu tests/reading_panel.py "$lab/engine" --links --reconnect --gestures --direct
+# Pada tiap pin Hermes H1–H4:
+fresh_probe main python -Bu tests/main_private_stop.py "$lab/engine"
+fresh_probe main python -Bu tests/main_channels.py "$lab/engine" --interruptions --exports --webkit --telegram-adapter
+```
+
+Periksa satu navigasi tepat dan nol navigasi dari ketukan lama pada dua tugas. Pisahkan jejak izin sesi, ID publik pemberitahuan dan tanda tangan pembuka. Pada dispatcher periksa `linked_forms=2`, Jeda dan Stop, dua sesi lain utuh, nol operasi penyimpanan terlambat. Lulusnya perilaku tidak meluluskan V35. [Bukti](G5.md#regresi-formulir-di-panel).
