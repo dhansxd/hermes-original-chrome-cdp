@@ -55,6 +55,7 @@ class Task:
         self._pause_identity = None
         self._inspection_target = None
         self._handoff = None
+        self._handback = None
         self._tabs = set()
         self._origins = {}
         self._view_epoch = 0
@@ -163,6 +164,10 @@ class Task:
                 raise EngineError('private_pending')
             if self.phase != 'active' and not (read and self.phase == 'unconfirmed'):
                 raise EngineError('task_' + self.phase)
+            # An agent command prepared before a manual step may repeat it.
+            # Only a fresh, successful tab inspection acknowledges the handback.
+            if self._handback and (not read or private):
+                raise EngineError('inspect_after_takeover')
             if not self.lock.acquire(blocking=False):
                 raise EngineError('writer_busy')
             # Admit the comparison atomically with the writer. Only inspect(None)
@@ -405,6 +410,11 @@ class Task:
             panel = self.panel
             if panel and panel.live:
                 panel.follow(previous, result['target'], navigated=action != 'inspect')
+            if action == 'inspect':
+                with self._state:
+                    if self._handback and self.phase == 'active' and result['target'] == self.engine.target:
+                        result = dict(result, handback=self._handback)
+                        self._handback = None
             return dict(success=True, executor='independent', **result)
 
     def stop(self):
@@ -412,6 +422,7 @@ class Task:
             self._phase = 'stopped'
             self._pause_identity = None
             self._handoff = None
+            self._handback = None
             self._origins.clear()
             request = self.pending
             panel = self.panel

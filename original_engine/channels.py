@@ -91,9 +91,7 @@ class Channels:
         app = self._telegram(config)
         prior = task.panel
         if prior and prior.status == 'waiting':
-            if not prior.live or prior.destination.owner != owner or not prior.announced:
-                raise EngineError('controller_busy')
-            return dict(success=True, executor='independent', status='monitor_active')
+            return prior.monitor(owner)
         if prior:
             prior.close()
         panel = Panel(task, owner, revoke=app.launches.revoke)

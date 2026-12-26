@@ -179,6 +179,18 @@ class Handoff:
     # Tied to the pause, not the launch ticket. Closing a panel cannot release a pending visit.
     owner: str
     visits: dict = field(default_factory=dict)
+    views: set = field(default_factory=set, repr=False)
+
+    def summary(self, target, previous):
+        """After ready() only. No URLs, slots, controls, identifiers or interaction history."""
+        changes = dict(previous or {})
+        for tab in self.views | self.visits.keys():
+            key = 'agent_tab' if tab == target else 'other_tabs'
+            if tab in self.visits:
+                changes[key] = 'navigation_verified'
+            else:
+                changes.setdefault(key, 'view_requested')
+        return changes or None
 
 
 def _arrived(task, target, visit):
@@ -308,16 +320,20 @@ class Reading:
                 or task.clock() >= self.offer.expires
             ):
                 raise ValueError('stale')
+            if not task._handoff or task._handoff.owner != control.destination.owner:
+                raise ValueError('stale')
+            tab = self.ticket[1]
             receipt = self.offer.receipts[self.index]
             if receipt:
-                if not task._handoff or task._handoff.owner != control.destination.owner:
-                    raise ValueError('stale')
                 # Reserve before the browser call: navigation can destroy the execution
                 # context before its reply. Never retry the press on a lost response.
-                tab = self.ticket[1]
                 self.previous = task._handoff.visits.get(tab)
                 self.visit = Visit(self.ticket[2], self.salt, receipt)
                 task._handoff.visits[tab] = self.visit
+            else:
+                # A scroll/detail command may take effect even if its reply is lost.
+                # Record the request, not a successful outcome.
+                task._handoff.views.add(tab)
             yield
 
     def expression(self):

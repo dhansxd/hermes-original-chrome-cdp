@@ -213,6 +213,141 @@ class ReadingTests(unittest.TestCase):
         self.assertEqual(count, 1)
         self.assertIsNone(self.task._handoff)
 
+    def wait_for_handback(self, pool):
+        self.panel.announced = True
+        self.task.engine.dialog_wait = 3
+        waiter = pool.submit(self.panel.monitor, '42')
+        for _ in range(100):
+            if self.panel._waiter is not None or waiter.done():
+                break
+            Event().wait(0.005)
+        self.assertIsNotNone(self.panel._waiter)
+        return waiter
+
+    def test_monitor_reclaim_does_not_resume_until_owner_returns(self):
+        self.take()
+        self.assertEqual(self.step(self.offer()), 'view_changed')
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            waiter = self.wait_for_handback(pool)
+            self.assertFalse(self.task.lock.locked())
+            for other in ('42', '43'):
+                with self.assertRaisesRegex(EngineError, 'controller_busy'):
+                    self.panel.monitor(other)
+            self.assertEqual(self.ctl.receive('42', 'cancel'), 'closed')
+            self.assertFalse(waiter.done())
+            self.ctl = self.panel.bind(102, 102)
+            self.guard.return_value = False
+            self.assertEqual(self.command('resume'), 'reconcile')
+            self.assertFalse(waiter.done())
+            self.guard.return_value = True
+            self.assertEqual(self.command('resume'), 'resumed')
+            result = waiter.result(1)
+        self.assertEqual(self.panel.monitor('42'), result)
+        self.assertIn('action=inspect', result.pop('guidance'))
+        self.assertEqual(result, {
+            'success': True, 'executor': 'independent', 'status': 'control_returned',
+            'next_action': 'inspect', 'handback': {'agent_tab': 'view_requested'},
+        })
+        self.assertIsNone(self.panel._waiter)
+        result['handback'].clear()
+        self.assertEqual(self.task._handback, {'agent_tab': 'view_requested'})
+
+    def test_stop_wakes_monitor_and_does_not_report_a_return(self):
+        self.take()
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            waiter = self.wait_for_handback(pool)
+            self.assertEqual(self.command('stop'), 'stopped')
+            with self.assertRaisesRegex(EngineError, 'control_not_returned'):
+                waiter.result(1)
+        self.assertIsNone(self.panel._waiter)
+        self.assertIsNone(self.task._handback)
+        self.assertEqual(self.task.phase, 'stopped')
+
+    def test_new_pause_overtakes_monitor_wakeup(self):
+        self.take()
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            waiter = self.wait_for_handback(pool)
+            with self.panel.lock:
+                self.assertEqual(self.command('resume'), 'resumed')
+                self.assertEqual(self.command('pause'), 'paused')
+                self.assertEqual(self.command('resume'), 'resumed')
+            with self.assertRaisesRegex(EngineError, 'control_not_returned'):
+                waiter.result(1)
+        self.assertIsNone(self.panel._waiter)
+
+    def test_panel_retirement_does_not_wake_new_task_or_clear_manual_pause(self):
+        self.take()
+        self.assertEqual(self.step(self.offer()), 'view_changed')
+        previous = self.panel
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            waiter = self.wait_for_handback(pool)
+            previous.close()
+            self.assertEqual(self.task.phase, 'paused')
+            self.panel = Panel(self.task, '42', revoke=Mock())
+            self.ctl = self.panel.bind(102, 102)
+            with self.assertRaisesRegex(EngineError, 'control_not_returned'):
+                waiter.result(1)
+        self.assertIsNone(previous._waiter)
+        self.assertEqual(self.command('resume'), 'resumed')
+        self.assertEqual(self.task._handback, {'agent_tab': 'view_requested'})
+
+    def test_monitor_timeout_has_no_implicit_resume_or_lease_extension(self):
+        self.take()
+        self.panel.announced = True
+        started = self.ctl.seen
+        self.panel.deadline = self.now + 0.04
+        deadline = self.panel.deadline
+        for invalid in (False, 601, 0, -1):
+            self.task.engine.dialog_wait = invalid
+            with self.assertRaisesRegex(EngineError, 'invalid_wait_limit'):
+                self.panel.monitor('42')
+        self.task.engine.dialog_wait = 30
+        with self.assertRaisesRegex(EngineError, 'monitor_wait_expired'):
+            self.panel.monitor('42')
+        self.assertEqual(self.task.phase, 'paused')
+        self.assertEqual(self.panel.deadline, deadline)
+        self.assertEqual(self.ctl.seen, started)
+        self.assertIsNone(self.panel._waiter)
+        self.assertIsNone(self.task._handback)
+
+    def test_repeated_takeover_preserves_changes_until_successful_inspection(self):
+        self.take()
+        self.assertEqual(self.step(self.offer()), 'view_changed')
+        self.assertEqual(self.command('resume'), 'resumed')
+        self.assertEqual(self.command('pause'), 'paused')
+        self.assertEqual(self.command('takeover'), 'taken')
+        self.assertEqual(self.command('select', slot=self.panel.slots['B']), 'selected')
+        self.assertEqual(self.step(self.offer()), 'view_changed')
+        self.assertEqual(self.command('resume'), 'resumed')
+        self.assertEqual(self.task._handback, {'agent_tab': 'view_requested', 'other_tabs': 'view_requested'})
+        with self.assertRaisesRegex(EngineError, 'inspect_after_takeover'), self.task.writer(private=True):
+            self.fail('unexpected private writer')
+        for action in ('open', 'new_tab', 'act', 'catalog'):
+            with self.assertRaisesRegex(EngineError, 'inspect_after_takeover'):
+                self.task.perform(action)
+        with patch.object(self.task.engine, 'proc', Mock()), patch.object(self.task.engine, 'inspect') as inspect:
+            inspect.side_effect = EngineError('dialog_pending')
+            with self.assertRaisesRegex(EngineError, 'dialog_pending'):
+                self.task.perform('inspect')
+            self.assertTrue(self.task._handback)
+            inspect.side_effect = None
+            inspect.return_value = {'target': 'A', 'state': {}}
+            expected = self.task._handback
+            self.assertEqual(self.task.perform('inspect')['handback'], expected)
+            self.assertIsNone(self.task._handback)
+            inspect.return_value = {'target': 'A', 'state': {}}
+            self.assertNotIn('handback', self.task.perform('inspect'))
+        with self.task.writer():
+            pass
+
+    def test_pause_and_view_only_do_not_force_extra_inspection(self):
+        self.take()
+        self.offer()
+        self.assertEqual(self.command('resume'), 'resumed')
+        self.assertIsNone(self.task._handback)
+        with self.task.writer():
+            pass
+
     def test_renewed_panel_still_needs_the_native_interlock(self):
         self.assertFalse(self.panel.handoff)
         self.take()

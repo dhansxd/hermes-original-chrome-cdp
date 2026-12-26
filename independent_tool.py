@@ -409,6 +409,7 @@ def register_independent(ctx, provider, *, mode=None):
     provider.provision_private = provision_private
 
     def execute(args, task_id='', session_id='', **kwargs):
+        task = None
         try:
             if error := admission_error(args):
                 raise EngineError(error)
@@ -464,6 +465,20 @@ def register_independent(ctx, provider, *, mode=None):
             )
         except EngineError as error:
             result = dict(success=False, executor='independent', error=str(error))
+            if str(error) == 'inspect_after_takeover':
+                result['next_action'] = 'inspect'
+                result['guidance'] = (
+                    'No action was sent. Do not repeat the manual step. '
+                    'Call original_chrome now with action=inspect in this session.'
+                )
+            elif str(error) == 'task_paused' and task is not None:
+                panel = task.panel
+                if panel and panel.live and panel.announced and task._prior == 'active':
+                    result['next_action'] = 'monitor'
+                    result['guidance'] = (
+                        'The owner is using the task panel. Do not ask for another message. '
+                        'Call original_chrome now with action=monitor in this session to wait for handback.'
+                    )
         except Exception:
             result = dict(success=False, executor='independent', error='execution_unconfirmed')
         return json.dumps(result)

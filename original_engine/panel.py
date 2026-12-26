@@ -75,6 +75,7 @@ class Panel:
         self.live = revoke is not None
         self.revoke = revoke
         self.announced = False
+        self._waiter = None
         self.moving = False
         self.change_slot = 0
         self.followed = False
@@ -136,6 +137,64 @@ class Panel:
             return 'inactive'
         return 'waiting'
 
+    def monitor(self, owner):
+        """A second monitor call joins a deliberate pause, never the browser writer."""
+        task = self.task
+        with self.lock, task._state:
+            if (
+                not self.live
+                or not self.announced
+                or self.destination.owner != owner
+                or self.status != 'waiting'
+                or task.panel is not self
+                or self._waiter is not None
+            ):
+                raise EngineError('controller_busy')
+            if task.phase != 'paused' or task._prior != 'active':
+                if task.phase == 'active' and task._handback:
+                    return self._returned()
+                return {'success': True, 'executor': 'independent', 'status': 'monitor_active'}
+            limit = task.engine.dialog_wait
+            if type(limit) is not int or not 1 <= limit <= MAX_WAIT:
+                raise EngineError('invalid_wait_limit')
+            epoch = task.pause_epoch
+            until = min(self.deadline, task.clock() + limit)
+            self._waiter = event = threading.Event()
+        # No task, channel, provider, panel or CDP lock across the wait. The
+        # signed owner can re-claim the same notice without waking the agent.
+        try:
+            signalled = event.wait(max(0, until - task.clock()))
+            with self.lock, task._state:
+                if not signalled or task.clock() >= until:
+                    raise EngineError('monitor_wait_expired')
+                if (
+                    self.status != 'waiting'
+                    or task.panel is not self
+                    or task.phase != 'active'
+                    or task.pause_epoch != epoch
+                    or task.engine.target != self.target
+                ):
+                    raise EngineError('control_not_returned')
+                return self._returned()
+        finally:
+            with self.lock:
+                self._waiter = None
+
+    def _returned(self):
+        reply = {
+            'success': True,
+            'executor': 'independent',
+            'status': 'control_returned',
+            'next_action': 'inspect',
+            'guidance': (
+                'The owner has returned control. Do not replay any previous action. '
+                'Call original_chrome now with action=inspect in this session to read the current page.'
+            ),
+        }
+        if self.task._handback:
+            reply['handback'] = dict(self.task._handback)
+        return reply
+
     def describe(self):
         details = dict(panel=True, profile=self.task.identity.profile)
         if self.live:
@@ -162,6 +221,8 @@ class Panel:
     def close(self):
         with self.lock, self.task._state:
             self.closed = True
+            if self._waiter is not None:
+                self._waiter.set()
             if self.controller:
                 self.controller.reading = False
                 self.controller.offer = None
@@ -412,8 +473,12 @@ class Panel:
                     return 'reconcile'
                 if self.controller:
                     self.controller.reading = False
+                if handoff:
+                    task._handback = handoff.summary(self.target, task._handback)
                 task._handoff = None
                 task.observation_signal = None
                 task._pause_identity = None
                 task._phase, task._prior = task._prior, None
+                if self._waiter is not None:
+                    self._waiter.set()
                 return 'resumed'

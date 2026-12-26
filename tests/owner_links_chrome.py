@@ -232,7 +232,19 @@ def run(runtime):
                                 + json.dumps(Links.marker)
                                 + ';true'
                             )
-                        assert cmd('resume') == 'resumed' and task.perform('inspect')['target'] == agent
+                        assert cmd('resume') == 'resumed'
+                        count = len(Links.hits)
+                        try:
+                            task.perform('open', url=site + '/visit/' + case)
+                        except EngineError as exc:
+                            assert str(exc) == 'inspect_after_takeover'
+                        else:
+                            raise AssertionError('stale navigation admitted after handback')
+                        assert len(Links.hits) == count
+                        reply = task.perform('inspect')
+                        key = 'agent_tab' if chosen == agent else 'other_tabs'
+                        assert reply['target'] == agent and reply['handback'] == {key: 'navigation_verified'}
+                        assert 'handback' not in task.perform('inspect')
                         assert task._handoff is None
                     assert Links.hits.count('/visit/' + case) == 1
                 finally:

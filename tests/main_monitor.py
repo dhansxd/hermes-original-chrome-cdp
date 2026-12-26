@@ -130,7 +130,7 @@ def link_roundtrip(lab, root, post, access, task, client, owner, target, labels)
         return result
 
 
-def run(runtime, reading=False, links=False):
+def run(runtime, reading=False, links=False, *, turn=None):
     if not __debug__ or os.getenv('OC_DISPOSABLE_TEST') != 'yes':
         raise RuntimeError('requires dedicated host')
     if reading and links:
@@ -173,6 +173,9 @@ def run(runtime, reading=False, links=False):
                     conn.close()
 
             config = dict(execution_mode='independent', engine_runtime=str(runtime), private_telegram=config)
+            if turn:
+                assert links and not reading
+                config['site_wait_seconds'] = 18
             before = lab.pages()
             with test_host(home, source, settings=config, discover=True) as provider:
                 provider.data = lab.data
@@ -197,6 +200,14 @@ def run(runtime, reading=False, links=False):
                         side_effect=lambda raw, bot, now: verify(raw, bot, now, public_key=identity.public),
                     ),
                 ):
+                    if turn:
+                        try:
+                            result = turn(home, provider, lab, post, identity, notices)
+                            assert not provider.sessions and not provider.independent and lab.pages() == before
+                            print(json.dumps(result))
+                        finally:
+                            identity.doCleanups()
+                        return
                     client = Task(home)
 
                     def monitor(route):
