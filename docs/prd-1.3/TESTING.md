@@ -1361,7 +1361,7 @@ for check in private_submitter_chrome signup_chrome private_cancel_chrome privat
 done
 ```
 
-[Penguji tombol](../../tests/private_submitter_chrome.py) menuntut 45/45 kasus dan pemindaian direktori uji setelah proses tertutup. Lima belas variasi per tujuan (login, daftar, OTP): enam kontrol positif, tiga penolakan sebelum formulir pemilik dibuka, lima perubahan selama menunggu, satu perubahan pada pemeriksaan perangkat terakhir. Situs uji membatalkan navigasi pada event submit dan memasang CSP `form-action 'none'`. Alamat dengan port 0 hanya untuk membedakan origin, bukan target koneksi. Keluaran tidak memuat isi kolom. Pengiriman POST oleh situs dan verifikasi akun ada di `signup_chrome`, bukan dari pengujian tombol yang dibatalkan.
+[Penguji tombol](../../tests/private_submitter_chrome.py) menuntut 57/57 kasus dan pemindaian direktori uji setelah proses tertutup. Sembilan belas variasi per tujuan (login, daftar, OTP): delapan kontrol positif, tiga penolakan sebelum formulir pemilik dibuka, enam perubahan selama menunggu, dua perubahan pada pemeriksaan perangkat terakhir. Periksa juga [nama parameter](G4.md#akun-otp-dan-nama-kolom-saat-menunggu): tidak ada event submit dengan kunci pengganti. Situs uji membatalkan navigasi pada event submit dan memasang CSP `form-action 'none'`. Alamat dengan port 0 hanya untuk membedakan origin, bukan target koneksi. Keluaran tidak memuat isi kolom. Pengiriman POST oleh situs dan verifikasi akun ada di `signup_chrome`, bukan dari pengujian tombol yang dibatalkan.
 
 ### V29 V30 V35 V46 · Akses Mini App yang terlambat
 
@@ -1402,7 +1402,7 @@ done
 fresh_probe main env OC_DISPOSABLE_TEST=yes python -Bu tests/main_otp.py "$lab/engine"
 ```
 
-`private_otp_chrome`: 18/18, delapan isian, nol POST, pemindaian berkas setelah penutupan. `main_otp`: per pin satu akun cocok, satu perubahan tujuan sebelum isian dan satu hasil akhir salah akun. Periksa tiga pencabutan, tiga pratinjau tersembunyi dan nol penyimpanan. Pemeriksaan status saja tidak membuktikan bahwa kode diterima provider sungguhan. [Bukti](G4.md#memastikan-akun-sebelum-isian-otp).
+`private_otp_chrome`: 24/24, sepuluh isian, nol POST, pemindaian berkas setelah penutupan. `main_otp`: per pin satu akun cocok, [tiga perubahan tujuan](G4.md#akun-otp-dan-nama-kolom-saat-menunggu) sebelum isian dan satu hasil akhir salah akun. Periksa lima pencabutan, lima pratinjau tersembunyi dan nol penyimpanan. Pemeriksaan status saja tidak membuktikan bahwa kode diterima provider sungguhan. [Bukti](G4.md#memastikan-akun-sebelum-isian-otp).
 
 ### T40 · Pembandingan bf5d326
 
@@ -1441,7 +1441,7 @@ for t in private_form_account_chrome signup_chrome private_outcome_chrome privat
 done
 ```
 
-Pada uji pertama, periksa 20/20 kasus, 0 POST. Pada login dan pendaftaran, lima kontrol positif per jenis. Satu akun salah sebelum pembukaan, tiga perubahan penerima saat menunggu dan satu perubahan pada pemeriksaan profil terakhir per jenis: nol kolom terisi. Jangan menyimpulkan keberhasilan login dari status `used`. [Hasil](G4.md#identitas-akun-pada-login-dan-pendaftaran). Regresi [pemakaian ulang Google](#v25-dan-v42--login-ulang) memakai perintah `retention` saja, terpisah dari empat pin [audit kanal](#v29v30v35--pesan-keluar-dari-adapter-hermes).
+Pada uji pertama, periksa 22/22 kasus, 0 POST. Pada login dan pendaftaran, lima kontrol positif per jenis. Satu akun salah sebelum pembukaan, empat perubahan penerima saat menunggu (termasuk [penambahan nama parameter](G4.md#akun-otp-dan-nama-kolom-saat-menunggu)) dan satu perubahan pada pemeriksaan profil terakhir per jenis: nol kolom terisi. Jangan menyimpulkan keberhasilan login dari status `used`. [Hasil](G4.md#identitas-akun-pada-login-dan-pendaftaran). Regresi [pemakaian ulang Google](#v25-dan-v42--login-ulang) memakai perintah `retention` saja, terpisah dari empat pin [audit kanal](#v29v30v35--pesan-keluar-dari-adapter-hermes).
 
 ### V29 V45 V47 · Formulir di panel
 
