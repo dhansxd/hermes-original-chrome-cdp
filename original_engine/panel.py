@@ -315,7 +315,7 @@ class Panel:
                 if self.live and task._prior == 'active':
                     from .preview import checkpoint
 
-                    identity = checkpoint(task, self.target)
+                    identity = checkpoint(task, self.target, allow_frames=True)
                     with task._state:
                         if task._phase == 'paused' and task.panel is self:
                             task._pause_identity = identity
@@ -342,7 +342,7 @@ class Panel:
                 if self.live and task._prior == 'active':
                     from .preview import checkpoint
 
-                    identity = checkpoint(task, self.target, returning=True)
+                    identity = checkpoint(task, self.target, returning=True, allow_frames=not self.handoff)
                     if not identity or identity != task._pause_identity:
                         return 'reconcile'
             except Exception:

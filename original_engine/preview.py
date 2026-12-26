@@ -1,5 +1,6 @@
 """Protected in-memory viewport for a signed task panel. No pixels or DOM strings in the frame."""
 
+import hashlib
 import json
 import re
 import secrets
@@ -140,7 +141,35 @@ def validated(data):
     return dict(aspect=aspect, boxes=boxes)
 
 
-def _observe(engine, target, origin, *, pause=None, reading=None):
+def _frame_binding(tree, origin, *, allow_frames=False):
+    """Keep the live CDP tree local. Only an ordinary pause may bind direct same-origin children."""
+
+    def identify(frame):
+        if (
+            frame.get('unreachableUrl')
+            or not frame.get('id')
+            or not frame.get('loaderId')
+            or display_origin(frame['url']) != origin
+            or frame.get('securityOrigin') != origin
+        ):
+            raise ValueError
+        return frame['id'], frame['loaderId'], frame['url'], frame.get('urlFragment', '')
+
+    parent = identify(tree['frame'])
+    children = []
+    seen = {parent[0]}
+    for child in tree.get('childFrames', ()):
+        if not allow_frames or child.get('childFrames') or child['frame'].get('parentId') != parent[0]:
+            raise ValueError
+        item = identify(child['frame'])
+        if item[0] in seen:
+            raise ValueError
+        seen.add(item[0])
+        children.append(item)
+    return (*parent, tuple(children))
+
+
+def _observe(engine, target, origin, *, pause=None, reading=None, allow_frames=False):
     """Observe one authorized page, never the desktop or the URL of a different target."""
     relay = engine.relay
     relay.check_device()
@@ -155,17 +184,11 @@ def _observe(engine, target, origin, *, pause=None, reading=None):
             return wire.call(method, params or {}, sid, timeout=0.35)
 
         def binding():
-            tree = call('Page.getFrameTree')['frameTree']
-            frame = tree['frame']
-            if (
-                tree.get('childFrames')
-                or frame.get('unreachableUrl')
-                or not frame.get('loaderId')
-                or display_origin(frame['url']) != origin
-                or frame.get('securityOrigin') != origin
-            ):
-                raise ValueError
-            return frame['id'], frame['loaderId'], frame['url']
+            return _frame_binding(
+                call('Page.getFrameTree')['frameTree'],
+                origin,
+                allow_frames=allow_frames and pause is not None and reading is None,
+            )
 
         before = binding()
         world = call('Page.createIsolatedWorld', dict(frameId=before[0], worldName='original-chrome-view'))
@@ -174,7 +197,7 @@ def _observe(engine, target, origin, *, pause=None, reading=None):
             if reading:
                 expression = reading.expression()
             elif pause is not None:
-                expression = '(' + _CHECKPOINT + ')(' + json.dumps(pause) + ')'
+                expression = '(' + _CHECKPOINT + ')(' + json.dumps([*pause, len(before[-1])]) + ')'
             reply = call(
                 'Runtime.evaluate',
                 dict(
@@ -199,6 +222,10 @@ def _observe(engine, target, origin, *, pause=None, reading=None):
             return None
         if 'exceptionDetails' in reply or not result or before != binding():
             return None
+        if pause is not None and before[-1]:
+            # No paths, fragments, account labels or raw frame IDs in the paused task.
+            material = json.dumps([pause[0], before, result]).encode()
+            result = ('framed', hashlib.sha256(material).hexdigest())
     finally:
         wire.call('Target.detachFromTarget', dict(sessionId=sid), timeout=0.35)
     relay.check_device()
@@ -214,22 +241,42 @@ def read_layout(engine, target, origin):
 # Unlike the layout this comparison never goes to the panel. No identifiers,
 # page text, account names or hashes are returned to the host or written to disk.
 # Without an account marker only the same document may be handed back.
-_CHECKPOINT = with_surfaces(r"""async ([nonce,returning])=>{
+_CHECKPOINT = with_surfaces(r"""async ([nonce,returning,count])=>{
  if(document.readyState!=='complete'||document.prerendering||document.wasDiscarded||
     self!==top||location.protocol!=='https:'||document.contentType!=='text/html')return null;
+ const surfaces=__SURFACES__;
  const check=()=>{
-   const layers=__SURFACES__(document);
+   const layers=surfaces(document);
+   // Compare both inventories: an out-of-process or inaccessible iframe may
+   // not appear under this target in Page.getFrameTree.
+   const frames=layers.across('iframe,frame');
+   // Chrome's indexed windows omit shadow children; CDP includes them.
+   if(frames.length!==count||window.length!==document.querySelectorAll('iframe,frame').length)return null;
+   const names=[];
+   for(const n of frames){
+     const d=n.contentDocument;
+     if(!d||n.localName!=='iframe'||n.hasAttribute('srcdoc')||n.hasAttribute('sandbox')||
+        d.location.origin!==location.origin||d.readyState!=='complete'||d.contentType!=='text/html'||
+        !d.defaultView||d.defaultView.frameElement!==n||d.defaultView.length||
+        d.designMode==='on'||d.wasDiscarded||d.prerendering)return null;
+     const child=surfaces(d);
+     if(child.accounts().length||child.shadowPrivate||child.shadowLayout||
+        child.across('form,input,textarea,select,[contenteditable],[role=textbox],iframe,frame,object,embed').length)
+       return null;
+     names.push([n.getAttribute('name'),n.getAttribute('title')]);
+   }
    if(returning&&(layers.blocked||layers.shadowPrivate||
        document.querySelector('dialog[open],[aria-modal=true],[role=alertdialog],'+
           'input[type=password],input[autocomplete~=one-time-code i]')))return null;
    const found=layers.accounts();
-   if(!found.length)return '';
+   if(!found.length)return count?JSON.stringify([null,names]):'';
    if(found.length!==1)return null;
    const label=found[0];
    if(!layers.visible(label)||layers.inside(label,'form,[contenteditable]')||
       label.matches('input,textarea,select')||layers.parts(label,'input,textarea,select').length)return null;
    const value=label.innerText.trim();
-   return value&&value.length<=256?value:null;
+   if(!value||value.length>256)return null;
+   return count?JSON.stringify([value,names]):value;
  };
  const value=check();
  if(value===null)return null;
@@ -241,7 +288,7 @@ _CHECKPOINT = with_surfaces(r"""async ([nonce,returning])=>{
 }""")
 
 
-def checkpoint(task, target, *, returning=False):
+def checkpoint(task, target, *, returning=False, allow_frames=False):
     """Bind the agent tab, never the owner's selected preview, across controller changes."""
     try:
         relay = task.engine.relay
@@ -269,7 +316,7 @@ def checkpoint(task, target, *, returning=False):
             if returning and (not previous or previous[:2] != (target, origin)):
                 return None
             nonce = previous[2] if returning else secrets.token_hex(16)
-        binding = _observe(task.engine, target, origin, pause=[nonce, returning])
+        binding = _observe(task.engine, target, origin, pause=[nonce, returning], allow_frames=allow_frames)
         if binding:
             return (target, origin, nonce, binding)
     except Exception:
