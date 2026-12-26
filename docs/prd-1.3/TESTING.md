@@ -662,3 +662,7 @@ done
 ```
 
 Untuk main_agent_session, hanya navigasi example.com dan pembacaan katalog yang dapat masuk. Hasil navigasi diverifikasi di Chrome, bukan dari klaim model. Untuk probe_handback, perhatikan syarat --gate historis di atas: navigasi IANA, operasi panel dan balasan akhir dikendalikan penguji, hanya monitor dan inspect yang diukur.
+
+Tambahan diagnosis terpisah: tambahkan --first-tab ke main_agent_session.py native, baik dengan --control maupun --flagship-home. Di sini hanya ada tambahan delapan literal navigasi baca yang dibekukan, sesi default dan timeout 30, tanpa penerjemahan Python. Untuk probe_handback.py ganti --flagship-home dengan --diagnose-flagship untuk usulan sesudah tugas selesai atau --discovered-flagship untuk gate monitor/inspect dengan dua pembacaan katalog tetap sebelum pembukaan. Tiga protokol ini tidak boleh digabungkan atau dihitung sebagai percobaan ulang yang sukses.
+
+Untuk FLAGSHIP-START.csv, jalankan measure_start.py pada H3 untuk setiap arsip Git b445451, f923cc99 dan 64ea921 dalam urutan itu, mode native, kemudian 64ea921 mandiri. Gunakan profil baru dan --count 30 untuk setiap kelompok; klien bantu persetujuan tidak dikonfigurasi di lab. Jangan mengarahkan kredensial ke benchmark waktu. Catat tiap sampel dan hasil p95 urutan ke-29 dari 30. Untuk katalog jalankan measure_catalog.py di lingkungan core tanpa HERMES_HOME.
