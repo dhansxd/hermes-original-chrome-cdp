@@ -10,6 +10,7 @@ from site_packages import PackageView, _step_active, _index
 from site_reader import list_controls, resolve_control
 import site_runner as jobs
 from original_engine import installed_steps
+from original_engine.dom import DOM
 from original_engine.jobs import reviewed
 from original_engine.model_port import complete
 
@@ -116,6 +117,36 @@ def _check(request):
         raise jobs._Inactive()
 
 
+class _ProfileCheck:
+    """A reviewed secondary-tab predicate; do not switch the writer or retain the profile URL."""
+
+    def __init__(self, js, request):
+        self.js = js
+        self.target = request['inputs']['profile_target']
+        self.confirmed = False
+        origin = json.dumps(request['origin'])
+        account = json.dumps(request['inputs']['account'])
+        self.query = f"""(() => {{
+            if (location.origin !== {origin}) return null;
+            const state = {DOM}({{mode: 'page'}});
+            if (state.status !== 'page') return null;
+            return [state.page.document, location.pathname + location.search === {account}];
+        }})()"""
+        self.initial = js(self.query, target_id=self.target)
+
+    def current(self):
+        return bool(self.initial) and self.js(self.query, target_id=self.target) == self.initial
+
+    def __call__(self, expression, target_id=None):
+        if target_id is None:
+            return self.js(expression)
+        if target_id != self.target or not self.current():
+            raise jobs._Inactive()
+        value = self.js(expression, target_id=self.target)
+        self.confirmed = value is True
+        return value
+
+
 def _execute(request, helpers, view):
     _check(request)
     name = request['package']
@@ -130,6 +161,8 @@ def _execute(request, helpers, view):
         ) != [request['origin'], request['path'], request['document']]:
             raise jobs._Inactive()
 
+        profile = None
+
         def active():
             _check(request)
             # Selection in the adapter precedes IPC. Verify the same grant in
@@ -140,14 +173,26 @@ def _execute(request, helpers, view):
                 and rule['effect'] == request['effect']
                 and rule.get('grant') == request['grant']
                 and _step_active(view.root, identity)
+                and (profile is None or profile.current())
             )
 
-        context = SimpleNamespace(js=js, active=active, identity=identity, session=request['attempt'])
         inputs = dict(request['inputs'], cdp=helpers['cdp'])
         if not active():
             raise jobs._Inactive()
+        if inputs.get('profile_target'):
+            if request['effect'] != 'read':
+                raise jobs._Inactive()
+            profile = _ProfileCheck(js, request)
+            if not active():
+                raise jobs._Inactive()
+        context = SimpleNamespace(js=profile or js, active=active, identity=identity, session=request['attempt'])
         result = jobs._invoke(source, name, version, job, context, inputs)
         if not active():
+            raise jobs._Inactive()
+        if (
+            profile and not profile.confirmed and isinstance(result, dict)
+            and result.get('status') in ('ready', 'verified')
+        ):
             raise jobs._Inactive()
         return result
     key = request['binding']
@@ -203,6 +248,7 @@ def run(request, helpers):
         'ambiguous_editor',
         'editor_occupied',
         'picker_unconfirmed',
+        'extra_destination',
     ):
         # These are outcomes of an inspection, not an uncertain change to the site.
         return {'status': status}

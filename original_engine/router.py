@@ -30,6 +30,8 @@ class Intent:
     object: str = ''
     event: str = ''
     frame: str = ''
+    name: str = ''
+    profile_target: str = ''
 
     @classmethod
     def parse(cls, values):
@@ -47,6 +49,13 @@ class Intent:
             or (
                 item.frame
                 and (not item.frame.strip() or item.effect != 'navigate' or item.account or item.object)
+            )
+            or (
+                (item.profile_target or item.name)
+                and (
+                    item.effect != 'read'
+                    or not all(v.strip() for v in (item.profile_target, item.name, item.account))
+                )
             )
             or item.role not in ('button', 'link')
             or item.effect not in ('navigate', 'draft', 'submit', 'read')

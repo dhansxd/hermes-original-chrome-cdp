@@ -104,6 +104,8 @@ def workflow(router, page, package, intent):
             attempt=key(router.identity.task),
             inputs=dict(account=intent.account, target=intent.object),
         )
+        if intent.profile_target:
+            data['inputs'].update(name=intent.name, profile_target=intent.profile_target)
         reply = _worker(router.engine, data)
         if intent.effect == 'read':
             return reply['status'] if active() and policy() == rule else 'inactive'

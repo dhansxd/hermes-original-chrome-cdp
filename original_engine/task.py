@@ -345,7 +345,20 @@ class Task:
                 if self.engine.proc is None:
                     self.engine.__enter__()
                 if action == 'act':
-                    result = self.router.run(Intent.parse(intent), active=self._active)
+                    request = Intent.parse(intent)
+                    peer = request.profile_target
+
+                    def active():
+                        if peer and (
+                            peer == self.engine.target
+                            or peer not in self._tabs
+                            or self._origins.get(peer) != request.origin
+                            or peer not in self.engine.relay.owned_pages
+                        ):
+                            raise EngineError('profile_target_unavailable')
+                        return self._active()
+
+                    result = self.router.run(request, active=active)
                     interruption = self.engine.surface.check(self.engine.target)
                     if interruption:
                         result['interruption'] = interruption

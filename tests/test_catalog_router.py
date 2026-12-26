@@ -280,6 +280,66 @@ class Cases(unittest.TestCase):
         self.assertEqual(router.run(self.intent, active=lambda: False)['status'], 'inactive')
         self.assertFalse(self.marker.exists())
 
+    def test_profile_evidence_requires_a_complete_read_request(self):
+        base = {**vars(self.intent), 'name': 'Studio', 'account': '/account', 'profile_target': 'profile'}
+        self.assertEqual(Intent.parse({**base, 'effect': 'read', 'expect': 'ready'}).profile_target, 'profile')
+        for missing in ('profile_target', 'account', 'name'):
+            with self.assertRaisesRegex(RuntimeError, 'invalid_intent'):
+                Intent.parse({**base, 'effect': 'read', 'expect': 'ready', missing: ''})
+        for effect_scope in ('navigate', 'submit', 'draft'):
+            with self.assertRaisesRegex(RuntimeError, 'invalid_intent'):
+                Intent.parse({**base, 'effect': effect_scope, 'event': 'one', 'object': 'row'})
+
+    def test_secondary_tab_proof_cannot_follow_a_replacement_or_be_skipped(self):
+        from original_engine import job_worker, jobs
+
+        self.install(controls={})
+        jobs.review(self.home, self.origin, '/report', 'app', 'report', 'read')
+        engine = Mock(target='editor')
+        engine.ui.return_value = {'status': 'page', 'page': self.page}
+        router = Router(Identity(self.home, 'chat', 'job', 'local', 'Default'), engine)
+        intent = Intent.parse({
+            **vars(self.intent), 'effect': 'read', 'expect': 'ready', 'name': 'Team',
+            'profile_target': 'profile', 'account': '/account',
+        })
+        state = ['doc', True]
+        touched = []
+
+        def js(expression, target_id=None):
+            if target_id is None:
+                return [self.origin, '/report', self.page['document']]
+            self.assertEqual(target_id, 'profile')
+            if expression == 'check':
+                touched.append(target_id)
+                return True
+            return list(state)
+
+        def invoke(source, package, version, job, context, inputs):
+            self.assertEqual(inputs['name'], 'Team')
+            if mode == 'unread':
+                return {'status': 'ready'}
+            if mode == 'malformed':
+                return None
+            target = 'peer' if mode == 'other' else inputs['profile_target']
+            self.assertTrue(context.js('check', target_id=target))
+            if mode == 'account':
+                state[1] = False
+            if mode == 'document':
+                state[0] = 'replaced'
+            return {'status': 'ready'}
+
+        helpers = {'js': js, 'cdp': Mock()}
+        with (
+            patch.object(jobs, '_worker', side_effect=lambda engine, data: job_worker.run(data, helpers)),
+            patch.object(job_worker.jobs, '_invoke', side_effect=invoke),
+        ):
+            for mode in ('unread', 'other', 'document', 'account', 'valid', 'malformed'):
+                state[:] = ['doc', True]
+                expected = {'valid': 'verified', 'malformed': 'unconfirmed'}.get(mode, 'inactive')
+                self.assertEqual(router.run(intent)['status'], expected)
+        self.assertEqual(touched, ['profile'] * 3)
+        helpers['cdp'].assert_not_called()
+
     def test_inspection_without_review_never_presses_a_namesake_button(self):
         from original_engine.jobs import review
 

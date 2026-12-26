@@ -127,6 +127,11 @@ SCHEMA = {
                             'frame',
                         )
                     },
+                    'name': {'type': 'string', 'description': 'Public account name for a two-tab read.'},
+                    'profile_target': {
+                        'type': 'string',
+                        'description': 'For a reviewed two-tab read, the separate same-site profile tab of this task. Include account and name.',
+                    },
                     'role': {'type': 'string', 'enum': ['button', 'link']},
                     'effect': {
                         'type': 'string',
