@@ -12,12 +12,12 @@ import ssl
 import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager
 from pathlib import Path
 from queue import Queue
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
+from isolated_chrome import different_profile
 from main_channels import (
     PrivateIdentity,
     Site,
@@ -32,28 +32,6 @@ from main_channels import (
     wait,
 )
 from viewport_chrome import settings
-
-
-@contextmanager
-def different_profile(lab):
-    data = lab.data.resolve()
-    assert data.name == 'data' and data.parent.name.startswith('oc-chrome-')
-    assert data.parent.parent == Path('/tmp').resolve()
-    path = data / 'Default'
-    assert path.is_dir() and not path.is_symlink()
-    before = path.stat().st_ino
-    with TemporaryDirectory(dir=data.parent) as folder:
-        old = Path(folder) / 'original'
-        path.rename(old)
-        try:
-            path.mkdir(mode=0o700)
-            assert path.stat().st_ino != before
-            yield
-        finally:
-            if path.exists():
-                path.rename(Path(folder) / 'replacement')
-            old.rename(path)
-        assert path.stat().st_ino == before
 
 
 def run(runtime):

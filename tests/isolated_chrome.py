@@ -56,6 +56,31 @@ class Lab:
 
 
 @contextmanager
+def different_profile(lab):
+    """Replace only the throwaway profile, leaving the Chrome instance running."""
+    if not __debug__ or os.environ.get('OC_DISPOSABLE_TEST') != 'yes':
+        raise RuntimeError('disposable host required')
+    data = lab.data.resolve()
+    assert data.name == 'data' and data.parent.name.startswith('oc-chrome-')
+    assert data.parent.parent == Path('/tmp').resolve()
+    path = data / 'Default'
+    assert path.is_dir() and not path.is_symlink()
+    before = path.stat().st_ino
+    with tempfile.TemporaryDirectory(dir=data.parent) as folder:
+        old = Path(folder) / 'original'
+        path.rename(old)
+        try:
+            path.mkdir(mode=0o700)
+            assert path.stat().st_ino != before
+            yield
+        finally:
+            if path.exists():
+                path.rename(Path(folder) / 'replacement')
+            old.rename(path)
+        assert path.stat().st_ino == before
+
+
+@contextmanager
 def browser(*, initialized=False, public_example=False, public_iana=False, local_cert_pin=None, profile=None,
             paired=False, after_close=None, recover=None, abrupt=False):
     if abrupt and recover is None:

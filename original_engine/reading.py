@@ -319,6 +319,9 @@ class Reading:
         # Serialize final admission with Stop, release and handback. Never hold
         # the relay event lock during the bounded browser round trip.
         with panel.lock, task._state:
+            # The window probe can outlive the profile checked at attachment.
+            # Reject before reserving a visit or sending any owner's action.
+            task.engine.relay.check_device()
             if (
                 not control.reading
                 or _current(control, self.revision) != self.ticket

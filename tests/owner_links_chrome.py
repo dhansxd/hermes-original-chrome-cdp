@@ -2,13 +2,15 @@
 
 import json
 import os
-from pathlib import Path
 import secrets
 import sys
+from contextlib import ExitStack
+from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from isolated_chrome import Handler, browser, server
+from isolated_chrome import Handler, browser, different_profile, server
+from profiles import get_profile, live_profile
 from private_chrome import local_tls
 from private_window import wait
 from reading_chrome import tab
@@ -69,11 +71,12 @@ def run(runtime):
         'public-reload',
         'chain',
         'lost',
+        'profile-change',
     )
     with (
         TemporaryDirectory() as tmp,
         local_tls() as (tls, pin),
-        browser(local_cert_pin=pin) as lab,
+        browser(initialized=True, local_cert_pin=pin) as lab,
         server(Links, tls=tls) as site,
     ):
         before = lab.pages()
@@ -85,6 +88,8 @@ def run(runtime):
                     side_effect=lambda r, t, *, report=False: r is relay and t in relay.owned_pages,
                 ),
             ):
+                if case == 'profile-change':
+                    relay.check_device = live_profile(get_profile('Default', lab.data), lab.data)
                 task = Task(Identity(Path(tmp) / case, 'session', case, 'local', 'Default'), python, relay)
                 try:
                     chosen = task.perform('open', url=site + '/from/' + case)['target']
@@ -135,6 +140,28 @@ def run(runtime):
                     current = offer()
                     assert step(dict(current, url=site + '/other')) == 'stale'
                     assert ctl.receive('43', 'read_step', current) == 'not_authorized'
+                    if case == 'profile-change':
+                        # Reproduce a change during the last native window check,
+                        # after the document has already been scoped for the step.
+                        with ExitStack() as stack:
+
+                            def changed(r, t, *, expected=chosen):
+                                assert r is relay and t == expected
+                                if probe.call_count == 1:
+                                    stack.enter_context(different_profile(lab))
+                                return True
+
+                            with patch('original_engine.reading._native_ready', side_effect=changed) as probe:
+                                result = step(current)
+                            assert probe.called
+                            assert result == 'reconcile' and task.phase == 'paused'
+                            assert cmd('preview') == 'hidden'
+                        assert step(current) == 'stale'
+                        assert js('Number(sessionStorage.steps||0)') == start, 'owner link was clicked'
+                        assert '/visit/profile-change' not in Links.hits
+                        assert not task._handoff.visits and not task._handoff.views
+                        assert cmd('resume') == 'resumed'
+                        continue
                     if case == 'stale':
                         for expr in (
                             "go.href='/different'",
@@ -286,6 +313,7 @@ def run(runtime):
                 switch_after_read=2,
                 retained_handback=1,
                 stale_changes=12,
+                profile_changes_denied=1,
                 submitted=0,
                 duplicates=0,
                 owner_only=True,

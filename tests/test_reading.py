@@ -524,6 +524,17 @@ class ReadingTests(unittest.TestCase):
         self.assertTrue(self.panel.view()['selection_lost'])
         self.assertEqual(self.task.phase, 'paused')
 
+    def test_final_binding_change_does_not_record_or_dispatch_a_view(self):
+        self.take()
+        data = self.offer()
+        self.relay.check_device.side_effect = RuntimeError('profile unavailable')
+        self.assertEqual(self.step(data), 'reconcile')
+        self.assertEqual(self.step(data), 'stale')
+        self.assertFalse(self.seen)
+        self.assertFalse(self.task._handoff.views)
+        self.assertFalse(self.task._handoff.visits)
+        self.assertEqual(self.task.phase, 'paused')
+
     def test_dispatch_rechecks_receipt_and_dialog(self):
         self.take()
         self.before = lambda: setattr(self, 'now', 3)
