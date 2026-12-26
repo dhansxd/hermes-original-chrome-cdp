@@ -523,5 +523,8 @@ _PANEL = """if(d.panel){
  return;
 }"""
 
-LOCAL_PAGE = _SHELL.replace('__LAUNCH__', 'let key=location.hash.slice(1);').replace('__PANEL__', '')
+_LOCAL_LAUNCH = """let key=Object.hasOwn(window,'__ocFormTicket')?window.__ocFormTicket:location.hash.slice(1);
+delete window.__ocFormTicket;"""
+
+LOCAL_PAGE = _SHELL.replace('__LAUNCH__', _LOCAL_LAUNCH).replace('__PANEL__', '')
 MINI_PAGE = _SHELL.replace('__LAUNCH__', _MINI_LAUNCH).replace('__PANEL__', _PANEL)

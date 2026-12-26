@@ -93,8 +93,8 @@ def binding(wire, page):
     return info['targetInfo']['browserContextId']
 
 
-def run(runtime, local_model=(), *, interruptions=False, exports=False, ephemeral=False):
-    if ephemeral and (local_model or not exports or not interruptions):
+def run(runtime, local_model=(), *, interruptions=False, exports=False, ephemeral=False, webkit=False):
+    if (ephemeral or webkit) and (local_model or not exports or not interruptions):
         raise ValueError('control requires the full transport-only export run')
     if exports and local_model:
         raise ValueError('export audit runs without inference')
@@ -159,11 +159,19 @@ def run(runtime, local_model=(), *, interruptions=False, exports=False, ephemera
             wait(lambda: (lab.data / 'Local State').is_file())
             notices = Queue()
             private_windows = Queue()
+
+            @contextmanager
+            def link_control(origin, ticket):
+                # Explicit historical link comparison, not the native Desktop window.
+                private_windows.put(origin + '/#' + ticket)
+                yield SimpleNamespace(poll=lambda: None)
+
             public = []
             done = []
             denials = 0
             storage_checks = 0
             retired = 0
+            homes = []
             with (
                 test_host(home, package, settings=settings) as provider,
                 transport(notices),
@@ -243,10 +251,21 @@ def run(runtime, local_model=(), *, interruptions=False, exports=False, ephemera
                                     assert denied.get('error') == 'owner_dm_required', denied.get('error')
                                 assert notices.empty()
                             public.extend([state, args])
+                            native_view = webkit and name == 'desktop'
+                            if native_view:
+                                from desktop_webkit import viewer as apple_window
+
+                                surface_window = apple_window(
+                                    channels, marker, markers[3 * len(cases) + storage_checks],
+                                    'cancel' if expected == 'cancelled' else 'use',
+                                    private_windows.put, observed, homes,
+                                )
+                            else:
+                                surface_window = patch.object(channels, '_open_window', link_control)
                             with (
                                 os.fdopen(os.dup(slave), 'r') as terminal,
                                 patch.object(sys, 'stdin', terminal),
-                                patch.object(channels, '_open_window', private_windows.put),
+                                surface_window,
                                 patch.object(
                                     channels.LocalForm, '_claim', observe_claim(channels.LocalForm._claim)
                                 ),
@@ -280,6 +299,10 @@ def run(runtime, local_model=(), *, interruptions=False, exports=False, ephemera
                                         master,
                                         (marker + ('\x04' if expected == 'cancelled' else '\n')).encode(),
                                     )
+                                elif native_view:
+                                    assert notices.empty()
+                                    spent[name].append(private_windows.get(timeout=1))
+                                    storage_checks += 1
                                 else:
                                     if name == 'desktop':
                                         address = private_windows.get(timeout=1)
@@ -407,12 +430,16 @@ def run(runtime, local_model=(), *, interruptions=False, exports=False, ephemera
             check_markers(json.dumps(public), host_markers)
             exported = audit_exports(home, host_markers, audit.events) if exports else {}
             assert not file_scan((root,), host_markers)['unreadable_files']
-            files = file_scan((root, lab.data), host_markers if ephemeral else observed)
+            checked = observed + spent['desktop'] if webkit else observed
+            files = file_scan((root, lab.data), host_markers if ephemeral else checked)
             results = audit.finish(
                 local_model, cases=3 * len(cases), events=8 * len(cases) + 2 * denials, native=denials
             )
         assert flushed['files_checked'] and files['files_checked']
-        assert retired == (storage_checks if ephemeral else 0)
+        assert len(homes) == (len(cases) if webkit else 0)
+        if webkit:
+            assert not flushed['spent_launch']['desktop']['found'], 'Desktop launch residue'
+        assert retired == (storage_checks - len(homes) if ephemeral else 0)
         if ephemeral:
             assert all(row['found'] == 0 for row in flushed['spent_launch'].values()), 'launch residue'
         assert not (flushed['unreadable_files'] or files['unreadable_files'])
@@ -429,7 +456,8 @@ def run(runtime, local_model=(), *, interruptions=False, exports=False, ephemera
                     ui_storage_checks=storage_checks,
                     fresh_forms=storage_checks,
                     ephemeral_viewers_retired=retired,
-                    undo_redo_checks=storage_checks,
+                    undo_redo_checks=storage_checks - len(homes),
+                    webkit_homes=homes,
                     markers=len(markers),
                     session_grants=len(observed) - len(markers),
                     closed_chrome_files=flushed['files_checked'],
@@ -455,4 +483,8 @@ if __name__ == '__main__':
     ephemeral = '--ephemeral-viewer' in args
     if ephemeral:
         args.remove('--ephemeral-viewer')
-    run(Path(sys.argv[1]).resolve(), args, interruptions=interruptions, exports=exports, ephemeral=ephemeral)
+    webkit = '--webkit' in args
+    if webkit:
+        args.remove('--webkit')
+    run(Path(sys.argv[1]).resolve(), args, interruptions=interruptions, exports=exports,
+        ephemeral=ephemeral, webkit=webkit)

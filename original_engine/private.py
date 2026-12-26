@@ -372,13 +372,21 @@ class LocalForm:
         self._thread.start()
         return self
 
-    def open_private(self, opener):
-        # Only the launch ticket goes to the opener. Never put session access in a URL.
+    def launch(self, opener):
         with self._lock:
             if not self._launch:
                 raise RuntimeError('local_form_unavailable')
-            address = self.origin + '/#' + self._launch
-        opener(address)
+            ticket = self._launch
+        return opener(self.origin, ticket)
+
+    def open_private(self, opener):
+        # Compatibility link for explicit external viewers, not the Desktop launcher.
+        return self.launch(lambda origin, ticket: opener(origin + '/#' + ticket))
+
+    @property
+    def claimed(self):
+        with self._lock:
+            return bool(self._access)
 
     def _claim(self, ticket):
         with self._lock:

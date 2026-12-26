@@ -5,33 +5,65 @@ import os
 import subprocess
 import sys
 import threading
+import time
+from contextlib import contextmanager
+from pathlib import Path
+from tempfile import TemporaryDirectory
 
+from .continuity import wait_for
 from .harness import EngineError
 from .panel import Panel
-from .continuity import wait_for
 from .private import LocalForm, terminal
 from .private_session import prompt
 from .telegram_private import MiniApp
 
+VIEW_START_SECONDS = 12
 
-def _open_window(address):
-    # Pass the one-use local capability over stdin, not in argv or chat.
-    result = subprocess.run(
-        ['/usr/bin/osascript', '-'],
-        input=('open location ' + json.dumps(address)).encode(),
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-        timeout=12,
-    )
-    if result.returncode:
-        raise EngineError('channel_offline')
+
+@contextmanager
+def _open_window(origin, ticket):
+    # The fixed helper receives only a loopback origin and a one-use launch ticket.
+    # No open-location URL, request value, host environment or remote debugger.
+    script = Path(__file__).with_name('desktop_view.js')
+    with TemporaryDirectory(prefix='oc-view-') as home:
+        child = subprocess.Popen(
+            ['/usr/bin/osascript', '-l', 'JavaScript', str(script)],
+            env={'HOME': home, 'CFFIXED_USER_HOME': home, 'TMPDIR': home, 'LANG': 'en_US.UTF-8'},
+            stdin=subprocess.PIPE,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        try:
+            with child.stdin as pipe:
+                pipe.write(json.dumps({'origin': origin, 'ticket': ticket}).encode())
+            yield child
+        finally:
+            if child.poll() is None:
+                child.terminate()
+                try:
+                    child.wait(timeout=2)
+                except subprocess.TimeoutExpired:
+                    child.kill()
+                    child.wait(timeout=2)
 
 
 def desktop(request):
     with LocalForm(request) as form:
-        form.open_private(_open_window)
-        while request.status in ('waiting', 'processing') and not request.done.wait(0.2):
-            pass
+        try:
+            with form.launch(_open_window) as child:
+                deadline = time.monotonic() + VIEW_START_SECONDS
+                while request.status in ('waiting', 'processing') and not request.done.wait(0.2):
+                    if request.status != 'waiting':
+                        continue
+                    result = child.poll()
+                    if result is None and (form.claimed or time.monotonic() < deadline):
+                        continue
+                    # Never turn a racing delivery into a failure or a second prompt.
+                    if request.receive(request.destination.owner, 'cancel') == 'cancelled':
+                        return 'cancelled' if result == 0 and form.claimed else 'channel_offline'
+        except (OSError, subprocess.SubprocessError):
+            if request.receive(request.destination.owner, 'cancel') == 'cancelled':
+                return 'channel_offline'
         return request.status
 
 

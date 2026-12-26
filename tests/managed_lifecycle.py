@@ -116,6 +116,10 @@ def run(target):
         # Only move a private, local bare origin. No changes to the source checkout or network remotes.
         last = git(repo, 'rev-parse', '--verify', target + '^{commit}')
         assert last != FIRST
+        viewer = 'original_engine/desktop_view.js'
+        packaged = git(repo, 'ls-tree', '--name-only', last, '--', viewer) == viewer
+        if packaged:
+            blob = git(repo, 'rev-parse', last + ':' + viewer)
         git(repo, 'merge-base', '--is-ancestor', FIRST, last)
         origin = work / (PLUGIN + '.git')
         git(work, 'init', '--bare', '-b', 'main', origin)
@@ -156,6 +160,9 @@ def run(target):
             assert ('original-chrome-engine' in value['commands']) == enabled
             if rev:
                 assert git(tree, 'rev-parse', 'HEAD') == rev
+                if packaged and rev == last:
+                    assert (tree / viewer).is_file() and not (tree / viewer).is_symlink()
+                    assert git(tree, 'hash-object', '--no-filters', viewer) == blob
                 entry = json.loads(meta.read_text())[PLUGIN]
                 assert entry['revision'] == rev and not entry.get('pinned')
                 assert not tree.is_symlink() and (tree / 'plugin.yaml').is_file()
@@ -197,6 +204,7 @@ def run(target):
                     steps=checks,
                     before=FIRST[:8],
                     after=last[:8],
+                    desktop_view_packaged=packaged,
                     native_preserved=True,
                     profile_state_preserved=True,
                     old_provider_restored=True,
