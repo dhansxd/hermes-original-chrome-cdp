@@ -604,6 +604,8 @@ _BIND = with_surfaces(r"""spec => {
   if(!first || nodes.some(n=>!n || n.form!==first.form) || new Set(nodes).size!==fields.length) return null;
   const form=first.form;
   const endpoint=form?.action;
+  // A form can reuse the same labelled nodes for different POST parameters.
+  const formKeys=form && nodes.map(n=>n.name);
   // A submitter can override a POST form, even from outside it via form=.
   // form.elements omits image inputs. Bind destinations, not button order or text.
   const boundRoutes=new WeakMap();
@@ -663,7 +665,7 @@ _BIND = with_surfaces(r"""spec => {
        if(!accounts.length || spec.kind==='otp') {
          // A stale (often hidden) username cannot override a changed challenge.
          const current=layers.accounts().filter(n=>n!==accounts[0]&&layers.visible(n)&&visible(n));
-         if(current.length>1 || (!accounts.length && !current.length) ||
+         if(current.length>1 || (!current.length && (!accounts.length || hadAccountText)) ||
             (current.length && current[0].innerText.trim()!==spec.account))return false;
          hadAccountText=!!current.length;
        } else if(spec.purpose==='login' || spec.purpose==='signup') {
@@ -685,7 +687,8 @@ _BIND = with_surfaces(r"""spec => {
     return nodes.every((n,i)=>{
        const same=byName(fields[i]);
        if(!n.isConnected || n.ownerDocument!==document || same.length!==1 || same[0]!==n ||
-          n.form!==form || n.matches(':disabled') || n.readOnly || n.value!=='' || !visible(n)) return false;
+          n.form!==form || (formKeys && n.name!==formKeys[i]) ||
+          n.matches(':disabled') || n.readOnly || n.value!=='' || !visible(n)) return false;
        const box=n.getBoundingClientRect();
        if(!box.width || !box.height || document.elementFromPoint(box.x+box.width/2,box.y+box.height/2)!==n)return false;
        if(spec.kind==='otp') return tagged(n,'one-time-code') && ['text','tel','password'].includes(n.type);

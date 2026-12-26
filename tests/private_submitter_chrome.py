@@ -44,6 +44,10 @@ CASES = {
     'late_switch': (BUTTON + ALTERNATE.replace('id="go"', 'id="alt"'),
                     "go.formAction='/verify'", 'destination_changed'),
     'at_dispatch': (BUTTON, "go.formMethod='get'", 'unconfirmed'),
+    'rename': (BUTTON, "field.name='otherEntry'", 'destination_changed'),
+    'rename_at_dispatch': (BUTTON, "field.name='otherEntry'", 'unconfirmed'),
+    'same_name': (BUTTON, "field.name='entry'", 'filled'),
+    'other_name': (BUTTON + '<input form="other" id="query">', "document.getElementById('query').name='q'", 'filled'),
 }
 
 
@@ -59,11 +63,13 @@ class Form(Handler):
           <form id="other"></form>{CASES[case][0]}
           <script>
           const form=document.getElementById('entry'),button=()=>document.getElementById('go');
-          window.counts={{inputs:0, submits:0, withField:0}};
+          window.counts={{inputs:0, submits:0, withField:0, redirected:0}};
           form.onsubmit=e=>{{
             e.preventDefault();
             if(e.submitter===button())counts.submits++;
-            if(new FormData(form).has('entry'))counts.withField++;
+            const keys=new FormData(form);
+            if(keys.has('entry'))counts.withField++;
+            if(keys.has('otherEntry'))counts.redirected++;
           }};
           form.oninput=()=>{{counts.inputs++;form.requestSubmit(button())}};
           </script>""".encode()
@@ -91,9 +97,10 @@ def exercise(task, origin, case, purpose, marker):
 
     def present(request):
         def change():
-            assert js("(()=>{const go=document.getElementById('go');" + mutation + ";return true})()")
+            assert js("(()=>{const go=document.getElementById('go'),field=document.querySelector('[aria-label=Private]');"
+                      + mutation + ";return true})()")
 
-        if case == 'at_dispatch':
+        if case in ('at_dispatch', 'rename_at_dispatch'):
             check = relay.check_device
             changed = []
 
@@ -112,9 +119,9 @@ def exercise(task, origin, case, purpose, marker):
             outcome = request.receive('owner', 'use', marker)
         assert request.receive('owner', 'use', marker) == 'inactive'
         counts = js('window.counts')
-        assert counts['inputs'] == counts['submits'] == counts['withField'] == int(outcome == 'used')
-        assert js("!!document.querySelector('input[name=entry]').value.length") is (outcome == 'used')
-        responses.append(outcome)
+        assert counts['inputs'] == counts['submits'] == int(outcome == 'used')
+        assert js("!!document.querySelector('[aria-label=Private]').value.length") is (outcome == 'used')
+        responses.append((outcome, counts))
 
     try:
         result = prompt(task, 'owner', spec, present)
@@ -125,7 +132,11 @@ def exercise(task, origin, case, purpose, marker):
         assert marker not in json.dumps(result) and result['storage'] == 'not_requested'
         assert len(responses) == 1 and result['site_result'] == 'not_verified'
         actual = result['status']
-        assert actual == ('filled' if responses == ['used'] else responses[0])
+        outcome, counts = responses[0]
+        assert actual == ('filled' if outcome == 'used' else outcome)
+        if counts['withField'] != int(outcome == 'used') or counts['redirected']:
+            print(json.dumps(dict(purpose=purpose, case=case, actual=actual, **counts)), flush=True)
+            return False
     if actual != expected:
         print(json.dumps(dict(purpose=purpose, case=case, expected=expected, actual=actual)), flush=True)
     return actual == expected
@@ -154,7 +165,7 @@ def run(runtime):
                         results.append(exercise(task, origin, case, purpose, marker))
                     finally:
                         task.stop()
-    assert len(scans) == 1 and len(markers) == len(results) == 45
+    assert len(scans) == 1 and len(markers) == len(results) == 57
     print(json.dumps(dict(cases=len(results), passed=sum(results), failed=results.count(False), files=scans[0])))
     assert all(results)
 

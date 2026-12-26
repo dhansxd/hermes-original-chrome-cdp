@@ -29,7 +29,7 @@ def exercise(home, provider, lab, post, identity, notices, *, site_tls):
         assert status == 200
         return json.loads(body)
 
-    def scenario(path, swap, expected):
+    def scenario(path, change, expected):
         client = Task(home)
         marker = secrets.token_urlsafe(20)
         markers.add(marker)
@@ -55,12 +55,11 @@ def exercise(home, provider, lab, post, identity, notices, *, site_tls):
                 assert panel != access and relay.private_phase and not relay.clients
                 assert post(panel, 'preview', {'revision': 0}) == (200, 'hidden')
                 assert post(access, 'save', marker) == (200, 'invalid_action')
-                if swap:
-                    change = "document.getElementById('who').textContent='Other';true"
-                    done = relay.wire.call('Runtime.evaluate', dict(expression=change, returnByValue=True),
+                if change:
+                    done = relay.wire.call('Runtime.evaluate', dict(expression=change + ';true', returnByValue=True),
                                            relay.private_observer)
                     assert done['result']['value'] is True
-                assert post(access, 'use', marker) == (200, 'destination_changed' if swap else 'used')
+                assert post(access, 'use', marker) == (200, 'destination_changed' if change else 'used')
                 outcome = job.result(timeout=6)
                 assert outcome['status'] == expected and outcome['success'] == (expected == 'verified')
                 assert outcome['storage'] == 'not_requested' and not outcome.get('submits')
@@ -77,11 +76,13 @@ def exercise(home, provider, lab, post, identity, notices, *, site_tls):
         assert not provider.sessions and not provider.independent and lab.pages() == before
 
     with server(Site, tls=site_tls) as origin, ThreadPoolExecutor(1) as worker:
-        scenario('/right', False, 'verified')
-        scenario('/both', True, 'destination_changed')
-        scenario('/wrong-result', False, 'account_mismatch')
-    assert not Site.posts and len(markers) == 3
-    return dict(verified=1, changed=1, wrong_result=1, revoked=3, hidden=3, storage=0, posts=0)
+        scenario('/right', None, 'verified')
+        scenario('/both', "document.getElementById('who').textContent='Other'", 'destination_changed')
+        scenario('/both', "document.getElementById('who').remove()", 'destination_changed')
+        scenario('/both', "document.querySelector('[autocomplete=one-time-code]').name='otherEntry'", 'destination_changed')
+        scenario('/wrong-result', None, 'account_mismatch')
+    assert not Site.posts and len(markers) == 5
+    return dict(verified=1, changed=3, wrong_result=1, revoked=5, hidden=5, storage=0, posts=0)
 
 
 if __name__ == '__main__':

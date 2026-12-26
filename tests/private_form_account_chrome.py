@@ -27,6 +27,7 @@ CASES = {
     'swap': 'destination_changed',
     'external': 'destination_changed',
     'lost': 'destination_changed',
+    'added_key': 'destination_changed',
     'late': 'unconfirmed',
 }
 
@@ -99,6 +100,8 @@ def exercise(task, origin, purpose, change, marker):
                 assert js(swap)
             elif change == 'lost':
                 assert js("document.querySelector('#who').remove();true")
+            elif change == 'added_key':
+                assert js("document.querySelector('#target input:last-child').name='otherEntry';true")
             elif change == 'rerender':
                 assert js("const label=document.querySelector('#who');label.replaceWith(label.cloneNode(true));true")
             status = request.receive('test', 'use', marker)

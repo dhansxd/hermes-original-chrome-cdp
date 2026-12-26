@@ -72,14 +72,18 @@ def exercise(task, origin, marker, path, change, proof_only, expected):
             js(swap)
         elif change == 'duplicate':
             js("""document.body.insertAdjacentHTML('beforeend','<p aria-label="Account">Other</p>');true""")
-        if change == 'late':
+        elif change == 'remove':
+            js("document.getElementById('who').remove();true")
+        elif change == 'rerender':
+            js("document.getElementById('who').outerHTML=document.getElementById('who').outerHTML;true")
+        if change in ('late', 'late_remove'):
             check = relay.check_device
             changed = []
 
             def delay():
                 check()
                 if task._private_binding and not changed:
-                    js(swap)
+                    js(swap if change == 'late' else "document.getElementById('who').remove();true")
                     changed.append(True)
 
             with patch.object(relay, 'check_device', delay):
@@ -117,7 +121,9 @@ def run(runtime):
     cases = [('/right', 'none', 'verified'), ('/both', 'none', 'verified'), ('/username', 'none', 'verified'),
              ('/wrong-result', 'none', 'account_mismatch'), ('/wrong', 'none', 'before_prompt'),
              ('/right', 'swap', 'destination_changed'), ('/both', 'swap', 'destination_changed'),
-             ('/both', 'duplicate', 'destination_changed'), ('/both', 'late', 'expired')]
+             ('/both', 'duplicate', 'destination_changed'), ('/both', 'late', 'expired'),
+             ('/both', 'remove', 'destination_changed'), ('/both', 'late_remove', 'expired'),
+             ('/both', 'rerender', 'verified')]
 
     def closed(home):
         report = file_scan((home, Path(root)), markers)
@@ -137,7 +143,7 @@ def run(runtime):
                         checks.append(exercise(task, origin, marker, path, change, proof_only, expected))
                     finally:
                         task.stop()
-    assert len(markers) == len(checks) == 18 and len(scans) == 1 and not Site.posts
+    assert len(markers) == len(checks) == 24 and len(scans) == 1 and not Site.posts
     print(json.dumps(dict(cases=len(checks), passed=sum(ok for ok, _ in checks),
                           inputs=sum(count for _, count in checks), posts=Site.posts, files=scans[0])))
     assert all(ok for ok, _ in checks)
