@@ -65,6 +65,22 @@ class ChannelAuditTests(unittest.TestCase):
             with self.assertRaisesRegex(AssertionError, 'marker in test profile'):
                 file_scan((root,), [self.marker], spent=groups)
 
+    def test_navigation_index_identifies_spent_launch_without_exempting_session_access(self):
+        signed = secrets.token_urlsafe(32)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for name in ('Top Sites', 'Top Sites-journal'):
+                (root / name).write_text(signed)
+            spent = {'telegram': [signed]}
+            result = file_scan((root,), [self.marker], spent=spent)
+            self.assertEqual(result['spent_launch']['telegram'], {
+                'tested': 1, 'found': 1, 'sinks': {'navigation_index': 1},
+            })
+            check(json.dumps(result), [signed, self.marker])
+            (root / 'Top Sites').write_text(signed + self.marker)
+            with self.assertRaisesRegex(AssertionError, 'marker in test profile'):
+                file_scan((root,), [self.marker], spent=spent)
+
     def test_split_marker_in_file_detected_even_after_close(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

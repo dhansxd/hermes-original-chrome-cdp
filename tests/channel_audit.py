@@ -52,6 +52,8 @@ def _sink(path):
         return 'session'
     if path.name.startswith('History'):
         return 'history'
+    if path.name == 'Top Sites' or path.name.startswith('Top Sites-'):
+        return 'navigation_index'
     if path.parent.name == 'segmentation_platform' and path.name.startswith('ukm_db'):
         return 'local_metrics'
     return 'other'
