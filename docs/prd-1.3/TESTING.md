@@ -868,3 +868,16 @@ fresh_probe core env -u HERMES_HOME python -Bu tests/public_transfer_chrome.py "
 ```
 
 Perintah kedua membuka formulir uji Selenium dan registri IANA melalui HTTPS di proses Chrome berbeda. Hanya nilai uji dibuat sendiri; tidak menerima opsi berkas, situs, selector atau profil. Formulir Selenium tidak dikirim. Jika jaringan, struktur tabel atau tautan berubah, catat kegagalan. Jangan menyamakan klik dengan unduhan, pemilihan berkas dengan unggahan, atau unggahan dengan publikasi. Berkas diperiksa sebelum direktori sementara ditutup; keluaran hanya berupa hitungan dan status.
+
+### T25, T27, T29–T31 · Situs selesai sebelum isian dipakai
+
+Pakai fresh_probe di atas, tanpa inferensi. Perintah main diulang pada tiap pin H1–H4 dengan lingkungan pin masing-masing. Browser, CA, identitas, endpoint, data penyimpanan dan penanda hanya milik pengujian. Chrome tidak menghubungi layanan Telegram.
+
+```bash
+fresh_probe core env -u HERMES_HOME python -Bu tests/private_site_first_chrome.py "$lab/engine"
+fresh_probe core env -u HERMES_HOME python -Bu tests/mini_chrome.py "$lab/engine"
+fresh_probe main python -Bu tests/main_channels.py "$lab/engine" --exports --site-first --webkit
+fresh_probe main python -Bu tests/main_channels.py "$lab/engine" --interruptions --exports --webkit
+```
+
+Baca tiga bukti terpisah: 16 kondisi dan 7 hasil terverifikasi tanpa penyimpanan; unopened_launch_retired setelah tugas selesai sebelum klaim; lalu settled_without_input=3, site_evidence=3 dan plugin_submits=0 per pin. Pada WebKit, penampil uji menulis dua penanda, membuktikan yang pertama dibersihkan saat tersembunyi, lalu memberi sinyal bahwa yang kedua sudah diketik sebelum navigasi. Ia tidak mengklik tombol. Pada CLI jangan memulihkan gema sebelum Enter. Periksa juga matriks interupsi lama dan kedua kategori spent_launch. Tanpa --webkit, --site-first hanya pembanding penampil tautan lama di Chrome, bukan bukti Desktop macOS. Untuk mengulang kegagalan awal, gunakan arsip 200ae32 terpisah dan hanya dua berkas tests/main_channels.py dan tests/private_outcome_chrome.py dari 6887632, H3, --exports --site-first.
