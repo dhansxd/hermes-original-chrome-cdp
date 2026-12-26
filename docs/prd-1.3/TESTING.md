@@ -198,3 +198,16 @@ Untuk penghubung Main, jalankan `labrun main python tests/main_receipt.py "$lab/
 ### T42 · Pohon native tanpa jendela desktop
 
 Di lab macOS, `labrun core python tests/native_surface_chrome.py "$lab/engine"`. Memerlukan clang/AppKit dan akses AX yang **sudah ada**. Tidak meminta izin baru. File tests/ax_surface.m dikompilasi di direktori temporer dan dijalankan sebagai proses nonaktif tanpa NSWindow. Hanya memakai referensi AX uji dan Chrome dengan profil baru. Harapan: 6 penolakan, 2 Resume ditolak, nol dispatch setelah Jeda bersamaan dengan pemeriksaan terakhir, 1 permintaan notifikasi ditolak oleh Chrome headless, 0 klik di balik overlay dan 0 replay. Bukan uji dialog Chrome berjendela. Ulangi pula modal_chrome, decision_chrome, overlays_chrome, continuity_chrome dan private_boundary_chrome untuk kedua sisi interupsi.
+
+### T44–T45 · Tampilan langsung dan pengembalian kendali
+
+Gunakan host dan mesin lab di atas. Tidak menyiapkan Telegram pengguna; endpoint hanya di loopback, sertifikat dan otoritas tanda tangan sementara. Dua Chrome headless di viewport_chrome mewakili browser tugas dan klien Mini App yang berbeda. Untuk pemeriksaan visual opsional, set OC_VIEW_AUDIT=yes **hanya** di HOME lab baru. Dua file hasil tidak ditimpa dan tidak boleh dikomit. main_monitor memakai example.com, jalankan pada setiap host.
+
+```bash
+labrun core python -B -m unittest discover -s tests -p 'test_viewport.py'
+labrun core env OC_VIEW_AUDIT=yes python -Bu tests/viewport_chrome.py "$lab/engine"
+labrun core python -Bu tests/handoff_chrome.py "$lab/engine"
+main python -Bu tests/main_monitor.py "$lab/engine"
+```
+
+Periksa `view-layout.png` dan `view-private.png` di HOME core: tombol Jeda dan Stop terlihat, sasaran tugas berbeda dari tab yang dipilih, tidak ada teks penanda atau isian, visual kosong pada langkah privat. Ulangi rangkaian mini_chrome, continuity_chrome, private_boundary_chrome dan main_channels --interruptions. [Batas cakupan](G4.md).
