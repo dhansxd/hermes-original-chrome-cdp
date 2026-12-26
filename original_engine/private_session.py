@@ -599,6 +599,32 @@ _BIND = with_surfaces(r"""spec => {
   if(!first || nodes.some(n=>!n || n.form!==first.form) || new Set(nodes).size!==fields.length) return null;
   const form=first.form;
   const endpoint=form?.action;
+  // A submitter can override a POST form, even from outside it via form=.
+  // form.elements omits image inputs. Bind destinations, not button order or text.
+  const boundRoutes=new WeakMap();
+  const routes=(bind=false)=>{
+    const paths=new Set([endpoint]);
+    for(const n of document.querySelectorAll('button,input')){
+      if(n.form!==form || !['submit','image'].includes(n.type))continue;
+      const method=n.hasAttribute('formmethod')?n.formMethod:'post';
+      if(method==='dialog')continue;
+      if(method!=='post')return null;
+      let path=endpoint;
+      if(n.hasAttribute('formaction')){
+        const url=new URL(n.formAction,href);
+        if(url.origin!==spec.origin)return null;
+        path=url.href;
+        paths.add(path);
+      }
+      // The form may already offer both URLs. One button cannot silently
+      // switch to its sibling's action while the owner is answering.
+      if(bind)boundRoutes.set(n,path);
+      else if(boundRoutes.has(n) && boundRoutes.get(n)!==path)return null;
+    }
+    return paths;
+  };
+  const declared=form && routes(true);
+  if(form && !declared)return null;
   const error=()=>!!form && nodes.some(n=>n.getAttribute('aria-invalid')==='true') &&
     Array.from(form.querySelectorAll('[role=alert]')).some(n=>visible(n)&&n.textContent.trim().length);
   let wrote=false, hadError=false;
@@ -606,6 +632,10 @@ _BIND = with_surfaces(r"""spec => {
     if(location.href!==href || document.prerendering)return false;
     if(form && (!form.isConnected || form.action!==endpoint || new URL(endpoint,href).origin!==spec.origin ||
         form.method.toLowerCase()!=='post'))return false;
+    if(form){
+      const current=routes();
+      if(!current || current.size!==declared.size || [...current].some(path=>!declared.has(path)))return false;
+    }
     const associated=Array.from(document.querySelectorAll('input')).filter(n=>n.form===form);
     if(spec.purpose==='signup' && !spec.confirmation &&
        (!form || !tagged(first,'new-password') ||
