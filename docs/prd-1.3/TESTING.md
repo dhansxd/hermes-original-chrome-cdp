@@ -540,3 +540,51 @@ labrun core python -Bu tests/native_surface_chrome.py "$lab/engine"
 ```
 
 [Uji Chrome](../../tests/inspect_pause_chrome.py) memakai dua tab HTTPS lokal. Biarkan permintaan keluar melalui IPC asli, tahan pengambilan jawaban dengan Event, lalu jeda lewat panel yang memilih tampilan tab kedua. Selama jeda, verifikasi pratinjau tersembunyi, penolakan Take Over, Resume dan inspeksi tambahan. Catat tepat satu pengiriman. Lepaskan jawaban dan bandingkan pengembalian kendali untuk tujuan semula, perubahan akun lalu pemulihan, serta inspeksi eksplisit ke tab berbeda. Uji terpisah native_surface_chrome memastikan Pause yang **lebih awal** tetap mencegah pengiriman tindakan. AX memakai aplikasi uji, bukan dialog Chrome harian.
+
+### V04/V09 · Percakapan Hermes asli di lab, bukan hanya parser
+
+[main_agent_session](../../tests/main_agent_session.py) memulai AIAgent lengkap. Hanya server completion terikat loopback, distribusi model offline dan Chrome baru. Jangan memakai gateway atau token pengguna. Bagian kontrol memakai jawaban fungsi yang tetap. Bagian inferensi H3 memberi model lokal pesan sistem dan alat dari permintaan Hermes sebenarnya, pesan pengguna tetap dari main_selection dan, bila ada, riwayat pembacaan katalog. Prompt penuh bisa berbeda menurut konteks sesi dan tanggal. Tidak mengirim hasil halaman ke model.
+
+- Hanya mengirim konstanta yang **sama persis** dengan usulan: search dan describe untuk satu nama (masing-masing maksimal sekali), open mandiri dengan atau tanpa pembungkus, atau satu literal navigasi native di mode native. Dalam daftar langsung tidak ada pembungkus. Tidak mengedit argumen, menjalankan kode keluaran model, meminta perbaikan atau mencoba mesin lain. Beda tanda kutip di kode native saja dapat menggagalkan uji ini. Jika ditolak, laporkan verifikasi gagal; bukan bukti eksekusi. Uji tidak menjawab soal kualitas jawaban akhir.
+- Periksa identitas panggilan dan argumen yang **dikirim balik oleh host** sesudah tool, bukti pemilik dan halaman saat sesi masih aktif, lalu cleanup tanpa memanggil hook selesai sendiri. Body native tetap dibatasi sebagai data tidak tepercaya oleh Main. Pada permintaan terakhir endpoint memberi tanda akhir tetap, bukan penilaian oleh model.
+- [main_kept_turns](../../tests/main_kept_turns.py) memakai respons tetap dan riwayat percakapan asli, bukan inferensi. Tugas pertama menyimpan jendela. Percakapan kedua tidak bisa melihat atau melanjutkannya meski menyebut ID-nya. Pemilik awal dengan task ID baru memeriksa tab persis itu, menghadapi upaya penulis lawan yang harus diblokir, lalu menutupnya. Proses pekerja harus sudah berakhir. Periksa 11 permintaan per kasus.
+- **Situs tunggal:** https://example.com. Konteks kanal CLI, Desktop dan Telegram tidak berarti klien fisik. Pakai HOME baru per perintah dan mesin dari bagian awal dokumen. Penamaan log berikut dipakai untuk [laporan tereduksi](../../scripts/report_conversation.py). Nama direktori host pada contoh adalah empat pin H1–H4 yang sudah disiapkan di lab. `runhost` di bawah menyetel lingkungan uji bersih; pasang plugin hanya lewat discovery test_host di dalamnya.
+
+```bash
+prefix="$lab/run/full-turn"
+runhost() {
+  local pin=$1; shift
+  local temp; temp=$(mktemp -d "$lab/home/turn.XXXXXXXX")
+  mkdir -p "$temp/.hermes" "$temp/tmp" "$temp/cache" "$temp/config" "$temp/run"
+  env -i HOME="$temp" HERMES_HOME="$temp/.hermes" TMPDIR="$temp/tmp" \
+    XDG_CONFIG_HOME="$temp/config" XDG_CACHE_HOME="$temp/cache" XDG_RUNTIME_DIR="$temp/run" \
+    PATH="$lab/envs/$pin/bin:/usr/bin:/bin:/usr/sbin:/sbin" VIRTUAL_ENV="$lab/envs/$pin" \
+    LANG=en_US.UTF-8 LC_ALL=en_US.UTF-8 PYTHONNOUSERSITE=1 PYTHONDONTWRITEBYTECODE=1 \
+    TERM=dumb DO_NOT_TRACK=1 ANONYMIZED_TELEMETRY=false OC_DISPOSABLE_TEST=yes \
+    HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 nice -n 12 python -Bu "$@"
+}
+for pin in main main-new main-frozen release; do
+  runhost "$pin" tests/main_kept_turns.py "$lab/engine"
+  sources=(control)
+  if test "$pin" = main-frozen; then sources+=(qwen qwen4b); fi
+  for model in "${sources[@]}"; do
+    for exposure in catalog direct; do
+      for mode in independent native; do
+        opt=(--control)
+        if test "$model" != control; then
+          opt=(--offline "$lab/envs/inference/bin/python" "$lab/models/$model")
+        fi
+        if test "$exposure" = direct; then opt+=(--eager); fi
+        rc=0
+        runhost "$pin" tests/main_agent_session.py "$lab/engine" "$mode" "${opt[@]}" \
+           >"$prefix-$pin-$model-$exposure-$mode.log" 2>&1 || rc=$?
+        if test "$model" = control; then test "$rc" = 0; else test "$rc" = 0 || test "$rc" = 2; fi
+      done
+    done
+  done
+done
+labrun core python -B -m unittest discover -s tests -p test_conversation_results.py
+labrun core python -B scripts/report_conversation.py "$prefix" "$prefix.csv"
+```
+
+Gagal tertutup pada kontrol tidak lengkap, duplikasi, mode berubah, data di luar daftar, keberhasilan tanpa lintasan sah, kegagalan cleanup atau kegagalan utas di log. Laporan menolak menimpa berkas. Exit 2 sesudah laporan lengkap berarti ada percakapan yang tidak mencapai bukti navigasi. Ini bukan pengganti corpus V38, hitungan inferensi V38 atau tes ponsel.
