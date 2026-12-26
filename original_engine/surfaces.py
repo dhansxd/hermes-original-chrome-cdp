@@ -59,8 +59,8 @@ _SURFACES = r"""(doc=>{
   // check: a site may attach a root to an existing element without a DOM mutation.
   // No listener, cached element handles, user values or page text leave this call.
   const scopes=[doc], nodes=[];
-  const accounts=()=>scopes.flatMap(scope=>
-    [...scope.querySelectorAll('[aria-label="Account"],[aria-label="Akun"]')]);
+  const across=selector=>scopes.flatMap(scope=>[...scope.querySelectorAll(selector)]);
+  const accounts=()=>across('[aria-label="Account"],[aria-label="Akun"]');
   const protectedFields='input[type=password],input[autocomplete~=one-time-code i],'+
     'input[autocomplete~=new-password i],input[autocomplete~=current-password i],'+
     'iframe[src*="captcha" i],iframe[title*="challenge" i]';
@@ -77,10 +77,33 @@ _SURFACES = r"""(doc=>{
     if(!shadowPrivate)shadowPrivate=[...scope.querySelectorAll(protectedFields)].some(visible);
     if(!shadowLayout)shadowLayout=!!scope.querySelector('input,textarea,[contenteditable],iframe,object,embed');
   }
-  function center(n){
+  // Node.contains stops at a shadow boundary; compare the rendered ancestry instead.
+  function encloses(parent,node){
+    const visited=new Set();
+    for(let v=node;v;v=v.assignedSlot||v.parentElement||v.getRootNode().host){
+      if(visited.has(v))return false;
+      if(v===parent)return true;
+      visited.add(v);
+    }
+    return false;
+  }
+  function center(n,deep=false){
     const b=n.getBoundingClientRect();
     if(!(b.width>0&&b.height>0))return null;
     const x=b.x+b.width/2,y=b.y+b.height/2, chain=[];
+    // For stacked components the hit can be in a different root than n.
+    if(deep){
+      let hit=doc.elementFromPoint(x,y);
+      const seen=new Set();
+      while(hit?.shadowRoot){
+        if(seen.has(hit))return null;
+        seen.add(hit);
+        const child=hit.shadowRoot.elementFromPoint(x,y);
+        if(child===hit)break;
+        hit=child;
+      }
+      return hit;
+    }
     for(let scope=n.getRootNode();scope!==doc;scope=scope.host.getRootNode()){
       if(!scope.host||scope.host.shadowRoot!==scope)return null;
       chain.push(scope);
@@ -99,11 +122,12 @@ _SURFACES = r"""(doc=>{
   function front(){
     if(nodes.length===1)return nodes[0];
     if(!nodes.length || nodes.length>12)return null;
-    const top=nodes.filter(n=>n.contains(center(n)) && nodes.every(v=>
-      v===n || v.contains(n) || (!n.contains(v)&&n.contains(center(v)))));
+    const hits=nodes.map(v=>center(v,true));
+    const top=nodes.filter((n,i)=>encloses(n,hits[i]) && nodes.every((v,j)=>
+      v===n || encloses(v,n) || (!encloses(n,v)&&encloses(n,hits[j]))));
     return top.length===1?top[0]:null;
   }
-  return {nodes,title,front,center,shadowPrivate,shadowLayout,accounts,inside,parts,visible};
+  return {nodes,title,front,center,shadowPrivate,shadowLayout,accounts,inside,parts,visible,across,encloses};
 })"""
 
 

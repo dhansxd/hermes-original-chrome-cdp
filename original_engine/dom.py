@@ -40,12 +40,14 @@ DOM = with_surfaces(r"""(spec => {
     const text=n=>(n.getAttribute('aria-label')||n.innerText||'').trim();
     if(layers.shadowPrivate || find(document,'input[type=password],input[autocomplete~=one-time-code i],iframe[src*="captcha" i],iframe[title*="challenge" i]').length)
       return status('private_or_verification');
-    const proof=find(document,'h1,h2,h3,[role=heading],[role=status]').filter(n=>text(n)===spec.expect);
+    // Check the same component scopes both before a press and when confirming it.
+    const proof=layers.across('h1,h2,h3,[role=heading],[role=status]')
+      .filter(n=>layers.visible(n)&&text(n)===spec.expect);
     const modal=layers.front();
     if(modals.length&&!modal)return status('ambiguous_dialog');
     const same=modals.filter(n=>layers.title(n)===spec.area);
     if(!same.length && (!modal || spec.document)){
-      if(proof.length===1 && (!modal||modal.contains(proof[0])) && proof[0].contains(layers.center(proof[0])))
+      if(proof.length===1 && (!modal||layers.encloses(modal,proof[0])) && proof[0].contains(layers.center(proof[0])))
         return modal?{status:'verified',interruption:'dialog_pending'}:status('verified');
       return status('missing_dialog');
     }
