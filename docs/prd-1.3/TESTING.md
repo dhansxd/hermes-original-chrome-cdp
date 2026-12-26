@@ -203,6 +203,21 @@ main python tests/main_channels.py "$lab/engine" --interruptions "$lab/envs/infe
 
 Empat hasil per kanal: terverifikasi, dibatalkan, akun berbeda dan waktu habis. Termasuk pengujian akses pesaing pada hasil belum pasti. Periksa juga jumlah proses yang luput dari sampel; tidak ada klaim atas sink yang tidak bisa diperiksa.
 
+### V29–V31, V35 · Latar belakang dan kembali ke formulir
+
+Ulangi matriks interupsi di atas dengan dffaefb atau lebih baru. Harapan per host: 12 sesi, 20 penanda (8 ditinggalkan), 8 formulir kembali kosong tanpa mengubah tenggat atau sasaran, 8 pemeriksaan penyimpanan, 44 hasil hook. Gunakan direktori gambar baru dan hanya data sintetis:
+
+```bash
+mkdir -m 700 "$lab/foreground"
+labrun core python -Bu tests/private_ui_chrome.py "$lab/foreground"
+labrun core python -Bu tests/private_window.py
+for check in private_manage_chrome channel_offline_chrome mini_chrome private_boundary_chrome; do
+  labrun core python -Bu "tests/$check.py" "$lab/engine"
+done
+```
+
+Inspeksi manual 3 × 3 PNG di luar repositori. Untuk setiap jenis input, bandingkan tampilan awal, -hidden dan -returned. Saat disembunyikan tidak boleh ada tujuan, akun, formulir atau jam; saat kembali kolom harus kosong dan konteks tepat. private_window memeriksa balasan terlambat dan OTP baru. private_manage_chrome memerlukan lima konfirmasi ulang; channel_offline_chrome memisahkan lima kegagalan kanal, dua pembatalan dan dua perubahan tujuan tanpa mengisi situs. Bukan uji ponsel fisik.
+
 ### V32 · macOS, pilihan terpisah
 
 Dalam shell Bash lab di atas, gunakan `labrun core python tests/keychain_chrome.py "$lab/engine"`. Tidak termasuk discovery umum. Memerlukan lab privat, tanpa HERMES_HOME, Python tanpa -O dan izin membuat file sementara. Menggunakan Security.framework dengan dua file Keychain sementara baru, bukan Keychain pengguna. Semua nilai uji dihasilkan lokal; tidak ada argumen sandi atau data pengguna. Hasil akhir: 16 permintaan, 5 pemulihan, 1 hasil situs independen dari status simpan. Jika API tidak tersedia, jangan arahkan pengujian ke penyimpanan harian.
