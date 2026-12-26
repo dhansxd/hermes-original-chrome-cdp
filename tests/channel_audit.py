@@ -47,10 +47,35 @@ def check(data, markers):
     assert not any(x in data for x in signatures(markers)), 'private marker in observed sink'
 
 
-def file_scan(roots, markers):
+def _sink(path):
+    if 'Sessions' in path.parts:
+        return 'session'
+    if path.name.startswith('History'):
+        return 'history'
+    if path.parent.name == 'segmentation_platform' and path.name.startswith('ukm_db'):
+        return 'local_metrics'
+    return 'other'
+
+
+def file_scan(roots, markers, *, spent=None):
+    """Any input or active grant is fatal. Count spent URL artifacts separately.
+
+    Only pass spent for a closed synthetic Chrome profile. Never log filenames,
+    URLs, marker fragments or signature bytes, even on mismatch.
+    """
     checked = skipped = 0
     needles = signatures(markers)
-    overlap = max(map(len, needles))
+    assert needles
+    tickets = {}
+    hits = {}
+    for channel, values in (spent or {}).items():
+        assert channel in ('desktop', 'telegram') and values
+        hits[channel] = {}
+        for item in values:
+            assert len(item) >= 32 and item not in tickets and item not in markers
+            tickets[item] = (channel, signatures([item]))
+            hits[channel][item] = set()
+    overlap = max(len(x) for group in [needles, *(s for _, s in tickets.values())] for x in group)
     for root in roots:
         for path in root.rglob('*'):
             try:
@@ -61,11 +86,25 @@ def file_scan(roots, markers):
                     while part := stream.read(512 * 1024):
                         block = tail + part
                         assert not any(x in block for x in needles), 'marker in test profile'
+                        for key, (channel, patterns) in tickets.items():
+                            if any(x in block for x in patterns):
+                                hits[channel][key].add(_sink(path.relative_to(root)))
                         tail = block[-overlap:]
                 checked += 1
             except OSError:
                 skipped += 1
-    return dict(files_checked=checked, unreadable_files=skipped)
+    result = dict(files_checked=checked, unreadable_files=skipped)
+    if tickets:
+        assert not skipped, 'incomplete launch scan'
+        result['spent_launch'] = {
+            channel: {
+                'tested': len(items),
+                'found': sum(bool(sinks) for sinks in items.values()),
+                'sinks': dict(Counter(sink for sinks in items.values() for sink in sorted(sinks))),
+            }
+            for channel, items in hits.items()
+        }
+    return result
 
 
 def read_session_export(data, markers, events):

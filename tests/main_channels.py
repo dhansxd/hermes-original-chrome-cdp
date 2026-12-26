@@ -20,7 +20,7 @@ from queue import Queue
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest.mock import patch
-from urllib.parse import urlencode
+from urllib.parse import parse_qs, urlencode
 
 from hermes_agent.compat import install
 
@@ -104,6 +104,7 @@ def run(runtime, local_model=(), *, interruptions=False, exports=False):
         observed = markers.copy()
         audit = Audit(observed)
         flushed = {}
+        spent = {'desktop': [], 'telegram': []}
 
         def observe_claim(original):
             # Synthetic test home only. Count session grants separately from user
@@ -121,7 +122,7 @@ def run(runtime, local_model=(), *, interruptions=False, exports=False):
             return wrapper
 
         def after_close(owned_home):
-            flushed.update(file_scan((owned_home,), observed))
+            flushed.update(file_scan((owned_home,), observed, spent=spent))
 
         with (
             audit.launches(),
@@ -274,6 +275,7 @@ def run(runtime, local_model=(), *, interruptions=False, exports=False):
                                 else:
                                     if name == 'desktop':
                                         address = private_windows.get(timeout=1)
+                                        opening = address.partition('#')[2]
                                         assert notices.empty() and address.startswith('http://127.0.0.1:')
                                     else:
                                         notice = notices.get(timeout=1)
@@ -284,7 +286,9 @@ def run(runtime, local_model=(), *, interruptions=False, exports=False):
                                         public.append(notice)
                                         auth.start = notice.partition('?startapp=')[2].strip()
                                         auth.now = int(time.time())
-                                        address = surface + '/#' + urlencode({'tgWebAppData': auth.launch()})
+                                        signed = auth.launch()
+                                        opening = parse_qs(signed)['signature'][0]
+                                        address = surface + '/#' + urlencode({'tgWebAppData': signed})
                                     pane = wire.call(
                                         'Target.createTarget', dict(url=address, newWindow=True)
                                     )['targetId']
@@ -301,6 +305,7 @@ def run(runtime, local_model=(), *, interruptions=False, exports=False):
                                         return res.get('result', {}).get('value')
 
                                     wait(lambda: js("document.querySelector('form')?.hidden===false"))
+                                    spent[name].append(opening)
                                     assert pane not in task.engine.relay.owned
                                     assert js(
                                         "document.querySelector('input').type==='password' && !location.hash"
@@ -376,8 +381,11 @@ def run(runtime, local_model=(), *, interruptions=False, exports=False):
             assert denials == (6 if interruptions else 0)
             assert len(done) + storage_checks == len(markers) and storage_checks == 2 * len(cases)
             assert len(observed) == len(markers) + storage_checks
-            check_markers(json.dumps(public), observed)
-            exported = audit_exports(home, observed, audit.events) if exports else {}
+            assert all(len(group) == len(cases) for group in spent.values())
+            host_markers = observed + spent['desktop'] + spent['telegram']
+            check_markers(json.dumps(public), host_markers)
+            exported = audit_exports(home, host_markers, audit.events) if exports else {}
+            assert not file_scan((root,), host_markers)['unreadable_files']
             files = file_scan((root, lab.data), observed)
             results = audit.finish(
                 local_model, cases=3 * len(cases), events=8 * len(cases) + 2 * denials, native=denials
@@ -400,6 +408,7 @@ def run(runtime, local_model=(), *, interruptions=False, exports=False):
                     markers=len(markers),
                     session_grants=len(observed) - len(markers),
                     closed_chrome_files=flushed['files_checked'],
+                    spent_launch=flushed['spent_launch'],
                     **files,
                     **exported,
                     **results,

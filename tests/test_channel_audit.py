@@ -28,6 +28,40 @@ class ChannelAuditTests(unittest.TestCase):
                 with self.subTest(offset=offset, encoding=encode.__name__), self.assertRaises(AssertionError):
                     check(data, [self.marker])
 
+    def test_spent_url_evidence_deduplicates_tickets_and_never_exempts_private_data(self):
+        local, signed, absent = (secrets.token_urlsafe(32) for _ in range(3))
+        groups = {'desktop': [local, absent], 'telegram': [signed]}
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / 'Sessions').mkdir()
+            (root / 'segmentation_platform').mkdir()
+            # Split the longer signature across the scanner's block boundary.
+            data = b'.' * (512 * 1024 - 60) + signed.encode('utf-16le')
+            for name in ('one', 'two'):
+                (root / 'Sessions' / name).write_bytes(data)
+            (root / 'History-wal').write_text(local)
+            (root / 'segmentation_platform' / 'ukm_db').write_bytes(base64.b64encode(local.encode()))
+            extra = root / 'other'
+            extra.write_text(signed)
+            result = file_scan((root,), [self.marker], spent=groups)
+            self.assertEqual(result['files_checked'], 5)
+            self.assertEqual(
+                result['spent_launch'],
+                {
+                    'desktop': {'tested': 2, 'found': 1, 'sinks': {'history': 1, 'local_metrics': 1}},
+                    'telegram': {'tested': 1, 'found': 1, 'sinks': {'session': 1, 'other': 1}},
+                },
+            )
+            check(json.dumps(result), [local, signed, absent])
+            for invalid in ({'desktop': [local, local]}, {'desktop': [local], 'telegram': [local]}):
+                with self.assertRaises(AssertionError):
+                    file_scan((root,), [self.marker], spent=invalid)
+            with self.assertRaises(AssertionError):
+                file_scan((root,), [local], spent=groups)
+            extra.write_text(signed + self.marker)
+            with self.assertRaisesRegex(AssertionError, 'marker in test profile'):
+                file_scan((root,), [self.marker], spent=groups)
+
     def test_split_marker_in_file_detected_even_after_close(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

@@ -57,7 +57,12 @@ class Lab:
 
 @contextmanager
 def browser(*, initialized=False, public_example=False, public_iana=False, local_cert_pin=None, profile=None,
-            paired=False, after_close=None):
+            paired=False, after_close=None, recover=None, abrupt=False):
+    if abrupt and recover is None:
+        raise ValueError('Abrupt exit requires a recovery probe')
+    if recover is not None and (not __debug__ or sys.platform != 'darwin' or not callable(recover)
+                                or not initialized or public_example or public_iana or paired or profile):
+        raise ValueError('Recovery requires a local-only disposable Chrome')
     if paired and (initialized or profile):
         raise ValueError('Paired test requires two fresh test profiles')
     if profile not in (None, 'Default', 'Profile 1'):
@@ -107,31 +112,52 @@ def browser(*, initialized=False, public_example=False, public_iana=False, local
                 raise RuntimeError('Chrome did not initialize both test profiles')
             state['profile'].update(last_active_profiles=list(profiles), show_picker_on_startup=False)
             local.write_text(json.dumps(state))
-        proc = launch(restore=paired)
-        try:
-            until = time.monotonic() + 20
-            port_file = data / 'DevToolsActivePort'
-            while not port_file.is_file():
-                if proc.poll() is not None or time.monotonic() > until:
-                    raise RuntimeError('disposable Chrome did not start')
-                time.sleep(.05)
-            port, path = port_file.read_text().splitlines()[:2]
-            lab = Lab(data, 'ws://127.0.0.1:' + str(int(port)) + path)
+
+        @contextmanager
+        def running(restore, restart=False):
+            proc = launch(restore=restore)
             try:
-                yield lab
-            finally:
-                lab.control.close()
-        finally:
-            if proc.poll() is None:
-                proc.terminate()
+                until = time.monotonic() + 20
+                port_file = data / 'DevToolsActivePort'
+                while not port_file.is_file():
+                    if proc.poll() is not None or time.monotonic() > until:
+                        raise RuntimeError('disposable Chrome did not start')
+                    time.sleep(.05)
+                port, path = port_file.read_text().splitlines()[:2]
+                lab = Lab(data, 'ws://127.0.0.1:' + str(int(port)) + path)
                 try:
-                    proc.wait(timeout=10)
-                except subprocess.TimeoutExpired:
-                    proc.kill()
-                    proc.wait()
-        if after_close is not None:
-            assert proc.poll() is not None and home == data.parent and home.parent == Path('/tmp').resolve()
-            after_close(home)
+                    yield lab
+                    if restart and abrupt:
+                        # Only the Popen we just created, never a PID from the OS or a profile.
+                        assert proc.args[1] == '--user-data-dir=' + str(data)
+                        assert data.resolve().parent == home and proc.poll() is None
+                        proc.kill()
+                        status = proc.wait(timeout=10)
+                        assert status == -9
+                    elif restart:
+                        lab.control.call('Browser.close')
+                        status = proc.wait(timeout=10)
+                        assert status == 0
+                finally:
+                    lab.control.close()
+            finally:
+                if proc.poll() is None:
+                    proc.terminate()
+                    try:
+                        proc.wait(timeout=10)
+                    except subprocess.TimeoutExpired:
+                        proc.kill()
+                        proc.wait()
+            if after_close is not None:
+                assert proc.poll() is not None and home == data.parent and home.parent == Path('/tmp').resolve()
+                after_close(home)
+
+        with running(paired, restart=recover is not None) as lab:
+            yield lab
+        if recover is not None:
+            (data / 'DevToolsActivePort').unlink(missing_ok=True)
+            with running(True) as fresh:
+                recover(fresh)
 
 
 class Handler(BaseHTTPRequestHandler):
