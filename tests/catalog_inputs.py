@@ -19,13 +19,13 @@ def digest(value):
     return hashlib.sha256(json.dumps(value).encode()).hexdigest()
 
 
-def capture(client, mode, tools, channel):
+def capture(client, mode, tools, channel, *, eager=False):
     replies = (
         [
             dict(name='tool_search', arguments={'queries': [TOOL]}),
             dict(name='tool_describe', arguments={'names': [TOOL]}),
         ]
-        if mode == 'independent'
+        if mode == 'independent' and not eager
         else []
     )
     stamps = {}
@@ -51,15 +51,19 @@ def capture(client, mode, tools, channel):
 
     row = measure(client, mode, tools, observe, channel)
     assert row['calls'] == [r['name'] for r in replies] + ['invalid'] and not row['writer']
+    assert ('tool_call' in row['visible']) != eager
+    assert (TOOL in row['visible']) == (eager and mode == 'independent')
     return stamps
 
 
-def run(mode, root):
+def run(mode, root, *, eager=False):
     if not __debug__ or os.environ.get('OC_DISPOSABLE_TEST') != 'yes':
         raise ValueError('requires isolated test HOME')
     with TemporaryDirectory() as tmp:
         home = Path(tmp) / 'host'
-        with test_host(home, root, settings=dict(execution_mode=mode), discover=True) as provider:
+        with test_host(
+            home, root, settings=dict(execution_mode=mode), discover=True, eager=eager
+        ) as provider:
             for tools in (
                 [['browser'], ['browser', 'terminal']] if mode == 'independent' else [['browser', 'terminal']]
             ):
@@ -68,18 +72,22 @@ def run(mode, root):
                     client = Task(home)
                     token = set_session_vars(session_id=client.id, session_key=client.id, **route)
                     try:
-                        stamps[channel] = capture(client, mode, tools, channel)
+                        stamps[channel] = capture(client, mode, tools, channel, eager=eager)
                     finally:
                         clear_session_vars(token)
                         client.end()
                     assert not provider.sessions and not provider.independent
                 assert all(s == stamps['cli'] for s in stamps.values()), 'different inputs across channels'
-                print(json.dumps(dict(mode=mode, tools=tools, **stamps['cli'])))
+                result = dict(mode=mode, tools=tools, **stamps['cli'])
+                if eager:
+                    result['exposure'] = 'direct'
+                print(json.dumps(result))
 
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
     parser.add_argument('mode', choices=['native', 'independent'])
     parser.add_argument('--source', type=Path, default=Path(__file__).resolve().parents[1])
+    parser.add_argument('--eager', action='store_true')
     args = parser.parse_args()
-    run(args.mode, args.source.resolve())
+    run(args.mode, args.source.resolve(), eager=args.eager)

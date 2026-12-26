@@ -441,3 +441,37 @@ main python tests/main_public_catalog.py "$lab/engine" --eager
 ```
 
 [Penguji](../../tests/main_public_catalog.py) memanggil aksi tetap lewat dispatcher, menguji lagi setelah pemuatan ulang plugin dalam proses yang sama, serta memeriksa jumlah dan status kontrol lewat capabilities. Periksa URL, judul dan pertambahan riwayat tepat satu pada setiap navigasi. Tautan ketiga harus berada di bawah layar saat mulai. Bila halaman berubah atau label menjadi ambigu, jangan mengganti tujuan secara otomatis. Situs tidak dipakai untuk corpus pemilihan alat.
+
+### V38 · Reproduksi terpisah untuk daftar langsung dan panjang masukan
+
+Syarat sama dengan corpus di atas. Jalankan di H3, tanpa mengganti konfigurasi host aktif. A menggunakan direktori model qwen dan acuan NESTED-06. Ulangi B dengan qwen4b dan acuan CURRENT-4B. Jangan berbagi prefix. Hanya pengujian main_selection di bawah yang memerlukan mesin dan akses ke example.com, dengan direktori data baru. Uji offline tidak menjalankan argumen keluaran model.
+
+```bash
+m=qwen
+trace=docs/prd-1.3/SELECTION-NESTED-06.csv
+py="$lab/envs/inference/bin/python"
+weights="$lab/models/$m"
+prefix="$lab/run/direct-$m"
+for mode in native independent; do
+  main python tests/catalog_inputs.py "$mode"
+  main python tests/catalog_inputs.py "$mode" --eager
+  main env HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 nice -n 12 python -Bu tests/probe_visible.py \
+    "$py" "$weights" "$mode" visible --reuse-model --eager >"$prefix-$mode.log" 2>&1
+done
+rc=0
+labrun core python -B scripts/report_visible.py "$prefix" "$prefix.csv" --eager || rc=$?
+echo "V38 direct: $rc"
+test "$rc" = 0 || test "$rc" = 2
+main env HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 python -Bu tests/measure_selection_context.py \
+  "$py" "$weights" "$trace" "$lab/run/cost-$m.csv"
+for mode in native independent; do
+  main python -Bu tests/main_selection.py "$lab/engine" "$mode" --eager --control
+  rc=0
+  main env HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 python -Bu tests/main_selection.py \
+    "$lab/engine" "$mode" --eager --offline "$py" "$weights" || rc=$?
+  echo "V04 direct $mode: $rc"
+  test "$rc" = 0 || test "$rc" = 2
+done
+```
+
+Periksa tiga ringkasan dan CSV baru untuk V38; V04 membutuhkan tiga hasil native dan enam hasil mandiri, semua cleanup benar. Exit 2 karena kegagalan argumen CLI bukan skor. [Pengukur konteks](../../tests/measure_selection_context.py) hanya memuat tokenizer. Dari trace katalog yang lengkap, bangun kembali urutan pencarian yang betul-betul diterima sebelum usulan terakhir. Tidak mengeksekusi usulan terakhir atau memutar ulang teks bebas. Periksa masukan melalui hash panduan, skema dan jawaban katalog di tiga kanal. Untuk daftar langsung harus ada satu putaran tanpa pencarian. Cocokkan mode, seri, nomor, kelompok dan kanal per baris. Panjang konteks dihitung atas template model lokal, bukan jumlah token jawaban atau biaya produksi.
