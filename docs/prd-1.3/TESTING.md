@@ -76,6 +76,32 @@ labrun core python scripts/report_choice.py "$prefix" "$lab/SELECTION.csv"
 
 Tiga korpus terpisah, 30 permintaan per kombinasi. Varied: tests/selection-id.json dibekukan dengan SHA-256 64f87a016e16d17daa41a806a9855b68d49d71d767dc331480c72c42cc15c5ae. Urutan kategori 10 paket, 10 kontrol dan 10 DOM. Konteks sesi host dirotasi Desktop/CLI/Telegram, masing-masing 10. Ini menguji skema dan bagian instruksi provider yang disediakan host, bukan klien fisik, seluruh prompt percakapan, kredensial atau pengiriman pesan. Nama alat pertama dihitung persis, tanpa menerjemahkan helper atau mencoba ulang. Ukuran tambahan shape_and_url: mandiri mengusulkan open atau new_tab dengan URL yang diminta dan tanpa aksi lain; native menyertakan URL di code yang dapat diurai sebagai Python. Bukan pengujian kebenaran kode atau keberhasilan navigasi. Program uji pilihan tidak mengeksekusi keluaran model.
 
+### V36 · Perubahan versi di satu lingkungan uji
+
+Gunakan shell dan `labrun` awal. Kedua pohon sumber berada di luar repositori plugin. Siapkan cache dengan [uv sync](https://docs.astral.sh/uv/reference/cli/#uv-sync) menggunakan versi Python uji yang sama, lalu jalankan matriks. Unduhan wheel mesin memerlukan akses ke PyPI; pemasangan dari wheelhouse dan pergantian host berikutnya offline. Jangan arahkan cache ke penyimpanan pengguna.
+
+```bash
+mkdir -p "$lab/archives"
+for tag in release main-frozen; do
+  case "$tag" in
+    release) ref=4f19896848cf7d09d934ec99c12f1c2e6c7de6ec ;;
+    main-frozen) ref=d790f951673bc420ee17a1b6800f20334223b5e2 ;;
+  esac
+  tree="$lab/archives/$tag"
+  mkdir "$tree"
+  curl -qfsSL "https://codeload.github.com/NousResearch/hermes-agent/tar.gz/$ref" |
+    tar -xf - -C "$tree" --strip-components=1
+  printf '%s\n' "$ref" > "$tree.pin"
+  UV_PROJECT_ENVIRONMENT="$lab/seed-$tag" UV_CACHE_DIR="$lab/cache" uv sync \
+    --project "$tree" --frozen --no-dev --extra telegram --python 3.14
+done
+labrun core python -m unittest discover -s tests -p 'test_runtime_recovery.py'
+labrun core python tests/distribution_lifecycle.py
+labrun core python tests/upgrade_path.py "$lab/archives" "$(command -v uv)" "$lab/cache"
+```
+
+Uji memeriksa pin, hash lock dan satu berkas sumber pembeda pada tiap host. Jalankan dari revisi pengembangan yang bersih: salinan uji memakai berkas terlacak Git dari worktree. Status pemindai instalasi terpisah di [G5](G5.md).
+
 ### V38 · Read and reversible draft at an isolated loopback site
 
 Run sequentially on H1. A new test-only Hermes home opts into local development URLs for the disposable server only during this test. No changes to product or daily settings. This is not the public site or installer test. Chrome is isolated with external DNS disabled. Only three exact reviewed native scripts can be approved. The test controller handles navigation and teardown directly; the plugin performs the measured read and save. No model, existing account or production site. The intermediate pin measures the behavior before client reuse.

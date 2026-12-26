@@ -17,8 +17,24 @@ from urllib.request import urlopen
 from .harness import EngineError
 
 LOCK = Path(__file__).with_name('wheels.json')
-PIN = hashlib.sha256(LOCK.read_bytes()).hexdigest()
+try:
+    PIN = hashlib.sha256(LOCK.read_bytes()).hexdigest()
+except OSError:
+    # A damaged/missing optional runtime must not prevent native provider import.
+    PIN = None
 _FORMAT = 1
+
+
+def _lock_bytes():
+    # A host process can outlive an in-place plugin update. Never build the new
+    # wheel set under the old module's pin, or publish from stale code.
+    try:
+        data = LOCK.read_bytes()
+    except OSError:
+        raise EngineError('engine_lock_unavailable') from None
+    if hashlib.sha256(data).hexdigest() != PIN:
+        raise EngineError('engine_lock_changed')
+    return data
 
 
 def _check_root(root):
@@ -38,7 +54,7 @@ def _artifacts():
             or sys.implementation.name != 'cpython' or sys.version_info.minor not in range(11, 15)):
         raise EngineError('unsupported_runtime_platform')
     tag = 'cp3' + str(sys.version_info.minor)
-    for record in json.loads(LOCK.read_text()):
+    for record in json.loads(_lock_bytes()):
         files = [f for f in record['files'] if f['name'].endswith(
             ('-py3-none-any.whl', f'-{tag}-{tag}-macosx_11_0_arm64.whl'))]
         if len(files) != 1 or not record['license']:
@@ -52,7 +68,10 @@ def _download(wheel, folder, offline):
         raise EngineError('invalid_wheel_name')
     dest = folder / name
     if offline is not None:
-        source = (Path(offline) / name).open('rb')
+        try:
+            source = (Path(offline) / name).open('rb')
+        except FileNotFoundError:
+            raise EngineError('wheel_missing') from None
     elif wheel['url'].startswith('https://files.pythonhosted.org/'):
         source = urlopen(wheel['url'], timeout=30)
     else:
@@ -114,6 +133,7 @@ def _publish(root, data):
             json.dump(data, output, sort_keys=True)
             output.flush()
             os.fsync(output.fileno())
+        _lock_bytes()
         os.replace(name, root / 'active.json')
     finally:
         Path(name).unlink(missing_ok=True)
@@ -193,18 +213,36 @@ class Distribution:
         return None
 
     def python(self):
+        _lock_bytes()
         item = self._read().get('current')
         self._descriptor(item)
         if item['lock'] != PIN:
             raise EngineError('engine_upgrade_required')
-        return self._verify(item)
+        python = self._verify(item)
+        _lock_bytes()
+        return python
+
+    def _activate(self, item, before):
+        # A rebuild of B after upgrading A -> B must preserve both the latest
+        # intact B and one known A. Never search unrecorded directories.
+        history = [entry for name in ('current', 'previous', 'other_lock')
+                   if isinstance((entry := before.get(name)), dict) and entry.get('slot') != item['slot']]
+        previous = self._intact(*history)
+        data = dict(format=_FORMAT, current=item, previous=previous)
+        if previous and previous['lock'] == item['lock']:
+            other = self._intact(*(entry for entry in history if entry.get('lock') != item['lock']))
+            if other:
+                data['other_lock'] = other
+        _publish(self.root, data)
 
     def install(self, *, offline=None, rebuild=False):
         with self._write():
+            _lock_bytes()
             before = self._read()
             old = before.get('current')
             if old and old.get('lock') == PIN and not rebuild:
                 self._verify(old)
+                _lock_bytes()
                 return 'already_current'
             slot = self.root / uuid.uuid4().hex
             slot.mkdir(mode=0o700)
@@ -213,8 +251,7 @@ class Distribution:
                     _build(slot, Path(scratch), offline)
                 new = dict(slot=slot.name, lock=PIN, digest=_digest(slot))
                 self._verify(new)
-                previous = self._intact(old, before.get('previous'))
-                _publish(self.root, dict(format=_FORMAT, current=new, previous=previous))
+                self._activate(new, before)
             except BaseException:
                 # Never delete a published slot, including a signal just after replace().
                 if self._read().get('current', {}).get('slot') != slot.name:
@@ -224,11 +261,17 @@ class Distribution:
 
     def rollback(self):
         with self._write():
+            _lock_bytes()
             before = self._read()
             previous = before.get('previous')
+            self._descriptor(previous)
+            if previous['lock'] != PIN:
+                other = before.get('other_lock')
+                if not isinstance(other, dict) or other.get('lock') != PIN:
+                    raise EngineError('engine_rollback_requires_matching_lock')
+                previous = other
             self._verify(previous)
-            next_backup = self._intact(before.get('current'))
-            _publish(self.root, dict(format=_FORMAT, current=previous, previous=next_backup))
+            self._activate(previous, before)
             return 'rolled_back'
 
     def status(self):

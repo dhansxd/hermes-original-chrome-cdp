@@ -21,17 +21,20 @@ NAVIGATION_TIMEOUT = r'Page\.navigate timed out\b|_IPCResponseTimeout: Page\.nav
 
 
 @contextmanager
-def test_host(home, source, *, settings=None):
-    home.mkdir()
-    (home / 'config.yaml').write_text('''browser:
+def test_host(home, source, *, settings=None, reuse=False):
+    config = '''browser:
   cloud_provider: original-chrome-default
   auto_local_for_private_urls: false
 plugins:
   enabled: [original-chrome-default]
-''')
+'''
     if settings:
-        with (home / 'config.yaml').open('a') as stream:
-            stream.write('  entries:\n    ' + PLUGIN + ':\n      settings: ' + json.dumps(settings) + '\n')
+        config += '  entries:\n    ' + PLUGIN + ':\n      settings: ' + json.dumps(settings) + '\n'
+    if reuse:
+        assert (home / 'config.yaml').read_text() == config
+    else:
+        home.mkdir()
+        (home / 'config.yaml').write_text(config)
     with set_hermes_home_override(home):
         discover_builtin_tools()
         native = {}

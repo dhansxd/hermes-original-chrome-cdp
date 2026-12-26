@@ -1,11 +1,13 @@
 """A deliberate repair must preserve the previous *working* runtime for rollback."""
 
+import hashlib
 import json
 import os
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from contextlib import contextmanager
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -35,6 +37,116 @@ class RecoveryTests(unittest.TestCase):
         b = self.runtime.python()
         self.assertNotEqual(a, b)
         return a, b
+
+    @contextmanager
+    def next_release(self):
+        lock = self.home / 'next.json'
+        lock.write_bytes(distribution.LOCK.read_bytes() + b'\n')
+        with (
+            patch.object(distribution, 'LOCK', lock),
+            patch.object(distribution, 'PIN', hashlib.sha256(lock.read_bytes()).hexdigest()),
+        ):
+            yield lock
+
+    def test_old_process_cannot_load_another_releases_artifacts(self):
+        lock = self.home / 'next.json'
+        lock.write_bytes(distribution.LOCK.read_bytes() + b'\n')
+        self.runtime.install()
+        with patch.object(distribution, 'LOCK', lock):
+            with self.assertRaisesRegex(EngineError, 'engine_lock_changed'):
+                list(distribution._artifacts())
+            self.assertEqual(self.runtime.status(), 'engine_lock_changed')
+            with self.assertRaisesRegex(EngineError, 'engine_lock_changed'):
+                self.runtime.install()
+
+    def test_missing_lock_cannot_publish_or_forget_previous(self):
+        self.two_slots()
+        old = (self.root / 'active.json').read_bytes()
+        with patch.object(distribution, 'LOCK', self.home / 'missing.json'):
+            self.assertEqual(self.runtime.status(), 'engine_lock_unavailable')
+            for action in (self.runtime.rollback, self.runtime.install):
+                with self.assertRaisesRegex(EngineError, 'engine_lock_unavailable'):
+                    action()
+        self.assertEqual((self.root / 'active.json').read_bytes(), old)
+
+    def test_missing_offline_artifact_never_falls_back_to_network(self):
+        wheel = {'name': 'runtime-1-py3-none-any.whl'}
+        with patch.object(distribution, 'urlopen', side_effect=AssertionError):
+            with self.assertRaisesRegex(EngineError, '^wheel_missing$'):
+                distribution._download(wheel, self.home, self.home / 'offline')
+
+    def test_unverified_alternate_is_not_selected(self):
+        self.runtime.install()
+        a = self.runtime.python()
+        with self.next_release():
+            self.two_slots()
+        a.unlink()
+        old = (self.root / 'active.json').read_bytes()
+        with self.assertRaisesRegex(EngineError, 'runtime_integrity_error'):
+            self.runtime.rollback()
+        self.assertEqual((self.root / 'active.json').read_bytes(), old)
+
+    def test_lock_switch_during_slot_verification_requires_reload(self):
+        self.runtime.install()
+        lock = self.home / 'mounted.json'
+        saved = distribution.LOCK.read_bytes()
+        verify = self.runtime._verify
+
+        def switch(item):
+            result = verify(item)
+            lock.write_bytes(saved + b'\n')
+            return result
+
+        with patch.object(distribution, 'LOCK', lock), patch.object(self.runtime, '_verify', switch):
+            for op in (self.runtime.python, self.runtime.install):
+                with self.subTest(op=op.__name__):
+                    lock.write_bytes(saved)
+                    with self.assertRaisesRegex(EngineError, 'engine_lock_changed'):
+                        op()
+
+    def test_lock_switch_during_build_does_not_publish_a_mixed_slot(self):
+        self.runtime.install()
+        pointer = self.root / 'active.json'
+        baseline = pointer.read_bytes()
+        with self.next_release() as lock:
+
+            def replace_release(*args):
+                self.build(*args)
+                lock.write_bytes(b'[]')
+
+            with patch.object(distribution, '_build', replace_release):
+                with self.assertRaisesRegex(EngineError, 'engine_lock_changed'):
+                    self.runtime.install()
+        self.assertEqual(pointer.read_bytes(), baseline)
+        self.assertEqual(self.runtime.status(), 'ready')
+
+    def test_cross_release_rollback_requires_matching_plugin_and_keeps_active_usable(self):
+        self.runtime.install()
+        a = self.runtime.python()
+        with self.next_release():
+            self.runtime.install()
+            b = self.runtime.python()
+            with self.assertRaisesRegex(EngineError, 'engine_rollback_requires_matching_lock'):
+                self.runtime.rollback()
+            self.assertEqual(self.runtime.python(), b)
+        self.assertEqual(self.runtime.status(), 'engine_upgrade_required')
+        self.assertEqual(self.runtime.rollback(), 'rolled_back')
+        self.assertEqual(self.runtime.python(), a)
+
+    def test_same_release_rebuild_and_rollback_keep_distinct_release_selectable(self):
+        self.runtime.install()
+        a = self.runtime.python()
+        with self.next_release():
+            self.runtime.install()
+            b = self.runtime.python()
+            self.runtime.install(rebuild=True)
+            self.assertEqual(self.runtime.rollback(), 'rolled_back')
+            self.assertEqual(self.runtime.python(), b)
+        self.assertEqual(self.runtime.rollback(), 'rolled_back')
+        self.assertEqual(self.runtime.python(), a)
+        with self.next_release():
+            self.assertEqual(self.runtime.rollback(), 'rolled_back')
+            self.assertEqual(self.runtime.python(), b)
 
     def test_missing_dependency_repair_retains_older_healthy_slot(self):
         a, b = self.two_slots()
