@@ -1056,3 +1056,18 @@ fresh_probe main python -Bu tests/main_panel_stop.py "$lab/engine"
 ```
 
 Per pin: 112 tes unit pada 0fcba46, lima Stop, 15 tab ditutup sebelum akhir giliran, lima sesi sejawat tetap dapat digunakan, 20 permintaan terlambat ditolak. Satu penutupan yang sengaja dibuat gagal **harus** menghasilkan satu peringatan cleanup sebelum sukses di hook akhir. Periksa `cleanup_recovered=1`, `kept_deferred=1` dan exit 0. Jangan hitung cleanup pada teardown sebagai sukses Stop dini. [Hasil dan batas](G4.md#stop-sebelum-giliran-hermes-berakhir).
+
+### V29 V30 V35 dan V43 · Waktu isian
+
+Dari root pengembangan, dengan HOME baru per perintah dan lingkungan uji yang sudah disiapkan. Tidak mengubah waktu perangkat atau menghubungi bot Telegram.
+
+```bash
+for scenario in private_expiry_chrome telegram_visibility telegram_relaunch telegram_gestures private_window private_redirect_chrome desktop_webkit telegram_launch_boundary; do
+  fresh_probe core python -Bu "tests/$scenario.py" || exit 1
+done
+# Masing-masing pin H1–H4:
+fresh_probe main python -B -c 'from hermes_agent.compat import install; install(); import sys, unittest; sys.path.insert(0, "tests"); unittest.main(module=None)' test_private_channels test_private_management test_private_identity test_continuity test_viewport
+fresh_probe main python -Bu tests/main_channels.py "$lab/engine" --interruptions --exports --webkit --telegram-adapter
+```
+
+Pada f2c731e, minta delapan hasil true dan 16 penanda berbeda di `private_expiry_chrome`. Pengujian menggunakan waktu nyata dengan jam kalender tiruan hanya di tab uji untuk dua kondisi per jalur. Bedakan hasil pemeriksaan editor, laporan sisa tanda tangan URL dan kegagalan membaca berkas. Exit 0 pada pengukuran jejak tidak berarti V35 lulus. [Hasil pada empat pin](G5.md#jejak-privasi-setelah-perbaikan-tenggat).
