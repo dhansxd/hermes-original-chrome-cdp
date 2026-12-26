@@ -274,6 +274,8 @@ main python -Bu tests/main_selection.py "$lab/engine" "$mode" --offline "$python
 
 ### V29–V30, V35 · Tiket Desktop dan event observer
 
+**Perubahan sejak 140ca99:** tanpa `--webkit`, main_channels memakai tautan Desktop pembanding lama. Gunakan `--interruptions --exports --webkit` untuk jendela privat Mac yang sekarang. Lihat protokol Desktop WebKit di akhir.
+
 Sejak 8a4e0e0, jalankan kembali private_window, channel_offline_chrome, mini_chrome, private_restart, private_manage_chrome, private_boundary_chrome, continuity_chrome dan main_channels --interruptions dengan prosedur di atas. Unit: test_private_channels dan test_channel_audit. Gunakan data buatan saja. Jendela kedua wajib ditolak dan jendela pertama masih bisa membatalkan; perubahan akun sebelum pembukaan Mini App menghasilkan destination_changed tanpa formulir aktif.
 
 Selain 20 penanda, pemeriksa mengamati delapan akses sesi hasil penukaran di memori proses uji, tanpa mencetak nilai. Jangan menghitung tiket pembuka sebagai sesi; pada Telegram hanya bagian rahasia setelah pemisah yang diperiksa, bukan ID tautan yang sengaja diumumkan. Harapan per pin: 44 panggilan mandiri terpasangkan pada on_tool_start, post_tool_call dan transform_tool_result melalui ID yang sama; 6 penolakan native berstatus blocked **hanya** pada post_tool_call. Total 138 event hermes.observer.v1. Tidak ada pengiriman telemetry ke layanan luar.
@@ -712,3 +714,18 @@ main python -Bu tests/main_channels.py "$lab/engine" --interruptions --exports -
 macOS, profil dan identitas buatan saja, tanpa model. private_loss_chrome tidak menerima PID, jalur profil atau alamat eksternal. Penampil uji Chrome yang baru dibuat dipaksa berhenti pada dua dari empat kondisi; pengendali memeriksa exit, data sementara dan pemulihan dokumen. Prosedur tidak mengaktifkan pelaporan crash.
 
 Baca **dua hasil berbeda**: raw_markers untuk input dan akses formulir; spent_launch untuk tiket pembuka yang telah ditukar. found menghitung tiap tiket satu kali, walaupun ada di beberapa berkas. Jumlah di sinks dapat melebihi found. Laporkan jejak pembuka di V35 meski uji pemulihan tab dan penolakan pengulangan lulus. ephemeral-viewer hanya alat pembanding, bukan fitur pembuka Desktop atau Telegram.
+
+### T25/T30/T35 · Desktop WebKit, bukan pembanding tautan
+
+macOS dengan sesi grafis, AppKit, WebKit dan /usr/bin/osascript. HOME dan TMPDIR baru untuk tiap perintah. Gunakan labrun dan main dari bagian awal, tanpa gateway, profil aktif, akun, pengiriman ke Telegram atau model.
+
+```bash
+labrun core python -B -m unittest discover -s tests -p test_desktop_view.py
+labrun core python -Bu tests/desktop_webkit.py
+# H1–H4, satu lingkungan baru per pin
+main python -Bu tests/main_channels.py "$lab/engine" --interruptions --exports --webkit
+# H3, kontrol terpisah dengan penampil Telegram sekali pakai
+main python -Bu tests/main_channels.py "$lab/engine" --interruptions --exports --webkit --ephemeral-viewer
+```
+
+Penampil khusus uji memuat salinan peluncur dengan kontrol tetap: mencegah aktivasi dan input desktop, memeriksa tampilan form serta pergantian visibilitas, dan menghentikan satu proses penampil khusus pada kasus loss. Produsen dan penerima nilai uji bersifat sintetis. Periksa 11 hasil, klaim unik, folder penampil dihapus, tidak ada konsumsi saat status tidak sah. Kasus per host: 12 sesi, 4 jendela WebKit, 4 formulir Mini App Chrome, 4 CLI. Empat pemeriksaan Undo/Redo adalah milik Chrome. spent_launch.desktop.found harus nol. Jangan memperlakukan hasil penampil sekali pakai Telegram sebagai implementasi produk, bukti perilaku HP atau izin membuka input di profil biasa.
