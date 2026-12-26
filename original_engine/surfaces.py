@@ -58,25 +58,49 @@ _SURFACES = r"""(doc=>{
   // Open components are separate selector scopes. Walk host links anew at each
   // check: a site may attach a root to an existing element without a DOM mutation.
   // No listener, cached element handles, user values or page text leave this call.
-  const scopes=[doc], nodes=[];
+  const scopes=[doc], nodes=[], embeds=[], visited=new Set([doc]);
   const across=selector=>scopes.flatMap(scope=>[...scope.querySelectorAll(selector)]);
   const accounts=()=>across('[aria-label="Account"],[aria-label="Akun"]');
   const protectedFields='input[type=password],input[autocomplete~=one-time-code i],'+
     'input[autocomplete~=new-password i],input[autocomplete~=current-password i],'+
     'iframe[src*="captcha" i],iframe[title*="challenge" i]';
   let shadowPrivate=false, shadowLayout=false;
-  for(const scope of scopes){
+  const candidates=dialogs+','+other;
+  function collect(scope,roots){
     const walker=doc.createTreeWalker(scope,1);
     for(let host=walker.nextNode();host;host=walker.nextNode()){
       const root=host.shadowRoot;
       if(root && root.host===host && !host.closest('[hidden],[inert],[aria-hidden=true]'))
-        scopes.push(root);
+        roots.push(root);
+      if((host.localName==='iframe'||host.localName==='frame') && visible(host)){
+        const child=host.contentDocument;
+        if(!child||visited.has(child))continue;
+        const b=host.getBoundingClientRect();
+        if(b.width>0&&b.height>0){
+          visited.add(child);
+          embeds.push(child);
+        }
+      }
     }
-    for(const n of scope.querySelectorAll(dialogs+','+other))if(isSurface(n))nodes.push(n);
+  }
+  for(const scope of scopes){
+    collect(scope,scopes);
+    for(const n of scope.querySelectorAll(candidates))if(isSurface(n))nodes.push(n);
     if(scope===doc)continue;
     if(!shadowPrivate)shadowPrivate=[...scope.querySelectorAll(protectedFields)].some(visible);
     if(!shadowLayout)shadowLayout=!!scope.querySelector('input,textarea,[contenteditable],iframe,object,embed');
   }
+  // A decision in a reachable frame blocks the page and sibling frames.
+  // Never mix embedded labels, controls, accounts or evidence into the parent.
+  let embedded=false;
+  for(const scope of embeds){
+    collect(scope,embeds);
+    if([...scope.querySelectorAll(candidates)].some(isSurface)){
+      embedded=true;
+      break;
+    }
+  }
+  const blocked=embedded||nodes.length>0;
   // Node.contains stops at a shadow boundary; compare the rendered ancestry instead.
   function encloses(parent,node){
     const visited=new Set();
@@ -120,6 +144,7 @@ _SURFACES = r"""(doc=>{
   // DOM order and z-index alone are not evidence. A native modal's backdrop can
   // also own the hit at the center of another dialog. Disjoint choices are ambiguous.
   function front(){
+    if(embedded)return null;
     if(nodes.length===1)return nodes[0];
     if(!nodes.length || nodes.length>12)return null;
     const hits=nodes.map(v=>center(v,true));
@@ -127,7 +152,7 @@ _SURFACES = r"""(doc=>{
       v===n || encloses(v,n) || (!encloses(n,v)&&encloses(n,hits[j]))));
     return top.length===1?top[0]:null;
   }
-  return {nodes,title,front,center,shadowPrivate,shadowLayout,accounts,inside,parts,visible,across,encloses};
+  return {nodes,blocked,embedded,title,front,center,shadowPrivate,shadowLayout,accounts,inside,parts,visible,across,encloses};
 })"""
 
 

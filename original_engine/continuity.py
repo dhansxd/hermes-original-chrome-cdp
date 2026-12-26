@@ -224,7 +224,7 @@ _PROOF = with_surfaces(r"""spec=>{
     const b=n.getBoundingClientRect();return b.width>0&&b.height>0;
  });
  const layers=__SURFACES__(document);
- if(layers.nodes.length)return 'dialog_pending';
+ if(layers.blocked)return 'dialog_pending';
  if(layers.shadowPrivate)return 'verification_pending';
  const fields='input[type=password],input[autocomplete~=one-time-code i],input[autocomplete~=new-password i],input[autocomplete~=current-password i]';
  // Showing a filled password as text does not make the document public.

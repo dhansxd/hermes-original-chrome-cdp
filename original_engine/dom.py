@@ -6,7 +6,7 @@ DOM = with_surfaces(r"""(spec => {
   const surfaces=__SURFACES__;
   if(spec.mode==='summary'){
     const state={ready:document.readyState,elements:document.querySelectorAll('button,a,input').length};
-    if(surfaces(document).nodes.length)state.interruption='dialog_pending';
+    if(surfaces(document).blocked)state.interruption='dialog_pending';
     return state;
   }
   const visible = n => n.checkVisibility({opacityProperty:true,visibilityProperty:true})
@@ -36,6 +36,7 @@ DOM = with_surfaces(r"""(spec => {
   if(spec.mode==='dialog'){
     if(location.protocol!=='https:' || location.origin!==spec.origin)return status('origin_changed');
     if(spec.document && page.document!==spec.document)return status('document_changed');
+    if(layers.embedded)return status('dialog_pending');
     const modals=layers.nodes;
     const text=n=>(n.getAttribute('aria-label')||n.innerText||'').trim();
     if(layers.shadowPrivate || find(document,'input[type=password],input[autocomplete~=one-time-code i],iframe[src*="captcha" i],iframe[title*="challenge" i]').length)
@@ -63,7 +64,7 @@ DOM = with_surfaces(r"""(spec => {
     n.click();
     return status('dispatched');
   }
-  if (layers.nodes.length){
+  if (layers.blocked){
     if(spec.mode==='page'&&!title)return {status:'dialog_pending',origin:page.origin,document:page.document};
     return status('dialog_pending');
   }
@@ -147,7 +148,7 @@ DOM = with_surfaces(r"""(spec => {
   if(window!==top)return status('unsupported_page');
   if(!title)return query(document,location,performance,innerWidth);
   const outer=surfaces(document);
-  if(outer.nodes.length)
+  if(outer.blocked)
     return status('dialog_pending');
   if(outer.shadowPrivate || find(document,'input[type=password],input[autocomplete~=one-time-code i],iframe[src*="captcha" i]').length)
     return status('private_or_verification');

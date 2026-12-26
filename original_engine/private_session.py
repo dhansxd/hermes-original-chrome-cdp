@@ -155,7 +155,7 @@ def leave_private(task, url):
 
         task.guard()
         previous = frame()
-        if examine(previous, with_surfaces('(__SURFACES__)(document).nodes.length===0')) is not True:
+        if examine(previous, with_surfaces('!(__SURFACES__)(document).blocked')) is not True:
             raise EngineError('dialog_pending')
         if frame()['loaderId'] != previous['loaderId'] or task.popup():
             raise EngineError('private_pending')
@@ -218,7 +218,7 @@ _FRESH = with_surfaces(r"""(()=>{
  const privateFields=document.querySelectorAll('input[type=password],input[autocomplete~=one-time-code i],input[autocomplete~=new-password i],input[autocomplete~=current-password i]');
  if([...privateFields].some(n=>n.value.length))return null;
  const state={ready:document.readyState,elements:document.querySelectorAll('button,a,input').length};
- if(__SURFACES__(document).nodes.length)state.interruption='dialog_pending';
+ if(__SURFACES__(document).blocked)state.interruption='dialog_pending';
  return state;
 })()""")
 
@@ -543,7 +543,7 @@ _BIND = with_surfaces(r"""spec => {
         associated.some(n=>n!==first && n.type==='password' && visible(n))))return false;
     const layers=__SURFACES__(document);
     if(layers.shadowPrivate)return false;
-    if(layers.nodes.length){
+    if(layers.blocked){
       const modal=layers.front();
       if(!modal || !modal.matches('dialog[open],[role=dialog],[aria-modal=true]') ||
          !nodes.every(n=>modal.contains(n)))return false;

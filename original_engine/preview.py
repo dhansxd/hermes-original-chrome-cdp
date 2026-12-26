@@ -77,7 +77,7 @@ _LAYOUT = with_surfaces(r"""(()=>{
  if(document.querySelector(protectedContent)||document.designMode==='on'||
     document.getElementsByTagName('*').length>12000)return null;
  const layers=__SURFACES__(document);
- if(layers.nodes.length||layers.shadowLayout)return null;
+ if(layers.blocked||layers.shadowLayout)return null;
  for(const n of document.querySelectorAll('textarea,input:not([type=hidden])')){
    if(n.value&& !['button','submit','radio','checkbox','reset'].includes(n.type))return null;
  }
@@ -219,7 +219,7 @@ _CHECKPOINT = with_surfaces(r"""async ([nonce,returning])=>{
     self!==top||location.protocol!=='https:'||document.contentType!=='text/html')return null;
  const check=()=>{
    const layers=__SURFACES__(document);
-   if(returning&&(layers.nodes.length||layers.shadowPrivate||
+   if(returning&&(layers.blocked||layers.shadowPrivate||
        document.querySelector('dialog[open],[aria-modal=true],[role=alertdialog],'+
           'input[type=password],input[autocomplete~=one-time-code i]')))return null;
    const found=layers.accounts();
