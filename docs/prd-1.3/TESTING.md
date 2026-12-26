@@ -1474,3 +1474,51 @@ fresh_probe core env -u HERMES_HOME OC_DISPOSABLE_TEST=yes python -Bu tests/read
 ```
 
 Tiap putaran interupsi: dua permintaan langkah, dua respons terbaca, satu Stop, nol pengulangan, tugas lain aktif. Satu perubahan saat pemeriksaan ditahan, dua jika hanya balasan yang ditahan. [Hasil dan batas bukti](G4.md#stop-saat-menunggu-langkah-ambil-alih).
+
+### T40 · Arsip 5e47a2b
+
+Gunakan `lab` berisi peluncur `run`, empat pin host, dua arsip sumber lama, slot mesin `build/engine` dan direktori `runs` seperti pada pengujian ini. Semua sudah tersedia; jangan mengambil paket atau mengaktifkan layanan. Jalankan [inventaris sumber dan lisensi](#t40--inventaris-calon-kode-tanpa-instalasi) dengan pin berikut. Cocokkan daftar berkas dan isi tiap berkas biasa terhadap blob Git di tiap acuan sebelum menjalankan ekspor. Periksa bahwa tidak ada symlink, kekurangan atau tambahan, termasuk berkas tersembunyi. Untuk arsip tanpa Git gunakan git hash-object --no-filters dari checkout asal dengan jalur absolut tiap berkas dan bandingkan dengan git ls-tree -r.
+
+```bash
+set -eu
+umask 077
+ref=5e47a2b3b407fe643e77548d8be4fb5c725fc75d
+src=$(mktemp -d "$lab/runs/oc-t40.XXXXXXXX")
+git archive "$ref" | tar -xf - -C "$src"
+for pair in "$ref:$src" "baseline/github-b445451:$lab/src/github-b445451" "baseline/installed-f923cc99:$lab/src/installed-f923cc99"; do
+  pin=${pair%%:*}
+  tree=${pair#*:}
+  test "$(find "$tree" -type f | wc -l)" -eq "$(git ls-tree -r "$pin" | wc -l)"
+  test -z "$(find "$tree" -type l -print -quit)"
+  git ls-tree -r "$pin" | while read -r mode kind expected file; do
+    test "$mode $kind" = '100644 blob'
+    test "$(git hash-object --no-filters "$tree/$file")" = "$expected"
+  done
+done
+cd "$src"
+probe() {
+  host=$1; shift
+  "$lab/run" "$host" "$(basename "$src")-$host-$label" env OC_DISPOSABLE_TEST=yes "$@"
+}
+label=standalone
+probe core env -u HERMES_HOME python -Bu tests/standalone_lifecycle.py "$lab/build/engine"
+for base in installed-f923cc99 github-b445451; do
+  label="migration-$base"
+  probe core env -u HERMES_HOME python -Bu scripts/check_migration.py "$lab/src/$base" .
+  label="schedule-$base"
+  for host in main main-new main-frozen release; do
+    probe "$host" python -Bu tests/scheduled_main.py "$lab/src/$base"
+  done
+done
+for host in main main-new main-frozen release; do
+  for label in main_panel_stop main_private_stop main_otp; do
+    probe "$host" python -Bu "tests/$label.py" "$lab/build/engine"
+  done
+done
+for mode in native independent; do
+  label="catalog-$mode"
+  probe main-frozen python -Bu tests/catalog_inputs.py "$mode" --source "$src"
+done
+```
+
+[Hasil](G5.md#pengujian-dari-arsip-5e47a2b). Pemeriksaan katalog di atas hanya membandingkan masukan di host. Pengujian model memakai [prosedur Flagship](#flagship) terpisah.

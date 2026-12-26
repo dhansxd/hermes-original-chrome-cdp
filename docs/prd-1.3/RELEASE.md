@@ -2,7 +2,7 @@
 
 **TAHAN.** Ini bukti awal T40, bukan paket rilis, izin aktivasi atau bukti lulus V40. Identitas di bawah menunjuk pohon kode yang diperiksa, bukan HEAD yang terus bergerak. [Keputusan](G5.md) · [45 tugas](STATUS.md) · [47 skenario](VERIFICATION.md) · [batas harian](G6.md).
 
-[Pemeriksaan bf5d326](#pemeriksaan-lanjutan-bf5d326) dan [063c615](#pemeriksaan-lanjutan-063c615) mencatat pengujian ulang setelah perubahan produk. Bagian awal berikut tetap merujuk e9bf09c.
+[Pemeriksaan 5e47a2b](#pemeriksaan-lanjutan-5e47a2b), [bf5d326](#pemeriksaan-lanjutan-bf5d326) dan [063c615](#pemeriksaan-lanjutan-063c615) mencatat pengujian ulang setelah perubahan produk. Bagian awal berikut tetap merujuk e9bf09c.
 
 ## Identitas dan selisih
 
@@ -100,3 +100,17 @@ Pohon contoh sama pada ketiga revisi. `plugin.yaml`, modul distribusi dan kunci 
 `oc-bf5d326-artifact`: 371 berkas biasa, 4.757.311 byte. Pemeriksaan nama dan pola di atas hanya menemukan kembali tiga contoh yang sama. Tidak ada byte NUL, symlink, artefak profil atau kecocokan pola rahasia yang diperiksa. `oc-bf5d326-deps`: slot siap, 12/12 versi dan label lisensi sesuai, satu distribusi tambahan pip. Keterbatasan pemberitahuan fetch-use tetap ada. Ini bukan audit seluruh data runtime.
 
 [Regresi, pemulihan dan selisih katalog](G5.md#pemeriksaan-lintas-versi-bf5d326) terikat pada empat host lab, bukan Main terbaru saat rilis. R08 dan R13 memiliki tambahan bukti untuk penanda Google dan OTP di profil uji, bukan akun nyata atau kesetaraan semua provider. R14 belum lengkap di HP. [R11 gagal](G5.md#regresi-umur-pratinjau) meski nilai isian tidak ditemukan dalam sampel. T40 dan T41 belum lulus. Tidak ada bundle rilis, aktivasi harian atau perubahan jadwal.
+
+## Pemeriksaan lanjutan 5e47a2b
+
+**TAHAN · T40.** Revisi `5e47a2b3b407fe643e77548d8be4fb5c725fc75d`, pohon `112c51a243f44ded191c53366fa212053bd6f887`. Dibanding bf5d326, tiga berkas produk berubah: [tujuan formulir](G4.md#akun-otp-dan-nama-kolom-saat-menunggu), [hubungan panel dengan formulir](G4.md#formulir-privat-di-panel) dan [Stop ketika langkah belum dijawab](G4.md#stop-saat-menunggu-langkah-ambil-alih). Manifest, lisensi plugin, kunci mesin dan kode distribusi tetap. Direktori contoh sama pada kandidat dan kedua acuan. Tiga berkas asli Chrome yang diperiksa di atas tetap identik dengan acuan terpasang.
+
+| Sumber yang dibandingkan | Berkas ekspor cocok dengan Git | Ditambah pada 5e47a2b | Diubah | Dihapus |
+|---|---:|---:|---:|---:|
+| GitHub b445451 | 124/124 | 249 | 23 | 0 |
+| Instalasi beku f923cc99 | 128/128 | 245 | 19 | 0 |
+| Kandidat 5e47a2b | 373/373 | — | — | — |
+
+Ekspor sumber lokal, bukan instalasi atau bundel untuk disebar. Total 4.815.907 byte, hasil [pemindaian](G5.md#regresi-stop-saat-ambil-alih) terbatas pada nama dan pola yang diperiksa. Slot mesin siap, 12/12 versi dan label lisensi sesuai kunci. Catatan fetch-use di atas tetap berlaku. Dependensi plugin pada keempat host lab: psutil 7.2.2 dan websockets 15.0.1. Tidak ada pemasangan atau unduhan pada pemeriksaan ini.
+
+[Pemulihan dan integrasi](G5.md#pengujian-dari-arsip-5e47a2b) · [reproduksi](TESTING.md#t40--arsip-5e47a2b). Pada keempat pin lab pengujian ini memuat plugin dari salinan ekspor tanpa direktori Git. Ini berbeda dari siklus pembaruan pengelola plugin yang terakhir diukur pada bf5d326. V35 tetap gagal. Pengujian Windows dilewati sesuai arahan pemilik, V28 dan pengujian perangkat serta akun nyata belum lengkap. Belum ada persetujuan aktivasi harian atau bukti observasi G6.
