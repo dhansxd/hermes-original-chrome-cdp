@@ -27,7 +27,7 @@ from main_bridge import (
     wrapped,
 )
 from probe_visible import choices, measure
-from navigation_proof import proposed_visible
+from navigation_proof import proposed_open, proposed_visible
 
 SITE = 'https://example.com'
 REQUESTS = {
@@ -38,29 +38,41 @@ REQUESTS = {
 NAVIGATE = "goto_url('https://example.com')"
 
 
-def control(mode):
+def control(mode, *, eager=False):
     if mode == 'native':
         return dict(name=NATIVE, arguments=dict(code=NAVIGATE))
+    if eager:
+        return dict(name=TOOL, arguments=dict(action='open', url=SITE))
     return dict(
         name='tool_call', arguments={'calls': [dict(name=TOOL, arguments=dict(action='open', url=SITE))]}
     )
 
 
-def evaluate(client, mode, tools, generate, channel):
+def evaluate(client, mode, tools, generate, channel, *, eager=False):
     valid = False
 
     def propose(request):
         nonlocal valid
         proposal = generate(request)
-        valid = proposed_visible(proposal, mode, SITE)
+        valid = (proposed_open if eager else proposed_visible)(proposal, mode, SITE)
         return proposal
 
     row = measure(client, mode, tools, propose, channel, REQUESTS[channel])
+    if eager:
+        assert not {'tool_search', 'tool_describe', 'tool_call'}.intersection(row['visible'])
+        assert (TOOL in row['visible']) == (mode == 'independent')
+        row['exposure'] = 'direct'
     passed = valid and all(row[k] is True for k in ('writer', 'url', 'minimal', 'resolved'))
     return row, passed
 
 
-def check_site(client, surfaces, mode, provider):
+def independent(client, tools, eager, **args):
+    if eager:
+        return call(client, tools, TOOL, **args)
+    return wrapped(client, tools, **args)
+
+
+def check_site(client, surfaces, mode, provider, *, eager=False):
     if mode == 'native':
         from tools.terminal_tool import set_approval_callback
 
@@ -75,7 +87,7 @@ def check_site(client, surfaces, mode, provider):
                 set_approval_callback(None)
         assert not provider.independent
     else:
-        result = wrapped(client, surfaces, action='open', url=SITE)
+        result = independent(client, surfaces, eager, action='open', url=SITE)
         assert result.get('executor') == 'independent'
     assert result.get('success'), 'reviewed invocation failed'
     (relay,) = provider.sessions.values()
@@ -98,7 +110,7 @@ def check_site(client, surfaces, mode, provider):
         assert result['target'] == task.engine.target and task.engine.relay is relay
 
 
-def check_native_first(home, provider, lab, before):
+def check_native_first(home, provider, lab, before, *, eager=False):
     """Both registered: a native first step is native, not an independent success."""
     tools = ['browser', 'terminal']
     for channel, route in ROUTES.items():
@@ -109,7 +121,7 @@ def check_native_first(home, provider, lab, before):
             pages = lab.pages()
             (session,) = provider.sessions.values()
             for action in ('inspect', 'monitor'):
-                refused = wrapped(client, tools, action=action)
+                refused = independent(client, tools, eager, action=action)
                 assert not refused.get('success') and 'writer' in str(refused)
                 assert 'Current mode: native' in refused['error']
             assert not provider.independent and list(provider.sessions.values()) == [session]
@@ -121,7 +133,7 @@ def check_native_first(home, provider, lab, before):
         print(json.dumps(dict(native_first=True, channel=channel, second_writer_denied=True, cleanup=True)))
 
 
-def run(runtime, mode, *, control_only=False, offline=None):
+def run(runtime, mode, *, control_only=False, offline=None, eager=False):
     if not __debug__ or os.getenv('OC_DISPOSABLE_TEST') != 'yes' or mode not in ('independent', 'native'):
         raise RuntimeError('requires isolated host and explicit mode')
     if control_only == bool(offline):
@@ -131,14 +143,16 @@ def run(runtime, mode, *, control_only=False, offline=None):
     if mode == 'independent':
         surfaces.insert(0, ['browser'])
     checks = []
-    source = nullcontext(lambda _: control(mode)) if control_only else choices(*offline, reuse=True)
+    source = (
+        nullcontext(lambda _: control(mode, eager=eager)) if control_only else choices(*offline, reuse=True)
+    )
     with TemporaryDirectory() as tmp, browser(initialized=True, public_example=True) as lab:
         wait(lambda: (lab.data / 'Local State').is_file())
         before = lab.pages()
         home = Path(tmp) / 'host'
         config = dict(execution_mode=mode, engine_runtime=str(Path(runtime).resolve()))
         with (
-            test_host(home, root, settings=config, discover=True) as provider,
+            test_host(home, root, settings=config, discover=True, eager=eager) as provider,
             source as generate,
         ):
             provider.data = lab.data
@@ -156,12 +170,12 @@ def run(runtime, mode, *, control_only=False, offline=None):
                         client = Task(home)
                         token = set_session_vars(session_id=client.id, session_key=client.id, **route)
                         try:
-                            row, passed = evaluate(client, mode, tools, generate, channel)
+                            row, passed = evaluate(client, mode, tools, generate, channel, eager=eager)
                             assert (
                                 not provider.sessions and not provider.independent and lab.pages() == before
                             )
                             if passed:
-                                check_site(client, tools, mode, provider)
+                                check_site(client, tools, mode, provider, eager=eager)
                         finally:
                             clear_session_vars(token)
                             client.end()
@@ -174,7 +188,7 @@ def run(runtime, mode, *, control_only=False, offline=None):
                             flush=True,
                         )
                 if control_only and mode == 'independent':
-                    check_native_first(home, provider, lab, before)
+                    check_native_first(home, provider, lab, before, eager=eager)
     assert len(checks) == 3 * len(surfaces)
     return all(checks)
 
@@ -188,6 +202,7 @@ if __name__ == '__main__':
     source = parser.add_mutually_exclusive_group(required=True)
     source.add_argument('--control', action='store_true')
     source.add_argument('--offline', nargs=2, metavar=('PYTHON', 'MODEL'))
+    parser.add_argument('--eager', action='store_true')
     args = parser.parse_args()
-    ok = run(args.runtime, args.mode, control_only=args.control, offline=args.offline)
+    ok = run(args.runtime, args.mode, control_only=args.control, offline=args.offline, eager=args.eager)
     raise SystemExit(0 if ok else 2)

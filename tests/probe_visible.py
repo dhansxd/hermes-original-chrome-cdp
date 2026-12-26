@@ -260,7 +260,7 @@ def measure(client, mode, surfaces, generate, channel, message=MESSAGE):
     return result
 
 
-def run(python, model, mode, corpus='pilot', reuse_model=False):
+def run(python, model, mode, corpus='pilot', reuse_model=False, eager=False):
     if (
         not __debug__
         or os.environ.get('OC_DISPOSABLE_TEST') != 'yes'
@@ -270,7 +270,9 @@ def run(python, model, mode, corpus='pilot', reuse_model=False):
     root = Path(__file__).resolve().parents[1]
     with TemporaryDirectory() as tmp, choices(python, model, reuse_model) as generate:
         home = Path(tmp) / 'host'
-        with test_host(home, root, settings=dict(execution_mode=mode), discover=True) as provider:
+        with test_host(
+            home, root, settings=dict(execution_mode=mode), discover=True, eager=eager
+        ) as provider:
             for tools in (
                 [['browser', 'terminal']] if mode == 'native' else [['browser'], ['browser', 'terminal']]
             ):
@@ -283,6 +285,8 @@ def run(python, model, mode, corpus='pilot', reuse_model=False):
                         clear_session_vars(token)
                         client.end()
                     assert not provider.sessions and not provider.independent
+                    if eager:
+                        row['exposure'] = 'direct'
                     row.update(number=number, group=group, corpus=corpus)
                     print(json.dumps(row), flush=True)
 
@@ -294,4 +298,5 @@ if __name__ == '__main__':
     parser.add_argument('mode', choices=['native', 'independent'])
     parser.add_argument('corpus', nargs='?', default='pilot', choices=['pilot', 'visible'])
     parser.add_argument('--reuse-model', action='store_true')
+    parser.add_argument('--eager', action='store_true', help='use a new host profile with Tool Search off')
     run(**vars(parser.parse_args()))

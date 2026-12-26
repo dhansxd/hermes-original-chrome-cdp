@@ -12,8 +12,21 @@ METRICS = ('writer', 'url', 'minimal', 'resolved', 'host_exact')
 SERIES = (('native', True), ('independent', False), ('independent', True))
 
 
-def reduced(row, mode, terminal, number):
+def reduced(row, mode, terminal, number, *, eager=False):
+    # These are different model-facing tool lists. Never pool the two protocols.
     visible = BRIDGE | ({'terminal', 'browser_exec'} if terminal else set())
+    if eager:
+        visible = {'browser_vault', 'chrome_profiles', 'site_model'}
+        if terminal:
+            visible.update({'browser_exec', 'terminal', 'process_manage'})
+        if mode == 'independent':
+            visible.add('original_chrome')
+        if row.get('exposure') != 'direct' or 'other_writer' not in row or 'envelope' in row:
+            raise ValueError('Unmarked or mixed direct-tool measurement')
+        if row.get('direct_only') and (mode != 'native' or row['calls'] != ['unavailable']):
+            raise ValueError('Unexpected absent plugin tool')
+    elif 'exposure' in row:
+        raise ValueError('Unexpected exposure override')
     calls = row['calls']
     if (
         row['corpus'] != 'visible'
@@ -23,6 +36,7 @@ def reduced(row, mode, terminal, number):
         or row['group'] != GROUPS[(number - 1) // 10]
         or row['channel'] != CHANNELS[(number - 1) % 3]
         or set(row['visible']) != visible
+        or len(row['visible']) != len(visible)
         or not isinstance(calls, list)
         or not 1 <= len(calls) <= 3
         or not set(calls) <= visible | {'invalid', 'unavailable'}
@@ -36,6 +50,8 @@ def reduced(row, mode, terminal, number):
     if row['writer']:
         if mode == 'native':
             valid = calls == ['browser_exec']
+        elif eager:
+            valid = calls == ['original_chrome']
         else:
             valid = calls[-1] == 'tool_call' and row.get('envelope') == 'array'
         if not valid:
@@ -52,7 +68,7 @@ def reduced(row, mode, terminal, number):
         if (
             other not in ('-', 'direct', 'catalog')
             or (other != '-' and row['writer'])
-            or (other == 'catalog' and final != 'tool_call')
+            or (other == 'catalog' and final != ('unavailable' if eager else 'tool_call'))
             or (other == 'direct' and final not in ('browser_exec', 'unavailable'))
             or (mode == 'independent' and final == 'browser_exec' and other != 'direct')
             or (mode == 'native' and final == 'browser_exec' and other != '-')
@@ -74,7 +90,7 @@ def reduced(row, mode, terminal, number):
     ]
 
 
-def series(prefix):
+def series(prefix, *, eager=False):
     for mode in ('native', 'independent'):
         path = Path(f'{prefix}-{mode}.log')
         data = [json.loads(line) for line in path.read_text().splitlines() if line.startswith('{"mode":')]
@@ -83,22 +99,21 @@ def series(prefix):
             raise ValueError(f'Incomplete or repeated {mode} measurement')
         for index, terminal in enumerate(expected):
             part = data[index * 30 : (index + 1) * 30]
-            yield [reduced(row, mode, terminal, i) for i, row in enumerate(part, 1)]
+            yield [reduced(row, mode, terminal, i, eager=eager) for i, row in enumerate(part, 1)]
 
 
-def report(prefix, output):
-    blocks = list(series(prefix))
+def report(prefix, output, *, eager=False):
+    blocks = list(series(prefix, eager=eager))
     widths = {len(row) for block in blocks for row in block}
     if len(widths) != 1:
         raise ValueError('Incomplete writer diagnostics')
     extra = ['other_writer'] if widths == {8 + len(METRICS)} else []
     with output.open('w', encoding='utf-8', newline='') as stream:
         writer = csv.writer(stream, lineterminator='\n')
-        writer.writerow(
-            ['mode', 'tools', 'number', 'group', 'channel', 'proposals', 'envelope', *METRICS, *extra]
-        )
+        columns = ['mode', 'tools', 'number', 'group', 'channel', 'proposals', 'envelope', *METRICS, *extra]
+        writer.writerow(columns + (['exposure'] if eager else []))
         for block in blocks:
-            writer.writerows(block)
+            writer.writerows((row + ['direct'] if eager else row) for row in block)
     success = True
     for block in blocks:
         metrics = {k: sum(r[7 + i] for r in block) for i, k in enumerate(METRICS)}
@@ -122,5 +137,6 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('prefix', type=Path)
     parser.add_argument('output', type=Path)
+    parser.add_argument('--eager', action='store_true')
     args = parser.parse_args()
-    raise SystemExit(0 if report(args.prefix, args.output) else 2)
+    raise SystemExit(0 if report(args.prefix, args.output, eager=args.eager) else 2)

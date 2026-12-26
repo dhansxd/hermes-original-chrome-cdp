@@ -21,7 +21,7 @@ NAVIGATION_TIMEOUT = r'Page\.navigate timed out\b|_IPCResponseTimeout: Page\.nav
 
 
 @contextmanager
-def test_host(home, source, *, settings=None, reuse=False, discover=False):
+def test_host(home, source, *, settings=None, reuse=False, discover=False, eager=False):
     config = '''browser:
   cloud_provider: original-chrome-default
   auto_local_for_private_urls: false
@@ -30,6 +30,9 @@ plugins:
 '''
     if settings:
         config += '  entries:\n    ' + PLUGIN + ':\n      settings: ' + json.dumps(settings) + '\n'
+    if eager:
+        # A host option in this disposable home only. Never edit an active profile.
+        config += 'tools:\n  tool_search:\n    enabled: "off"\n'
     if reuse:
         assert (home / 'config.yaml').read_text() == config
     else:

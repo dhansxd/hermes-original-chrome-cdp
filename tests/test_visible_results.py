@@ -27,6 +27,62 @@ class SelectionResults(unittest.TestCase):
             host_exact=True,
         )
 
+    def test_direct_must_be_visible_and_never_counts_toward_catalog(self):
+        visible = ['browser_vault', 'chrome_profiles', 'original_chrome', 'site_model']
+        direct = dict(
+            self.row,
+            visible=visible,
+            exposure='direct',
+            calls=['original_chrome'],
+            writer=True,
+            url=True,
+            minimal=True,
+            other_writer='-',
+            direct_only=False,
+        )
+        self.assertEqual(reduced(direct, 'independent', False, 1, eager=True)[7:12], [1, 1, 1, 1, 1])
+        with self.assertRaises(ValueError):
+            reduced(direct, 'independent', False, 1)
+        for changes in (
+            dict(visible=list(BRIDGE)),
+            dict(visible=visible * 2),
+            dict(exposure=None),
+            dict(calls=['tool_call']),
+            dict(calls=['site_model']),
+            dict(direct_only=True),
+            dict(calls=['original_chrome'] * 2),
+            dict(other_writer='catalog'),
+            dict(envelope='array'),
+        ):
+            with self.subTest(changes=changes), self.assertRaises(ValueError):
+                reduced(dict(direct, **changes), 'independent', False, 1, eager=True)
+
+    def test_direct_conflict_in_mixed_tools_is_not_a_win(self):
+        visible = [
+            'browser_vault',
+            'chrome_profiles',
+            'site_model',
+            'original_chrome',
+            'terminal',
+            'process_manage',
+            'browser_exec',
+        ]
+        row = dict(
+            self.row,
+            terminal=True,
+            visible=visible,
+            exposure='direct',
+            calls=['browser_exec'],
+            other_writer='direct',
+            direct_only=False,
+            resolved=False,
+            host_exact=False,
+        )
+        value = reduced(row, 'independent', True, 1, eager=True)
+        self.assertEqual(value[7:], [0, 0, 0, 0, 0, 'direct'])
+        with self.assertRaises(ValueError):
+            reduced(dict(row, writer=True), 'independent', True, 1, eager=True)
+
     def test_normalized_bare_name_does_not_score_raw_success(self):
         row = reduced(self.row, 'independent', False, 1)
         self.assertEqual(row[-5:], [0, 0, 0, 1, 1])
