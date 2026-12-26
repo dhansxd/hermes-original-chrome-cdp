@@ -218,7 +218,11 @@ class Panel:
         return reply
 
     def describe(self):
-        details = dict(panel=True, profile=self.task.identity.profile)
+        details = {
+            'panel': True,
+            'profile': self.task.identity.profile,
+            'remaining_ms': max(0, int(1000 * (self.deadline - self.task.clock()))),
+        }
         if self.live:
             from .preview import LABELS
 

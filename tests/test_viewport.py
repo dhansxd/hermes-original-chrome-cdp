@@ -244,6 +244,20 @@ class ViewTests(unittest.TestCase):
                 self.client = self.panel.bind(issued + 15, issued + 15)
                 self.assertTrue(json.loads(self.client.receive('42', 'status'))['connected'])
 
+    def test_panel_description_uses_original_deadline_on_reclaim(self):
+        self.panel.deadline = 24
+        self.now = 1.25
+        self.assertEqual(self.panel.describe()['remaining_ms'], 22750)
+        self.assertEqual(self.client.receive('42', 'cancel'), 'closed')
+        self.now = 22.875
+        next_client = self.panel.bind(142, 142)
+        self.assertEqual(self.panel.describe()['remaining_ms'], 1125)
+        self.assertEqual(json.loads(next_client.receive('42', 'resync'))['remaining'], 2)
+        self.now = 24
+        self.assertEqual(self.panel.describe()['remaining_ms'], 0)
+        self.assertEqual(next_client.receive('42', 'status'), 'inactive')
+        self.assertEqual(self.panel.deadline, 24)
+
     def test_panel_deadline_during_profile_check_with_live_controller(self):
         self.panel.deadline = 3
         self.now = 2

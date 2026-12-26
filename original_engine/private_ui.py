@@ -203,6 +203,9 @@ stroke-width="2" aria-hidden="true"><rect x="4" y="10" width="16" height="12" rx
  if(departed){
     send('cancel',undefined,true).catch(()=>{});clear();return;
  }
+ // Keep the wall clock for sleep, but a clock rollback cannot extend
+ // the server's budget. Visibility changes never restart either clock.
+ const millis=()=>d.remaining_ms-Math.max(performance.now()-requested,Date.now()-wallStart);
  __PANEL__
  if(!d.remaining_ms){clear();scope.textContent='Waktu habis.';return}
  const names={password:'Kata sandi',passphrase:'Frasa sandi',otp:'Kode sekali pakai',
@@ -230,9 +233,6 @@ stroke-width="2" aria-hidden="true"><rect x="4" y="10" width="16" height="12" rx
      'Perubahan hanya berlaku di Keychain Mac. Formulir situs tidak akan diisi atau dikirim.';
  }
  let active=true, polling=false, suspended=false, revision=0;
- // Keep the wall clock for sleep, but a clock rollback cannot extend
- // the server's budget. Visibility changes never restart either clock.
- const millis=()=>d.remaining_ms-Math.max(performance.now()-requested,Date.now()-wallStart);
  const left=()=>Math.ceil(millis()/1000);
  const expired='Waktu habis. Minta formulir baru untuk melanjutkan.';
  const offline='Koneksi terputus. Input dihapus dari formulir.';
@@ -410,7 +410,7 @@ _PANEL = """if(d.panel){
  let busy=false, polling=false, ended=false, notice='', snapshot='', viewEpoch=0;
  const expired='Akses panel berakhir. Buka lagi tautan status jika tugas masih berjalan.';
  const offline='Koneksi terputus. Buka kembali tautan status jika tugas dijeda.';
- let recoverUntil=0, recoveryTimer=0;
+ let recoverUntil=0, recoveryTimer=0, expiryTimer=0;
  const figure=document.createElement('figure'), caption=document.createElement('figcaption'),
    canvas=document.createElement('canvas'), note=document.createElement('p');
  const reader=document.createElement('div'), viewport=document.createElement('div'),
@@ -431,7 +431,7 @@ _PANEL = """if(d.panel){
    // A WebView can resize the actual canvas without a window event.
    // Rebuild, never move a held button. The original offer and expiry do not change.
    function resized(){
-     if(!dimensions||!offered||hidden()||ended)return;
+     if(!dimensions||!offered||hidden()||inactive())return;
      const rect=canvas.getBoundingClientRect();
      if(dimensions.width!==rect.width||dimensions.height!==rect.height){
        positionChoices(offered);
@@ -550,7 +550,7 @@ _PANEL = """if(d.panel){
     if(previewing)return;
     previewing=true;
     const version=paintVersion;
-    const current=()=>!ended&&!hidden()&&version===paintVersion;
+    const current=()=>!inactive()&&!hidden()&&version===paintVersion;
     const stale='Tampilan tidak tersedia. Menunggu keadaan baru…';
     try{
        const body=await send('preview',{revision:r.revision,notice:true});
@@ -575,10 +575,20 @@ _PANEL = """if(d.panel){
  }
  function finish(message){
     if(ended)return;
-    ended=true;clearTimeout(recoveryTimer);wipe();clear();box.replaceChildren();scope.textContent=message;
+    ended=true;clearTimeout(expiryTimer);clearTimeout(recoveryTimer);
+    wipe();clear();box.replaceChildren();scope.textContent=message;
+ }
+ // The panel lifetime is independent of heartbeats and the shorter preview lease.
+ // A suspended timer can run after a reply, a visibility event or a queued gesture.
+ function inactive(){
+    if(!ended && !(millis()>0))finish('Akses panel berakhir.');
+    return ended;
+ }
+ function expire(){
+    if(!inactive())expiryTimer=setTimeout(expire,Math.ceil(millis()));
  }
  function disconnected(){
-    if(ended)return;
+    if(inactive())return;
     if(!d.live){finish(offline);return}
     hideView();
     // Only the current in-memory operator may request status again. No
@@ -601,7 +611,7 @@ _PANEL = """if(d.panel){
      }
    }
    el.onclick=async()=>{
-     if(busy||ended||hidden()||!el.isConnected)return;
+     if(busy||inactive()||hidden()||!el.isConnected)return;
      if(el.dataset.direct){
        const rect=canvas.getBoundingClientRect();
        if(rect.width!==dimensions.width||rect.height!==dimensions.height)return;
@@ -609,7 +619,12 @@ _PANEL = """if(d.panel){
      viewEpoch++;polling=false;busy=true;wipe();box.replaceChildren();notice='';snapshot='';
      try{
        const result=await send(action,data);
-       if(result==='stopped')finish('Tugas dihentikan.');
+       if(result==='stopped'){
+          // A Stop already committed by the server may outlast this view's timer.
+          if(!ended)finish('Tugas dihentikan.');
+          else if(!departed&&scope.isConnected)scope.textContent='Tugas dihentikan.';
+       }
+       else if(inactive())return;
        else if(result==='inactive')finish(expired);
        else if(result==='reconcile')notice='Masih dijeda. Periksa tab tugas, akun, popup, dan dialog di Chrome.';
        else if(result==='view_changed')notice=(el.dataset.kind||el.dataset.direct)==='follow'?
@@ -624,7 +639,7 @@ _PANEL = """if(d.panel){
    return el;
  }
  async function refresh(){
-   if(ended||busy||polling||hidden())return;
+   if(inactive()||busy||polling||hidden())return;
    if(recoverUntil&&Date.now()>=recoverUntil){finish(offline);return}
    if(recoverUntil&&!navigator.onLine)return;
    polling=true;
@@ -633,7 +648,7 @@ _PANEL = """if(d.panel){
      let raw;
      try{raw=await send(recoverUntil?'resync':'status')}
      catch{if(updating===viewEpoch)disconnected();return}
-     if(ended||hidden()||updating!==viewEpoch)return;
+     if(inactive()||hidden()||updating!==viewEpoch)return;
      if(raw==='inactive'||raw==='unavailable'){finish(expired);return}
      const r=JSON.parse(raw);
      if(recoverUntil){
@@ -642,7 +657,7 @@ _PANEL = """if(d.panel){
        notice=r.phase==='paused'?'Koneksi pulih. Agen tetap dijeda. Periksa hasil terakhir.':
           'Koneksi pulih. Periksa hasil terakhir. Tidak ada tindakan yang diulang.';
      }
-     remaining(r.remaining);
+     remaining(Math.min(r.remaining,Math.ceil(millis()/1000)));
      showLive(r,started);
      const next=JSON.stringify({...r,remaining:0});
      if(snapshot===next)return;
@@ -674,7 +689,7 @@ _PANEL = """if(d.panel){
    finally{if(updating===viewEpoch)polling=false}
  }
  visibility=()=>{
-   if(ended)return;
+   if(inactive())return;
    hideView();
    if(!hidden())refresh();
  };
@@ -683,9 +698,10 @@ _PANEL = """if(d.panel){
  let pollTimer;
  leave=()=>{
    clearInterval(pollTimer);
-   if(!ended)send('cancel',undefined,true).catch(()=>{});
+   if(!inactive())send('cancel',undefined,true).catch(()=>{});
    finish('Panel ditutup.');
  };
+ expire();
  await refresh();
  if(!ended)pollTimer=setInterval(()=>ended?clearInterval(pollTimer):refresh(),1200);
  return;
