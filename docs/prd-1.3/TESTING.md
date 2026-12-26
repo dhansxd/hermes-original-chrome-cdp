@@ -936,3 +936,19 @@ done
 ```
 
 Pada acuan, setiap percobaan menghasilkan AssertionError karena bukti diterima sebelum kolom privat ditutup. Jalankan kasus acuan yang diperkirakan gagal satu per satu bila shell berhenti pada galat. Pada kandidat, pastikan ketiga kontrol tambahan juga lulus. Untuk keseluruhan uji gunakan skrip aslinya tanpa pemilihan kasus.
+
+## Pemeriksaan ulang tab bacaan · 46033c9
+
+Dari checkout pengembangan dengan mesin terpin dan fresh_probe di atas. Untuk membandingkan hasil sebelum perubahan, salin hanya tests/view_handback_chrome.py ke arsip 292fa96 terpisah. Pada acuan, pengembalian pertama setelah perubahan akun belum ditahan. Pada kandidat, pastikan held=9, recovered=2, view_link_view dan reload_held benar.
+
+```bash
+fresh_probe core env -u HERMES_HOME python -B -m unittest discover -s tests -p test_reading.py
+for t in view_handback_chrome reading_chrome owner_links_chrome handoff_chrome frame_handoff_chrome viewport_chrome private_surfaces_chrome; do
+  fresh_probe core env -u HERMES_HOME python -Bu "tests/$t.py" "$lab/engine" || exit 1
+done
+fresh_probe core env -u HERMES_HOME OC_VIEW_AUDIT=yes python -Bu tests/reading_panel.py "$lab/engine" --links --reconnect --gestures --direct
+fresh_probe main python -Bu tests/main_handoff_turn.py "$lab/engine" --reconnect
+fresh_probe main python -Bu tests/main_tap.py "$lab/engine"
+```
+
+Ulangi dua perintah host pada H1–H4. Untuk uji model H3, pakai hanya prosedur --live-catalog-flagship --reconnect yang dicatat di atas. Pada uji panel lengkap kini ada 13 ketukan dan delapan gambar. Periksa read-account-changed.png di HOME uji: status Jeda, tab kontrol berbeda dari sasaran tugas, tidak ada nama akun, gambar pratinjau atau tombol aksi halaman. Jangan masukkan tangkapan layar dan tiket ke git.

@@ -40,7 +40,7 @@ Checked = scope of task delivered, not full live scenario coverage. Gates are se
 - [ ] **T42** Popup lintas permukaan dan provider · [bukti parsial](G4.md)
 - [x] **T43** Jeda nonblokir dan kontrol tugas · [G4](G4.md)
 - [ ] **T44** Tampilan langsung dan daftar tab · [bukti parsial](G4.md)
-- [ ] **T45** Take Over dan pengembalian kendali · [bukti parsial](G4.md#ketuk-langsung-dari-pratinjau), [IANA](G5.md#ketukan-pada-situs-publik)
+- [ ] **T45** Take Over dan pengembalian kendali · [bukti parsial](G4.md#ketuk-langsung-dari-pratinjau), [IANA](G5.md#ketukan-pada-situs-publik), [lintas tab](G4.md#membuktikan-ulang-tab-yang-digulir)
 - [x] **T36** Matriks kompatibilitas · [G5](G5.md)
 - [x] **T37** Latihan migrasi dan rollback · [G5](G5.md)
 - [x] **T38** Ukur manfaat dan regresi · [G5, Flagship H3](G5.md)
