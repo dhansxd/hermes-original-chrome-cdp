@@ -29,7 +29,7 @@ main hermes plugins validate "$PWD" --json
 labrun core python scripts/check_migration.py "$lab/old" .
 main python tests/scheduled_main.py "$lab/old"
 labrun core python -c 'import sys;from pathlib import Path;from original_engine.distribution import Distribution; print(Distribution(Path(sys.argv[1])).install())' "$lab/engine"
-for test in standalone_lifecycle popup_chrome worker_chrome page_lifecycle_chrome task_restart late_submit_chrome intent_chrome variant_layout catalog_chrome jobs_chrome transfer_chrome variant_chrome private_chrome private_boundary_chrome signup_chrome private_outcome_chrome private_storage_chrome private_manage_chrome private_restart channel_offline_chrome mini_chrome continuity_chrome overlays_chrome decision_chrome modal_chrome measure_catalog; do
+for test in standalone_lifecycle popup_chrome worker_chrome page_lifecycle_chrome task_restart late_submit_chrome intent_chrome variant_layout catalog_chrome jobs_chrome transfer_chrome variant_chrome private_chrome private_boundary_chrome signup_chrome private_outcome_chrome private_storage_chrome private_manage_chrome private_restart channel_offline_chrome mini_chrome continuity_chrome overlays_chrome decision_chrome modal_chrome shadow_chrome measure_catalog; do
   labrun core python "tests/$test.py" "$lab/engine"
 done
 labrun core python tests/distribution_lifecycle.py
@@ -281,3 +281,9 @@ Acuan 95f457b, eksperimen pada salinan Git terpisah. Dua pengujian awal di luar 
 
 - Ulangi prosedur V38 untuk A dan B pada daftar awal yang sama, **30/30 tiap seri tetap wajib untuk V38**. Periksa juga V04 langsung, efek pada alat yang tidak melalui katalog dan hasil kontrol transport. Tidak ada eksekusi dari corpus.
 - Untuk menerima revisi parsial tanpa meluluskan V38, wajib ada peningkatan penulis di kedua daftar mandiri B, tidak ada kenaikan usulan salah mesin, dan tidak ada penurunan jumlah penulis, pengenalan Main maupun argumen persis di tiap seri. Tidak boleh merusak keberhasilan uji langsung satu permintaan di kedua model. Periksa juga jumlah navigasi minimal, inferensi, dan regresi per kasus. Jika tidak lulus, simpan hasil negatif dan jangan memasang perubahan ini. Hasil pencarian atau deskripsi tidak boleh diterjemahkan menjadi pemanggilan tanpa usulan yang benar.
+
+### V38 · Biaya pemeriksaan komponen dan katalog
+
+Untuk biaya per pemeriksaan gunakan labrun core python tests/measure_surfaces.py di ded8e8c dan di arsip 95f457b dengan hanya skrip pengukuran ini disalin ke tests. Satu tab kosong terisolasi per versi, masing-masing 500, 2.000 dan 10.000 div termasuk 50 komponen terbuka dengan status pasif. Satu pemanasan lalu 30 kelompok × 10 pemeriksaan. Catat median dan p95 kelompok dalam milidetik per pemeriksaan. Bukan latensi tugas, bukan syarat waktu siap. Biaya diukur terpisah karena jumlah enumerasi tombol saja tidak menghitung penelusuran struktur halaman.
+
+**Sebelum optimasi jalur hangat:** pertahankan corpus measure_catalog dan definisi enumerasi kontrol. Pada ded8e8c hasil oc-components-verify: setiap akses dingin/ulang memakai lima kueri UI penuh, masing-masing dua/satu enumerasi kontrol; 10/10 lalu 30/30 hasil benar. Ukur juga jumlah kueri UI per tugas benar untuk menghitung pemeriksaan struktur (tanpa frame dan tanpa dialog di corpus ini). Target penurunan median minimal 30% juga untuk hitungan ini, tanpa mengurangi pemeriksaan terakhir sebelum klik, bukti hasil, kewenangan atau batas efek. Uji terpisah hasil sudah ada, perubahan target, duplikat, interupsi, pencabutan dan perbaikan tanpa replay. Tetap wajib 30/30 pada pemilihan mode; optimasi ini tidak mengubah gerbang model.
