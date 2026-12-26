@@ -1285,3 +1285,19 @@ done
 ```
 
 Harapkan per pin: ready=2, wrong_account=3, unavailable=4, blocked_profile=2, extra_destination=1, revoked=1, selections=0, posts=0, peer_intact=true. Uji memastikan tab editor tetap aktif dan menu yang dibuka modul kembali tertutup. Delapan baris kontrol per mode di H3 mengukur petunjuk eksperimental di pesan, bukan keberhasilan V38.
+
+### V08, V13, V14 dan V41 · Perubahan selama pengiriman perintah
+
+Gunakan satu HOME uji baru per perintah dan Chrome terpasang dengan direktori data sementara. Server dan semua POST berada di loopback. Tidak ada akun, pemilihan media, model atau pesan Telegram.
+
+```bash
+for t in step_admission_chrome intent_chrome catalog_chrome jobs_chrome late_submit_chrome overlays_chrome modal_chrome decision_chrome popup_chrome; do
+  fresh_probe core env -u HERMES_HOME OC_DISPOSABLE_TEST=yes python -Bu "tests/$t.py" "$lab/engine" || exit 1
+done
+# Masing-masing pada H1–H4
+fresh_probe main python -Bu tests/main_editor_read.py "$lab/engine"
+fresh_probe main python -Bu tests/main_profile_editor.py "$lab/engine"
+fresh_probe main python -B -c 'from hermes_agent.compat import install; install(); import sys, unittest; sys.path.insert(0, "tests"); unittest.main(module=None)' test_catalog_router test_installed_steps test_job_boundaries test_action_envelope test_site_reader test_site_packages test_site_runner test_viewport test_reading test_continuity test_frame_handoff test_visible_results test_decisions test_native_surface
+```
+
+[Uji draf](../../tests/step_admission_chrome.py) mengubah DOM saat perintah `installed` diteruskan ke worker asli. Delapan kasus harus menghasilkan `held` tanpa klik. Bukti yang sudah terlihat harus terverifikasi tanpa klik. Hanya kontrol tanpa perubahan yang menghasilkan satu klik dan satu POST draf. Periksa no_replay=10 sesudah pengulangan pada dokumen baru. Situs uji sendiri yang menutup dialog sesudah navigasi ditolak. Pada [uji editor](../../tests/main_editor_read.py), periksa late_interruptions=2, opens_behind_interruption=0, late_menu_opens=0 dan ready=2 per pin. Lihat [bukti](G5.md#perubahan-halaman-saat-perintah-dikirim).
