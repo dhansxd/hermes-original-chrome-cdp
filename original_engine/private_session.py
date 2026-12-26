@@ -346,26 +346,35 @@ def prompt(task, owner, spec, present, *, vault=None, proof=None, announce=None)
                 raise EngineError('invalid_storage_scope')
             ref = vault.reference(d, task.identity.device, label)
 
+        def bound():
+            with task._state:
+                return task._phase == 'active' and task.pending is request and task.engine.target == target
+
+        def can_dispatch():
+            # Serialize admission with Pause/Stop, never the actual store or Chrome I/O.
+            with task._state:
+                return bound() and request.status == 'processing' and request._clock() < request.deadline
+
         def current():
             task.guard()
-            return d if task.phase == 'active' and task.engine.target == target and field.check() else None
+            if not bound() or not field.check():
+                return None
+            # During the Chrome round trip a processing request can lose its task.
+            return d if bound() else None
 
         def settled():
-            if task.phase != 'active' or task.engine.target != target or task.pending is not request:
+            if not bound():
                 return False
             state, document = page_status(task, relay, sid, proof)
             return bool(document) and state in ('verified', 'account_mismatch', 'ambiguous')
 
         def use(value):
             nonlocal attempted
-            if (
-                attempted
-                or task.phase != 'active'
-                or request.status != 'processing'
-                or request.deadline <= request._clock()
-            ):
+            if attempted or not can_dispatch():
                 return False
             task.guard()
+            if not can_dispatch():
+                return False
             _protect(task, relay, target, spec)
             attempted = True
             return field.check(value)
@@ -377,7 +386,7 @@ def prompt(task, owner, spec, present, *, vault=None, proof=None, announce=None)
             ok = use(value)
             if ok and save and task.phase == 'active':
                 try:
-                    storage = vault.save(ref, value)
+                    storage = vault.save(ref, value, admit=can_dispatch)
                 except Exception:
                     storage = 'unavailable'
             return ok
@@ -385,6 +394,8 @@ def prompt(task, owner, spec, present, *, vault=None, proof=None, announce=None)
         def choose(destination, action):
             nonlocal storage
             if action == 'stored':
+                if not can_dispatch():
+                    return False
                 storage = vault.apply(ref, use)
                 return storage == 'used' and attempted
             if action == 'generate' and destination.purpose == 'signup':
@@ -394,7 +405,7 @@ def prompt(task, owner, spec, present, *, vault=None, proof=None, announce=None)
                     return False
                 if current() != destination or request.deadline <= request._clock():
                     return False
-                storage = vault.save(ref, password)
+                storage = vault.save(ref, password, admit=can_dispatch)
                 return storage == 'saved' and use(password)
             return False
 
@@ -402,18 +413,14 @@ def prompt(task, owner, spec, present, *, vault=None, proof=None, announce=None)
             # Only the private operator surface can issue this second, explicit choice.
             # Neither operation consumes a site field, triggers proof nor implicitly creates an item.
             nonlocal storage, managing
-            if (
-                current() != destination
-                or request.deadline <= request._clock()
-                or request.status != 'processing'
-            ):
+            if current() != destination or not can_dispatch():
                 return 'unconfirmed'
             managing = True
             storage = 'unconfirmed'
             if action == 'update':
-                storage = vault.save(ref, replacement, replace=True)
+                storage = vault.save(ref, replacement, replace=True, admit=can_dispatch)
             elif action == 'delete':
-                storage = vault.remove(ref)
+                storage = vault.remove(ref, admit=can_dispatch)
             return storage
 
         request = Request(

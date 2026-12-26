@@ -77,7 +77,7 @@ class Vault:
         item = key(label)
         return Reference(service, item, key(str(self.workspace), service, item))
 
-    def _perform(self, action, ref, **kwargs):
+    def _perform(self, action, ref, *, admit=None, **kwargs):
         if (
             not isinstance(ref, Reference)
             or not ref.valid()
@@ -88,6 +88,10 @@ class Vault:
             return 'keychain_unavailable'
 
         def perform():
+            # A receipt reservation can wait on SQLite. Revalidate at dispatch, not
+            # just before that wait. A refused edit releases only its own intent.
+            if admit is not None and not admit():
+                return 'cancelled'
             result = self.backend.perform(action, ref, **kwargs)
             # Never pass backend diagnostics, exception text or arbitrary return data to a tool.
             if type(result) is str and result in _RESULTS[action]:
@@ -101,15 +105,15 @@ class Vault:
         except Exception:
             return 'unconfirmed'
 
-    def save(self, ref, value, *, replace=False):
+    def save(self, ref, value, *, replace=False, admit=None):
         if not isinstance(value, str) or not 1 <= len(value) <= 8192:
             return 'empty_or_invalid'
         if type(replace) is not bool:
             return 'invalid_action'
-        return self._perform('update' if replace else 'add', ref, value=value)
+        return self._perform('update' if replace else 'add', ref, value=value, admit=admit)
 
-    def remove(self, ref):
-        return self._perform('delete', ref)
+    def remove(self, ref, *, admit=None):
+        return self._perform('delete', ref, admit=admit)
 
     def apply(self, ref, consume):
         from threading import Lock
