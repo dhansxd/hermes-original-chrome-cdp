@@ -76,6 +76,17 @@ labrun core python scripts/report_choice.py "$prefix" "$lab/SELECTION.csv"
 
 Tiga korpus terpisah, 30 permintaan per kombinasi. Varied: tests/selection-id.json dibekukan dengan SHA-256 64f87a016e16d17daa41a806a9855b68d49d71d767dc331480c72c42cc15c5ae. Urutan kategori 10 paket, 10 kontrol dan 10 DOM. Konteks sesi host dirotasi Desktop/CLI/Telegram, masing-masing 10. Ini menguji skema dan bagian instruksi provider yang disediakan host, bukan klien fisik, seluruh prompt percakapan, kredensial atau pengiriman pesan. Nama alat pertama dihitung persis, tanpa menerjemahkan helper atau mencoba ulang. Ukuran tambahan shape_and_url: mandiri mengusulkan open atau new_tab dengan URL yang diminta dan tanpa aksi lain; native menyertakan URL di code yang dapat diurai sebagai Python. Bukan pengujian kebenaran kode atau keberhasilan navigasi. Program uji pilihan tidak mengeksekusi keluaran model.
 
+### V03 · Instalasi, update dan penghapusan resmi
+
+Gunakan checkout Git pengembangan lengkap (bukan tarball) dan host baru H3 atau H4. `labrun` di bawah tidak menetapkan HERMES_HOME; pembuat profil menolaknya jika sudah ada. Jalankan pada commit setelah 548655d. Jangan gunakan utilitas penghapusan data penuh. Untuk menguji skill native, perintah kedua memakai Chrome dengan profil kosong dan example.com.
+
+```bash
+labrun main python -Bu tests/managed_lifecycle.py --target "$(git rev-parse HEAD)"
+main env OC_DISPOSABLE_TEST=yes python -Bu tests/main_engine.py "$lab/engine" --mode native --check-skill
+```
+
+Pengujian membuat origin Git lokal baru dan dua revisi berbeda di bawah direktori sementara. Instalasi tanpa `--ref` diperlukan agar `plugins update` dapat mengikuti revisi kedua; kedua SHA diperiksa lewat Git dan metadata instalasi. CLI resmi, pemindai standar, stdin tertutup. Setiap pemeriksaan registrasi menggunakan proses baru. Tidak ada koneksi ke akun browser-use; hanya memeriksa pemilihan provider. Rangkaian ini bukan pembaruan lewat katalog publik, layanan gateway berjalan atau migrasi data harian.
+
 ### V36 · Perubahan versi di satu lingkungan uji
 
 Gunakan shell dan `labrun` awal. Kedua pohon sumber berada di luar repositori plugin. Siapkan cache dengan [uv sync](https://docs.astral.sh/uv/reference/cli/#uv-sync) menggunakan versi Python uji yang sama, lalu jalankan matriks. Unduhan wheel mesin memerlukan akses ke PyPI; pemasangan dari wheelhouse dan pergantian host berikutnya offline. Jangan arahkan cache ke penyimpanan pengguna.
