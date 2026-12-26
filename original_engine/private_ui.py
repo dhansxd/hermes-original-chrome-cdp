@@ -176,7 +176,7 @@ stroke-width="2" aria-hidden="true"><rect x="4" y="10" width="16" height="12" rx
  async function send(action,value,keepalive=false) {
    const stop=new AbortController(), timer=setTimeout(()=>stop.abort(),action==='preview'?1400:['status','resync'].includes(action)?3500:12000);
    try{
-     const response=await fetch('/input',{method:'POST',cache:'no-store',credentials:'omit',keepalive,
+     const response=await fetch('/input',{method:'POST',cache:'no-store',credentials:'omit',redirect:'error',keepalive,
         signal:stop.signal,headers:{'Content-Type':'application/json','X-Private-Request':key},
         body:JSON.stringify({action,value})});
      if(response.status===403&&['resume_input','resync','status'].includes(action))return 'inactive';

@@ -15,7 +15,8 @@ function probe(window, view, app, test) {
     if (app.active || !window.ignoresMouseEvents || Number(window.contentView.alphaValue) !== 0 ||
         view.configuration.websiteDataStore.persistent || window.restorable) throw Error('unsafe viewer');
     const manage = test.action === 'update' || test.action === 'delete';
-    if (checking || view.loading || phase > (manage ? 3 : 2)) return;
+    const delivery = test.action === 'redirect' || test.action === 'delivered';
+    if (checking || view.loading || phase > (manage || delivery ? 3 : 2)) return;
     const script = '(' + String(checkForm) + ')(' + phase + ',' + JSON.stringify(test.action) + ',' +
         JSON.stringify(phase === 0 ? test.old : test.marker) + ')';
     checking = true;
@@ -40,6 +41,9 @@ function probe(window, view, app, test) {
             window.orderFrontRegardless;
         } else if (test.action === 'site_first') {
             report('pending');
+        } else if (delivery && phase === 3) {
+            report('settled');
+            window.close;
         } else if (test.action === 'close') {
             report('closed');
             window.close;
@@ -59,6 +63,15 @@ function checkForm(step, op, marker) {
         if (!document.hidden) return 'wait';
         return form.hidden && input.disabled && !input.value && !document.querySelector('dl').textContent
             ? 'ok' : 'invalid';
+    }
+    if (op === 'redirect' || op === 'delivered') {
+        if (step === 3) {
+            const expected = op === 'redirect' ? 'Koneksi terputus. Periksa status tugas' : 'Input telah digunakan.';
+            if (!document.querySelector('#scope').textContent.startsWith(expected)) return 'wait';
+            return form.hidden && !input.value && input.disabled && !document.querySelector('dl').textContent
+                ? 'ok' : 'invalid';
+        }
+        op = 'use';
     }
     if (document.hidden || form.hidden) return 'wait';
     if (step === 3) {

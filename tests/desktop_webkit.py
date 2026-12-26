@@ -38,7 +38,10 @@ ACTIONS = (
 def viewer(module, marker, old, action, opened, observed, scans, *, waiting=None):
     if not __debug__ or os.environ.get('OC_DISPOSABLE_TEST') != 'yes' or sys.platform != 'darwin':
         raise RuntimeError('requires isolated Mac host')
-    assert (action == 'site_first' and waiting is not None) or (action in ACTIONS and waiting is None)
+    delivery = action in ('redirect', 'delivered')
+    assert (action == 'site_first' and waiting is not None) or (
+        (action in ACTIONS or delivery) and waiting is None
+    )
     root = Path(__file__).resolve().parents[1]
     source = root / 'original_engine' / 'desktop_view.js'
     probe = Path(__file__).with_name('desktop_probe.js').read_text()
@@ -148,7 +151,8 @@ def viewer(module, marker, old, action, opened, observed, scans, *, waiting=None
         if action == 'site_first':
             assert waiting.is_set() and not report and child.returncode is not None
             return
-        assert report == b'edited\ncleared\n' + (b'closed\n' if action == 'close' else b''), (
+        final = b'settled\n' if delivery else b'closed\n' if action == 'close' else b''
+        assert report == b'edited\ncleared\n' + final, (
             action,
             child.returncode,
             len(report),
