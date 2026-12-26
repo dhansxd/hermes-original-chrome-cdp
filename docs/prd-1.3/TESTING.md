@@ -100,6 +100,24 @@ done
 
 Jangan gabungkan penyebut. main_bridge memanggil dispatcher dengan masukan tetap untuk enam sesi per pin. probe_visible mengambil skema lewat get_tool_definitions, instruksi mode plugin dan satu permintaan CLI. Maksimal tiga giliran model dengan dua operasi katalog tetap, tanpa percobaan ulang. Tidak ada eksekusi aksi browser dari usulan model. writer, url, minimal menilai keluaran mentah terhadap skema yang tampak. resolved dan host_exact (jika ada) memakai validator dan parser host pada bentuk aslinya, bukan koreksi plugin. Lapisan uji ini bergantung pada API pengujian internal pin H3; bukan dependensi runtime. measure_choice dan pemilih lama main_engine mengukur registri langsung, bukan daftar alat yang disusun Main.
 
+### V04 · Indeks skill dan bukti navigasi langsung
+
+Jalankan dua proses pertama per pin H1–H4; dua proses model hanya di H3. Gunakan home uji baru per proses. Uji indeks memanggil pembuat indeks host sebagai pengamatan saja, bukan bagian plugin. Selain skill_view dan tool_describe, uji mencoba satu inspeksi di luar cakupan dan mengharuskan penolakan sebelum ada sesi.
+
+```bash
+for mode in native independent; do
+  main env OC_DISPOSABLE_TEST=yes python -Bu tests/main_skill.py "$mode"
+done
+for mode in native independent; do
+  rc=0
+  main env OC_DISPOSABLE_TEST=yes python -Bu tests/main_engine.py "$lab/engine" \
+    --mode "$mode" --inference "$lab/envs/inference/bin/python" --model "$lab/models/qwen" || rc=$?
+  printf 'model langsung %s exit=%s\n' "$mode" "$rc"
+done
+```
+
+main_engine dengan --model mengharuskan tepat satu panggilan. Untuk tugas pertama ini usulan harus berupa open ke alamat yang tepat atau program dengan struktur persis goto_url(alamat), sesi default. Komentar pendek sebelum panggilan boleh, komentar saja tidak. Nilai nonzero adalah kegagalan, termasuk ketika nama sudah tepat tetapi perintah tidak sah. Kode buatan model tidak pernah dijalankan. native --check-skill tanpa --model memeriksa jalur tetap saja. Jangan gunakan hasil itu sebagai pengganti model gagal.
+
 ### V38 · Corpus pemilihan melalui katalog Main
 
 H3 dan bobot lokal yang sama dengan pilot V04. [Protokol](G5.md) pada db5fc18, instrumen 06019ae, pelaporan 33684de. Tidak ada permintaan jaringan ke alamat corpus. Jalankan berurutan; sediakan direktori log baru, jangan menggabungkan bagian dari beberapa putaran.

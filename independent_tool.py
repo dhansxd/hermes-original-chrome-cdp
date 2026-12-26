@@ -36,7 +36,7 @@ NATIVE_GUIDE = (
 )
 PROMPT = (
     'Jelajahi situs dengan Original Chrome. Gunakan satu alat saja untuk seluruh sesi. '
-    'Jika daftar fungsi memuat tool_search tetapi nama alat tidak ada di katalog, cari lewat: '
+    'Jika daftar fungsi memuat tool_search, langkah pertama adalah mencari alat ini: '
     '{"name":"tool_search","arguments":{"queries":["original_chrome"]}}. '
     'Lihat skema lewat tool_describe dengan names=["original_chrome"]. '
     'Jalankan lewat tool_call dengan calls=[{"name":"original_chrome","arguments":{"action":"open","url":"https://docs.example/"}}]. '

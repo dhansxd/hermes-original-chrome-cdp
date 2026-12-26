@@ -8,7 +8,7 @@ This is the independent mode guide, not permission to start a task. Check that O
 
 ## One writer per task
 
-- Use `original_chrome` directly if it is a function. For a deferred entry whose name is already known, use `tool_describe` with `names=["original_chrome"]` if the arguments are unknown. Use `tool_search` only when the name isn't listed. To invoke a deferred tool use `tool_call` with one entry in `calls`. For example, to inspect an already open page:
+- Use `original_chrome` directly if it is a function. For a catalog entry, resolve the name once. Do not loop on `tool_search`. Use `tool_describe` with `names=["original_chrome"]` for its schema. To invoke a deferred tool use `tool_call` with one entry in `calls`. For example, to inspect an already open page:
 
 ```json
 {"calls":[{"name":"original_chrome","arguments":{"action":"inspect"}}]}
