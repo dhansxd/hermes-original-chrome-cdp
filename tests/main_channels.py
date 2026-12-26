@@ -41,8 +41,34 @@ from hermes_constants import set_hermes_home_override
 from model_tools import handle_function_call
 
 
+def telegram_delivery(notices, payloads):
+    """Use the installed Hermes adapter; intercept only at Bot.send_message, with no token."""
+    from gateway.config import PlatformConfig
+    from plugins.platforms.telegram.adapter import TelegramAdapter
+    from telegram.constants import ParseMode
+    from telegram.helpers import escape_markdown
+
+    adapter = TelegramAdapter(PlatformConfig(enabled=True, typing_indicator=False))
+
+    async def capture(**fields):
+        payloads.append(json.dumps(fields, default=str))
+        assert str(fields['chat_id']) == '42'
+        assert fields['parse_mode'] == ParseMode.MARKDOWN_V2
+        text = fields['text']
+        # Plain notices and one URL only. Require a lossless MarkdownV2 round trip
+        # before letting the UI open the launch id from this actual outbound text.
+        plain = text.replace('\\', '')
+        assert escape_markdown(plain, version=2) == text
+        assert plain.count('https://t.me/test_bot?startapp=') == 1
+        notices.put(plain)
+        return SimpleNamespace(message_id=len(payloads))
+
+    adapter._bot = SimpleNamespace(send_message=capture)
+    return adapter
+
+
 @contextmanager
-def transport(notices):
+def transport(notices, *, adapter=None):
     """Only final delivery and the live runner are local doubles, not Hermes's plugin post API."""
     loop = asyncio.new_event_loop()
     thread = threading.Thread(target=loop.run_forever, daemon=True)
@@ -53,7 +79,8 @@ def transport(notices):
         notices.put(text)
         return SimpleNamespace(success=True, message_id='1')
 
-    adapter = SimpleNamespace(send=deliver)
+    if adapter is None:
+        adapter = SimpleNamespace(send=deliver)
     runner = SimpleNamespace(
         session_store=SimpleNamespace(lookup_by_session_key=lambda key: None),
         _session_key_for_source=lambda route: route.key,
@@ -94,7 +121,10 @@ def binding(wire, page):
     return info['targetInfo']['browserContextId']
 
 
-def run(runtime, local_model=(), *, interruptions=False, exports=False, ephemeral=False, webkit=False, site_first=False):
+def run(runtime, local_model=(), *, interruptions=False, exports=False, ephemeral=False, webkit=False,
+        site_first=False, telegram_adapter=False):
+    if telegram_adapter and (not exports or local_model):
+        raise ValueError('Telegram adapter check requires the transport-only export audit')
     if site_first and (local_model or interruptions or ephemeral or not exports):
         raise ValueError('site-first check uses only the isolated UI and export audit')
     if (ephemeral or webkit) and not site_first and (local_model or not exports or not interruptions):
@@ -180,9 +210,10 @@ def run(runtime, local_model=(), *, interruptions=False, exports=False, ephemera
             storage_checks = 0
             retired = 0
             homes = []
+            payloads = []
             with (
                 test_host(home, package, settings=settings) as provider,
-                transport(notices),
+                transport(notices, adapter=telegram_delivery(notices, payloads) if telegram_adapter else None),
                 audit.host(package, home),
             ):
                 provider.data = lab.data
@@ -466,6 +497,13 @@ def run(runtime, local_model=(), *, interruptions=False, exports=False, ephemera
             host_markers = observed + spent['desktop'] + spent['telegram']
             assert len(audit.markers) == len(host_markers) and set(audit.markers) == set(host_markers)
             check_markers(json.dumps(public), host_markers)
+            if telegram_adapter:
+                assert len(payloads) == sum(
+                    isinstance(text, str) and 'https://t.me/test_bot?startapp=' in text for text in public
+                )
+                assert len(payloads) >= len(cases)
+                for payload in payloads:
+                    check_markers(payload, host_markers)
             exported = audit_exports(home, host_markers, audit.events) if exports else {}
             assert not file_scan((root,), host_markers)['unreadable_files']
             checked = observed + spent['desktop'] if webkit else observed
@@ -507,6 +545,7 @@ def run(runtime, local_model=(), *, interruptions=False, exports=False, ephemera
                     **results,
                     raw_markers=0,
                     real_host_dispatch=True,
+                    telegram_adapter_payloads=len(payloads),
                 )
             )
         )
@@ -529,5 +568,8 @@ if __name__ == '__main__':
     webkit = '--webkit' in args
     if webkit:
         args.remove('--webkit')
+    telegram_adapter = '--telegram-adapter' in args
+    if telegram_adapter:
+        args.remove('--telegram-adapter')
     run(Path(sys.argv[1]).resolve(), args, interruptions=interruptions, exports=exports,
-        ephemeral=ephemeral, webkit=webkit, site_first=site_first)
+        ephemeral=ephemeral, webkit=webkit, site_first=site_first, telegram_adapter=telegram_adapter)
