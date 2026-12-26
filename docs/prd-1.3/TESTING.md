@@ -1138,3 +1138,16 @@ fresh_probe main python -B -c 'from hermes_agent.compat import install; install(
 ```
 
 Harus tercatat writer_notice_cleared=true dan replayed_actions=0 sebelum pengujian aksi pemilik. Pastikan tombol Detail dan status tugas muncul kembali; hasil Status saja tanpa kanvas tidak cukup. [Bukti](G4.md#panel-pulih-setelah-popup-ditutup).
+
+### V45–V47 · Hermes Main dan jendela tugas nyata
+
+Jalankan hanya pada Mac dengan izin pengujian Chrome berjendela, HOME terisolasi serta Accessibility yang sudah tersedia. Satu proses baru per pin. Tidak menyentuh peluncur pribadi. Tidak ada pengiriman pesan ke Telegram.
+
+```bash
+# Per pin H1–H4
+fresh_probe main python -Bu tests/main_window_handoff.py "$lab/engine" --visible
+# Regresi H3, penguji lama tanpa jendela
+fresh_probe main python -Bu tests/main_panel_stop.py "$lab/engine"
+```
+
+Verifikasi lima target dalam satu jendela, dua tab awal utuh, satu perubahan pada tab pilihan, penolakan controller kedua, pengulangan dan Resume lama, target agen tidak berganti, dua penolakan HTTP setelah Stop. [Batas hasil](G4.md#ambil-alih-di-chrome-berjendela-dengan-hermes-main).
