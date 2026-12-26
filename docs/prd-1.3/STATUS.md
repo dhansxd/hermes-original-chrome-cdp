@@ -45,5 +45,5 @@ Checked = scope of task delivered, not full live scenario coverage. Gates are se
 - [x] **T37** Latihan migrasi dan rollback · [G5](G5.md)
 - [x] **T38** Ukur manfaat dan regresi · [G5, Flagship H3](G5.md)
 - [ ] **T39** Uji nyata terbatas · [bukti parsial](G5.md)
-- [ ] **T40** Berkas rilis dan keputusan G5
+- [ ] **T40** Berkas rilis dan keputusan G5 · [berkas peninjauan, tahan](RELEASE.md)
 - [ ] **T41** Aktivasi harian dan keputusan G6

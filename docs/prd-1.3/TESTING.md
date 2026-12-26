@@ -1199,3 +1199,57 @@ done
 ```
 
 Harapkan `resumed` hanya untuk anonymous dan account, `reconcile` untuk new_document dan ambiguous. Per pin: delapan balasan tidak berlaku, empat Resume selama kolom privat masih ada ditahan dan empat Stop final. Uji kedua memastikan pembatalan saat pemrosesan tidak dianggap formulir kosong.
+
+### V11 dan V13 · Pemeriksaan editor melalui paket
+
+H1–H4, satu HOME uji bersih per perintah. Main memasang paket hanya di workspace sementara melalui PackageView. Uji memilih fungsi pemeriksa dari paket lama, bukan menjalankan kelas pengunggah di live_tiktok_upload.
+
+```bash
+fresh_probe main python -Bu tests/main_editor_read.py "$lab/engine"
+fresh_probe main python -B -c 'from hermes_agent.compat import install; install(); import sys, unittest; sys.path.insert(0, "tests"); unittest.main(module=None)' test_catalog_router test_installed_steps test_job_boundaries test_action_envelope test_site_reader test_site_packages test_site_runner
+for check in intent_chrome catalog_chrome jobs_chrome; do
+  fresh_probe core env -u HERMES_HOME OC_DISPOSABLE_TEST=yes python -Bu "tests/$check.py" "$lab/engine"
+done
+```
+
+Harapkan ready=2, wrong_account=1, missing_account=1, busy=1, different_step_denied=1, revoked=1, revoked_in_flight=3, late_menu_opens=0, private_denied=1, file_changes=0, posts=0, module_unchanged=true. V18: izin dicabut sebelum worker menerima permintaan, termasuk saat izin pengganti berbeda maupun sama. Hanya panggilan baru yang bisa memakai izin baru. Regresi jobs_chrome memakai fungsi penghitung lokal sesuai tes G3, bukan inferensi. Hasil ini bukan bukti akun sosial nyata.
+
+### T40 · Inventaris calon kode tanpa instalasi
+
+Pin sumber [berkas peninjauan](RELEASE.md) dan runtime lab yang sudah disiapkan. Perintah berikut tidak memilih versi lain atau mengunduh dependensi.
+
+```bash
+ref=e9bf09c1d8864b9b650d090ecfec33f5b3c29bf9
+git rev-parse "$ref^{tree}"
+git ls-tree -r -l "$ref" | awk '{m[$1]++; bytes+=$4} END {print NR,bytes;for(t in m) print t,m[t]}'
+for base in baseline/github-b445451 baseline/installed-f923cc99; do
+  git diff --no-renames --name-status "$base" "$ref" | cut -f1 | sort | uniq -c
+  git diff --exit-code "$base" "$ref" -- docs/examples
+done
+git diff --exit-code baseline/installed-f923cc99 "$ref" -- chrome_captcha.py native_auth.py startup.py
+git diff --exit-code "$ref" -- original_engine/distribution.py original_engine/wheels.json
+fresh_probe core env -u HERMES_HOME python -B - "$lab/engine" <<'PY'
+from pathlib import Path
+import json, sys, subprocess
+from original_engine.distribution import PIN, Distribution
+dist = Distribution(Path(sys.argv[1]).resolve())
+print(PIN, dist.status())
+exe = dist.python()
+code = """
+import importlib.metadata as m, json
+print(json.dumps({d.name.lower().replace('_','-'):(d.version,
+    d.metadata.get('License-Expression') or d.metadata.get('License'),
+    any('license' in str(p).lower() for p in d.files)) for d in m.distributions()}))
+"""
+found = json.loads(subprocess.check_output([exe, '-I', '-B', '-c', code]))
+items = json.loads(Path('original_engine/wheels.json').read_bytes())
+for item in items:
+    name = item['package'].lower().replace('_','-')
+    version, label, notice = found.pop(name)
+    assert (version, label) == (item['version'], item['license'])
+    print(name, version, label, notice)
+print('other', sorted(found))
+PY
+```
+
+Untuk inventaris artefak, periksa objek Git pada pin itu, bukan HOME harian. Periksa nama terkait profil, basis data, token, arsip dan log. Hitung kecocokan pola pada isi blob tanpa mencetak nilai; tinjau kecocokan satu per satu. Temuan nol tidak membuktikan V35.

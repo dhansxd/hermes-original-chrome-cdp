@@ -1,0 +1,74 @@
+# Original Chrome 1.3 · berkas peninjauan G5
+
+**TAHAN.** Ini bukti awal T40, bukan paket rilis, izin aktivasi atau bukti lulus V40. Identitas di bawah menunjuk pohon kode yang diperiksa, bukan HEAD yang terus bergerak. [Keputusan](G5.md) · [45 tugas](STATUS.md) · [47 skenario](VERIFICATION.md) · [batas harian](G6.md).
+
+## Identitas dan selisih
+
+| Komponen | Pin yang diperiksa |
+|---|---|
+| Plugin pengembangan | `e9bf09c1d8864b9b650d090ecfec33f5b3c29bf9`, pohon `ad5b17869817a92071896f193a8be9b9b97f31b4` |
+| Site Extension GitHub | `b445451cc1a39193ed80f4ff2e770c1509bccda0` · 124 path; dibanding pin pengembangan +234, 23 berubah, 0 hilang |
+| Instalasi saat pembekuan | `f923cc991db50f2e4d7890484430a7b9b88158b1` · 128 path; dibanding pin pengembangan +230, 19 berubah, 0 hilang |
+| Kunci distribusi mesin | SHA-256 `12e371a521dea3757f5c35221fd1830eed00fdd636a62552bb3b5c6e22ca766d` · [wheels.json](../../original_engine/wheels.json) |
+
+[Manifest](../../plugin.yaml): ID provider `original-chrome-default`, versi 0.22.0, manifest 2, API 1. Nama PRD bukan versi plugin. Nomor versi saja tidak membedakan dua acuan dan cabang ini. [G0](G0.md) merinci 18 perbedaan awal. Direktori contoh sama di ketiga pin. Tidak ada perubahan `native_auth.py`, `chrome_captcha.py` atau `startup.py` terhadap acuan terpasang; kesamaan berkas bukan bukti V28 atau kesetaraan semua jalur pemanggilan.
+
+Perubahan produk: provider dan pengelolaan profil/sesi mengikat satu penulis; mesin lokal menggunakan Browser Harness; paket situs dan tugas terjadwal memakai versi serta identitas instalasi; katalog lokal terpisah dari paket sumber; input privat dan pemantauan dibatasi pada tugas. [Kontrak dua mode](CONTRACT.md) dan [matriks di bawah](#cakupan-bukti) membedakan implementasi dari dukungan yang sudah terbukti.
+
+**Perbedaan bukti antar-revisi.** [Pemilihan alat V38](G5.md#v38-pada-revisi-pemeriksaan-editor) diukur pada `6e5a9d1`. Pemeriksaan awal editor lulus di sana, tetapi pengujian lanjutan menemukan tiga pembukaan menu setelah pencabutan izin. Pin produk di atas memperbaiki [pemeriksaan izin di worker](G3.md#pencabutan-izin-sebelum-langkah-langsung-dimulai). H1–H4: nol pembukaan terlambat dari 12 percobaan. Perbedaan kedua pin hanya pada dua modul eksekusi dan dua tes. Tidak ada pengukuran model baru untuk perbaikan worker.
+
+## Lingkungan yang diperiksa
+
+| Host terpisah | SHA sumber lab | Python | Uji editor di pin produk |
+|---|---|---|---|
+| H1 Main | `08a4f6f0e953b87625e6eac635aec308ae85237b` | 3.14.9 | Lulus |
+| H2 Main | `5c38149c679e2622b1b9a791709168918ef584e9` | 3.14.9 | Lulus |
+| H3 Main saat pembekuan | `d790f951673bc420ee17a1b6800f20334223b5e2` | 3.14.10 | Lulus |
+| H4 rilis v1.1.1 | `4f19896848cf7d09d934ec99c12f1c2e6c7de6ec` | 3.14.10 | Lulus |
+
+Pemeriksaan `oc-editor-verify-host-*`: pin dari catatan sumber masing-masing, modul Hermes berasal dari direktori yang sesuai. Tidak menyatakan keempatnya Main terbaru saat rilis. Pengujian editor di macOS menggunakan Google Chrome dengan data sementara, bukan akun nyata. S (tanpa Hermes): uji pengarah, katalog dan job pada [G3](G3.md). [Matriks lama G5](G5.md#t36--matriks-bukti) tidak dipindahkan sebagai hasil seluruh suite pada revisi ini.
+
+**Lisensi dan runtime.** Plugin [MIT](../../LICENSE); masing-masing sumber host lab memuat MIT. `oc-editor-distribution` dan `oc-editor-deps`: status slot `ready`; 12/12 nama distribusi, versi dan lisensi dari metadata terpasang cocok dengan kunci, yang mencantumkan 15 alternatif wheel. Bukan uji semua platform. Pip 26.2.2 (MIT) adalah satu-satunya distribusi tambahan pada venv uji, tidak termasuk 12 pin. Tidak ada berkas wheel di pohon Git.
+
+| Lisensi pada metadata | Komponen terkunci |
+|---|---|
+| MIT | anyio 4.16.0, browser-harness 0.1.16, cdp-use 1.4.5, fetch-use 0.4.0, h11 0.16.0 |
+| BSD-3-Clause | httpcore 1.0.9, httpx 0.29.0, idna 3.22, websockets 15.0.1 |
+| MPL-2.0 | certifi 2026.11.20 |
+| MIT-CMU | pillow 13.0.0 |
+| PSF-2.0 | typing-extensions 4.16.0 |
+
+Pada 11/12 distribusi ada path berisi `license` dalam daftar berkas terpasang. Pada fetch-use 0.4.0 tidak ada nama berkas berisi license, notice atau copying. Label MIT berasal dari metadata, bukan verifikasi teks pemberitahuan untuk redistribusi.
+
+## Cakupan bukti
+
+Rujukan V di bawah menunjuk [bukti per skenario](VERIFICATION.md). Uji lama tetap terikat pada pin dan perangkat masing-masing. Kolom kanan bukan persetujuan rilis.
+
+| Syarat | Skenario | Yang terbukti atau masih kurang |
+|---|---|---|
+| R01 · P0 | V01, V03, V04 | Dua acuan, registrasi dan pemilihan alat di Main; ulangi siklus plugin pada pin final. |
+| R02 · P0 | V02, V03, V36 | Runtime terpisah, lifecycle mandiri, perpindahan versi dan rollback di lab. |
+| R03 · P0 | V05–V10 | Kepemilikan, profil dan cleanup teruji; startup Chrome yang sebelumnya tertutup belum lengkap. Windows dilewati sesuai keputusan Dani. |
+| R04 · P0 | V11–V14 | Alur otomasi, kontrol, DOM, konflik, rekonsiliasi; [baca editor](G3.md#memeriksa-kesiapan-editor-tanpa-memilih-berkas) tidak memilih berkas. |
+| R05 · P1 | V15–V18 | Pembelajaran, varian, perbaikan dan pencabutan pada korpus uji. |
+| R06 · P0 | V19–V22 | Format 1/2, job, binding, model terpisah dan pause di lab; bukan pengaktifan jadwal harian. |
+| R07 · P0 | V08, V14, V23–V24 | Konflik penulis, ACK terlambat, efek tertahan dan pemulihan setelah interupsi diuji. |
+| R08 · P0 | V25–V28 | Pengisian dan verifikasi pada situs uji; bukti akun, provider nyata serta kesetaraan V28 belum lengkap. |
+| R09 · P1 | V29–V31 | Uji kanal terisolasi dan panel HP, belum semua pilihan formulir dan Mac offline dari HP. |
+| R10 · P1 | V32–V34 | Tujuan nonlogin dan bukti penyimpanan pada data uji, bukan rahasia pengguna. |
+| R11 · P0 | V30, V34–V35 | **V35 gagal:** tanda tangan peluncuran uji ada di profil Chrome bahkan sebelum skrip klien. Bukan bukti bahwa isian pengguna ditemukan atau WebView HP berperilaku sama. |
+| R12 · P0 | V36–V40 | Uji pemulihan dan pengukuran di lab. Lima paket pada akun nyata, kanal dan masa observasi belum lengkap. |
+| R13 · P0 | V41–V42 | Popup situs dan permukaan tertentu teruji. Save/Update provider nyata belum dibuktikan. |
+| R14 · P1 | V43–V47 | Jeda, Resume, Stop dan serah terima di lab. [Panel HP](G4.md#panel-lima-tab-di-telegram-hp) bukan bukti seluruh interaksi fisik. |
+
+## Pemakaian dan pemulihan
+
+Pada instalasi **uji** yang sudah disiapkan, periksa slot dengan `hermes original-chrome-engine status`. Mode bawaan pengembangan adalah `native`; mode mandiri yang sudah dipilih pada profil uji memakai `original_chrome` dan runtime eksplisit. Mulai dari `open`, periksa `capabilities`, lalu gunakan `act` untuk maksud yang sama pada tab tugas. [Kontrak pemeriksaan editor](G3.md#memeriksa-kesiapan-editor-tanpa-memilih-berkas) terpisah dari persiapan, unggahan dan publikasi. Lihat [perintah uji](TESTING.md) untuk bukti tiap tahap. Tidak ada instruksi aktivasi harian dalam berkas ini.
+
+Jika ada regresi: tahan pekerjaan dan input baru, cabut izin sementara, rekonsiliasi efek yang sudah dikirim, pastikan penulis lama sudah berhenti. Pasangkan kembali revisi plugin, slot dengan kunci yang cocok dan pemetaan sebelumnya. Pertahankan ledger terbaru, posisi monitor, ID, pause dan efek held. Jangan memulihkan snapshot yang menghapus perubahan sah atau mengulang pengiriman. Bandingkan [inventaris](G0.md) dan [latihan pemulihan](G5.md) sebelum melepas penahanan. [G6](G6.md) tetap memerlukan keputusan terpisah dan pengamatan nyata sejak aktivasi.
+
+## Pemeriksaan artefak sumber
+
+Pohon produk di atas: 358 blob biasa, 4.493.704 byte, tanpa symlink atau berkas dengan byte NUL. Tidak ada salinan profil, log, basis data, berkas sesi, kunci atau arsip yang teridentifikasi dari nama yang diperiksa. Pencocokan pola token bot, header Bearer, private key PEM, kredensial URL dan peluncuran Mini App panjang tidak menemukan nilai. Tiga kecocokan pola path/jaringan ditinjau: hostname contoh pada `docs/WINDOWS.md:38`, HOME lab di `docs/prd-1.3/TESTING.md:28`, dan path sintetis pada `tests/test_consent.py:341`. Pemeriksaan terbatas ini bukan bukti nol kebocoran pada seluruh artefak atau seluruh sink V35. Belum ada bundle rilis yang disahkan.
+
+**Yang belum dapat diputuskan:** integrasi final di pin rilis, seluruh kasus parsial/terhalang, jejak V35 dan keputusan aktivasi. Jalankan pemeriksa hanya-baca `python3 -B scripts/release_gate.py` terhadap catatan terbaru; exit 2 berarti tahan. Pembuatan catatan ini tidak mencentang T40 atau T41.
