@@ -70,6 +70,65 @@ class Surface(unittest.TestCase):
         )
         self.ax.clear.assert_called_once()
 
+    def notification(self, bounds=(12, 50, 300, 120), role='AXApplicationAlertDialog'):
+        self.ax.roots.return_value.append('bubble')
+        self.roles.update(bubble='AXWindow', alert='AXGroup')
+        self.tree['bubble'] = ['alert']
+        original = self.ax.text.side_effect
+
+        def read(node, name):
+            if name == 'AXSubrole' and node in ('bubble', 'alert'):
+                return 'AXUnknown' if node == 'bubble' else role
+            return original(node, name)
+
+        geometry = self.ax.geometry.side_effect
+        self.ax.text.side_effect = read
+        self.ax.geometry.side_effect = lambda n: bounds if n == 'bubble' else geometry(n)
+
+    def test_notification_is_a_separate_chrome_window(self):
+        self.notification()
+        self.assertEqual(self.probe(), 'native_dialog_pending')
+        self.assertNotIn('alert', {call.args[0] for call in self.ax.children.call_args_list})
+        self.assertEqual(self.observer.check('other'), 'native_surface_unverified')
+        self.ax.roots.return_value.remove('bubble')
+        self.assertIsNone(self.probe())
+        self.assertIsNone(self.observer.held)
+
+    def test_notification_is_not_inherited_from_a_peer(self):
+        self.notification(bounds=(1000, 50, 300, 120))
+        self.assertIsNone(self.probe())
+        self.assertNotIn('bubble', {call.args[0] for call in self.ax.children.call_args_list})
+
+    def test_alert_only_inside_peer_even_if_it_overlaps_the_task(self):
+        self.notification(bounds=(200, 50, 320, 120))
+        self.assertIsNone(self.probe())
+        self.assertNotIn('bubble', {call.args[0] for call in self.ax.children.call_args_list})
+
+    def test_clipped_alert_cannot_be_claimed(self):
+        self.notification(bounds=(5, 50, 320, 120))
+        self.assertEqual(self.probe(), 'native_surface_unverified')
+        self.assertIsNone(self.observer.held)
+
+    def test_passive_bubble_is_not_a_decision(self):
+        self.notification(role='AXApplicationAlert')
+        self.assertIsNone(self.probe())
+
+    def test_alert_with_ambiguous_host_does_not_claim_a_window(self):
+        self.notification(bounds=(100, 50, 300, 120))
+        self.assertEqual(self.probe(), 'native_surface_unverified')
+        self.assertIsNone(self.observer.held)
+
+    def test_alert_from_different_pid_cannot_be_claimed(self):
+        self.notification()
+        self.ax.control_pid.side_effect = lambda node: 9 if node == 'alert' else 8
+        self.assertEqual(self.probe(), 'native_surface_unverified')
+        self.assertIsNone(self.observer.held)
+
+    def test_new_bubble_during_check_cannot_be_missed(self):
+        self.notification()
+        self.ax.roots.side_effect = [['root', 'peer'], ['bubble', 'root', 'peer']]
+        self.assertEqual(self.probe(), 'native_surface_unverified')
+
     def test_hold_does_not_follow_a_tab_or_process(self):
         self.tree['group'] = ['dialog']
         self.assertEqual(self.probe(), 'native_dialog_pending')

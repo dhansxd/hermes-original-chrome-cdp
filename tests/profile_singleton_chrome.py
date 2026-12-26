@@ -145,7 +145,7 @@ def exercise(lab, process, profile, anchors):
     )
 
 
-def relay_window(lab, process, profile, anchors, *, probe=None):
+def relay_window(lab, process, profile, anchors, *, probe=None, anchor_url='about:blank'):
     """Real running-browser startup. Scope OS discovery to our one child, never open another app."""
     assert lab.visible and identity(lab) == process and lab.pages() == anchors
     assert startup.accessibility_trusted()
@@ -178,11 +178,11 @@ def relay_window(lab, process, profile, anchors, *, probe=None):
     with (
         patch.object(psutil, 'process_iter', child_only),
         patch.object(subprocess, 'run', scoped_command),
-        patch.object(startup, 'notify_running_chrome', scoped_notify),
     ):
         session = ChromeSession(lab.data, profile, profile_identity=selected.identity)
         try:
-            session._start()
+            with patch.object(startup, 'notify_running_chrome', scoped_notify):
+                session._start()
             assert session.ready and sends == 1
             assert session.identity == {'pid': lab.pid, 'started': process[1], 'endpoint': lab.ws}
             key = session.initial_target
@@ -198,7 +198,7 @@ def relay_window(lab, process, profile, anchors, *, probe=None):
     assert lab.pages() == anchors and identity(lab) == process
     for key in anchors:
         assert window(key) == windows[key]
-        assert lab.control.call('Target.getTargetInfo', {'targetId': key})['targetInfo']['url'] == 'about:blank'
+        assert lab.control.call('Target.getTargetInfo', {'targetId': key})['targetInfo']['url'] == anchor_url
     print(
         json.dumps(
             {

@@ -59,7 +59,15 @@ def request(lab, target):
         wire('Target.detachFromTarget', {'sessionId': sid})
 
 
-def check(lab, task, origin):
+def place(session, left):
+    # Separate the two disposable windows; never position a window by focus or title.
+    (key,) = session.owned_pages
+    info = session.wire.call('Browser.getWindowForTarget', {'targetId': key})
+    bounds = {'left': left, 'top': 65, 'width': 570, 'height': 520}
+    session.wire.call('Browser.setWindowBounds', {'windowId': info['windowId'], 'bounds': bounds})
+
+
+def check(lab, task, origin, peer):
     target = task.perform('open', url=origin + '/passive')['target']
     surface = task.engine.surface
     assert surface.check(target) is None, surface.status
@@ -92,6 +100,13 @@ def check(lab, task, origin):
         assert evaluate(lab, task, 'actions') == []
         assert evaluate(lab, task, state) == ['pending', 'default']
         assert surface.check(target) == 'native_dialog_pending'
+        if peer is not None:
+            assert peer.perform('act', intent=intent)['success']
+            assert evaluate(lab, peer, 'actions') == ['report']
+            assert evaluate(lab, task, 'actions') == []
+            assert evaluate(lab, task, state) == ['pending', 'default']
+            assert surface.check(target) == 'native_dialog_pending'
+            print(json.dumps({'peer_actions': 1, 'permission_still_pending': True}), flush=True)
     finally:
         panel.close()
     print(json.dumps({'blocked': 2, 'early_actions': 0, 'blocked_resume': 1, 'granted': 0}), flush=True)
@@ -101,6 +116,7 @@ def run():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('runtime', type=Path)
     parser.add_argument('--visible', action='store_true', required=True)
+    parser.add_argument('--peer', action='store_true', help='Exercise a second disposable profile')
     args = parser.parse_args()
     if not __debug__ or sys.platform != 'darwin' or os.getenv('OC_DISPOSABLE_TEST') != 'yes':
         raise RuntimeError('requires a disposable Mac test home')
@@ -117,14 +133,32 @@ def run():
             assert lab.control.call('Target.closeTarget', {'targetId': view.anchor})['success']
         wait(lambda: not lab.pages())
 
-        def probe(session):
-            task = Task(Identity(Path(root).resolve(), 'owner', 'permission', 'local', 'Default'), python, session)
+        workspace = Path(root).resolve()
+
+        def probe(session, peer=None):
+            if peer is not None:
+                place(session, 0)
+            task = Task(Identity(workspace, 'owner', 'permission', 'local', 'Default'), python, session)
             try:
-                check(lab, task, origin)
+                check(lab, task, origin, peer)
             finally:
                 task.stop()
 
-        relay_window(lab, process, 'Default', set(), probe=probe)
+        def second_profile(session):
+            place(session, 610)
+            peer = Task(Identity(workspace, 'peer', 'report', 'local', 'Profile 1'), python, session)
+            try:
+                url = origin + '/passive'
+                key = peer.perform('open', url=url)['target']
+                relay_window(lab, process, 'Default', {key}, probe=lambda other: probe(other, peer),
+                             anchor_url=url)
+            finally:
+                peer.stop()
+
+        if args.peer:
+            relay_window(lab, process, 'Profile 1', set(), probe=second_profile)
+        else:
+            relay_window(lab, process, 'Default', set(), probe=probe)
 
 
 if __name__ == '__main__':
