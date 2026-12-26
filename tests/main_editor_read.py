@@ -13,6 +13,55 @@ from main_monitor import run
 from overlays_chrome import evaluate
 
 
+def original_inventory(workspace, examples, packages, js):
+    """T14/V19. Parse real selectors in Chrome, without activating any remote origin or step."""
+    view = packages.PackageView(workspace)
+    legacy = examples / 'threads-navigation.json'
+    manifests = [json.loads(p.read_bytes()) for p in sorted(examples.glob('*/manifest.json'))]
+    assert {m['id'] for m in manifests} == {'threads', 'youtube', 'tiktok', 'facebook', 'instagram'}
+    with view.activate():
+        for m in manifests:
+            assert packages.install_site(js, examples / m['id'])['enabled']
+        assert packages.install_site(js, legacy)['enabled']
+        assert len(packages.list_sites()) == 6
+
+    probes = 0
+    controls = sum(len(m['controls']) for m in manifests)
+    operations = sum(len(m['automations']) for m in manifests)
+    assert (controls, operations) == (22, 18)
+    for m in manifests:
+        name = m['id']
+        module = (examples / name / 'automation.py').read_bytes()
+        route = m.get('paths', ['/'])[0]
+        for origin in m['origins']:
+            matches = view.packages(origin, route)
+            assert [p for p in matches if p['format'] == 2] == [m]
+            if name == 'threads':
+                assert [p for p in matches if p['format'] == 1] == [json.loads(legacy.read_bytes())]
+            if 'paths' in m:
+                assert not view.packages(origin, route + '/unrelated')
+            for action in m['automations']:
+                identity, source = view.step(origin, route, name, action)
+                assert source == module and identity['package'] == name and identity['version'] == m['version']
+                probes += 1
+    assert probes == 22
+
+    # Narrow a multi-origin installation. Neither its previous snapshot nor a
+    # new task can re-use the excluded origin. Only this disposable copy changes.
+    youtube = next(m for m in manifests if m['id'] == 'youtube')
+    web, studio = youtube['origins']
+    view.restore(js, 'youtube', youtube['version'], origins=[studio])
+    try:
+        view.packages(web, '/')
+    except ValueError as exc:
+        assert str(exc) == 'Package revoked during task'
+    else:
+        raise AssertionError('previous task retained the excluded origin')
+    new = packages.PackageView(workspace)
+    assert not new.packages(web, '/') and new.packages(studio, '/') == [youtube]
+    return {'packages': 5, 'legacy': 1, 'controls': controls, 'steps': operations, 'origin_steps': probes}
+
+
 def inspect_studio(task, jobs, ask, check, js, web, studio):
     """Readiness checks must leave the task usable without ever picking a file."""
     from live_youtube_upload import CHANNEL, ROUTE
@@ -96,6 +145,9 @@ def exercise(home, provider, lab, post, identity, notices, *, site_tls):
 
             def js(code):
                 return evaluate(lab, task, code)
+
+            inventory = original_inventory(home / 'inventory', source.parent, packages, js)
+            print(json.dumps({'unchanged_manifests': inventory}))
 
             # Same origin substitution as live_tiktok_upload. Never touch the repository manifest.
             local = shutil.copytree(source, home / 'tiktok')
