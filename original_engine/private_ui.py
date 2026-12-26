@@ -97,6 +97,8 @@ stroke-width="2" aria-hidden="true"><rect x="4" y="10" width="16" height="12" rx
 <div class="actions">
 <button class="primary" value="use">Pakai sekali</button>
 <button value="save" hidden>Pakai dan simpan</button>
+<button value="google_save" hidden>Pakai dan simpan di Google Password Manager</button>
+<button value="google_update" hidden>Pakai dan perbarui sandi yang ada di Google Password Manager</button>
 <button value="stored" hidden formnovalidate>Pakai yang tersimpan</button>
 <button value="generate" hidden formnovalidate>Buat sandi dan simpan</button>
 <button value="manage" type="button" hidden>Kelola item lokal</button>
@@ -216,6 +218,7 @@ stroke-width="2" aria-hidden="true"><rect x="4" y="10" width="16" height="12" rx
  const label=document.getElementById('label'),fieldText=names[d.kind]||'Nilai privat';
  const button=name=>form.querySelector('[value='+name+']');
  const first=['use',...['save','stored','generate','manage'].filter(a=>d[a])];
+ if(['google_save','google_update'].includes(d.manager))first.push(d.manager);
  let stage='input',changing=false;
  function show(where){
    disarm();stage=where;
@@ -329,7 +332,7 @@ stroke-width="2" aria-hidden="true"><rect x="4" y="10" width="16" height="12" rx
    if(action!=='cancel'&&(changing||button(action)?.disabled||
        (stage!=='input'&&(action!==stage||!approval))))return;
    const data=action==='update'?{confirmation:approval,replacement:field.value}:
-      action==='delete'?{confirmation:approval}:['use','save'].includes(action)?field.value:undefined;
+      action==='delete'?{confirmation:approval}:['use','save','google_save','google_update'].includes(action)?field.value:undefined;
    const response=send(action,data);
    close('Memeriksa hasil…');
    const status={used:'Input telah digunakan. Hasil situs diperiksa terpisah.',

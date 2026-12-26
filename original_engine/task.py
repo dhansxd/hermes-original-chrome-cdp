@@ -244,30 +244,35 @@ class Task:
     @contextmanager
     def native_focus(self, *, observe_target=None):
         """Serialize foreground access across cooperating processes in this workspace."""
+        with self.writer(), self._native_lease():
+            # Even passive AX holds the exclusive writer. Only a read of
+            # this exact tab lets Pause sample the current document. Never
+            # treat it as the agent inspection required after handback.
+            with self._state:
+                if isinstance(observe_target, str) and observe_target == self.engine.target:
+                    self._inspection_target = observe_target
+            yield
+
+    @contextmanager
+    def _native_lease(self):
+        """The caller holds this task's writer, including during private input."""
         import fcntl
 
-        with self.writer():
-            workspace = self.identity.prepare_workspace()
+        workspace = self.identity.prepare_workspace()
+        try:
+            root = os.open(workspace, os.O_RDONLY | os.O_NOFOLLOW | os.O_DIRECTORY)
             try:
-                root = os.open(workspace, os.O_RDONLY | os.O_NOFOLLOW | os.O_DIRECTORY)
-                try:
-                    fd = os.open('.chrome-focus', os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600, dir_fd=root)
-                finally:
-                    os.close(root)
-            except OSError:
-                raise EngineError('focus_unavailable') from None
-            with os.fdopen(fd, 'r+') as stream:
-                try:
-                    fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                except BlockingIOError:
-                    raise EngineError('focus_busy') from None
-                # Even passive AX holds the exclusive writer. Only a read of
-                # this exact tab lets Pause sample the current document. Never
-                # treat it as the agent inspection required after handback.
-                with self._state:
-                    if isinstance(observe_target, str) and observe_target == self.engine.target:
-                        self._inspection_target = observe_target
-                yield
+                fd = os.open('.chrome-focus', os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600, dir_fd=root)
+            finally:
+                os.close(root)
+        except OSError:
+            raise EngineError('focus_unavailable') from None
+        with os.fdopen(fd, 'r+') as stream:
+            try:
+                fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                raise EngineError('focus_busy') from None
+            yield
 
     def _reconcile(self, intent):
         with self.writer(read=True):

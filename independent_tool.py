@@ -93,6 +93,12 @@ SCHEMA = {
                 'type': 'object',
                 'description': 'Public destination metadata only. Never put a secret value here.',
                 'properties': {
+                    'manager': {
+                        'type': 'string',
+                        'enum': ['google_save', 'google_update'],
+                        'description': 'Only for an explicitly requested Google Password Manager offer. '
+                        'Requires a login or signup account, not a local label. The owner chooses in the private form.',
+                    },
                     **{
                         k: {'type': 'string'}
                         for k in ('origin', 'field', 'confirmation', 'account', 'label', 'project')

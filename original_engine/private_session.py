@@ -287,7 +287,7 @@ def prompt(task, owner, spec, present, *, vault=None, proof=None, announce=None)
 
     if (
         not isinstance(spec, dict)
-        or set(spec) - {'origin', 'kind', 'purpose', 'field', 'confirmation', 'label', 'account', 'project'}
+        or set(spec) - {'origin', 'kind', 'purpose', 'field', 'confirmation', 'label', 'account', 'project', 'manager'}
         or not all(isinstance(s, str) and 0 < len(s) <= 160 and s.isprintable() for s in spec.values())
         or not {'origin', 'kind', 'purpose', 'field'} <= spec.keys()
         or spec['kind'] not in _TYPES.get(spec['purpose'], ())
@@ -296,6 +296,12 @@ def prompt(task, owner, spec, present, *, vault=None, proof=None, announce=None)
         or (spec['kind'] == 'otp' and 'label' in spec)
     ):
         raise EngineError('invalid_private_request')
+    manager = spec.get('manager')
+    if manager and (
+        manager not in ('google_save', 'google_update') or spec['purpose'] not in ('login', 'signup')
+        or not spec.get('account', '').strip() or 'label' in spec
+    ):
+        raise EngineError('invalid_storage_scope')
     if proof is not None:
         validate_proof(proof)
         if (
@@ -307,6 +313,7 @@ def prompt(task, owner, spec, present, *, vault=None, proof=None, announce=None)
     storage = 'not_requested'
     attempted = False
     managing = False
+    offer_epoch = None
     with private_page(task, destination=spec) as (relay, sid, target):
         task.guard()
         if proof is not None:
@@ -380,10 +387,16 @@ def prompt(task, owner, spec, present, *, vault=None, proof=None, announce=None)
             return field.check(value)
 
         def consume(destination, value, save):
-            nonlocal storage
+            nonlocal storage, offer_epoch
             if current() != destination:
                 return False
+            epoch = task.pause_epoch
             ok = use(value)
+            if save and manager:
+                storage = 'offer_unconfirmed'
+                if ok:
+                    offer_epoch = epoch
+                return ok
             if ok and save and task.phase == 'active':
                 try:
                     storage = vault.save(ref, value, admit=can_dispatch)
@@ -429,6 +442,7 @@ def prompt(task, owner, spec, present, *, vault=None, proof=None, announce=None)
             consume,
             ttl=90 if spec['kind'] == 'otp' else 300,
             allow_save=bool(label),
+            manager=manager,
             choose=choose if label else None,
             manage=manage if label else None,
             device=task.identity.device,
@@ -510,6 +524,14 @@ def prompt(task, owner, spec, present, *, vault=None, proof=None, announce=None)
                     task._phase = 'unconfirmed'
                     if status == 'processing':
                         status = 'unconfirmed'
+        if status == 'used' and offer_epoch is not None:
+            from .password_offer import resolve
+
+            def admit_offer():
+                with task._state:
+                    return bound() and task.pause_epoch == offer_epoch and request.status == 'used'
+
+            storage = resolve(task, field, request, spec['account'], admit_offer)
         if managing:
             return dict(
                 success=False,

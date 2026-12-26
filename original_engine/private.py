@@ -60,6 +60,7 @@ class Request:
         account=None,
         project=None,
         settled=None,
+        manager=None,
     ):
         self.destination = destination
         self._current = current
@@ -74,6 +75,12 @@ class Request:
         self._status = 'waiting'
         self.done = threading.Event()
         self.allow_save = allow_save
+        if manager is not None and (
+            manager not in ('google_save', 'google_update') or label or allow_save or not account
+            or destination.purpose not in ('login', 'signup') or destination.kind != 'password'
+        ):
+            raise ValueError('invalid_storage_scope')
+        self.manager = manager
         self._choose = choose
         if manage is not None and (
             not label or not allow_save or destination.kind in ('otp', 'device', 'captcha', 'passkey')
@@ -110,6 +117,7 @@ class Request:
                 self.field,
                 d.kind,
                 'Keychain Mac (local)' if self.label else None,
+                'Google Password Manager' if self.manager else None,
                 self.label,
                 str(self.describe()['seconds']) + 's',
             )
@@ -128,7 +136,8 @@ class Request:
             account_hint=self.hint,
             profile=d.profile,
             device=self.device,
-            storage_location='Keychain Mac · lokal' if self.label else None,
+            storage_location='Google Password Manager' if self.manager else ('Keychain Mac · lokal' if self.label else None),
+            **({'manager': self.manager} if self.manager else {}),
             manage=self._manage is not None,
             save=self.allow_save,
             label=self.label,
@@ -270,7 +279,9 @@ class Request:
                 if self._choose is None or (action == 'generate' and self.destination.purpose != 'signup'):
                     return 'invalid_action'
                 value = None
-            elif action not in ('use', 'save') or (action == 'save' and not self.allow_save):
+            elif action not in ('use', 'save') and not (self.manager and action == self.manager):
+                return 'invalid_action'
+            elif action == 'save' and not self.allow_save:
                 return 'invalid_action'
             elif not isinstance(value, str) or not 1 <= len(value) <= 8192:
                 return 'invalid_value'
@@ -293,7 +304,7 @@ class Request:
                 accepted = (
                     self._choose(self.destination, action)
                     if action in ('stored', 'generate')
-                    else self._consume(self.destination, value, action == 'save')
+                    else self._consume(self.destination, value, action != 'use')
                 )
                 outcome = 'used' if accepted is True else 'unconfirmed'
         except Exception:
@@ -333,8 +344,10 @@ def _terminal(request, *, fd=None, save=False):
     approval = None
     try:
         termios.tcsetattr(fd, termios.TCSAFLUSH, hidden)
-        if request.label and request.allow_save:
+        if request.manager or (request.label and request.allow_save):
             choices = '1 use once; 2 use and save; 0 cancel'
+            if request.manager == 'google_update':
+                choices = '1 use once; 2 use and UPDATE the existing Google Password Manager entry; 0 cancel'
             if request.describe()['stored']:
                 choices += '; 3 use stored'
             if request.describe()['generate']:
@@ -391,7 +404,7 @@ def _terminal(request, *, fd=None, save=False):
                         dict(approval, replacement=data[:-1].decode('utf8')),
                     )
                 return request.receive(
-                    request.destination.owner, 'save' if save else 'use', data[:-1].decode('utf8')
+                    request.destination.owner, (request.manager or 'save') if save else 'use', data[:-1].decode('utf8')
                 )
         return request.status
     except (KeyboardInterrupt, UnicodeError, OSError):
