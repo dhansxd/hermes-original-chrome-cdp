@@ -302,6 +302,78 @@ class RelayTests(unittest.TestCase):
                 self.command('Target.createTarget')
         notify.assert_not_called()
 
+    def test_device_changed_during_native_lookup_does_not_dispatch_another_window(self):
+        self.profile_refusal()
+
+        def changed():
+            self.session.check_device = Mock(side_effect=RuntimeError('device changed'))
+            return self.session.identity
+
+        with (
+            patch.object(self.session, '_identity', side_effect=changed),
+            patch('relay.startup.notify_running_chrome') as notify,
+            self.assertRaisesRegex(RuntimeError, 'device changed'),
+        ):
+            self.command('Target.createTarget', {'newWindow': True})
+        notify.assert_not_called()
+        self.assertEqual([t['targetId'] for t in self.targets], ['manual', 'owned'])
+
+    def test_late_profile_change_retains_blank_window_but_never_navigates(self):
+        launch = self.profile_refusal()
+
+        def changed(*args):
+            launch(*args)
+            self.session.check_device = Mock(side_effect=RuntimeError('profile changed'))
+
+        with (
+            patch('relay.startup.endpoint_identity', return_value=self.session.identity),
+            patch('relay.startup.notify_running_chrome', side_effect=changed) as notify,
+            self.assertRaisesRegex(RuntimeError, 'profile changed'),
+        ):
+            self.command('Target.createTarget', {'newWindow': True, 'url': 'https://fixture.invalid/job'})
+        notify.assert_called_once()
+        self.assertFalse(any(c.args[0] == 'Page.navigate' for c in self.wire.call.call_args_list))
+        self.assertIn('native-new', self.session.owned_pages)
+        self.assertTrue(self.session.close())
+        self.assertEqual([t['targetId'] for t in self.targets], ['manual'])
+
+    def test_window_changed_after_lookup_cannot_receive_bounds_or_state(self):
+        launch = self.profile_refusal()
+        send = self.wire.call.side_effect
+
+        def change_after_lookup(method, *args, **kwargs):
+            result = send(method, *args, **kwargs)
+            if method == 'Browser.getWindowForTarget':
+                self.session.check_device = Mock(side_effect=RuntimeError('device changed'))
+            return result
+
+        self.wire.call.side_effect = change_after_lookup
+        with (
+            patch('relay.startup.endpoint_identity', return_value=self.session.identity),
+            patch('relay.startup.notify_running_chrome', side_effect=launch),
+            self.assertRaisesRegex(RuntimeError, 'device changed'),
+        ):
+            self.command('Target.createTarget', {'width': 800, 'windowState': 'minimized'})
+        self.assertFalse(any(c.args[0] == 'Browser.setWindowBounds' for c in self.wire.call.call_args_list))
+
+    def test_windows_bootstrap_rechecks_binding_before_consuming_initial_page(self):
+        self.startup_page()
+        self.session.desktop = Mock()
+        inventory = self.session._inventory
+
+        def changed():
+            targets = inventory()
+            self.session.check_device = Mock(side_effect=RuntimeError('device changed'))
+            return targets
+
+        with (
+            patch.object(self.session, '_inventory', side_effect=changed),
+            self.assertRaisesRegex(RuntimeError, 'device changed'),
+        ):
+            self.command('Target.createTarget', {'url': 'about:blank'})
+        self.assertEqual(self.session.initial_target, 'owned')
+        self.session.desktop.launch.assert_not_called()
+
     def test_special_target_modes_preserve_the_original_protocol_error(self):
         self.profile_refusal()
         with patch('relay.startup.notify_running_chrome') as notify:

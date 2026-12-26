@@ -342,9 +342,14 @@ class ChromeSession:
                         time.sleep(.05)
                     self.wire.call('Target.detachFromTarget', {'sessionId': sid})
                     self.wire.call('Target.setDiscoverTargets', {'discover': True})
+                    # A matching chrome://version path cannot detect a directory
+                    # replaced while Chrome was opening or awaiting consent.
+                    if self.cleanup_file is not None:
+                        self.check_device()
+                        self._retry_windows_cleanup()
+                    self.check_device()
                     self.initial_target = target
                     self.ready = True
-                    self._retry_windows_cleanup()
             except startup.ChromeProfileNotice:
                 # Nothing was sent. A later call can check Chrome again in this same session.
                 self.seed_dir.cleanup()
@@ -376,6 +381,7 @@ class ChromeSession:
         try:
             frame = self.wire.call('Page.getFrameTree', {}, session)['frameTree']['frame']['id']
             world = self.wire.call('Page.createIsolatedWorld', {'frameId': frame}, session)
+            self.check_device()
             opened = self.wire.call('Runtime.evaluate', {
                 'contextId': world['executionContextId'], 'userGesture': True, 'returnByValue': True,
                 'expression': 'Boolean(window.open(' + json.dumps(marker) + ', "_blank"))',
@@ -396,6 +402,9 @@ class ChromeSession:
         session = self.wire.call('Target.attachToTarget', {'targetId': target, 'flatten': True})['sessionId']
         try:
             self.wire.call('Runtime.evaluate', {'expression': 'window.opener = null'}, session)
+            # Retain the already owned blank page for cleanup, never forward a
+            # destination admitted against a different profile or device.
+            self.check_device()
             self.wire.call('Page.navigate', {'url': url or 'about:blank'}, session)
         finally:
             self.wire.call('Target.detachFromTarget', {'sessionId': session})
@@ -408,6 +417,7 @@ class ChromeSession:
         if (self.profile_identity is not None
                 and self._profile().identity != self.profile_identity):
             raise RuntimeError('The selected Chrome profile was replaced before window creation.')
+        self.check_device()
         if self.desktop:
             if self.desktop.launch(self.profile, self.seed_url, self.profile_identity) != self.identity:
                 raise RuntimeError('Chrome changed during profile window creation.')
@@ -429,6 +439,7 @@ class ChromeSession:
         target = matches[0]['targetId']
         attached = self.wire.call('Target.attachToTarget', {'targetId': target, 'flatten': True})['sessionId']
         try:
+            self.check_device()
             self.wire.call('Page.navigate', {'url': params.get('url') or 'about:blank'}, attached)
             while any(t['targetId'] == target and t.get('url') == self.seed_url for t in self._inventory()):
                 if time.monotonic() >= deadline:
@@ -440,8 +451,10 @@ class ChromeSession:
         if bounds or 'windowState' in params:
             window = self.wire.call('Browser.getWindowForTarget', {'targetId': target})['windowId']
             if bounds:
+                self.check_device()
                 self.wire.call('Browser.setWindowBounds', {'windowId': window, 'bounds': bounds})
             if 'windowState' in params:
+                self.check_device()
                 self.wire.call('Browser.setWindowBounds', {'windowId': window,
                                'bounds': {'windowState': params['windowState']}})
         return {'targetId': target}
@@ -516,6 +529,7 @@ class ChromeSession:
                 # Returning our existing page does not start Chrome or change
                 # consent while another Windows session is still attaching.
                 targets = self._inventory()
+                self.check_device()
                 with self.lock:
                     initial = self.initial_target
                     if (not self.closed and initial and not self.kept_target and
@@ -530,6 +544,7 @@ class ChromeSession:
                 if self.closed:
                     raise RuntimeError('Browser session is closed.')
                 targets = self._inventory()
+                self.check_device()
                 if self.kept_target and bootstrap and not sessions:
                     if self._retarget_kept_page(targets):
                         return {'targetId': self.kept_target}
