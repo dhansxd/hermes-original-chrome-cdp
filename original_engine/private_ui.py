@@ -692,7 +692,9 @@ _PANEL = """if(d.panel){
  async function refresh(){
    expireFrame();
    if(inactive()||polling||hidden())return;
-   if(busy && (busy.dataset.action!=='read_step'||performance.now()<stopAfter||recoverUntil))return;
+   // A delayed step reply can outlast the reconnect window. Resync may
+   // restore Stop on a fresh revision, never the step or its previous controls.
+   if(busy && (busy.dataset.action!=='read_step'||performance.now()<stopAfter))return;
    if(recoverUntil&&Date.now()>=recoverUntil){finish(offline);return}
    if(recoverUntil&&!navigator.onLine)return;
    polling=true;

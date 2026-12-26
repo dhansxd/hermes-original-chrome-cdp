@@ -152,7 +152,7 @@ def check_preview_age(js, selected, control, touch):
     wait(lambda: js(fresh))
 
 
-def check_pending_stop(js, selected, ctl, choose, task, *, before):
+def check_pending_stop(js, selected, ctl, choose, task, *, before, offline=None):
     """Delay the reply or hold the final check before a disclosure."""
     from original_engine import reading
 
@@ -187,11 +187,16 @@ def check_pending_stop(js, selected, ctl, choose, task, *, before):
       window.stepReplies=0;
       Response.prototype.text=async function(){
         const body=await text.call(this);
-        if(body==='view_changed'||body==='reconcile')stepReplies++;
+        if(body==='view_changed'||body==='reconcile'){
+          if(window.deferStep)await new Promise(resolve=>window.finishStep=resolve);
+          stepReplies++;
+        }
         return body;
       };
       return true;
     })()""")
+    if offline:
+        assert js("window.deferStep=true")
     stopped = "document.body.innerText.includes('Tugas dihentikan') && !document.querySelector('[data-action]')"
     with patch.object(ctl, 'receive', side_effect=delay), patch.object(reading, 'ready', check):
         for step in ('expand', 'collapse'):
@@ -208,6 +213,19 @@ def check_pending_stop(js, selected, ctl, choose, task, *, before):
                     !document.querySelector('canvas').width &&
                     document.body.innerText.includes('Menunggu hasil tindakan')""")
                 assert js('stepReplies') == int(step == 'collapse')
+                if offline:
+                    # The site changed and the HTTPS response reached the viewer,
+                    # but the WebView hasn't delivered its result to the panel yet.
+                    release.set()
+                    wait(lambda: js("typeof window.finishStep==='function'"))
+                    previous = ctl.panel.seq
+                    offline(True)
+                    wait(lambda: js("!navigator.onLine && !document.querySelector('[data-action]')"))
+                    offline(False)
+                    wait(lambda: js("navigator.onLine && !!document.querySelector('[data-action=stop]')"))
+                    assert ctl.panel.seq == previous + 1 and ctl.panel.controller is ctl
+                    assert task.phase == 'paused' and js("""document.querySelectorAll('[data-action]').length===1 &&
+                        !document.querySelector('canvas').width && document.body.innerText.includes('Koneksi pulih')""")
                 if step == 'expand':
                     assert js("window.heldStop=document.querySelector('[data-action=stop]');true")
                 else:
@@ -215,13 +233,16 @@ def check_pending_stop(js, selected, ctl, choose, task, *, before):
                     wait(lambda: task.phase == 'stopped' and js(stopped))
             finally:
                 release.set()
+                if offline:
+                    js("window.finishStep?.();delete window.finishStep")
             if step == 'expand':
                 wait(lambda: js("stepReplies===1 && !!document.querySelector('[data-kind=collapse]')"))
                 assert js("heldStop.click();!heldStop.isConnected") and task.phase == 'paused'
         wait(lambda: js('stepReplies===2'))
         # The next heartbeat must not repaint or resume after the old reply.
         time.sleep(1.3)
-        assert js(stopped) and calls == ['read_step', 'read_step', 'stop'], calls
+        expected = ['read_step', 'resync'] if offline else ['read_step']
+        assert js(stopped) and calls == expected * 2 + ['stop'], calls
 
 
 def run(runtime, links=False, reconnect=False, gestures=False, direct=False, stop_pending=None):
@@ -310,6 +331,13 @@ def run(runtime, links=False, reconnect=False, gestures=False, direct=False, sto
                 def act(name):
                     choose('[data-action=' + name + ']')
 
+                def offline(value):
+                    wire.call(
+                        'Network.emulateNetworkConditions',
+                        dict(offline=value, latency=0, downloadThroughput=-1, uploadThroughput=-1),
+                        sid,
+                    )
+
                 def audit(tag):
                     assert js('location.origin') == config['origin']
                     assert js('!location.hash&&!localStorage.length&&!sessionStorage.length')
@@ -376,7 +404,10 @@ def run(runtime, links=False, reconnect=False, gestures=False, direct=False, sto
                     assert task.phase == 'paused' and panel.selected == slot and panel.view()['takeover']
                 if stop_pending:
                     before_step = stop_pending == 'before'
-                    check_pending_stop(js, selected, ctl, choose, task, before=before_step)
+                    check_pending_stop(
+                        js, selected, ctl, choose, task, before=before_step,
+                        offline=offline if stop_pending == 'reconnect' else None,
+                    )
                     assert not channels._app.launches.pending
                     assert first.close() and lab.pages() == private | other.owned_pages
                     assert peer.perform('inspect')['success']
@@ -478,13 +509,6 @@ def run(runtime, links=False, reconnect=False, gestures=False, direct=False, sto
 
                 def pending_step():
                     return {'revision': panel.seq, 'serial': ctl.offer.serial, 'index': 0}
-
-                def offline(value):
-                    wire.call(
-                        'Network.emulateNetworkConditions',
-                        dict(offline=value, latency=0, downloadThroughput=-1, uploadThroughput=-1),
-                        sid,
-                    )
 
                 pending = pending_step()
                 if reconnect:
@@ -685,5 +709,7 @@ if __name__ == '__main__':
         '--reconnect' in sys.argv[2:],
         '--gestures' in sys.argv[2:],
         '--direct' in sys.argv[2:],
-        'before' if '--stop-before-step' in sys.argv[2:] else 'reply' if '--stop-pending' in sys.argv[2:] else None,
+        next((name for flag, name in (
+            ('--stop-before-step', 'before'), ('--stop-pending', 'reply'), ('--stop-reconnect', 'reconnect'),
+        ) if flag in sys.argv[2:]), None),
     )
