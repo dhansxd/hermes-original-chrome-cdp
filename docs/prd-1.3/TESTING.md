@@ -749,3 +749,19 @@ main python -Bu tests/main_channels.py "$lab/engine" --interruptions --exports -
 - Panel: telegram_visibility, transient_recovery, lost_step_reply, manual_reclaim dan cleanup harus benar, network_loss tetap paused dan learning nol. Periksa pemisahan target, tidak ada aksi ganda dan hilangnya kontrol lama.
 - H1–H4: per pin watched_markers = 20 input + 8 akses sesi + 8 tanda tangan/tiket pembuka. Cek hasil argv_missed, jangan memperlakukan daftar argv kosong atau proses yang sudah berakhir sebagai sampel bersih. Catat hitungan yang luput, tidak mencetak nama, argumen atau nilai. Jangan menjumlahkan tiket yang disimpan Chrome dengan penanda input atau menyimpulkan bahwa tidak ada jejak lain.
 - Uji serah terima Flagship H3 mengikuti perintah V41/V45–V47 di atas; dijalankan terpisah dari audit kanal. Tidak mengirim data pengujian privat ke model.
+
+### V29/V35/V45–47 · Ketukan di panel Telegram
+
+Gunakan lab terisolasi di atas, macOS dengan Chrome terpasang. Gunakan HOME uji baru untuk tiap perintah.
+
+```bash
+labrun core python -Bu tests/telegram_gestures.py
+labrun core python -Bu tests/telegram_visibility.py
+labrun core env OC_VIEW_AUDIT=yes python -Bu tests/reading_panel.py "$lab/engine" --links --reconnect --gestures
+labrun core python -Bu tests/viewport_chrome.py "$lab/engine"
+```
+
+- Formulir: dua klik dibatalkan, empat pilihan sah (sentuh, mouse, spasi, sentuh saat respons terdahulu terlambat). Periksa klik tepercaya dan penerima akhir; penggantian DOM saja tidak membuktikan pembatalan.
+- Panel: viewport 390×844, dua konteks Chrome di proses berbeda. Aktivasi sentuh dilakukan melalui CDP penampil terpisah; bukan klik pada desktop. Sesudah kendali awal diambil, periksa dua klik batal dari 12 klik, Jeda, ketujuh geometri tombol tetap ketika pratinjau tertunda, satu kunjungan, learning nol, Stop dan cleanup. Bandingkan gambar di HOME uji, jangan memasukkannya ke repositori. Tanpa OC_VIEW_AUDIT tidak menyimpan gambar.
+- Tab penutup, freeze dan resume harus benar-benar terjadi di Chrome. Saat kembali, periksa event tepercaya dan visibilitas, bukan hanya fokus. Jangan menimpa document.hidden atau menyuntikkan event visibilitychange untuk memaksa kelulusan. Kasus panggilan palsu terpisah tidak boleh melepaskan penahanan dari host.
+- Reproduksi dasar: arsip a40c4e9 di direktori baru, salin hanya pengujian telegram_gestures.py dan reading_panel.py dari d80248c. Perintah pertama menunjukkan perpindahan pilihan ke tugas baru; uji panel berhenti pada penggantian tawaran. Pengujian berhenti pada kegagalan pertama. Tidak ada akses akun, password manager, bot atau perangkat asli.
