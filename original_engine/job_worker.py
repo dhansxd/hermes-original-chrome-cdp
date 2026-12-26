@@ -182,6 +182,17 @@ def run(request, helpers):
     if not isinstance(value, dict):
         return {'status': 'unconfirmed'}
     status = value.get('status')
+    if request.get('effect') == 'read' and request['mode'] == 'step' and type(status) is str and status in (
+        'account_required',
+        'channel_required',
+        'studio_required',
+        'no_editor',
+        'ambiguous_editor',
+        'editor_occupied',
+        'picker_unconfirmed',
+    ):
+        # These are outcomes of an inspection, not an uncertain change to the site.
+        return {'status': status}
     if status not in (
         'verified',
         'completed',

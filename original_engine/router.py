@@ -49,10 +49,13 @@ class Intent:
                 and (not item.frame.strip() or item.effect != 'navigate' or item.account or item.object)
             )
             or item.role not in ('button', 'link')
-            or item.effect not in ('navigate', 'draft', 'submit')
+            or item.effect not in ('navigate', 'draft', 'submit', 'read')
+            or (item.effect == 'read' and item.expect not in ('ready', 'verified'))
         ):
             raise EngineError('invalid_intent')
-        if item.effect != 'navigate' and not all(v.strip() for v in (item.account, item.object, item.event)):
+        if item.effect in ('draft', 'submit') and not all(
+            v.strip() for v in (item.account, item.object, item.event)
+        ):
             raise EngineError('missing_effect_scope')
         return item
 
@@ -246,11 +249,16 @@ class Router:
                     flows.append((item, run))
         if len(flows) > 1 or (flows and package and flows[0][0] != package):
             return {'status': 'conflict'}
-        if intent.effect != 'navigate' and not ('account' in control and 'target' in control):
+        reading = intent.effect == 'read'
+        if reading and not flows:
+            # A request to inspect readiness is never permission to press a button.
+            return {'status': 'read_contract_required'}
+        if intent.effect in ('draft', 'submit') and not ('account' in control and 'target' in control):
             return {'status': 'unverified_scope'}
-        for field, value in (('account', intent.account), ('target', intent.object)):
-            if bool(value) != (field in control):
-                return {'status': field + '_scope_mismatch'}
+        if control or not reading:
+            for field, value in (('account', intent.account), ('target', intent.object)):
+                if bool(value) != (field in control):
+                    return {'status': field + '_scope_mismatch'}
         site = page['origin']
         variant = scope(page, intent.action, intent.role, intent.label, intent.area)
         learn = not package and not flows and not intent.account and intent.effect == 'navigate'
@@ -300,6 +308,27 @@ class Router:
             elif candidate and match['status'] in ('ambiguous_control', 'semantic_conflict'):
                 self.catalog.mark(site, candidate['id'], 'quarantined', generation=generation)
             return match['status']
+
+        if reading:
+            # A reviewed read step checks the account and live state itself, without
+            # requiring a namesake button. A matching heading alone is not evidence.
+            item, read = flows[0]
+            target = self.engine.target
+
+            def current():
+                return valid() and self.engine.target == target and self.page() == page and active()
+
+            if control:
+                state = proof()
+                if state not in ('ready', 'verified'):
+                    return dict(result, status=state)
+            identity, source = self.view.step(site, page['path'], item['id'], intent.action)
+            outcome = read(identity, source, intent, current)
+            if outcome == intent.expect and outcome in ('ready', 'verified'):
+                return dict(result, status='verified', evidence=outcome)
+            if outcome in ('ready', 'verified', 'completed', 'dispatched'):
+                outcome = 'evidence_mismatch'
+            return dict(result, status=outcome)
 
         if candidate:
             # Only a local, package-free navigation can have a candidate. Its

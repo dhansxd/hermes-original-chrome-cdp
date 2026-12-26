@@ -42,7 +42,7 @@ def review(workspace, origin, path, package, job, effect, *, fields=()):
         file.unlink(missing_ok=True)
         return
     if (
-        effect not in ('navigate', 'draft', 'submit', 'scheduled')
+        effect not in ('navigate', 'draft', 'submit', 'read', 'scheduled')
         or len(fields) > 20
         or (fields and effect != 'scheduled')
         or not all(re.fullmatch('[a-z][a-z_]{0,31}', field) for field in fields)
@@ -100,7 +100,11 @@ def workflow(router, page, package, intent):
             attempt=key(router.identity.task),
             inputs=dict(account=intent.account, target=intent.object),
         )
+        if intent.effect == 'read':
+            data['effect'] = 'read'
         reply = _worker(router.engine, data)
+        if intent.effect == 'read':
+            return reply['status'] if active() and policy() == rule else 'inactive'
         if reply['status'] in ('completed', 'verified', 'dispatched', 'ready'):
             return 'dispatched'  # the router still requires site proof
         return reply['status']

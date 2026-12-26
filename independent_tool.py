@@ -128,7 +128,11 @@ SCHEMA = {
                         )
                     },
                     'role': {'type': 'string', 'enum': ['button', 'link']},
-                    'effect': {'type': 'string', 'enum': ['navigate', 'draft', 'submit']},
+                    'effect': {
+                        'type': 'string',
+                        'enum': ['navigate', 'draft', 'submit', 'read'],
+                        'description': 'For a reviewed package check use read; expect ready or verified.',
+                    },
                 },
                 'required': ['origin', 'action', 'label', 'expect'],
                 'additionalProperties': False,
@@ -282,7 +286,7 @@ def register_independent(ctx, provider, *, mode=None):
         parser.add_argument('job')
         parser.add_argument('origin')
         parser.add_argument('path')
-        parser.add_argument('effect', choices=['navigate', 'draft', 'submit', 'scheduled', 'revoke'])
+        parser.add_argument('effect', choices=['navigate', 'draft', 'submit', 'read', 'scheduled', 'revoke'])
         parser.add_argument('--model-field', action='append', default=[])
 
     def scope_action(args):

@@ -280,6 +280,80 @@ class Cases(unittest.TestCase):
         self.assertEqual(router.run(self.intent, active=lambda: False)['status'], 'inactive')
         self.assertFalse(self.marker.exists())
 
+    def test_inspection_without_review_never_presses_a_namesake_button(self):
+        from original_engine.jobs import review
+
+        self.install()
+        engine = Mock(target='tab')
+        engine.ui.return_value = {'status': 'page', 'page': self.page}
+        router = Router(Identity(self.home, 'chat', 'job', 'local', 'Default'), engine)
+        intent = Intent.parse({**vars(self.intent), 'effect': 'read', 'expect': 'ready'})
+        with patch('original_engine.jobs._worker') as worker:
+            for effect_scope in ('draft', 'navigate', 'submit', 'scheduled', 'revoke'):
+                review(self.home, self.origin, '/report', 'app', 'report', effect_scope)
+                self.assertEqual(router.run(intent)['status'], 'read_contract_required')
+            worker.assert_not_called()
+        self.assertTrue(all(call.args[0]['mode'] == 'page' for call in engine.ui.call_args_list))
+        self.assertFalse(self.marker.exists())
+
+    def test_inspection_requires_the_reviewed_receipt_not_an_ack_or_title(self):
+        from original_engine.jobs import review
+
+        self.install(controls={})
+        engine = Mock(target='tab')
+        engine.ui.return_value = {'status': 'page', 'page': self.page}
+        router = Router(Identity(self.home, 'chat', 'job', 'local', 'Default'), engine)
+        intent = Intent.parse({**vars(self.intent), 'effect': 'read', 'expect': 'ready', 'account': 'team'})
+        review(self.home, self.origin, '/report', 'app', 'report', 'read')
+        with patch('original_engine.jobs._worker') as worker:
+            for reply in ('dispatched', 'completed', 'verified'):
+                worker.return_value = {'status': reply}
+                self.assertEqual(router.run(intent)['status'], 'evidence_mismatch')
+            worker.return_value = {'status': 'ready', 'body': 'not-public'}
+            result = router.run(intent)
+            self.assertEqual(
+                (result['route'], result['status'], result['evidence']), ('automation', 'verified', 'ready')
+            )
+            self.assertNotIn('not-public', str(result))
+            self.assertEqual(worker.call_count, 4)
+            self.assertEqual(worker.call_args.args[1]['inputs'], {'account': 'team', 'target': ''})
+        self.assertFalse(self.catalog.list(self.origin))
+        self.assertIsNone(router.outstanding)
+
+    def test_late_read_cannot_outlive_document_target_or_review(self):
+        from original_engine.jobs import review
+
+        self.install(controls={})
+        intent = Intent.parse({**vars(self.intent), 'effect': 'read', 'expect': 'ready'})
+        scope_args = (self.home, self.origin, '/report', 'app', 'report')
+
+        def verify(change):
+            review(*scope_args, 'read')
+            engine = Mock(target='tab')
+            engine.ui.return_value = {'status': 'page', 'page': self.page}
+            router = Router(Identity(self.home, 'chat', 'job', 'local', 'Default'), engine)
+            active = True
+
+            def delayed(*args):
+                nonlocal active
+                if change == 'document':
+                    engine.ui.return_value = {'status': 'page', 'page': {**self.page, 'document': 'next'}}
+                elif change == 'target':
+                    engine.target = 'other'
+                elif change == 'revoke':
+                    review(*scope_args, 'revoke')
+                else:
+                    active = False
+                return {'status': 'ready'}
+
+            with patch('original_engine.jobs._worker', side_effect=delayed) as worker:
+                self.assertEqual(router.run(intent, active=lambda: active)['status'], 'inactive', change)
+                worker.assert_called_once()
+
+        for change in ('document', 'target', 'revoke', 'pause'):
+            with self.subTest(change=change):
+                verify(change)
+
     def test_invalid_intent_is_never_a_freeform_script(self):
         for invalid in (
             None,
