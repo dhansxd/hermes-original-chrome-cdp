@@ -1,12 +1,16 @@
 """Negative controls for the isolated V35 evidence, with artificial markers only."""
 
 import base64
+import gzip
+import io
+import json
+import tarfile
 from pathlib import Path
 import secrets
 import tempfile
 import unittest
 
-from channel_audit import Audit, STAGES, check, file_scan
+from channel_audit import Audit, STAGES, check, file_scan, read_profile_export, read_session_export
 
 
 class ChannelAuditTests(unittest.TestCase):
@@ -32,6 +36,40 @@ class ChannelAuditTests(unittest.TestCase):
                 file_scan((root,), [self.marker])
             (root / 'output').write_text('clean')
             self.assertEqual(file_scan((root,), [self.marker]), {'files_checked': 1, 'unreadable_files': 0})
+
+    def test_export_requires_each_session_and_each_tool_result_exactly_once(self):
+        events = [{'session_id': 'a', 'tool_call_id': 'first'}, {'session_id': 'b', 'tool_call_id': 'second'}]
+        rows = [
+            json.dumps(
+                {'id': e['session_id'], 'messages': [{'role': 'tool', 'tool_call_id': e['tool_call_id']}]}
+            )
+            for e in events
+        ]
+        clean = '\n'.join(rows)
+        self.assertEqual(read_session_export(clean, [self.marker], events), 2)
+        for broken in ('', rows[0], clean + '\n' + rows[1], clean.replace('second', 'first')):
+            with self.assertRaises(AssertionError):
+                read_session_export(broken, [self.marker], events)
+
+    def test_archive_checks_unrelated_members_and_rejects_corruption(self):
+        events = [{'session_id': 'a', 'tool_call_id': 'one'}]
+        row = json.dumps({'id': 'a', 'messages': [{'role': 'tool', 'tool_call_id': 'one'}]}).encode()
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'profile.tar.gz'
+            for extra in (b'ordinary', self.marker.encode('utf-16le')):
+                with tarfile.open(path, 'w:gz') as archive:
+                    for name, data in [('sessions/oc-audit.jsonl', row), ('extra', extra)]:
+                        entry = tarfile.TarInfo('default/' + name)
+                        entry.size = len(data)
+                        archive.addfile(entry, io.BytesIO(data))
+                if extra == b'ordinary':
+                    self.assertEqual(read_profile_export(path, [self.marker], events), 1)
+                    path.write_bytes(path.read_bytes()[:-4])
+                    with self.assertRaises((gzip.BadGzipFile, EOFError)):
+                        read_profile_export(path, [self.marker], events)
+                else:
+                    with self.assertRaisesRegex(AssertionError, 'private marker'):
+                        read_profile_export(path, [self.marker], events)
 
     def test_process_event_canary_in_binary_argv_or_environment_is_detected(self):
         for event, args in (

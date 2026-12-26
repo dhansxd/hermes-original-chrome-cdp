@@ -26,7 +26,7 @@ from hermes_agent.compat import install
 
 install()
 
-from channel_audit import Audit, check as check_markers, file_scan
+from channel_audit import Audit, audit_exports, check as check_markers, file_scan
 from isolated_chrome import browser, server, TestSession
 from native_host import Task, test_host
 from private_chrome import local_tls
@@ -88,7 +88,9 @@ def call(client, route, params, tool='original_chrome'):
             clear_session_vars(bound)
 
 
-def run(runtime, local_model=(), *, interruptions=False):
+def run(runtime, local_model=(), *, interruptions=False, exports=False):
+    if exports and local_model:
+        raise ValueError('export audit runs without inference')
     if not __debug__ or os.getenv('OC_DISPOSABLE_TEST') != 'yes':
         raise RuntimeError('isolated test home required')
     with TemporaryDirectory() as directory:
@@ -144,7 +146,7 @@ def run(runtime, local_model=(), *, interruptions=False):
                     private_key=str(pem),
                 ),
             )
-            home = root / 'host'
+            home = root / ('.hermes' if exports else 'host')
             package = Path(__file__).resolve().parents[1]
             wait(lambda: (lab.data / 'Local State').is_file())
             notices = Queue()
@@ -375,6 +377,7 @@ def run(runtime, local_model=(), *, interruptions=False):
             assert len(done) + storage_checks == len(markers) and storage_checks == 2 * len(cases)
             assert len(observed) == len(markers) + storage_checks
             check_markers(json.dumps(public), observed)
+            exported = audit_exports(home, observed, audit.events) if exports else {}
             files = file_scan((root, lab.data), observed)
             results = audit.finish(
                 local_model, cases=3 * len(cases), events=8 * len(cases) + 2 * denials, native=denials
@@ -398,6 +401,7 @@ def run(runtime, local_model=(), *, interruptions=False):
                     session_grants=len(observed) - len(markers),
                     closed_chrome_files=flushed['files_checked'],
                     **files,
+                    **exported,
                     **results,
                     raw_markers=0,
                     real_host_dispatch=True,
@@ -411,4 +415,7 @@ if __name__ == '__main__':
     interruptions = '--interruptions' in args
     if interruptions:
         args.remove('--interruptions')
-    run(Path(sys.argv[1]).resolve(), args, interruptions=interruptions)
+    exports = '--exports' in args
+    if exports:
+        args.remove('--exports')
+    run(Path(sys.argv[1]).resolve(), args, interruptions=interruptions, exports=exports)

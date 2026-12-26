@@ -1,12 +1,15 @@
 """Additional observation points in a disposable Hermes host. Test-only, no product hooks."""
 
 import base64
+import gzip
+import io
 import json
 import logging
 import os
 import stat
 import subprocess
 import sys
+import tarfile
 from collections import Counter
 from contextlib import ExitStack, contextmanager
 from pathlib import Path
@@ -63,6 +66,86 @@ def file_scan(roots, markers):
             except OSError:
                 skipped += 1
     return dict(files_checked=checked, unreadable_files=skipped)
+
+
+def read_session_export(data, markers, events):
+    """Require complete dispatcher transcripts, not an empty or unrelated export."""
+    check(data, markers)
+    sessions = [json.loads(line) for line in data.splitlines()]
+    expected = Counter((e['session_id'], e['tool_call_id']) for e in events)
+    actual = Counter()
+    for session in sessions:
+        for message in session['messages']:
+            if message['role'] == 'tool':
+                actual[session['id'], message['tool_call_id']] += 1
+    ids = Counter(session['id'] for session in sessions)
+    assert expected and actual == expected and ids == Counter({sid for sid, _ in expected})
+    return len(sessions)
+
+
+def read_profile_export(path, markers, events):
+    # Only inspect the fresh synthetic CLI export. No extraction to disk, no
+    # following archive links. Check the complete gzip stream including CRC.
+    with gzip.open(path, 'rb') as stream:
+        limit = 16 * 1024 * 1024
+        raw = stream.read(limit + 1)
+        assert len(raw) <= limit, 'unexpectedly large disposable profile'
+    check(raw, markers)
+    with tarfile.open(fileobj=io.BytesIO(raw), mode='r:') as archive:
+        entries = archive.getmembers()
+        (entry,) = [item for item in entries if item.name == 'default/sessions/oc-audit.jsonl']
+        assert entry.isfile()
+        with archive.extractfile(entry) as source:
+            return read_session_export(source.read(), markers, events)
+
+
+def audit_exports(home, markers, events):
+    """Use public CLI export commands against this run's closed, synthetic SessionDB only."""
+    root = home.parent
+    if (
+        not __debug__
+        or os.environ.get('OC_DISPOSABLE_TEST') != 'yes'
+        or home.name != '.hermes'
+        or not root.resolve().is_relative_to(Path(os.environ['TMPDIR']).resolve())
+        or home.is_symlink()
+        or not (home / 'state.db').is_file()
+    ):
+        raise RuntimeError('requires the temporary session store')
+    out = home / 'sessions' / 'oc-audit.jsonl'
+    out.parent.mkdir(exist_ok=True)
+    profile = root / 'oc-audit.tar.gz'
+    assert not out.exists() and not profile.exists()
+    env = {
+        'HOME': str(root),
+        'HERMES_HOME': str(home),
+        'TMPDIR': str(root),
+        'PATH': os.environ['PATH'],
+        'LANG': 'en_US.UTF-8',
+        'PYTHONDONTWRITEBYTECODE': '1',
+        'PYTHONNOUSERSITE': '1',
+        'DO_NOT_TRACK': '1',
+        'ANONYMIZED_TELEMETRY': 'false',
+    }
+
+    def cli(*args):
+        result = subprocess.run(
+            [str(Path(sys.executable).with_name('hermes')), *args],
+            env=env,
+            cwd=root,
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            timeout=30,
+            check=False,
+        )
+        check(result.stdout, markers)
+        check(result.stderr, markers)
+        assert result.returncode == 0, ('disposable export failed', args[0], result.returncode)
+
+    cli('sessions', 'export', '--format', 'jsonl', str(out))
+    count = read_session_export(out.read_bytes(), markers, events)
+    cli('profile', 'export', 'default', '-o', str(profile))
+    assert read_profile_export(profile, markers, events) == count
+    return {'jsonl_sessions': count, 'archived_sessions': count, 'archived_tool_results': len(events)}
 
 
 class Audit(logging.Handler):
