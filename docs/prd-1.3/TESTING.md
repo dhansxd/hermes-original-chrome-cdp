@@ -1161,3 +1161,17 @@ fresh_probe main python -B tests/telegram_phone_panel.py --help
 ```
 
 Run H3 lokal harus mencatat step=down, other_tab_changes=1, replayed=0 dan closed_before_turn_end=true. Uji fisik **bukan** bagian langkah di atas. Ikuti prasyarat pengiriman satu DM pemilik sebelumnya. Dalam sesi HP yang dijadwalkan gunakan opsi --window-handoff bersama --send-one. Ketuk Jeda → Ambil alih → pilih tab selain sasaran tugas → Gulir turun satu kali → Kembalikan ke agen → Hentikan tugas. Periksa other_tab_scrolled, handback, early_cleanup, stopped masing-masing satu, tanpa unconfirmed_step. Kiriman atau aksi yang hasilnya belum pasti tidak diulang. [Catatan bukti](G4.md#bukti-gulir-untuk-serah-terima).
+
+### V32, V43, V47 · Kontrol sebelum akses penyimpanan
+
+Dengan lingkungan pengujian yang sudah disiapkan, satu HOME baru per proses. Chrome tanpa jendela, TLS loopback, tanpa akun, bot atau Keychain nyata.
+
+```bash
+# Ulangi kelompok unit per pin H1–H4.
+fresh_probe main python -B -c 'from hermes_agent.compat import install; install(); import sys, unittest; sys.path.insert(0, "tests"); unittest.main(module=None)' test_private_channels test_private_management test_private_identity test_receipt test_continuity test_viewport
+for check in private_cancel_chrome private_manage_chrome private_storage_chrome private_chrome private_outcome_chrome private_site_first_chrome; do
+  fresh_probe core env -u HERMES_HOME OC_DISPOSABLE_TEST=yes python -Bu "tests/$check.py" "$lab/engine"
+done
+```
+
+`private_cancel_chrome`: cases=20, late_operations=[], backend=memory. Periksa juga empat hasil tersimpan yang tidak boleh dibatalkan secara fiktif dan enam catatan niat yang harus dicabut tanpa mengubah bukti sebelumnya. Ini menguji kontrol panel di proses lokal, bukan jaringan HP.
