@@ -1301,3 +1301,21 @@ fresh_probe main python -B -c 'from hermes_agent.compat import install; install(
 ```
 
 [Uji draf](../../tests/step_admission_chrome.py) mengubah DOM saat perintah `installed` diteruskan ke worker asli. Delapan kasus harus menghasilkan `held` tanpa klik. Bukti yang sudah terlihat harus terverifikasi tanpa klik. Hanya kontrol tanpa perubahan yang menghasilkan satu klik dan satu POST draf. Periksa no_replay=10 sesudah pengulangan pada dokumen baru. Situs uji sendiri yang menutup dialog sesudah navigasi ditolak. Pada [uji editor](../../tests/main_editor_read.py), periksa late_interruptions=2, opens_behind_interruption=0, late_menu_opens=0 dan ready=2 per pin. Lihat [bukti](G5.md#perubahan-halaman-saat-perintah-dikirim).
+
+### V35, V45 dan V47 · Kedaluwarsa panel
+
+Dari cabang pengembangan dengan satu HOME baru per perintah. Hanya profil sementara, akun dan penanda sintetis, HTTPS loopback dan transport lokal. Tidak menghubungi bot atau menjalankan model. Gunakan lingkungan Main terpisah pada H1–H4 dan prasyarat UI dari [pemulihan popup](#v45-dan-v47--pemulihan-status-popup).
+
+```bash
+fresh_probe core env -u HERMES_HOME python -Bu tests/panel_expiry_chrome.py "$lab/engine"
+fresh_probe core env -u HERMES_HOME python -Bu tests/reading_panel.py "$lab/engine" --links --reconnect --gestures --direct
+for t in private_expiry_chrome telegram_visibility telegram_relaunch telegram_gestures telegram_launch_boundary; do
+  fresh_probe core env -u HERMES_HOME python -Bu "tests/$t.py" || exit 1
+done
+fresh_probe core env -u HERMES_HOME python -B -c 'import sys, unittest; sys.path.insert(0, "tests"); unittest.main(module=None)' test_channel_audit
+# Masing-masing pin Hermes
+fresh_probe main python -B -c 'from hermes_agent.compat import install; install(); import sys, unittest; sys.path.insert(0, "tests"); unittest.main(module=None)' test_private_channels test_private_management test_private_identity test_continuity test_viewport test_frame_handoff test_reading test_action_envelope
+fresh_probe main python -Bu tests/main_channels.py "$lab/engine" --interruptions --exports --webkit --telegram-adapter
+```
+
+[Uji panel](../../tests/panel_expiry_chrome.py) harus memberi `[true,true,true,0]` per kasus: kosong sebelum balasan dilepas, tetap kosong sesudahnya, pesan akhir sesuai, nol permintaan terlambat. Setelah penutupan normal periksa tujuh akses sesi dan tujuh tanda tangan peluncuran secara terpisah. Exit 0 memverifikasi perilaku panel dan keberhasilan pengukuran, **bukan** kelulusan V35. Jejak apa pun dari tanda tangan pembuka tetap temuan meski tugas sudah berakhir. [Hasil](G5.md#jejak-pembuka-panel-setelah-kedaluwarsa).
