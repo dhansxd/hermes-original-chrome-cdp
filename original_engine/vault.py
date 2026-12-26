@@ -152,8 +152,11 @@ class Keychain:
             (self.cf, 'CFDataCreate', [ptr, c.c_char_p, c.c_long], ptr),
             (self.cf, 'CFDataGetLength', [ptr], c.c_long),
             (self.cf, 'CFDataGetBytePtr', [ptr], ptr),
+            (self.cf, 'CFArrayCreate', [ptr, c.POINTER(ptr), c.c_long, ptr], ptr),
             (self.cf, 'CFDictionaryCreate', [ptr, c.POINTER(ptr), c.POINTER(ptr), c.c_long, ptr, ptr], ptr),
             (self.cf, 'CFRelease', [ptr], None),
+            (self.sec, 'SecKeychainCopyDefault', [c.POINTER(ptr)], c.c_int32),
+            (self.sec, 'SecKeychainGetStatus', [ptr, c.POINTER(c.c_uint32)], c.c_int32),
             (self.sec, 'SecItemAdd', [ptr, ptr], c.c_int32),
             (self.sec, 'SecItemCopyMatching', [ptr, c.POINTER(ptr)], c.c_int32),
             (self.sec, 'SecItemUpdate', [ptr, ptr], c.c_int32),
@@ -166,8 +169,18 @@ class Keychain:
     def _symbol(self, name):
         return c.c_void_p.in_dll(self.cf if name.startswith('kCF') else self.sec, name).value
 
-    def _query(self, stack, ref, operation, value):
+    def _destination(self, stack):
+        handle = c.c_void_p()
+        if self.sec.SecKeychainCopyDefault(c.byref(handle)) or not handle.value:
+            return None
+        stack.callback(self.cf.CFRelease, handle)
+        return handle.value
+
+    def _query(self, stack, ref, operation, value, *, destination):
         # No implicit CF retention: ExitStack holds all keys/values to the end of the operation.
+        if not destination:
+            raise RuntimeError('keychain_unavailable')
+
         def owned(ptr):
             if not ptr:
                 raise RuntimeError('keychain_unavailable')
@@ -191,8 +204,15 @@ class Keychain:
             kSecAttrSynchronizable=self._symbol('kCFBooleanFalse'),
         )
         attributes = None
-        if operation != 'add':
-            query.update(kSecUseAuthenticationUI=self._symbol('kSecUseAuthenticationUIFail'))
+        if operation == 'add':
+            query.update(kSecUseKeychain=destination)
+        else:
+            # A service name alone would also match copies in other file keychains.
+            only = owned(self.cf.CFArrayCreate(None, (c.c_void_p * 1)(destination), 1, None))
+            query.update(
+                kSecMatchSearchList=only,
+                kSecUseAuthenticationUI=self._symbol('kSecUseAuthenticationUIFail'),
+            )
         if operation in ('update', 'add'):
             encoded = value.encode('utf8')
             data = owned(self.cf.CFDataCreate(None, encoded, len(encoded)))
@@ -217,7 +237,13 @@ class Keychain:
         ):
             return 'invalid_reference'
         with ExitStack() as stack:
-            query, attributes = self._query(stack, ref, operation, value)
+            destination = self._destination(stack)
+            status = c.c_uint32()
+            if not destination or self.sec.SecKeychainGetStatus(destination, c.byref(status)):
+                return 'keychain_unavailable'
+            if not status.value & 1:  # kSecUnlockStateStatus
+                return 'locked'
+            query, attributes = self._query(stack, ref, operation, value, destination=destination)
             data = c.c_void_p()
             if operation == 'add':
                 code = self.sec.SecItemAdd(query, None)

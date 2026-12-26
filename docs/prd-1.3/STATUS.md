@@ -27,7 +27,7 @@ Checked = scope of task delivered, not full live scenario coverage. Gates are se
 - [x] **T23** Langkah model opsional · [G3](G3.md)
 - [x] **T24** Model tujuan dan referensi · [G4](G4.md)
 - [ ] **T25** Batas fase privat
-- [ ] **T26** Penyimpanan lokal
+- [x] **T26** Penyimpanan lokal · [G4](G4.md)
 - [ ] **T27** Login dan pendaftaran
 - [ ] **T28** OTP, dialog macOS dan CAPTCHA
 - [ ] **T29** Telegram Mini App

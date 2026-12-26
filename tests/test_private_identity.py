@@ -203,6 +203,23 @@ class PrivateIdentity(unittest.TestCase):
         self.assertEqual(vault.apply(ref, Mock()), 'keychain_unavailable')
         self.assertEqual(vault.remove(ref), 'keychain_unavailable')
 
+    def test_missing_or_locked_keychain_never_falls_back_to_a_search(self):
+        backend = object.__new__(Keychain)
+        backend.sec, backend.cf = Mock(), Mock()
+        vault = Vault(self.workspace, backend)
+        ref = vault.reference(self.d, 'local', 'test')
+        with patch.object(backend, '_query', side_effect=AssertionError('unexpected query')) as query:
+            backend.sec.SecKeychainCopyDefault.return_value = 0  # missing handle
+            self.assertEqual(vault.apply(ref, Mock()), 'keychain_unavailable')
+            backend.sec.SecKeychainGetStatus.assert_not_called()
+            with patch.object(backend, '_destination', return_value=1):
+                backend.sec.SecKeychainGetStatus.return_value = -50
+                self.assertEqual(vault.save(ref, 'marker'), 'keychain_unavailable')
+                backend.sec.SecKeychainGetStatus.return_value = 0  # zero status = locked
+                for op in ('apply', 'add', 'update', 'delete'):
+                    self.assertEqual(backend.perform(op, ref), 'locked')
+            query.assert_not_called()
+
     @unittest.skipUnless(sys.platform == 'darwin', 'macOS only')
     def test_security_framework_query_construction_without_calling_users_store(self):
         import ctypes as c
@@ -216,10 +233,29 @@ class PrivateIdentity(unittest.TestCase):
         equal.argtypes = [c.c_void_p, c.c_void_p]
         equal.restype = c.c_ubyte
         symbol = backend._symbol
+        count = backend.cf.CFArrayGetCount
+        count.argtypes = [c.c_void_p]
+        count.restype = c.c_long
+        at = backend.cf.CFArrayGetValueAtIndex
+        at.argtypes = [c.c_void_p, c.c_long]
+        at.restype = c.c_void_p
+        marker = symbol('kCFBooleanTrue')  # opaque CF marker; never dispatched to Security
         for op in ('add', 'apply', 'update', 'delete'):
             with ExitStack() as stack:
-                query, attrs = backend._query(stack, ref, op, 'test')
+                with self.assertRaises(RuntimeError):
+                    backend._query(stack, ref, op, 'test', destination=None)
+                query, attrs = backend._query(stack, ref, op, 'test', destination=marker)
                 self.assertTrue(query)
+                target = get(query, symbol('kSecUseKeychain'))
+                scope = get(query, symbol('kSecMatchSearchList'))
+                if op == 'add':
+                    self.assertEqual(target, marker)
+                    self.assertIsNone(scope)
+                else:
+                    self.assertIsNone(target)
+                    self.assertTrue(scope)
+                    self.assertEqual(count(scope), 1)
+                    self.assertEqual(at(scope, 0), marker)
                 self.assertEqual(bool(attrs), op == 'update')
                 self.assertEqual(get(query, symbol('kSecClass')), symbol('kSecClassGenericPassword'))
                 self.assertEqual(get(query, symbol('kSecAttrSynchronizable')), symbol('kCFBooleanFalse'))
