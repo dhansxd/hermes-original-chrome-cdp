@@ -12,6 +12,7 @@ from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest.mock import patch
 
+import psutil
 from channel_audit import check, file_scan
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -80,8 +81,13 @@ def viewer(module, marker, old, action, opened, observed, scans):
             assert Path(env['HOME']).resolve().is_relative_to(Path(os.environ['TMPDIR']).resolve())
             assert not (Path(env['HOME']).stat().st_mode & 0o077)
             kwargs['stdout'] = subprocess.PIPE
-            child = subprocess.Popen([*argv[:3], str(script)], **kwargs)
+            command = [*argv[:3], str(script)]
+            child = subprocess.Popen(command, **kwargs)
             children.append(child)
+            # Before the child can consume its pipe or exit, check this exact process.
+            args = psutil.Process(child.pid).cmdline()
+            check(json.dumps(args), observed + tickets)
+            assert args == command, 'unexpected viewer command'
             if action == 'loss':
                 loss.append(pool.submit(stop_after_edit, child))
             test = {'marker': marker, 'old': old, 'action': action}
@@ -224,7 +230,17 @@ def run():
     assert len(set(observed)) == 3 * len(ACTIONS) and len(set(tickets)) == len(ACTIONS)
     check(json.dumps(states), observed + tickets)
     assert len(scans) == len(tickets)
-    print(json.dumps({'states': states, 'claims': len(tickets), 'closed': len(scans), 'home_files': scans}))
+    print(
+        json.dumps(
+            {
+                'states': states,
+                'claims': len(tickets),
+                'closed': len(scans),
+                'viewer_argv': len(scans),
+                'home_files': scans,
+            }
+        )
+    )
 
 
 if __name__ == '__main__':
