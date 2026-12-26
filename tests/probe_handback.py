@@ -1,4 +1,4 @@
-"""Which next step does an offline model choose from the real Hermes tool result?
+"""Which next step does the selected model choose from the real Hermes tool result?
 
 By default only measure three proposals, never executing them. With --gate, the
 fixed agent turn can proceed only on exact monitor and inspect matches. Never
@@ -11,6 +11,7 @@ from concurrent.futures import ThreadPoolExecutor, wait
 from functools import partial
 from pathlib import Path
 
+from flagship_choice import Flagship
 from main_handoff_turn import TOOL, Steps, exercise, run, wrapped
 from probe_visible import choices
 
@@ -59,7 +60,7 @@ class Capture(Steps):
                     while not wait([job], timeout=1).done:
                         assert self.heartbeat()
                     if job.result() != expected:
-                        raise RuntimeError('offline_mismatch_' + stage)
+                        raise RuntimeError('model_mismatch_' + stage)
         choice = super().respond(data)
         if expected and choice != expected:
             raise RuntimeError('unexpected_control')
@@ -91,7 +92,13 @@ def probe(runtime, python, models):
 
 if __name__ == '__main__':
     runtime = Path(sys.argv[1]).resolve()
-    if sys.argv[2] == '--gate':
+    if sys.argv[2] == '--flagship-home':
+        assert len(sys.argv) == 4
+        trial = Capture(Flagship(Path(sys.argv[3])))
+        run(runtime, links=True, turn=partial(exercise, steps=trial, challenge_stale=False))
+        assert trial.complete and len(trial.samples) == 2
+        print(json.dumps({'model': 'Flagship', 'gated': ['monitor', 'inspect'], 'exact_catalog': 2}))
+    elif sys.argv[2] == '--gate':
         assert len(sys.argv) == 5
         with choices(sys.argv[3], sys.argv[4], reuse=True) as propose:
             trial = Capture(propose)

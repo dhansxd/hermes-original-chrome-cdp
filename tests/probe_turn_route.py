@@ -23,6 +23,7 @@ from main_agent_session import (
     SEARCH,
     TOOL,
     Task,
+    catalog_choice,
     converse,
     test_host,
 )
@@ -79,25 +80,6 @@ def instrument(root, tmp):
         ):
             (source / path.name).symlink_to(path)
     return source
-
-
-# The H3 catalog also exposes the optional integer limit (configured cap: 25).
-# Only constants are ever emitted by the loopback endpoint, once per lookup name.
-LOOKUPS = (
-    SEARCH,
-    DESCRIBE,
-    *({'name': 'tool_search', 'arguments': {'queries': [TOOL], 'limit': n}} for n in range(1, 26)),
-)
-
-
-def catalog_choice(proposal, defs, sent):
-    name = proposal.get('name')
-    args = proposal.get('arguments')
-    if not isinstance(name, str) or name not in defs or any(row['name'] == name for row in sent):
-        return None
-    if not isinstance(args, dict) or ('limit' in args and type(args['limit']) is not int):
-        return None
-    return next((item for item in LOOKUPS if proposal == item), None)
 
 
 class Sample:

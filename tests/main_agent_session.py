@@ -15,6 +15,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
+from flagship_choice import Flagship
 from isolated_chrome import Handler, server
 from main_selection import (
     NATIVE,
@@ -45,16 +46,39 @@ BRIDGE = control('independent')
 NATIVE_OPEN = control('native')
 
 
+# The H3 catalog also exposes the optional integer limit (configured cap: 25).
+# Only constants are ever emitted by the loopback endpoint, once per lookup name.
+LOOKUPS = (
+    SEARCH,
+    DESCRIBE,
+    *({'name': 'tool_search', 'arguments': {'queries': [TOOL], 'limit': n}} for n in range(1, 26)),
+)
+
+
+def catalog_choice(proposal, defs, sent):
+    name = proposal.get('name')
+    args = proposal.get('arguments')
+    if not isinstance(name, str) or name not in defs or any(row['name'] == name for row in sent):
+        return None
+    if not isinstance(args, dict) or ('limit' in args and type(args['limit']) is not int):
+        return None
+    return next((item for item in LOOKUPS if proposal == item), None)
+
+
 def allowed(mode, eager, sent, proposal):
     """Only constants flow to the completion endpoint. No conversion between envelopes."""
     if mode == 'native':
         options = [NATIVE_OPEN]
     elif mode == 'independent':
-        options = [OPEN] if eager else [SEARCH, DESCRIBE, OPEN, BRIDGE]
+        options = [OPEN] if eager else [OPEN, BRIDGE]
     else:
         raise ValueError('unknown mode')
     if any(item in (OPEN, BRIDGE, NATIVE_OPEN) for item in sent):
         return None
+    if mode == 'independent' and not eager and isinstance(proposal, dict):
+        lookup = catalog_choice(proposal, {'tool_search', 'tool_describe'}, sent)
+        if lookup:
+            return lookup
     return next((item for item in options if item not in sent and proposal == item), None)
 
 
@@ -230,9 +254,9 @@ def converse(home, turn, *, message=None, tools=None, client=None):
                 skip_memory=True,
                 skip_background_review=True,
                 max_iterations=5,
-                enabled_toolsets=tools if tools is not None else (
-                    ['browser', 'terminal'] if turn.mixed else ['browser']
-                ),
+                enabled_toolsets=tools
+                if tools is not None
+                else (['browser', 'terminal'] if turn.mixed else ['browser']),
                 cwd=str(home.parent),
                 session_id=client.id,
                 platform=turn.channel,
@@ -253,11 +277,16 @@ def converse(home, turn, *, message=None, tools=None, client=None):
         clear_session_vars(token)
 
 
-def run(runtime, mode, eager=False, offline=None):
+def run(runtime, mode, eager=False, offline=None, *, flagship=None):
     if not __debug__ or os.environ.get('OC_DISPOSABLE_TEST') != 'yes':
         raise RuntimeError('requires disposable host')
     config = {'execution_mode': mode, 'engine_runtime': str(Path(runtime).resolve())}
-    source = choices(*offline, reuse=True) if offline else nullcontext()
+    if flagship and (offline or eager):
+        raise ValueError('Flagship uses the default catalog only')
+    fixed = not (offline or flagship)
+    source = (
+        choices(*offline, reuse=True) if offline else nullcontext(Flagship(flagship) if flagship else None)
+    )
     with TemporaryDirectory() as tmp, browser(initialized=True, public_example=True) as lab:
         wait(lambda: (lab.data / 'Local State').is_file())
         before = lab.pages()
@@ -299,7 +328,7 @@ def run(runtime, mode, eager=False, offline=None):
                 try:
                     for mixed in [True] if mode == 'native' else [False, True]:
                         for channel in ROUTES:
-                            for path in [None] if offline else paths:
+                            for path in paths if fixed else [None]:
 
                                 def propose(request, n, path=path):
                                     return generate(request) if path is None else path[n]
@@ -319,7 +348,8 @@ def run(runtime, mode, eager=False, offline=None):
                                             'channel': channel,
                                             'mixed': mixed,
                                             'eager': eager,
-                                            'fixed': not offline,
+                                            'fixed': fixed,
+                                            'flagship': bool(flagship),
                                             'route': turn.route,
                                             'proposals': turn.proposals,
                                             'verified': turn.observed,
@@ -331,7 +361,7 @@ def run(runtime, mode, eager=False, offline=None):
                                 )
                 finally:
                     set_approval_callback(None)
-    assert len(checks) == (3 if mode == 'native' else 6) * (1 if offline else len(paths))
+    assert len(checks) == (3 if mode == 'native' else 6) * (len(paths) if fixed else 1)
     return all(checks)
 
 
@@ -343,5 +373,7 @@ if __name__ == '__main__':
     source = parser.add_mutually_exclusive_group(required=True)
     source.add_argument('--control', action='store_true')
     source.add_argument('--offline', nargs=2)
+    source.add_argument('--flagship-home', type=Path)
     args = parser.parse_args()
-    raise SystemExit(0 if run(args.runtime, args.mode, args.eager, args.offline) else 2)
+    ok = run(args.runtime, args.mode, args.eager, args.offline, flagship=args.flagship_home)
+    raise SystemExit(0 if ok else 2)
