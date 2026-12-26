@@ -59,7 +59,7 @@ Rujukan V di bawah menunjuk [bukti per skenario](VERIFICATION.md). Uji lama teta
 | R09 · P1 | V29–V31 | Uji kanal terisolasi dan panel HP, belum semua pilihan formulir dan Mac offline dari HP. |
 | R10 · P1 | V32–V34 | Tujuan nonlogin dan bukti penyimpanan pada data uji, bukan rahasia pengguna. |
 | R11 · P0 | V30, V34–V35 | **V35 gagal:** tanda tangan peluncuran uji ada di profil Chrome bahkan sebelum skrip klien. Bukan bukti bahwa isian pengguna ditemukan atau WebView HP berperilaku sama. |
-| R12 · P0 | V36–V40 | Uji pemulihan dan pengukuran di lab. Lima paket pada akun nyata, kanal dan masa observasi belum lengkap. |
+| R12 · P0 | V36–V40 | Uji pemulihan dan pengukuran di lab. [V38 pada 5e47a2b](G5.md#flagship-pada-5e47a2b) belum lengkap. Lima paket pada akun nyata, kanal dan masa observasi belum lengkap. |
 | R13 · P0 | V41–V42 | Pada pin awal, popup situs dan permukaan tertentu teruji. Bukti [Google Save dan Update](G4.md#simpan-dan-perbarui-di-google-password-manager) baru ada setelahnya, pada 758eba7. |
 | R14 · P1 | V43–V47 | Jeda, Resume, Stop dan serah terima di lab. [Panel HP](G4.md#panel-lima-tab-di-telegram-hp) bukan bukti seluruh interaksi fisik. |
 

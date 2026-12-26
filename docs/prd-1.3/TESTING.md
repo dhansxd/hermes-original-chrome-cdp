@@ -1522,3 +1522,22 @@ done
 ```
 
 [Hasil](G5.md#pengujian-dari-arsip-5e47a2b). Pemeriksaan katalog di atas hanya membandingkan masukan di host. Pengujian model memakai [prosedur Flagship](#flagship) terpisah.
+
+### V38 · Pengukuran Flagship terputus
+
+[Hasil 5e47a2b](G5.md#flagship-pada-5e47a2b). Untuk pemeriksaan luring gunakan catatan uji tereduksi yang ada di lab, bukan isi pesan pengguna. Simpan catatan asli dan catatan lanjutan terpisah. Pada `oc-t40-5e47a2b-prefix74` terdapat 30 baris native dan 44 baris mandiri lengkap. Periksa tanpa koneksi model:
+
+```bash
+"$lab/run" main-frozen oc-v38-check-prefix env OC_DISPOSABLE_TEST=yes python -B - "$lab/logs" <<'PY'
+import sys
+from pathlib import Path
+sys.path.insert(0, 'tests')
+from probe_turn_route import completed_prefix
+path = Path(sys.argv[1]) / 'oc-t40-5e47a2b-prefix74-independent.log'
+assert completed_prefix(path, 'independent', 'visible', False) == 44
+PY
+```
+
+Opsi penguji `--resume-log` menerima awalan satu mode, satu revisi, satu pengukuran nonpasangan. Periksa asal catatan dan pin sebelum menggunakannya: catatan per kasus tidak membuktikan pin sumber. Validasi menuntut urutan dari awal dan memeriksa setiap baris dengan aturan `audited`. Baris progres Hermes bukan hasil. Keluaran hanya berisi kasus lanjutan. Tidak ada mekanisme retry otomatis. Putus sebelum hasil lengkap bukan bukti bahwa panggilan tidak terjadi. Jangan mengulang permintaan yang tidak pasti atau menjalankan model setelah kegagalan akses tanpa keputusan pemilik.
+
+Uji H3: enam awalan tidak sah ditolak (kosong, mulai dari nomor kedua, duplikat, celah, potongan JSON dan seri berpasangan). Pada pengujian awal, catatan 43 kasus juga ditolak karena 30 baris progres katalog. Setelah memisahkan progres dari hasil, awalan 43 dan 44 lolos validasi struktur. Tiga tes `test_flagship_report` lulus. Laporan keseluruhan tetap menolak keduanya.
