@@ -193,9 +193,27 @@ def controls(home, provider, mode):
             )
 
 
-def run(mode, corpus, profile, paired):
+def completed_prefix(path, mode, corpus, paired):
+    """Count only a contiguous, audited prefix; never replay a completed turn."""
+    from scripts.report_turn import SERIES, audited
+
+    if corpus != 'visible' or paired:
+        raise ValueError('only unpaired visible measurements can resume')
+    groups = [mixed for name, mixed in SERIES if name == mode]
+    # H3 interleaves its search/describe progress with the completed turn rows.
+    lines = [line for line in path.read_text().splitlines() if line.strip() and not line.lstrip().startswith('┊ ')]
+    if not 0 < len(lines) < 30 * len(groups):
+        raise ValueError('expected a partial measurement')
+    for index, line in enumerate(lines):
+        group, case = divmod(index, 30)
+        audited(json.loads(line), mode, groups[group], case + 1)
+    return len(lines)
+
+
+def run(mode, corpus, profile, paired, resume_log=None):
     if not __debug__ or os.getenv('OC_DISPOSABLE_TEST') != 'yes':
         raise RuntimeError('disposable host only')
+    remaining_prefix = completed_prefix(resume_log, mode, corpus, paired) if resume_log else 0
     root = Path(__file__).resolve().parents[1]
     with TemporaryDirectory() as tmp:
         home = Path(tmp) / 'host'
@@ -220,6 +238,9 @@ def run(mode, corpus, profile, paired):
                     [['browser', 'terminal']] if mode == 'native' else [['browser'], ['browser', 'terminal']]
                 ):
                     for i, (group, channel, message) in enumerate(prompts, 1):
+                        if remaining_prefix:
+                            remaining_prefix -= 1
+                            continue
                         baseline = None
                         for trial in [False, True] if mode == 'independent' and paired else [False]:
                             client, turn, retained = sample(
@@ -242,7 +263,8 @@ if __name__ == '__main__':
     parser.add_argument('corpus', choices=('controls', 'transport', 'pilot', 'visible'))
     parser.add_argument('--flagship-home', type=Path)
     parser.add_argument('--paired', action='store_true')
+    parser.add_argument('--resume-log', type=Path, help='Validated earlier turns for this mode; emit only new rows')
     args = parser.parse_args()
     if bool(args.flagship_home) != (args.corpus in ('pilot', 'visible')):
         parser.error('pilot and visible require --flagship-home')
-    run(args.mode, args.corpus, args.flagship_home, args.paired)
+    run(args.mode, args.corpus, args.flagship_home, args.paired, args.resume_log)
