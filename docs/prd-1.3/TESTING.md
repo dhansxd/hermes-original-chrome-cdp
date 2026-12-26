@@ -1109,3 +1109,16 @@ fresh_probe main python -B -c 'from hermes_agent.compat import install; install(
 ```
 
 Kedua run GUI memerlukan pending/default, native_dialog_pending, dua penahanan, nol klik belakang, satu Resume tertahan, nol grant. Run peer juga memerlukan satu aksi pada tugas lain, sementara izin tugas pertama tetap pending. Status denied dari Chrome headless bukan pengganti hasil ini. [Bukti](G4.md#izin-notifikasi-chrome-berjendela).
+
+### V41 · Transisi
+
+Dengan prasyarat yang sama seperti [uji izin](#v41--izin-notifikasi-chrome), verifikasi juga pengiriman perintah tanpa menunggu popup terlihat terlebih dahulu. Satu pemicu lokal per proses:
+
+```bash
+permission_check() (
+  fresh_probe core env -u HERMES_HOME python -Bu tests/permission_surface_chrome.py "$lab/engine" --visible "$@"
+)
+permission_check --immediate && permission_check --after-ms 180 && permission_check --after-ms 320 && permission_check --peer
+```
+
+Tiga uji awal memerlukan withheld=true, actions=0 dan pending/default, lalu dialog harus teramati. Run peer memakai kriteria pada uji izin. Jangan menggunakan keberhasilan sesudah popup muncul untuk menggantikan hasil --immediate. [Sebelum dan sesudah](G4.md#perintah-saat-popup-mulai-muncul).
