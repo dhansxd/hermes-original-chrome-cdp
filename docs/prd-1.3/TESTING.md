@@ -1175,3 +1175,12 @@ done
 ```
 
 `private_cancel_chrome`: cases=20, late_operations=[], backend=memory. Periksa juga empat hasil tersimpan yang tidak boleh dibatalkan secara fiktif dan enam catatan niat yang harus dicabut tanpa mengubah bukti sebelumnya. Ini menguji kontrol panel di proses lokal, bukan jaringan HP.
+
+### V43 dan V47 · Panel dan formulir bersamaan
+
+```bash
+# Satu kali per pin H1–H4, selalu dengan HOME dan Chrome uji baru.
+fresh_probe main python -Bu tests/main_private_stop.py "$lab/engine"
+```
+
+Setiap pin: hidden=2, late_store_operations=0, revoked=4, peers_preserved=2, closed_before_turn_end=2. Tidak membutuhkan token bot, akun pengguna atau penulisan Keychain.
