@@ -240,6 +240,7 @@ class Panel:
                     and not takeover
                     and task._prior == 'active'
                     and task._pause_identity
+                    and not task.lock.locked()
                     and not hidden
                     and not ids - ordinary
                     and any(t['view'] for t in tabs)
@@ -343,7 +344,8 @@ class Panel:
                 return 'unavailable'
             relay = task.engine.relay
             if (
-                task.engine.target != self.target
+                (self.live and task.lock.locked())
+                or task.engine.target != self.target
                 or relay.disconnected
                 or relay.closed
                 or relay.dialog_sessions

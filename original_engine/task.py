@@ -53,6 +53,7 @@ class Task:
         self._hold_revision = 0
         self._prior = None
         self._pause_identity = None
+        self._inspection_target = None
         self._handoff = None
         self._tabs = set()
         self._origins = {}
@@ -154,7 +155,7 @@ class Task:
             return True
 
     @contextmanager
-    def writer(self, *, read=False, private=False):
+    def writer(self, *, read=False, private=False, inspect_target=...):
         with self._state:
             if self.phase == 'stopped':
                 raise EngineError('invalid_engine_lifecycle')
@@ -164,6 +165,14 @@ class Task:
                 raise EngineError('task_' + self.phase)
             if not self.lock.acquire(blocking=False):
                 raise EngineError('writer_busy')
+            # Admit the comparison atomically with the writer. Only inspect(None)
+            # or inspect(current) qualifies, not a general read, private request
+            # or tab switch. Ellipsis denotes an operation other than inspect.
+            if read and not private and (
+                inspect_target is None
+                or (isinstance(inspect_target, str) and inspect_target == self.engine.target)
+            ):
+                self._inspection_target = self.engine.target
             self._view_epoch += 1
         try:
             # No new sample can begin with the writer held. Drain any old one
@@ -189,7 +198,9 @@ class Task:
                 self._uncertain()
             raise
         finally:
-            self.lock.release()
+            with self._state:
+                self._inspection_target = None
+                self.lock.release()
 
     @contextmanager
     def native_focus(self):
@@ -305,7 +316,7 @@ class Task:
                     executor='independent',
                     **result,
                 )
-        with self.writer(read=action == 'inspect'):
+        with self.writer(read=action == 'inspect', inspect_target=target if url is None else ...):
             if action not in {'open', 'new_tab', 'inspect'}:
                 raise EngineError('unsupported_action')
             if action != 'inspect' and (not isinstance(url, str) or not url or target is not None):

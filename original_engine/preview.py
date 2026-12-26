@@ -300,7 +300,9 @@ def checkpoint(task, target, *, returning=False, allow_frames=False):
             if (
                 task.phase != 'paused'
                 or task._prior != 'active'
-                or task.lock.locked()
+                # A same-tab inspection has no pending write. Sample the active
+                # account at Pause, never lazily at Resume after it could change.
+                or (task.lock.locked() and (returning or task._inspection_target != target))
                 or target != task.engine.target
                 or task._private_binding
                 or task.pending

@@ -228,3 +228,69 @@ class ViewTests(unittest.TestCase):
         self.assertIsNone(self.task.panel)
         app.launches.revoke.assert_called_once()
         channels.close()
+
+    def _action(self, action):
+        return self.client.receive('42', action, {'revision': self.panel.seq})
+
+    def test_live_pause_during_inspect_uses_pause_evidence_not_first_resume(self):
+        def inspect(target):
+            self.assertEqual(self._action('pause'), 'paused')
+            self.assertFalse(self.panel.view()['may_take'])
+            self.assertEqual(self._action('resume'), 'reconcile')
+            self.assertEqual(self.frame(revision=self.panel.seq), 'hidden')
+            return {'target': 'A', 'state': {}}
+
+        self.relay._inventory.return_value = [
+            {'targetId': 'A', 'type': 'page'},
+            {'targetId': 'B', 'type': 'page'},
+        ]
+        original = ('account', 'original')
+        with (
+            patch.object(self.task.engine, 'proc', Mock()),
+            patch.object(self.task.engine, 'inspect', side_effect=inspect),
+            patch.object(self.task.engine.surface, 'check', return_value=None),
+            patch(
+                'original_engine.preview._observe', side_effect=[original, ('account', 'peer'), original]
+            ) as observe,
+        ):
+            self.task.perform('inspect', target='A')
+            self.assertIsNone(self.task._inspection_target)
+            self.assertTrue(self.panel.view()['may_take'])
+            self.assertEqual(self._action('resume'), 'reconcile')
+            self.assertEqual(self.task.phase, 'paused')
+            self.assertEqual(self._action('resume'), 'resumed')
+            self.assertEqual([c.kwargs['pause'][1] for c in observe.call_args_list], [False, True, True])
+            self.assertEqual(len({c.kwargs['pause'][0] for c in observe.call_args_list}), 1)
+
+    def test_no_checkpoint_for_switching_tabs_or_ordinary_read_or_private_writer(self):
+        for kwargs in (
+            {},
+            {'read': True},
+            {'read': True, 'private': True},
+            {'read': True, 'inspect_target': 'B'},
+        ):
+            with (
+                self.subTest(kwargs=kwargs),
+                patch.object(self.task, '_phase', 'active'),
+                patch('original_engine.preview._observe') as observe,
+            ):
+                with self.task.writer(**kwargs):
+                    self.assertEqual(self._action('pause'), 'paused')
+                    self.assertIsNone(self.task._pause_identity)
+                    self.assertFalse(self.panel.view()['may_take'])
+                observe.assert_not_called()
+                self.assertIsNone(self.task._inspection_target)
+                self.assertEqual(self.task.phase, 'paused')
+
+    def test_failed_inspection_never_leaves_permission_for_the_next_writer(self):
+        with (
+            patch.object(self.task.engine, 'proc', Mock()),
+            patch.object(self.task.engine, 'inspect', side_effect=EngineError('dialog_pending')),
+            self.assertRaisesRegex(EngineError, 'dialog_pending'),
+        ):
+            self.task.perform('inspect')
+        self.assertIsNone(self.task._inspection_target)
+        with patch('original_engine.preview._observe') as observe, self.task.writer():
+            self.assertEqual(self._action('pause'), 'paused')
+            observe.assert_not_called()
+            self.assertIsNone(self.task._pause_identity)
