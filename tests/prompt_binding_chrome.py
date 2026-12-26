@@ -95,13 +95,19 @@ def exercise(client, provider, lab, folder, mode):
                 try:
                     assert arrived.wait(6)
                     assert owner.receive('42', 'pause', {'revision': panel.seq}) == 'paused'
+                    assert owner.receive('42', 'resume', {'revision': panel.seq}) == 'reconcile'
                 finally:
                     release.set()
                 checks['pause_denied'] = denied(worker.result(timeout=6))
             assert task.phase == 'paused' and task.engine.target == target
+            paused_revision = panel.seq
+            checks['return_to_tab'] = owner.receive('42', 'resume', {'revision': paused_revision}) == 'resumed'
+            if checks['return_to_tab']:
+                assert task.phase == 'active' and task.engine.target == target
+                assert owner.receive('42', 'resume', {'revision': paused_revision}) == 'stale'
             panel.close()
         assert relay.owned_pages == {target}
         for probe in probes:
             probe.assert_not_called()
         print(json.dumps(checks), flush=True)
-        assert all(checks.values()), 'inspection survived loss of profile or writer'
+        assert all(checks.values()), 'unexpected prompt ownership or handback'

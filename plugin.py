@@ -626,7 +626,11 @@ class ChromeProvider(BrowserProvider):
 
             if task is not None and system_action:
                 raise ValueError('Complete personal verification on the selected device.')
-            with task.native_focus() if task is not None else nullcontext():
+            passive = (focus is False and account is None and choice_ref is None
+                       and verification_secret is None and verification_keychain is None)
+            guard = (task.native_focus(observe_target=target if passive else None)
+                     if task is not None else nullcontext())
+            with guard:
                 return auth_prompt(session, target, owns_target, account, password_manager, choice_ref,
                                    focus=focus, wait_for_prompt=wait_for_prompt, wait_for_verification=wait_for_verification,
                                    verification_secret=verification_secret,

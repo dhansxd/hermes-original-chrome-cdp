@@ -205,6 +205,31 @@ class PromptTests(unittest.TestCase):
             system.assert_not_called()
             picker.assert_not_called()
 
+    def test_only_passive_tab_inspection_can_checkpoint_a_paused_prompt(self):
+        from tempfile import TemporaryDirectory
+
+        from original_engine.task import Identity, Task
+
+        root = Path(self.enterContext(TemporaryDirectory()))
+        task = Task(Identity(root, 'conversation', 'task', 'local', 'Default'), sys.executable, self.session)
+        task.engine.target = 'page'
+
+        def check(*args, **kwargs):
+            self.assertTrue(task.lock.locked())
+            return task._inspection_target
+
+        with patch.dict(self.provider.independent, {self.name: task}), patch('plugin.auth_prompt', check):
+            self.assertEqual(self.prompt(), 'page')
+            self.assertEqual(self.prompt(wait_for_prompt=True), 'page')
+            for options in (
+                {'target': None}, {'target': 'other'}, {'focus': True},
+                {'account': USER}, {'choice': 'choice'}, {'keychain': 'unused-test-item'},
+            ):
+                with self.subTest(options=options):
+                    self.assertIsNone(self.prompt(**options))
+                    self.assertIsNone(task._inspection_target)
+            self.assertFalse(task.lock.locked())
+
     def test_reused_alias_cannot_authorize_previous_prompt(self):
         def replaced(method, params=None, **kwargs):
             self.provider.sessions['id'] = SimpleNamespace(**vars(self.session))

@@ -86,6 +86,31 @@ class RuntimeTests(unittest.TestCase):
         with self.assertRaisesRegex(EngineError,'workspace_unavailable'), denied.native_focus():
             self.fail()
 
+    def test_passive_prompt_can_checkpoint_only_the_current_tab_during_focus(self):
+        task = self.task()
+        for target in (None, 'other', 'tab'):
+            with self.subTest(target=target), task.native_focus(observe_target=target):
+                self.assertEqual(task._inspection_target, 'tab' if target == 'tab' else None)
+                with self.assertRaisesRegex(EngineError, 'writer_busy'), task.writer():
+                    self.fail()
+            self.assertIsNone(task._inspection_target)
+        with self.assertRaisesRegex(ValueError, 'cancel'), task.native_focus(observe_target='tab'):
+            raise ValueError('cancel')
+        self.assertIsNone(task._inspection_target)
+        self.assertFalse(task.lock.locked())
+
+    def test_passive_prompt_cannot_acknowledge_handback_or_uncertain_effects(self):
+        task = self.task()
+        task._handback = {'agent_tab': 'view_requested'}
+        with self.assertRaisesRegex(EngineError, 'inspect_after_takeover'), task.native_focus(observe_target='tab'):
+            self.fail()
+        self.assertTrue(task._handback)
+        task._handback = None
+        task._phase = 'unconfirmed'
+        with self.assertRaisesRegex(EngineError, 'task_unconfirmed'), task.native_focus(observe_target='tab'):
+            self.fail()
+        self.assertIsNone(task._inspection_target)
+
     def test_focus_conflict_does_not_steal_other_writer(self):
         a, b = self.task(), self.task('b')
         with a.native_focus():

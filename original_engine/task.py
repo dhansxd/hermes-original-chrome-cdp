@@ -241,7 +241,7 @@ class Task:
                 self.lock.release()
 
     @contextmanager
-    def native_focus(self):
+    def native_focus(self, *, observe_target=None):
         """Serialize foreground access across cooperating processes in this workspace."""
         import fcntl
 
@@ -260,6 +260,12 @@ class Task:
                     fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
                 except BlockingIOError:
                     raise EngineError('focus_busy') from None
+                # Even passive AX holds the exclusive writer. Only a read of
+                # this exact tab lets Pause sample the current document. Never
+                # treat it as the agent inspection required after handback.
+                with self._state:
+                    if isinstance(observe_target, str) and observe_target == self.engine.target:
+                        self._inspection_target = observe_target
                 yield
 
     def _reconcile(self, intent):
