@@ -12,7 +12,7 @@ Checked = scope of task delivered, not full live scenario coverage. Gates are se
 - [x] **T08** Buktikan integrasi satu pintu · [G1](G1.md)
 - [x] **T09** Buktikan kanal privat tanpa data asli · [G1](G1.md)
 - [x] **T10** Kontrak inti dan distribusi · [G2](G2.md)
-- [ ] **T11** Profil, perangkat dan jendela · [bukti parsial](G2.md)
+- [ ] **T11** Profil, perangkat dan jendela · [bukti parsial](G2.md), [pergantian profil saat Chrome merespons](G2.md#pemeriksaan-profil-setelah-chrome-merespons)
 - [x] **T12** Lifecycle dan pemulihan · [G2](G2.md)
 - [ ] **T13** Kesetaraan native dan adapter resmi · [bukti parsial](G2.md)
 - [x] **T14** Pertahankan kontrak paket · [G3](G3.md)

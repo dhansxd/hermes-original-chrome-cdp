@@ -962,3 +962,25 @@ fresh_probe core env -u HERMES_HOME python -Bu tests/upload_receipt_chrome.py "$
 ```
 
 Khusus pengukuran penerimaan baru, tambahkan **--receipt** pada perintah di atas. Ini mengirim satu berkas teks yang dibuat penguji ke layanan analisis eksternal. Bukan bagian suite rutin atau perintah yang diulang ketika gagal. Tidak menerima masukan lokasi file, isi atau tujuan. Periksa attempted=admitted=received=1, http_status=[200], metadata_match, same_frame, verified_ledger dan cleanup. Status ready, kegagalan sesudah submit atau sekadar klik bukan bukti penerimaan.
+
+### Pergantian profil di tengah perintah Chrome
+
+Gunakan fresh_probe dan Distribution di atas, HOME terpisah per perintah. Jangan memakai Python -O. Jalankan dari akar pengembangan, tanpa membuka Chrome harian. Uji pergantian direktori mengharuskan profil sementara yang dibuat sendiri. Relay unit lengkap memerlukan paket Main dengan shim kompatibilitas (di core saja, satu uji gagal mengimpor agent).
+
+```bash
+fresh_probe core env -u HERMES_HOME python -Bu tests/profile_dispatch_chrome.py
+fresh_probe main python -B -c 'from hermes_agent.compat import install; install();import unittest; unittest.main(module=None,argv=["unittest","discover","-s","tests","-p","test_relay.py"])'
+runtime=$(fresh_probe core env -u HERMES_HOME python -B -c 'import sys;from pathlib import Path;from original_engine.distribution import Distribution;print(Distribution(Path(sys.argv[1])).python())' "$lab/engine") || exit 1
+fresh_probe core env -u HERMES_HOME python -Bu tests/owned_engine.py "$runtime"
+for t in standalone_lifecycle popup_chrome worker_chrome page_lifecycle_chrome intent_chrome private_boundary_chrome view_handback_chrome; do
+  fresh_probe core env -u HERMES_HOME python -Bu "tests/$t.py" "$lab/engine" || exit 1
+done
+fresh_probe main python -Bu tests/main_profile_drift.py "$lab/engine"
+for mode in native independent; do
+  fresh_probe main python -Bu tests/main_engine.py "$lab/engine" --mode "$mode" --prompt-binding || exit 1
+done
+```
+
+- owned_engine.py membutuhkan interpreter dari slot Distribution aktif, bukan direktori runtime. Periksa lima tab dalam satu jendela dan tidak ada sisa target. Untuk dispatcher dan pemilih akun ulangi H1–H4. Ulangi matriks main_family di H3/H4 seperti pada bagian perubahan profil tanpa panggilan alat baru.
+- Untuk mereproduksi dua temuan di [G2](G2.md#pemeriksaan-profil-setelah-chrome-merespons), siapkan arsip Git terpisah di lab. Pada 2eb6369 salin hanya tests/profile_dispatch_chrome.py dari d090d23: empat penggantian tidak ditolak, tiga permintaan tiba. Pada d090d23 gunakan pengujian dari 256776a: lima penggantian lain tidak ditolak; tab tugas dalam kasus close ditutup. Kedua pengujian lama harus gagal. Baca seluruh baris hasil, bukan hanya assert pertama.
+- Pada 256776a: 18 kasus, 9 penolakan, 18 tab tidak terkait selamat. Saat profil berubah, nol permintaan tujuan dan tidak ada penerusan sesudah batas pengukuran. Kasus startup tidak siap. Perubahan sewaktu menyiapkan navigasi tidak boleh melepas kepemilikan tab kosong untuk cleanup. Kontrol tanpa perubahan harus tetap berhasil.
