@@ -1,0 +1,185 @@
+"""V45. One live Telegram owner DM and a five-tab, disposable Main task. No polling bot."""
+
+import argparse
+import json
+import logging
+import os
+import re
+import stat
+import sys
+import threading
+import time
+from collections import Counter
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
+
+from gateway.config import PlatformConfig
+from main_channels import Task, TestSession, browser, call, test_host, transport, wait
+from plugins.platforms.telegram.adapter import TelegramAdapter
+from telegram import Bot
+from telegram.constants import ParseMode
+from telegram.helpers import escape_markdown
+from telegram_https import check
+
+
+class OneNotice:
+    """Dispatch exactly one fixed-format task link to the verified owner. Never retry a send."""
+
+    def __init__(self, config):
+        self.config = config
+        self.attempted = False
+        self.delivered = False
+
+    async def send_message(self, **fields):
+        assert not self.attempted
+        assert str(fields['chat_id']) == self.config['owner_id']
+        assert fields['parse_mode'] == ParseMode.MARKDOWN_V2
+        content = fields['text']
+        plain = content.replace('\\', '')
+        assert content == escape_markdown(plain, version=2)
+        prefix = 'Original Chrome · Pantau tab tugas, jeda, atau hentikan:\n'
+        prefix += 'https://t.me/' + self.config['bot_username'] + '?startapp='
+        assert plain.startswith(prefix) and re.fullmatch('[A-Za-z0-9_-]{32}', plain[len(prefix) :])
+        assert fields['link_preview_options'].is_disabled
+        self.attempted = True
+        # The already configured owner provides credentials on a private pipe, not in argv,
+        # a host configuration, an environment variable, the plugin, a model or a test log.
+        token = sys.stdin.readline().strip()
+        assert token.partition(':')[0] == self.config['bot_id']
+        async with Bot(token) as bot:
+            assert bot.username == self.config['bot_username'] and str(bot.id) == self.config['bot_id']
+            print('Dispatching one owner notice', flush=True)
+            message = await bot.send_message(**fields)
+            self.delivered = True
+            assert str(message.chat.id) == self.config['owner_id'] and message.text == plain
+            print('Telegram confirmed delivery and exact link', flush=True)
+            return message
+
+
+def exercise(client, config, provider, notice):
+    owner = config['owner_id']
+    context = {'platform': 'telegram', 'chat_id': owner, 'user_id': owner, 'chat_type': 'dm'}
+
+    def ask(action, **params):
+        return call(client, context, {'action': action, **params})
+
+    targets = set()
+    for index in range(5):
+        info = ask('new_tab' if index else 'open', url='https://example.com/#' + str(index))
+        assert info.get('success'), 'test tab not ready'
+        agent = info['target']
+        targets.add(agent)
+    (task,) = provider.independent.values()
+    assert len(targets) == 5 and targets == task._tabs == task.engine.relay.owned_pages
+    print('Five isolated Chrome targets ready', flush=True)
+    counts = Counter()
+    module = sys.modules[type(task).__module__.rsplit('.', 1)[0] + '.panel']
+    receive = module._Control.receive
+    done = threading.Event()
+
+    def observe(control, caller, action, value=None):
+        response = receive(control, caller, action, value)
+        if caller != owner or control.panel.task is not task:
+            return response
+        state = None
+        if action == 'preview' and response.startswith('{') and json.loads(response).get('boxes'):
+            state = 'preview'
+        elif action == 'status' and response.startswith('{'):
+            current = json.loads(response)
+            if current['connected'] and len(current['tabs']) == 5:
+                state = 'five_tabs'
+        elif response in ('selected', 'paused', 'resumed', 'stopped'):
+            state = response
+        if state:
+            counts[state] += 1
+            if counts[state] == 1:
+                print('Owner panel:', state, flush=True)
+            if state == 'stopped':
+                done.set()
+        return response
+
+    with patch.object(module._Control, 'receive', observe):
+        result = ask('monitor')
+        assert notice.delivered and result.get('status') == 'monitor_sent', 'owner notice unconfirmed'
+        panel = task.panel
+        assert panel and panel.live and len(panel.view()['tabs']) == 5
+        end = time.monotonic() + 540
+        while not done.wait(0.25):
+            assert time.monotonic() < end, 'owner test window elapsed'
+            assert task.engine.target == agent
+            if task.phase != 'stopped':
+                assert panel.target == agent
+        assert task.phase == 'stopped' and task.panel is None and panel.closed
+        assert task.engine.target == agent
+    return dict(counts)
+
+
+def run():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('runtime', type=Path)
+    parser.add_argument('settings', type=Path)
+    parser.add_argument('--send-one', action='store_true', required=True)
+    args = parser.parse_args()
+    if (
+        not __debug__
+        or os.getenv('OC_DISPOSABLE_TEST') != 'yes'
+        or not stat.S_ISFIFO(os.fstat(0).st_mode)
+    ):
+        parser.error('requires disposable HOME and private pipe')
+    logging.disable(logging.CRITICAL)
+    config = json.loads(args.settings.read_text())
+    assert set(config) == {'bot_id', 'bot_username', 'origin', 'listen', 'certificate', 'private_key'}
+    assert config['origin'].endswith('.ts.net:9443')
+    config['owner_id'] = sys.stdin.readline().strip()
+    assert re.fullmatch('[1-9][0-9]{3,18}', config['owner_id'])
+    notice = OneNotice(config)
+    sender = TelegramAdapter(
+        PlatformConfig(enabled=True, typing_indicator=False, extra={'disable_link_previews': True})
+    )
+    sender._bot = notice
+    settings = {
+        'execution_mode': 'independent', 'engine_runtime': str(args.runtime.resolve()), 'private_telegram': config
+    }
+    with TemporaryDirectory() as tmp:
+        home = Path(tmp) / 'host'
+        with (
+            browser(initialized=True, public_example=True) as lab,
+            test_host(
+                home, Path(__file__).resolve().parents[1], settings=settings, discover=True
+            ) as provider,
+            transport(None, adapter=sender),
+        ):
+            wait(lambda: (lab.data / 'Local State').is_file())
+            provider.data = lab.data
+            adapter = sys.modules[type(provider).__module__]
+            telegram = sys.modules[adapter.__package__ + '.original_engine.telegram_private']
+            endpoint = telegram.MiniApp(config)
+            try:
+                print(json.dumps(check(endpoint, config['listen'])), flush=True)
+            finally:
+                endpoint.close()
+
+            def factory(data, profile, *, profile_identity, desktop, check_device):
+                assert data == lab.data and profile == 'Default' and desktop is None
+                relay = TestSession(lab)
+                relay.profile_identity = profile_identity
+                relay.check_device = check_device
+                return relay
+
+            before = lab.pages()
+            with patch.object(adapter, 'ChromeSession', factory):
+                client = Task(home)
+                try:
+                    results = exercise(client, config, provider, notice)
+                finally:
+                    client.end()
+            assert not provider.sessions and not provider.independent and before == lab.pages()
+            print(json.dumps({'observed': results, 'preserved': True, 'notices': 1}), flush=True)
+            assert results.get('five_tabs') and results.get('preview')
+            assert results.get('selected') and results.get('paused') and results.get('resumed')
+            assert results.get('stopped') == 1
+
+
+if __name__ == '__main__':
+    run()

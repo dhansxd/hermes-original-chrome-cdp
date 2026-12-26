@@ -101,7 +101,7 @@ def call(client, route, params, tool='original_chrome'):
     with set_hermes_home_override(client.home):
         bound = set_session_vars(session_key=client.id, session_id=client.id, **route)
         try:
-            source = SimpleNamespace(platform=Platform.TELEGRAM, chat_id='42', key=client.id)
+            source = SimpleNamespace(platform=Platform.TELEGRAM, chat_id=route.get('chat_id'), key=client.id)
             with bind_live_source(source if route.get('platform') == 'telegram' else None):
                 outcome = handle_function_call(
                     tool,
