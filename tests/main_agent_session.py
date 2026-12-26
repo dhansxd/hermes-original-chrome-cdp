@@ -6,6 +6,7 @@ This measures one navigation, not a model's final answer or V38's raw-call contr
 """
 
 import argparse
+import ast
 import json
 import os
 import sys
@@ -82,6 +83,27 @@ def allowed(mode, eager, sent, proposal):
     return next((item for item in options if item not in sent and proposal == item), None)
 
 
+def native_shape(proposal):
+    """Describe a rejected public open without recording or running the proposed Python."""
+    if not isinstance(proposal, dict) or proposal.get('name') != NATIVE:
+        return None
+    args = proposal.get('arguments')
+    if not isinstance(args, dict) or not isinstance(args.get('code'), str):
+        return {'syntax': False}
+    try:
+        tree = ast.parse(args['code'])
+    except (SyntaxError, ValueError, RecursionError):
+        return {'syntax': False}
+    return {
+        'syntax': True,
+        'open_only': ast.dump(tree) == ast.dump(ast.parse(NAVIGATE)),
+        'public_url': any(isinstance(n, ast.Constant) and n.value == SITE for n in ast.walk(tree)),
+        'has_timeout': 'timeout_s' in args,
+        'has_session': 'session' in args,
+        'other_options': bool(set(args) - {'code', 'session', 'timeout_s'}),
+    }
+
+
 def inspect_site(provider, lab, before, mode, result):
     assert result.get('success') is True
     expected = NATIVE if mode == 'native' else TOOL
@@ -118,6 +140,7 @@ class Turn:
         self.requests = 0
         self.observed = False
         self.route = None
+        self.rejected_shape = None
         self.error = None
         self.closed = False
         self.lock = threading.Lock()
@@ -173,6 +196,8 @@ class Turn:
         )
         choice = allowed(self.mode, self.eager, self.sent, proposal)
         if choice is None:
+            if self.mode == 'native':
+                self.rejected_shape = native_shape(proposal)
             self.closed = True
             return None
         self.sent.append(choice)
@@ -353,6 +378,7 @@ def run(runtime, mode, eager=False, offline=None, *, flagship=None):
                                             'route': turn.route,
                                             'proposals': turn.proposals,
                                             'verified': turn.observed,
+                                            'rejected_shape': turn.rejected_shape,
                                             'requests': turn.requests,
                                             'cleanup': True,
                                         }
