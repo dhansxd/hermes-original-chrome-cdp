@@ -40,6 +40,11 @@ def exercise(home, provider, lab, post, identity, notices, *, steps=None, challe
     source = SimpleNamespace(platform=Platform.TELEGRAM, chat_id='42', key=session)
 
     def flow():
+        if getattr(steps, 'discover', False):
+            found = yield {'name': 'tool_search', 'arguments': {'queries': [TOOL], 'limit': 1}}
+            assert TOOL in found['tools']
+            described = yield {'name': 'tool_describe', 'arguments': {'names': [TOOL]}}
+            assert TOOL in described['tools']
         opened = yield wrapped(TOOL, action='open', url=ORIGIN + START)
         (task,) = provider.independent.values()
         target = task.engine.target
@@ -170,7 +175,9 @@ def exercise(home, provider, lab, post, identity, notices, *, steps=None, challe
                 raw = json.dumps(result['messages'])
                 assert not any(value in raw for value in steps.protected)
                 assert sum(m['role'] == 'user' for m in result['messages']) == 1
-                assert steps.requests == 7 + int(challenge_stale)
+                assert steps.requests == 7 + int(challenge_stale) + (
+                    2 if getattr(steps, 'discover', False) else 0
+                )
             finally:
                 agent.close()
                 steps.flow.close()

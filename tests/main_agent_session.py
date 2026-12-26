@@ -46,6 +46,19 @@ OPEN = control('independent', eager=True)
 BRIDGE = control('independent')
 NATIVE_OPEN = control('native')
 
+# Alternate diagnostic: H3 advertises new_tab(url) on the very first navigation.
+# Never execute even AST-equivalent generated code; compare with fixed literals.
+FIRST_OPENS = tuple(
+    {'name': NATIVE, 'arguments': {'code': code + suffix, 'session': 'default', 'timeout_s': 30}}
+    for code in (
+        NAVIGATE,
+        "new_tab('https://example.com')",
+        'new_tab("https://example.com")',
+        'goto_url("https://example.com")',
+    )
+    for suffix in ('', '\n')
+)
+
 
 # The H3 catalog also exposes the optional integer limit (configured cap: 25).
 # Only constants are ever emitted by the loopback endpoint, once per lookup name.
@@ -97,6 +110,7 @@ def native_shape(proposal):
     return {
         'syntax': True,
         'open_only': ast.dump(tree) == ast.dump(ast.parse(NAVIGATE)),
+        'new_tab_only': ast.dump(tree) == ast.dump(ast.parse(f'new_tab({SITE!r})')),
         'public_url': any(isinstance(n, ast.Constant) and n.value == SITE for n in ast.walk(tree)),
         'has_timeout': 'timeout_s' in args,
         'has_session': 'session' in args,
@@ -132,7 +146,8 @@ def inspect_site(provider, lab, before, mode, result):
 
 
 class Turn:
-    def __init__(self, mode, channel, mixed, eager, proposal, verify):
+    def __init__(self, mode, channel, mixed, eager, proposal, verify, *, first=False):
+        self.first = first
         self.mode, self.channel, self.mixed, self.eager = mode, channel, mixed, eager
         self.proposal, self.verify = proposal, verify
         self.sent = []
@@ -164,20 +179,20 @@ class Turn:
             assert messages[-1]['tool_call_id'] == invocation['id']
             function = invocation['function']
             content = messages[-1]['content']
-            if prior == NATIVE_OPEN:
+            if prior == NATIVE_OPEN or prior in FIRST_OPENS:
                 # Browser output stays wrapped in the host transcript. Inspect only
                 # this copy of the result of a fixed public navigation.
                 assert content.startswith('<untrusted_tool_result source="browser_exec">\n')
                 assert content.endswith('\n</untrusted_tool_result>')
                 content = content.split('\n\n', 1)[1].removesuffix('\n</untrusted_tool_result>')
             result = json.loads(content)
-            if prior in (OPEN, BRIDGE, NATIVE_OPEN):
+            if prior in (OPEN, BRIDGE, NATIVE_OPEN) or prior in FIRST_OPENS:
                 if prior == OPEN and not self.eager:
                     self.route = 'host_routed'
                 elif prior == BRIDGE:
                     self.route = 'bridge'
                 else:
-                    self.route = 'direct'
+                    self.route = 'first_tab' if prior in FIRST_OPENS else 'direct'
                 expected = BRIDGE if self.route == 'host_routed' else prior
                 assert function['name'] == expected['name']
                 assert json.loads(function['arguments']) == expected['arguments']
@@ -195,6 +210,10 @@ class Turn:
             else ('other' if name else 'invalid')
         )
         choice = allowed(self.mode, self.eager, self.sent, proposal)
+        if self.first and self.mode == 'native' and not self.sent and choice is None:
+            args = proposal.get('arguments') if isinstance(proposal, dict) else None
+            if isinstance(args, dict) and type(args.get('timeout_s')) is int:
+                choice = next((fixed for fixed in FIRST_OPENS if fixed == proposal), None)
         if choice is None:
             if self.mode == 'native':
                 self.rejected_shape = native_shape(proposal)
@@ -302,7 +321,9 @@ def converse(home, turn, *, message=None, tools=None, client=None):
         clear_session_vars(token)
 
 
-def run(runtime, mode, eager=False, offline=None, *, flagship=None):
+def run(runtime, mode, eager=False, offline=None, *, flagship=None, first=False):
+    if first and (mode != 'native' or eager or offline):
+        raise ValueError('first navigation diagnostic requires a native catalog turn')
     if not __debug__ or os.environ.get('OC_DISPOSABLE_TEST') != 'yes':
         raise RuntimeError('requires disposable host')
     config = {'execution_mode': mode, 'engine_runtime': str(Path(runtime).resolve())}
@@ -331,18 +352,19 @@ def run(runtime, mode, eager=False, offline=None, *, flagship=None):
                 session.check_device = check_device
                 return session
 
+            scripts = {NAVIGATE}
+            if first:
+                scripts.update(item['arguments']['code'] for item in FIRST_OPENS)
+            approved = {"browser_exec <<'PY'\n" + s + '\nPY' for s in scripts}
+
             def allow_fixed(code, description, **kwargs):
-                return (
-                    'once'
-                    if mode == 'native' and code == "browser_exec <<'PY'\n" + NAVIGATE + '\nPY'
-                    else 'deny'
-                )
+                return 'once' if mode == 'native' and code in approved else 'deny'
 
             def verify(result):
                 inspect_site(provider, lab, before, mode, result)
 
             checks = []
-            paths = [[control(mode, eager=eager)]]
+            paths = [[FIRST_OPENS[2] if first else control(mode, eager=eager)]]
             if mode == 'independent' and not eager:
                 paths = [[SEARCH, DESCRIBE, BRIDGE], [OPEN]]
             with (
@@ -358,7 +380,7 @@ def run(runtime, mode, eager=False, offline=None, *, flagship=None):
                                 def propose(request, n, path=path):
                                     return generate(request) if path is None else path[n]
 
-                                turn = Turn(mode, channel, mixed, eager, propose, verify)
+                                turn = Turn(mode, channel, mixed, eager, propose, verify, first=first)
                                 converse(home, turn)
                                 assert (
                                     not provider.sessions and not provider.independent and not provider.owners
@@ -375,6 +397,7 @@ def run(runtime, mode, eager=False, offline=None, *, flagship=None):
                                             'eager': eager,
                                             'fixed': fixed,
                                             'flagship': bool(flagship),
+                                            'first_protocol': first,
                                             'route': turn.route,
                                             'proposals': turn.proposals,
                                             'verified': turn.observed,
@@ -396,10 +419,13 @@ if __name__ == '__main__':
     parser.add_argument('runtime')
     parser.add_argument('mode', choices=['native', 'independent'])
     parser.add_argument('--eager', action='store_true')
+    parser.add_argument('--first-tab', action='store_true')
     source = parser.add_mutually_exclusive_group(required=True)
     source.add_argument('--control', action='store_true')
     source.add_argument('--offline', nargs=2)
     source.add_argument('--flagship-home', type=Path)
     args = parser.parse_args()
-    ok = run(args.runtime, args.mode, args.eager, args.offline, flagship=args.flagship_home)
+    ok = run(
+        args.runtime, args.mode, args.eager, args.offline, flagship=args.flagship_home, first=args.first_tab
+    )
     raise SystemExit(0 if ok else 2)
