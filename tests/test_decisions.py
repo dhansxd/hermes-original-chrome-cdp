@@ -62,6 +62,28 @@ class DecisionTests(unittest.TestCase):
         self.assertEqual((spec['area'], spec['frame'], spec['document']), ('Cookies', 'Notice', '1:2'))
         self.assertIsNone(self.d.pending)
 
+    def test_notice_source_is_bound_to_one_rule_across_implicit_and_explicit_titles(self):
+        rules = {
+            'Plain': self.rule,
+            'Heading': dict(self.rule, title_source='heading'),
+            'Invalid': dict(self.rule, title_source='Notice'),
+            'We use cookies.': dict(self.rule, title_source='notice'),
+        }
+        self.engine.ui.side_effect = [
+            {'status': 'matched', 'index': 2, 'document': '1'},
+            {'status': 'dialog_conflict'},
+        ]
+        with self.assertRaisesRegex(EngineError, 'dialog_pending'):
+            self.d.prioritize(self.engine, lambda: True, {self.origin: rules}, self.state)
+        lookup, probe = (c.args[0] for c in self.engine.ui.call_args_list)
+        self.assertEqual(lookup['names'], ['Plain', 'Heading', 'We use cookies.'])
+        self.assertEqual(lookup['notices'], [False, False, True])
+        self.assertEqual(lookup['headings'], [False, True, False])
+        self.assertIs(probe['notice'], True)
+        self.assertNotIn('heading', probe)
+        self.assertNotIn('press', probe)
+        self.assertIsNone(self.d.pending)
+
     def test_frame_rule_needs_a_real_name_and_a_child_of_the_selected_document(self):
         for value in ('', ' ', True, 123, 'too long' * 30):
             rules = {self.origin: {'Cookies': dict(self.rule, frame=value)}}

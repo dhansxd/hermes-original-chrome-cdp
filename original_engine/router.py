@@ -130,9 +130,9 @@ class Router:
         site = prefs.get(intent.origin) if isinstance(prefs, dict) else None
         rule = site.get(intent.area) if isinstance(site, dict) else None
         expected = {'button': intent.label, 'expect': intent.expect}
-        heading = isinstance(rule, dict) and rule.get('title_source') == 'heading'
-        if heading:
-            expected['title_source'] = 'heading'
+        source = rule.get('title_source') if isinstance(rule, dict) else None
+        if source in ('heading', 'notice'):
+            expected['title_source'] = source
         if intent.frame:
             expected['frame'] = intent.frame
         if (
@@ -153,7 +153,8 @@ class Router:
             intent.label,
             intent.expect,
             frame=intent.frame,
-            heading=heading,
+            heading=source == 'heading',
+            notice=source == 'notice',
         )
 
     def can_reconcile(self, intent):

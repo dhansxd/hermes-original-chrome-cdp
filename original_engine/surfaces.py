@@ -68,18 +68,58 @@ _SURFACES = r"""((doc,identifyFrame=false)=>{
     'iframe[src*="captcha" i],iframe[title*="challenge" i]';
   let shadowPrivate=false, shadowLayout=false;
   const candidates=dialogs+','+other;
+  const parent=v=>v.assignedSlot||v.parentElement||v.getRootNode().host;
+  const notices=new Map();
+  const decision=/^(accept|allow|agree|i agree|reject|decline|deny|manage|necessary|essential|only necessary|save preferences|ok|got it|terima|setuju|saya setuju|izinkan|tolak|kelola|atur|hanya|simpan preferensi)\b/i;
+  // A floating choice plus separate visible consent text can block. A policy
+  // link or a button caption alone is not a notice. Only one plain text run
+  // can identify an unlabelled notice; ambiguous prose never authorizes a press.
+  function notice(box){
+    let hit=null, count=0;
+    for(const n of [box,...parts(box,'*')]){
+      if(n.shadowRoot||inside(n,choices)||!visible(n))continue;
+      for(const t of n.childNodes){
+        if(t.nodeType!==3||!t.data.trim())continue;
+        count++;
+        if(consent.test(t.data))hit=t;
+      }
+    }
+    if(!hit)return false;
+    if(count===1&&!parts(box,headings).some(visible)){
+      for(let n=hit.parentElement;n;n=parent(n)){
+        if(n.matches('[aria-label],[aria-labelledby],[role],[title]'))break;
+        if(n===box){notices.set(box,hit);break}
+      }
+    }
+    return true;
+  }
   // A newly recognized floating notice can block but must not inherit an
   // existing preference for a named region. Never infer a choice from prose.
   function scan(scope,roots,found=new Set()){
-    const titles=collect(scope,roots);
+    const buttons=[], titles=collect(scope,roots,buttons);
     for(const n of scope.querySelectorAll(candidates))if(isSurface(n))found.add(n);
     for(const h of titles){
       if(!visible(h)||!consent.test(h.innerText))continue;
-      const parent=v=>v.assignedSlot||v.parentElement||v.getRootNode().host;
       for(let n=parent(h);n&&!n.matches('body,html');n=parent(n)){
         if(found.has(n)||n.matches(dialogs))break;
         if(!['fixed','sticky'].includes(n.ownerDocument.defaultView.getComputedStyle(n).position))continue;
         if(visible(n)&&parts(n,choices).some(visible)){
+          found.add(n);
+          break;
+        }
+      }
+    }
+    if(!buttons.length)return found;
+    const checked=new Set();
+    for(const button of buttons){
+      const caption=button.matches('input[type=button],input[type=submit]')?button.value:button.textContent;
+      if(!decision.test(caption.trim())&&!decision.test(label(button)))continue;
+      if(!visible(button))continue;
+      for(let n=parent(button);n&&!n.matches('body,html');n=parent(n)){
+        if(checked.has(n)||found.has(n)||n.matches(dialogs))break;
+        checked.add(n);
+        if(!['fixed','sticky'].includes(n.ownerDocument.defaultView.getComputedStyle(n).position))continue;
+        if(visible(n)&&notice(n)){
           found.add(n);
           break;
         }
@@ -93,12 +133,15 @@ _SURFACES = r"""((doc,identifyFrame=false)=>{
     const list=parts(n,headings).filter(visible);
     return list.length===1&&consent.test(list[0].innerText)?list[0]:null;
   }
-  function collect(scope,roots){
+  function collect(scope,roots,buttons){
     // Reuse the component walk instead of matching seven more selectors on every element.
     const walker=doc.createTreeWalker(scope,1), titles=[];
     for(let host=walker.nextNode();host;host=walker.nextNode()){
       const type=host.localName, root=host.shadowRoot;
-      if(headingTags.has(type)||Element.prototype.getAttribute.call(host,'role')==='heading')titles.push(host);
+      const role=Element.prototype.getAttribute.call(host,'role');
+      if(headingTags.has(type)||role==='heading')titles.push(host);
+      if(type==='button'||role==='button'||(type==='input'&&(host.type==='button'||host.type==='submit')))
+        buttons.push(host);
       if(root && root.host===host && !host.closest('[hidden],[inert],[aria-hidden=true]'))
         roots.push(root);
       if((type==='iframe'||type==='frame') && visible(host)){
@@ -192,7 +235,7 @@ _SURFACES = r"""((doc,identifyFrame=false)=>{
     return top.length===1?top[0]:null;
   }
   const privateControls=()=>shadowPrivate || embeddedPrivate || [...doc.querySelectorAll(protectedFields)].some(visible);
-  return {nodes,blocked,embedded,decisionFrame,title,referenced,heading,front,center,point,privateControls,shadowPrivate,shadowLayout,accounts,inside,parts,visible,across,encloses};
+  return {nodes,blocked,embedded,decisionFrame,title,referenced,heading,notices,front,center,point,privateControls,shadowPrivate,shadowLayout,accounts,inside,parts,visible,across,encloses};
 })"""
 
 

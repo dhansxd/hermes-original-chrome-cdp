@@ -19,11 +19,24 @@ DOM = with_surfaces(r"""(spec => {
   const title=spec.frame||(owner && lookup.includes(owner) ? owner : '');
   const framedChoice=title && (spec.mode==='dialog' || spec.mode==='preference');
   // Both the child and the top page must expose the same click or proof point.
-  function exposed(n,layers){
-    if(!n.contains(layers.center(n)))return false;
+  function exposed(n,layers,line=null){
+    const r=line||n.getBoundingClientRect();
+    if(!(r.width>0&&r.height>0))return false;
+    const x=r.x+r.width/2,y=r.y+r.height/2,hit=layers.point(n,x,y);
+    // A descendant may label its own button but can also cover a sibling text node.
+    if(line ? hit!==n : !n.contains(hit))return false;
     if(!framedChoice)return true;
-    const f=n.ownerDocument.defaultView.frameElement, b=f.getBoundingClientRect(), r=n.getBoundingClientRect();
-    return outer.point(f,b.x+f.clientLeft+r.x+r.width/2,b.y+f.clientTop+r.y+r.height/2)===f;
+    const f=n.ownerDocument.defaultView.frameElement, b=f.getBoundingClientRect();
+    return outer.point(f,b.x+f.clientLeft+x,b.y+f.clientTop+y)===f;
+  }
+  function readable(text,layers){
+    const node=text.parentElement;
+    const style=node.ownerDocument.defaultView.getComputedStyle(node);
+    if(style.textTransform!=='none'||style.fontSize==='0px')return false;
+    const range=node.ownerDocument.createRange();
+    range.selectNodeContents(text);
+    const lines=[...range.getClientRects()];
+    return lines.length>0&&lines.every(r=>exposed(node,layers,r));
   }
   const query=(document,location,performance,innerWidth,checked=null)=>{
   const page = {origin:location.origin,path:location.pathname,document:String(performance.timeOrigin),
@@ -37,14 +50,15 @@ DOM = with_surfaces(r"""(spec => {
     page.section=selected.map(n=>items.indexOf(n)).join(',');
   }
   const layers=surfaces(document);
-  const area=n=>layers.title(n)||layers.heading(n)?.innerText.trim();
+  const area=n=>layers.title(n)||layers.heading(n)?.innerText.trim()||layers.notices.get(n)?.data.trim();
   if(spec.mode==='preference'){
     if(location.protocol!=='https:' || location.origin!==spec.origin || String(top.performance.timeOrigin)!==spec.document)
       return status('document_changed');
     const modal=layers.front();
     if(!modal)return status('ambiguous_dialog');
     const index=spec.names.indexOf(area(modal));
-    if(index<0 || (spec.frames?.[index]||'')!==title || !!spec.headings?.[index]!==!!layers.heading(modal))
+    if(index<0 || (spec.frames?.[index]||'')!==title || !!spec.headings?.[index]!==!!layers.heading(modal)||
+       !!spec.notices?.[index]!==layers.notices.has(modal))
       return status('dialog_needs_decision');
     return {status:'matched',index,document:page.document};
   }
@@ -84,6 +98,8 @@ DOM = with_surfaces(r"""(spec => {
     if(same.length>1 || proof.length)return status('ambiguous_dialog');
     if(!modal || same[0]!==modal || layers.parts(modal,'input,textarea,select,form,iframe,[contenteditable]').length)
        return status('dialog_conflict');
+    const notice=layers.notices.get(modal);
+    if(!!notice!==!!spec.notice || (notice && !readable(notice,layers)))return status('dialog_conflict');
     const heading=layers.heading(modal);
     if(!!heading!==!!spec.heading || (heading && (!matching([heading],spec.area)?.length||!exposed(heading,layers))))
        return status('dialog_conflict');

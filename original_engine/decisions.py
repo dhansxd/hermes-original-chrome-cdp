@@ -36,12 +36,16 @@ class Decisions:
         self.pending = None
         return True
 
-    def choose(self, engine, active, origin, area, label, expect, *, document=None, frame='', heading=False):
+    def choose(
+        self, engine, active, origin, area, label, expect, *, document=None, frame='', heading=False, notice=False
+    ):
         if self.pending and not self.reconcile(engine, active):
             return dict(route='dialog', status='dialog_outcome_pending')
         spec = dict(mode='dialog', origin=origin, area=area, label=label, expect=expect)
         if heading:
             spec['heading'] = True
+        if notice:
+            spec['notice'] = True
         if frame:
             spec['frame'] = frame
         if document:
@@ -126,7 +130,7 @@ class Decisions:
                 for area, rule in rules.items()
                 if isinstance(rule, dict)
                 and set(rule) - {'title_source'} in ({'button', 'expect'}, {'button', 'expect', 'frame'})
-                and ('title_source' not in rule or rule['title_source'] == 'heading')
+                and ('title_source' not in rule or rule['title_source'] in ('heading', 'notice'))
                 and all(
                     isinstance(v, str) and v.isprintable() and v.strip() and len(v) <= 180
                     for v in (area, *rule.values())
@@ -137,6 +141,9 @@ class Decisions:
             lookup = dict(mode='preference', origin=origin, document=document, names=names)
             frames = [rules[name].get('frame', '') for name in names]
             headings = [rules[name].get('title_source') == 'heading' for name in names]
+            notices = [rules[name].get('title_source') == 'notice' for name in names]
+            if any(notices):
+                lookup['notices'] = notices
             if any(headings):
                 lookup['headings'] = headings
             if any(frames):
@@ -172,6 +179,7 @@ class Decisions:
                 document=binding,
                 frame=frame,
                 heading=headings[index],
+                notice=notices[index],
             )
             if result['status'] != 'verified':
                 break

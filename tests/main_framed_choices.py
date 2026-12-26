@@ -1,4 +1,4 @@
-"""V41: frame-only and heading-only preferences through the actual Main adapter and dispatcher."""
+"""V41: explicit frame, heading and notice preferences through the actual Main dispatcher."""
 
 import argparse
 import json
@@ -21,6 +21,7 @@ from main_bridge import (
 from main_selection import independent
 from frame_decisions_chrome import INSTALL
 from heading_decisions_chrome import HEADING
+from notice_decisions_chrome import NOTICE, TEXT
 from isolated_chrome import server
 from overlays_chrome import Site, evaluate
 from private_chrome import local_tls
@@ -39,6 +40,7 @@ def run(runtime, eager):
         root = Path(__file__).resolve().parents[1]
         prefs = {origin: {'Cookies': dict(frame='Notice', button='Necessary', expect='Saved')}}
         prefs[origin]['Pilihan kuki'] = {'button': 'Necessary', 'expect': 'Saved', 'title_source': 'heading'}
+        prefs[origin][TEXT] = {'button': 'Necessary', 'expect': 'Saved', 'title_source': 'notice'}
         settings = dict(execution_mode='independent', engine_runtime=str(runtime), dialog_preferences=prefs)
         tools = ['browser', 'terminal']
         wait(lambda: (lab.data / 'Local State').is_file())
@@ -138,6 +140,28 @@ def run(runtime, eager):
                         assert again['success'] and again.get('decisions', 0) == int(name != 'desktop'), again
                         assert js('actions') == ['report', 'cookie', 'report']
                         assert dispatch('inspect')['target'] == target and lab.pages() == before | {target}
+                        # Same sentence, different source. A title alone cannot claim a notice rule.
+                        assert js("""
+                            out.innerText='Welcome';proof.innerText='';
+                            document.body.append(document.querySelector('template').content.cloneNode(true));true""")
+                        assert js(HEADING + '(document)')
+                        assert js("document.querySelector('section h2').innerText=" + json.dumps(TEXT) + ";true")
+                        held = dispatch('act', intent=report)
+                        assert not held['success'] and held['error'] == 'dialog_pending'
+                        assert js('actions') == ['report', 'cookie', 'report']
+                        assert js("document.querySelector('section h2').remove();true")
+                        assert js(NOTICE + '(document)')
+                        status = dispatch('inspect')
+                        assert status['state']['interruption'] == 'dialog_pending' and TEXT not in json.dumps(status)
+                        if name == 'telegram':
+                            decision = dispatch('act', intent=dict(intent, area=TEXT))
+                            assert decision['success'] and decision['status'] == 'verified'
+                            assert js('actions') == ['report', 'cookie', 'report', 'cookie']
+                        result = dispatch('act', intent=report)
+                        assert result['success'] and result.get('decisions', 0) == int(name != 'telegram')
+                        assert TEXT not in json.dumps(result)
+                        assert js('actions') == ['report', 'cookie', 'report', 'cookie', 'report']
+                        assert dispatch('inspect')['target'] == target and lab.pages() == before | {target}
                         signals.append(name)
                     finally:
                         clear_session_vars(token)
@@ -147,7 +171,7 @@ def run(runtime, eager):
         print(
             json.dumps(
                 dict(
-                    direct=eager, channels=signals, denied=6, explicit=2, automatic=4, reports=6, cleanup=True
+                    direct=eager, channels=signals, denied=9, explicit=3, automatic=6, reports=9, cleanup=True
                 )
             )
         )
