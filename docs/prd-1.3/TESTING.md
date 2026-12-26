@@ -881,3 +881,18 @@ fresh_probe main python -Bu tests/main_channels.py "$lab/engine" --interruptions
 ```
 
 Baca tiga bukti terpisah: 16 kondisi dan 7 hasil terverifikasi tanpa penyimpanan; unopened_launch_retired setelah tugas selesai sebelum klaim; lalu settled_without_input=3, site_evidence=3 dan plugin_submits=0 per pin. Pada WebKit, penampil uji menulis dua penanda, membuktikan yang pertama dibersihkan saat tersembunyi, lalu memberi sinyal bahwa yang kedua sudah diketik sebelum navigasi. Ia tidak mengklik tombol. Pada CLI jangan memulihkan gema sebelum Enter. Periksa juga matriks interupsi lama dan kedua kategori spent_launch. Tanpa --webkit, --site-first hanya pembanding penampil tautan lama di Chrome, bukan bukti Desktop macOS. Untuk mengulang kegagalan awal, gunakan arsip 200ae32 terpisah dan hanya dua berkas tests/main_channels.py dan tests/private_outcome_chrome.py dari 6887632, H3, --exports --site-first.
+
+### T44–T45 · Ketukan langsung dan uji publik
+
+Gunakan fresh_probe dengan prasyarat macOS dan lingkungan bersih seperti di atas. Hanya penampil kedua yang memakai sertifikat sekali pakai untuk HTTPS loopback. Komunikasi bot dan identitas Telegram diganti pengirim dan penandatangan uji. Ulangi main_tap pada setiap pin. Tidak memerlukan model, akses bot produksi atau profil pribadi.
+
+```bash
+fresh_probe core env -u HERMES_HOME OC_VIEW_AUDIT=yes python -Bu tests/reading_panel.py "$lab/engine" --links --reconnect --gestures --direct
+fresh_probe core env -u HERMES_HOME OC_VIEW_AUDIT=yes python -Bu tests/reading_panel.py "$lab/engine" --links --reconnect --gestures
+fresh_probe main env OC_VIEW_AUDIT=yes python -Bu tests/main_tap.py "$lab/engine"
+fresh_probe main python -Bu tests/main_handoff_turn.py "$lab/engine" --reconnect
+```
+
+- Putaran pertama: direct_steps=2, collision_and_resize=true, satu kali perluasan dan satu klik situs. Putaran kedua memakai daftar saja, bukan menonaktifkan produk. Masing-masing 12 ketukan, dua diblokir. Periksa tujuh read-*.png di HOME uji: tab kendali, tanda + dan −, pemulihan, pilihan tautan, hasil, keadaan dialog native dan putus. Jangan taruh tangkapan layar atau tiket di git.
+- main_tap menguji tombol aktual di pratinjau, bukan mengirim indeks langsung. Dua browser/profil, pemilik yang ditentukan pengujian, halaman bantuan domain contoh IANA. Periksa tap-before.png dan tap-arrived.png. Domains dan About terpisah dan muat, navigasi menuju /domains tepat sekali, kontrol lama tidak dapat mengulanginya, Resume mengembalikan tab yang sama. Bila sumber atau tujuan tidak sesuai, pengujian harus gagal.
+- main_handoff_turn menguji siklus giliran Main melalui protokol panel, bukan ketukan. public_link_anchors=1 dan penolakan Resume lama harus dibuktikan terpisah. Jalankan uji Flagship hanya dengan perintah --live-catalog-flagship yang sudah dicatat di atas.
