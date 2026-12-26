@@ -678,3 +678,7 @@ Ambang dibekukan sebelum menilai petunjuk baru. Pada H3, bandingkan petunjuk nat
 ### V46–47 · Pemeriksaan pengembalian kendali
 
 Di core tanpa HERMES_HOME, jalankan owner_links_chrome.py dan reading_panel.py --links dengan argumen pertama runtime engine. Di H1–H4 jalankan main_handoff_turn.py dan probe_handback.py dengan argumen pertama runtime engine, yang kedua memakai --catalog-control. Pada H3 saja, uji dengan model melalui probe_handback.py "$lab/engine" --live-catalog-flagship "$HOME/.hermes" (ekspansi HOME pemilik **sebelum** isolasi). Jangan memakai --gate lokal. Satu pesan pengguna; penemuan alat opsional dan tidak boleh melepaskan Jeda. Tugas sejawat tetap aktif, tidak ada pengiriman ke Telegram.
+
+### V35 · Ekspor publik dari profil uji
+
+Pada H1–H4, jalankan `main python -Bu tests/main_channels.py "$lab/engine" --interruptions --exports` dengan HOME/TMPDIR uji baru. Jangan memberikan lokasi profil, argumen model atau data produksi. Pemeriksa mengharuskan SessionDB hasil percobaan di bawah TMPDIR, membuat dua ekspor lokal lewat CLI setelah basis data ditutup, memeriksa pasangan ID dan memindai isi kedua format. Output per pin: jsonl_sessions = archived_sessions = 12, archived_tool_results = 44, local_model_calls = raw_markers = unreadable_files = 0. Kontrol negatif: test_channel_audit.py.
