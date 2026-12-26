@@ -7,7 +7,7 @@ from unittest.mock import Mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from navigation_proof import exact_label, labelled_open, proposed_open, proposed_visible
 from plugin import register
-from independent_tool import PROMPT
+from independent_tool import NATIVE_GUIDE, PROMPT
 
 URL = 'https://example.com'
 
@@ -56,6 +56,13 @@ class ModeGuidanceTests(unittest.TestCase):
             schema.pop('description')
             schema['parameters']['properties']['session'].pop('description')
         self.assertEqual(old, {k: new[k] for k in old})
+
+    def test_native_example_has_a_step_label_and_binds_the_first_url_once(self):
+        example, _ = json.JSONDecoder().raw_decode(NATIVE_GUIDE[NATIVE_GUIDE.index('{'):])
+        self.assertTrue(exact_label(example, labelled_open('URL')))
+        self.assertNotIn('original_chrome', NATIVE_GUIDE)
+        self.assertIn('goto_url', NATIVE_GUIDE)
+        self.assertNotIn('new_tab()', NATIVE_GUIDE)
 
     def test_deferred_example_is_one_open_call_and_not_a_second_writer(self):
         self.assertIn('tool_describe', PROMPT)

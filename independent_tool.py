@@ -26,13 +26,16 @@ else:
 
 TOOL = 'original_chrome'
 NATIVE_GUIDE = (
-    'Untuk menjelajah dengan Original Chrome, nama alat selalu browser_exec. '
-    'Hanya browser_exec yang menerima perintah. new_tab, goto_url, js dan wait_for_load adalah fungsi '
-    'Python dalam parameter code, bukan alat. Langkah pertama hanya navigasi ke URL pengguna, tanpa langkah lain. Setelah halaman dimuat, gunakan panggilan berikutnya untuk tugas di situs. '
-    'Tulis kode Python satu baris. Masukkan alamat lengkap dari permintaan sebagai string ke goto_url. '
-    'Jika diminta tab lain, jalankan new_tab() lebih dahulu di dalam code yang sama. '
-    'Format: {"name":"browser_exec","arguments":{"code":"# perintah Python"}}. '
-    'Periksa hasil sebelum melanjutkan. Jangan sertakan kredensial dalam kode atau keluaran.'
+    'Untuk menjelajah dengan Original Chrome, gunakan browser_exec. '
+    'new_tab dan goto_url adalah fungsi Python di dalam code, bukan nama alat. '
+    'Untuk URL pengguna pada navigasi pertama sesi baru, termasuk permintaan tab baru, '
+    'ikuti format ini persis (label UI lalu satu perintah): '
+    """{"name":"browser_exec","arguments":{"code":"# Buka situs\\nnew_tab('URL')","session":"default","timeout_s":30}}. """
+    'Ganti hanya URL dengan alamat lengkap dari permintaan sebagai string Python yang di-escape. '
+    'Pertahankan nama sesi jika ditentukan. Jangan buka tab kosong terpisah. '
+    'Tunggu hasil. Pada panggilan berikutnya, periksa halaman dengan wait_for_load() sebelum langkah lain. '
+    'Untuk sesi yang sudah berjalan, gunakan goto_url pada tab aktif atau new_tab(url) jika diminta tab lain. '
+    'Jangan sertakan kredensial dalam kode atau keluaran.'
 )
 PROMPT = (
     'Jelajahi situs dengan Original Chrome. Gunakan satu alat saja untuk seluruh sesi. '
