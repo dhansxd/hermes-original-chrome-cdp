@@ -287,3 +287,18 @@ Acuan 95f457b, eksperimen pada salinan Git terpisah. Dua pengujian awal di luar 
 Untuk biaya per pemeriksaan gunakan labrun core python tests/measure_surfaces.py di ded8e8c dan di arsip 95f457b dengan hanya skrip pengukuran ini disalin ke tests. Satu tab kosong terisolasi per versi, masing-masing 500, 2.000 dan 10.000 div termasuk 50 komponen terbuka dengan status pasif. Satu pemanasan lalu 30 kelompok × 10 pemeriksaan. Catat median dan p95 kelompok dalam milidetik per pemeriksaan. Bukan latensi tugas, bukan syarat waktu siap. Biaya diukur terpisah karena jumlah enumerasi tombol saja tidak menghitung penelusuran struktur halaman.
 
 **Sebelum optimasi jalur hangat:** pertahankan corpus measure_catalog dan definisi enumerasi kontrol. Pada ded8e8c hasil oc-components-verify: setiap akses dingin/ulang memakai lima kueri UI penuh, masing-masing dua/satu enumerasi kontrol; 10/10 lalu 30/30 hasil benar. Ukur juga jumlah kueri UI per tugas benar untuk menghitung pemeriksaan struktur (tanpa frame dan tanpa dialog di corpus ini). Target penurunan median minimal 30% juga untuk hitungan ini, tanpa mengurangi pemeriksaan terakhir sebelum klik, bukti hasil, kewenangan atau batas efek. Uji terpisah hasil sudah ada, perubahan target, duplikat, interupsi, pencabutan dan perbaikan tanpa replay. Tetap wajib 30/30 pada pemilihan mode; optimasi ini tidak mengubah gerbang model.
+
+#### Reproduksi eksperimen skema H3 yang ditolak
+
+Dalam salinan terpisah 95f457b, satu-satunya tambahan di independent_tool.py setelah `'required': ['action'],` sebelum additionalProperties pada SCHEMA:
+
+```python
+        'description': (
+            'Arguments for one browser action. If you obtained this schema via tool_describe, '
+            'it is a catalog entry, not a top-level function. Invoke tool_call with one calls item. '
+            'For example: {"name":"tool_call","arguments":{"calls":[{"name":"original_chrome",'
+            '"arguments":{"action":"open","url":"https://docs.example/"}}]}}. Use the requested URL.'
+        ),
+```
+
+Jalankan catalog_inputs, main_engine untuk mode mandiri kedua model, main_selection --control dan prosedur probe_visible --reuse-model, bukan kode yang diusulkan model. Output deskripsi katalog mandiri yang diharapkan pada H3: cffd8f1d7576bfddaca5b81e87808457b0123f472f2fc8005182b63243a487a3. Salinan pengukuran bukan versi produk. [Hasil](G5.md).
