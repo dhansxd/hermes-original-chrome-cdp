@@ -306,3 +306,16 @@ Jalankan catalog_inputs, main_engine untuk mode mandiri kedua model, main_select
 ### T25/V35 · Pemeriksaan Undo dan Redo
 
 Ulangi private_window, private_manage_chrome, private_ui_chrome dan main_channels --interruptions seperti di atas pada ea2756e. Gunakan profil kosong dan nilai acak baru. Untuk mereproduksi temuan, ambil arsip 79da93f dan salin hanya tests/private_window.py dari ea2756e; jalankan labrun core python tests/private_window.py dalam arsip. Uji harus gagal, bukan melihat atau mencetak isi. Pada kode perbaikan jalankan juga uji visual tiga ukuran sebelum berpindah, selama tersembunyi dan setelah kembali. Tidak cukup mengatur properti value pada elemen. Pastikan peristiwa input tepercaya terjadi di kolom uji, lalu periksa setelah setiap Undo atau Redo bahwa nilai tidak muncul lagi. Angka undo_redo_checks pada main_channels adalah jumlah formulir yang diperiksa, bukan jumlah penekanan tombol.
+
+### T44–45 · Interaksi baca dan putus jaringan
+
+Gunakan lingkungan terpisah di atas (macOS, Xcode Command Line Tools dan akses pembacaan AX yang sudah tersedia untuk proses uji). Tidak meminta hak tambahan atau menyambung ke profil pengguna. Siapkan HOME kosong berbeda untuk tiap putaran dan pin. Uji bertanda `--reading` memakai example.com; jangan ubah pemeriksaan DNS. Putaran browser kedua menggunakan penerbit Telegram uji, HTTPS hanya di loopback dan AppKit tanpa menampilkan jendela desktop.
+
+```bash
+labrun core python -B -m unittest discover -s tests -p 'test_reading.py'
+labrun core python -Bu tests/reading_chrome.py "$lab/engine"
+labrun core env OC_VIEW_AUDIT=yes python -Bu tests/reading_panel.py "$lab/engine"
+main python -Bu tests/main_monitor.py "$lab/engine" --reading
+```
+
+Periksa di HOME lab saja: `read-selected.png` (tab kendali berbeda dari sasaran tugas), `read-opened.png` (Detail terbuka, ada Ringkasan dan tombol Tutup) dan `read-offline.png` (tidak ada tata letak, origin, kontrol baca atau isi sebelumnya). Jangan sertakan file tersebut dalam paket rilis. Ulangi pemeriksaan V35, viewport, handoff, pengelola plugin dan kanal Main pada kandidat. Lihat [cakupan uji dan rollback](G4.md).
