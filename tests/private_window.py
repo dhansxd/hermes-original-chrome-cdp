@@ -18,6 +18,34 @@ def wait(predicate):
         time.sleep(0.03)
 
 
+def edit_test_marker(lab, sid, js, marker):
+    """Exercise the disposable loopback form's real editor, not a .value assignment."""
+    assert js("""(()=>{
+        const field=document.querySelector('form:not([hidden]) input[type=password]:enabled');
+        if(location.hostname!=='127.0.0.1'||!field||field.value)return false;
+        window.edits=0;
+        field.addEventListener('input', e=>{if(e.isTrusted)edits++});
+        field.focus();
+        return document.activeElement===field;
+    })()""")
+    lab.control.call('Input.insertText', dict(text=marker), sid)
+    assert js(f'edits===1 && document.activeElement.value.length==={len(marker)}')
+
+
+def no_old_edits(js):
+    # No strings leave the browser. A blank initial value does not prove
+    # that the editing history was discarded after the previous step.
+    assert js("""(()=>{
+        const f=document.querySelector('input'); f.focus();
+        if(document.activeElement!==f||f.value.length)return false;
+        for(const op of ['undo','redo','undo','undo','redo','redo']){
+          document.execCommand(op);
+          if(f.value.length)return false;
+        }
+        return true;
+    })()"""), 'abandoned edit restored'
+
+
 @contextmanager
 def covered(lab, pane, sid, js, *, freeze=False):
     """Use a real tab transition in the disposable Chrome, not an injected visibility event."""
@@ -106,7 +134,7 @@ def delayed_return(lab, channel, case):
             else:
                 wait(lambda: js("document.querySelector('form')?.hidden===false"))
                 assert len(checks) == 1
-                js("document.querySelector('input').value=" + json.dumps(old) + ';void 0')
+                edit_test_marker(lab, sid, js, old)
             with covered(lab, pane, sid, js, freeze=case == 'expire'):
                 if case == 'late_description':
                     assert req.receive('owner', 'cancel') == 'cancelled'
@@ -125,6 +153,7 @@ def delayed_return(lab, channel, case):
             if case == 'fresh':
                 wait(lambda: js("!document.querySelector('form').hidden"))
                 assert js("!document.querySelector('input').value && shown===1")
+                no_old_edits(js)
                 js(
                     "document.querySelector('input').value="
                     + json.dumps(fresh)

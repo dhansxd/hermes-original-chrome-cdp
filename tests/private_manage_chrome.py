@@ -22,7 +22,7 @@ from original_engine.vault import Vault
 from private_chrome import local_tls
 from private_outcome_chrome import Site
 from private_storage_chrome import Memory
-from private_window import covered, wait
+from private_window import covered, edit_test_marker, no_old_edits, wait
 from test_private_identity import PrivateIdentity
 
 
@@ -148,11 +148,13 @@ def run(runtime, output=None):
                     if action == 'update':
                         abandoned = secrets.token_urlsafe(21)
                         markers.append(abandoned)
-                        js("document.querySelector('input').value=" + json.dumps(abandoned) + ';void 0')
+                        edit_test_marker(lab, sid, js, abandoned)
                     with covered(lab, pane, sid, js):
                         assert request.status == 'waiting'
                     wait(lambda: js("!document.querySelector('form').hidden"))
                     assert request._approval is None
+                    if action == 'update':
+                        no_old_edits(js)
                     assert js(f"""!document.querySelector('input').value &&
                         document.querySelector('[value={action}]').disabled""")
                     click('manage')
@@ -161,7 +163,8 @@ def run(runtime, output=None):
                     assert memory.values == before and request.status == 'waiting'
                     assert js('document.documentElement.scrollWidth<=innerWidth')
                     if action == 'update':
-                        js("document.querySelector('input').value=" + json.dumps(marker) + ';void 0')
+                        no_old_edits(js)
+                        edit_test_marker(lab, sid, js, marker)
                         assert js("document.querySelector('input').type==='password'")
                     else:
                         assert js("document.querySelector('input').disabled")

@@ -83,7 +83,16 @@ stroke-width="2" aria-hidden="true"><rect x="4" y="10" width="16" height="12" rx
 </main>
 <script nonce="NONCE">
 (async()=>{
- const form=document.querySelector('form'), field=document.querySelector('input');
+ const form=document.querySelector('form');
+ let field=document.querySelector('input');
+ const blank=field.cloneNode(false);
+ function resetField(){
+   // Chrome's editor can redo an abandoned value after .value='' on a reused
+   // control. Clear and retire that editor; never clone the edited node.
+   field.value='';field.disabled=true;
+   const next=blank.cloneNode(false);
+   field.replaceWith(next);field=next;
+ }
  const scope=document.getElementById('scope'), heading=document.querySelector('h1');
  const details=document.querySelector('dl'), clock=document.querySelector('time');
  let approval=null;
@@ -95,7 +104,7 @@ stroke-width="2" aria-hidden="true"><rect x="4" y="10" width="16" height="12" rx
    clock.textContent=Math.floor(s/60)+':'+String(s%60).padStart(2,'0');
  }
  function conceal(){
-   field.value=''; field.disabled=true; approval=null; form.hidden=true;
+   resetField(); approval=null; form.hidden=true;
    details.replaceChildren(); details.hidden=true; clock.hidden=true;
  }
  function clear(){conceal();key=''}
@@ -151,7 +160,7 @@ stroke-width="2" aria-hidden="true"><rect x="4" y="10" width="16" height="12" rx
    for(const el of form.querySelectorAll('button')){
      el.disabled=el.hidden=el.value!=='cancel'&&!actions.includes(el.value);
    }
-   field.value='';
+   resetField();
    field.disabled=field.closest('label').hidden=!['input','update'].includes(where);
    label.textContent=where==='update'?'Nilai baru untuk item lokal':fieldText;
    heading.textContent=({manage:'Kelola item lokal',update:'Perbarui item ini?',delete:'Hapus item ini?'})[where]||headingText;
@@ -232,7 +241,7 @@ stroke-width="2" aria-hidden="true"><rect x="4" y="10" width="16" height="12" rx
      if(!usable()||changing)return;
      const version=revision;
      changing=true;
-     field.value='';
+     resetField();
      try{
        if(action==='back'){
          if(approval && await send('back')!=='waiting')throw Error();

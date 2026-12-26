@@ -7,7 +7,7 @@ import secrets
 import sys
 from pathlib import Path
 from isolated_chrome import browser
-from private_window import covered, wait
+from private_window import covered, edit_test_marker, no_old_edits, wait
 from original_engine.private import Destination, LocalForm, Request
 
 
@@ -80,7 +80,7 @@ def run(output=None):
                 assert d.origin in context and account not in context and 'a•••e' in context
                 if project:
                     assert project in context
-                js("document.querySelector('input').value=" + json.dumps(marker) + ';void 0')
+                edit_test_marker(lab, sid, js, marker)
                 for source in (
                     'document.documentElement.outerHTML',
                     'document.body.innerText',
@@ -110,8 +110,9 @@ def run(output=None):
                 assert js("!document.querySelector('input').value && !document.querySelector('dl').hidden")
                 assert js("document.querySelector('dl').innerText") == context
                 assert request.status == 'waiting'
+                no_old_edits(js)
                 capture('-returned')
-                js("document.querySelector('input').value=" + json.dumps(marker) + ';void 0')
+                edit_test_marker(lab, sid, js, marker)
                 # No second form submission, page navigation or interaction is needed to clear a stopped task.
                 assert request.receive('owner', 'cancel') == 'cancelled'
                 wait(
@@ -127,6 +128,7 @@ def run(output=None):
                     viewports=3,
                     masked_hints=3,
                     server_cancels=3,
+                    undo_redo_checks=3,
                     storage_entries=0,
                     screens=screens,
                 )

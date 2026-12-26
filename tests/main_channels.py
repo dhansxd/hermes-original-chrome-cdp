@@ -31,7 +31,7 @@ from isolated_chrome import browser, server, TestSession
 from native_host import Task, test_host
 from private_chrome import local_tls
 from private_outcome_chrome import Site
-from private_window import covered, wait
+from private_window import covered, edit_test_marker, no_old_edits, wait
 from test_private_identity import PrivateIdentity
 from gateway.plugin_messages import bind_live_source
 from gateway.session_context import set_session_vars, clear_session_vars
@@ -304,7 +304,7 @@ def run(runtime, local_model=(), *, interruptions=False):
                                         "document.querySelector('input').type==='password' && !location.hash"
                                     )
                                     old = markers[3 * len(cases) + storage_checks]
-                                    js("document.querySelector('input').value=" + json.dumps(old) + ';void 0')
+                                    edit_test_marker(lab, ui, js, old)
                                     pending = task.pending
                                     deadline = pending.deadline
                                     with covered(lab, pane, ui, js, freeze=name == 'telegram'):
@@ -318,11 +318,8 @@ def run(runtime, local_model=(), *, interruptions=False):
                                         !document.querySelector('dl').hidden""")
                                     assert task.pending is pending and pending.deadline == deadline
                                     assert task.engine.target == target and not job.done()
-                                    js(
-                                        "document.querySelector('input').value="
-                                        + json.dumps(marker)
-                                        + ';void 0'
-                                    )
+                                    no_old_edits(js)
+                                    edit_test_marker(lab, ui, js, marker)
                                     public.append(js('document.documentElement.outerHTML'))
                                     submit = 'cancel' if expected == 'cancelled' else 'use'
                                     js(f"document.querySelector('[value={submit}]').click()")
@@ -396,6 +393,7 @@ def run(runtime, local_model=(), *, interruptions=False):
                     host_launch_events=dict(audit.launch_events),
                     ui_storage_checks=storage_checks,
                     fresh_forms=storage_checks,
+                    undo_redo_checks=storage_checks,
                     markers=len(markers),
                     session_grants=len(observed) - len(markers),
                     closed_chrome_files=flushed['files_checked'],
