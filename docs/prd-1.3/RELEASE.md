@@ -2,7 +2,7 @@
 
 **TAHAN.** Ini bukti awal T40, bukan paket rilis, izin aktivasi atau bukti lulus V40. Identitas di bawah menunjuk pohon kode yang diperiksa, bukan HEAD yang terus bergerak. [Keputusan](G5.md) · [45 tugas](STATUS.md) · [47 skenario](VERIFICATION.md) · [batas harian](G6.md).
 
-[Pemeriksaan lanjutan 063c615](#pemeriksaan-lanjutan-063c615) mencatat pengujian ulang setelah perubahan produk. Bagian awal berikut tetap merujuk e9bf09c.
+[Pemeriksaan bf5d326](#pemeriksaan-lanjutan-bf5d326) dan [063c615](#pemeriksaan-lanjutan-063c615) mencatat pengujian ulang setelah perubahan produk. Bagian awal berikut tetap merujuk e9bf09c.
 
 ## Identitas dan selisih
 
@@ -87,3 +87,16 @@ Pohon produk di atas: 358 blob biasa, 4.493.704 byte, tanpa symlink atau berkas 
 Pohon contoh sama pada ketiga revisi. `plugin.yaml`, modul distribusi dan kunci mesin tidak berubah sejak e9bf09c. Slot uji siap; 12/12 versi dan lisensi metadata cocok, catatan fetch-use di atas tetap berlaku. Pemeriksaan 363 blob biasa (4.596.397 byte) memakai pola yang sama. Hanya tiga berkas contoh di atas yang cocok untuk path atau jaringan; tidak ditemukan pola rahasia, artefak terlarang atau byte NUL. Ini pemeriksaan kode sumber, bukan berkas sesi runtime.
 
 **Keputusan:** 889/889 tes per host, pembaruan plugin H3/H4, 10/10 pemulihan setelah interupsi dan 8/8 pengujian jadwal berhasil. Jejak tanda tangan peluncuran uji di Chrome [tetap menjadi kegagalan V35](G5.md#jejak-pembuka-panel-setelah-kedaluwarsa). Tidak ada perubahan kriteria, bukti HP tambahan, persetujuan rilis atau aktivasi harian.
+
+## Pemeriksaan lanjutan bf5d326
+
+**TAHAN · T40.** Revisi `bf5d32674528367f616a49c0d6a6d35ab6c51534`, pohon `6c72308a18015bc4546f3d253b0eba2d93c261db`. Dibanding 063c615 ada sembilan berkas produk dengan perubahan: pilihan eksplisit [Simpan atau Perbarui Google](G4.md#simpan-dan-perbarui-di-google-password-manager), tujuan pengiriman dan akun OTP, hubungan tawaran Chrome dengan jendela, penerbitan akses, Stop dan umur pratinjau Mini App. Tidak ada perubahan pada manifest plugin, lisensi plugin, kunci mesin atau paket contoh. Pemeriksaan terhadap instalasi beku mengonfirmasi tiga berkas asli yang disebut di atas tetap identik.
+
+| Acuan | Ditambah | Diubah | Dihapus |
+|---|---:|---:|---:|
+| GitHub b445451 | 247 | 23 | 0 |
+| Instalasi beku f923cc99 | 243 | 19 | 0 |
+
+`oc-bf5d326-artifact`: 371 berkas biasa, 4.757.311 byte. Pemeriksaan nama dan pola di atas hanya menemukan kembali tiga contoh yang sama. Tidak ada byte NUL, symlink, artefak profil atau kecocokan pola rahasia yang diperiksa. `oc-bf5d326-deps`: slot siap, 12/12 versi dan label lisensi sesuai, satu distribusi tambahan pip. Keterbatasan pemberitahuan fetch-use tetap ada. Ini bukan audit seluruh data runtime.
+
+[Regresi, pemulihan dan selisih katalog](G5.md#pemeriksaan-lintas-versi-bf5d326) terikat pada empat host lab, bukan Main terbaru saat rilis. R08 dan R13 memiliki tambahan bukti untuk penanda Google dan OTP di profil uji, bukan akun nyata atau kesetaraan semua provider. R14 belum lengkap di HP. [R11 gagal](G5.md#regresi-umur-pratinjau) meski nilai isian tidak ditemukan dalam sampel. T40 dan T41 belum lulus. Tidak ada bundle rilis, aktivasi harian atau perubahan jadwal.

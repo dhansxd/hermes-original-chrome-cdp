@@ -1403,3 +1403,30 @@ fresh_probe main env OC_DISPOSABLE_TEST=yes python -Bu tests/main_otp.py "$lab/e
 ```
 
 `private_otp_chrome`: 18/18, delapan isian, nol POST, pemindaian berkas setelah penutupan. `main_otp`: per pin satu akun cocok, satu perubahan tujuan sebelum isian dan satu hasil akhir salah akun. Periksa tiga pencabutan, tiga pratinjau tersembunyi dan nol penyimpanan. Pemeriksaan status saja tidak membuktikan bahwa kode diterima provider sungguhan. [Bukti](G4.md#memastikan-akun-sebelum-isian-otp).
+
+### T40 · Pembandingan bf5d326
+
+Dari checkout pengembangan dengan kode dan penguji pada `bf5d326`, gunakan [inventaris sumber](#t40--inventaris-calon-kode-tanpa-instalasi) dengan `ref=bf5d32674528367f616a49c0d6a6d35ab6c51534`. Gunakan dua arsip uji yang sudah diverifikasi terhadap Git dan slot mesin lab yang sudah ada. Jalankan dengan `fresh_probe` di atas. `main` menunjuk pin uji untuk tiap putaran, bukan instalasi harian.
+
+```bash
+# H3 dan H4, Git lokal dan HOME sementara; pengelola Hermes dapat menyinkronkan dependensi saat enable.
+fresh_probe main env -u HERMES_HOME python -Bu tests/managed_lifecycle.py --target bf5d326
+# core sekali per acuan, scheduled_main di H1–H4 per acuan
+for old in "$lab/src/installed-f923cc99" "$lab/src/github-b445451"; do
+  fresh_probe core env -u HERMES_HOME python -Bu scripts/check_migration.py "$old" .
+  fresh_probe main python -Bu tests/scheduled_main.py "$old"
+done
+for t in standalone_lifecycle intent_chrome jobs_chrome step_admission_chrome; do
+  fresh_probe core env -u HERMES_HOME python -Bu "tests/$t.py" "$lab/engine"
+done
+# Katalog H3 saja. Tidak memanggil model atau menjalankan perintah browser.
+for ref in 6e5a9d1 bf5d326; do
+  src=$(mktemp -d "$lab/run/source.XXXXXXXX")
+  git archive "$ref" | tar -xf - -C "$src"
+  for mode in native independent; do
+    fresh_probe main python -Bu tests/catalog_inputs.py "$mode" --source "$src"
+  done
+done
+```
+
+Bandingkan hasil per mode dan kelompok alat, bukan hanya hash panduan. Penguji katalog harus memeriksa kesamaan tiga konteks kanal untuk masing-masing kelompok. [Bukti](G5.md#pemeriksaan-lintas-versi-bf5d326).
