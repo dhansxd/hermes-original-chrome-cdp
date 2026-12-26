@@ -13,6 +13,7 @@ from original_engine.job_worker import BoundJob
 
 class InstalledSteps(unittest.TestCase):
     def setUp(self):
+        self.enterContext(patch.object(job_worker, '_visit'))
         self.page = self.enterContext(
             patch.object(
                 job_worker.jobs,
@@ -21,8 +22,24 @@ class InstalledSteps(unittest.TestCase):
             )
         )
         self.js = Mock(return_value=4)
-        self.ctx = BoundJob(('test', 'key', '1'), {'js': self.js}, {'binding_owner': 'binding'})
-        self.ctx.check = Mock()
+        self.ctx = BoundJob(
+            ('test', 'key', '1'),
+            {'js': self.js},
+            {'binding_owner': 'binding', 'binding_digest': job_worker.jobs._digest(self.page.return_value)},
+        )
+        self.ctx.check = Mock(return_value={'url': 'https://example.test/'})
+
+    def test_same_profile_different_binding_stops_before_callback(self):
+        self.page.return_value['account'] = 'another'
+        with self.assertRaises(job_worker.jobs._Inactive):
+            self.ctx.invoke(
+                b"""def run(context, inputs):
+                return context.browser("result = js('probe')")
+            """,
+                'run',
+                {},
+            )
+        self.js.assert_not_called()
 
     def test_runtime_text_never_gets_browser_authority(self):
         with self.assertRaisesRegex(RuntimeError, 'unsupported_browser_step'):
@@ -69,7 +86,7 @@ def run(context, inputs):
             dict(js=self.js, request={}, reply={}, installed=True, _private='opaque'),
             self.ctx.request,
         )
-        ctx.check = Mock()
+        ctx.check = Mock(return_value={'url': 'https://example.test/'})
         self.assertEqual(ctx.invoke(source, 'run', {}), 4)
         self.js.assert_called_once_with('count')
 

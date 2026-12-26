@@ -33,8 +33,11 @@ class BoundJob(jobs._Context):
         self.request = request
 
     def check(self):
-        super().check()
+        active = jobs._automation(*self.identity)
+        if not active or jobs._digest(active[0]) != self.request['binding_digest']:
+            raise jobs._Inactive()
         _check(self.request)
+        return active[0]
 
     def invoke(self, source, job, inputs):
         package, key, version = self.identity
@@ -58,13 +61,20 @@ class BoundJob(jobs._Context):
         return jobs._invoke(prepared, package, version, job, self, inputs)
 
     def browser(self, program, *, _steps=()):
-        self.check()
+        original = self.check()
         function, params = installed_steps.resolve(program, _steps)
         package, key, version = self.identity
         visit = partial(_visit, self.helpers)
-        binding = jobs._page_binding(self.helpers['js'], visit if self.first else None, *self.identity)
-        if not binding or binding['home'] != self.request['binding_owner']:
+        if self.first:
+            visit(original['url'])
+        binding = jobs._page_binding(self.helpers['js'], None, *self.identity)
+        if (
+            not binding
+            or binding['home'] != self.request['binding_owner']
+            or jobs._digest(binding) != self.request['binding_digest']
+        ):
             raise jobs._Inactive()
+        self.check()
         self.first = False
         namespace = dict(self.helpers, **params)
         namespace.update(
