@@ -173,12 +173,35 @@ def _frame_binding(tree, origin, *, allow_frames=False):
     return (*parent, tuple(children))
 
 
-def _observe(engine, target, origin, *, pause=None, reading=None, allow_frames=False):
+class _NativeBlock(Exception):
+    """No diagnostic text, geometry or identity can enter a viewer reply."""
+
+    def __init__(self, status):
+        self.reason = (
+            'native_dialog_pending' if status == 'native_dialog_pending' else 'native_surface_unverified'
+        )
+        super().__init__(self.reason)
+
+
+def _clear_native(observer, target, report):
+    status = observer.check(target)
+    if report and status:
+        raise _NativeBlock(status)
+    return not status
+
+
+def _observe(engine, target, origin, *, pause=None, reading=None, allow_frames=False, report=False):
     """Observe one authorized page, never the desktop or the URL of a different target."""
     relay = engine.relay
     relay.check_device()
     observer = NativeSurface(relay)
-    if observer.check(engine.target) or (target != engine.target and observer.check(target)):
+
+    def clear():
+        return _clear_native(observer, engine.target, report) and (
+            target == engine.target or _clear_native(observer, target, report)
+        )
+
+    if not clear():
         return None
     wire = relay.wire
     sid = wire.call('Target.attachToTarget', dict(targetId=target, flatten=True), timeout=0.35)['sessionId']
@@ -233,13 +256,11 @@ def _observe(engine, target, origin, *, pause=None, reading=None, allow_frames=F
     finally:
         wire.call('Target.detachFromTarget', dict(sessionId=sid), timeout=0.35)
     relay.check_device()
-    if not observer.check(engine.target) and (target == engine.target or not observer.check(target)):
-        return result
-    return None
+    return result if clear() else None
 
 
 def read_layout(engine, target, origin):
-    return _observe(engine, target, origin)
+    return _observe(engine, target, origin, report=True)
 
 
 # Unlike the layout this comparison never goes to the panel. No identifiers,
@@ -379,7 +400,10 @@ def snapshot(control, owner, value):
     task = panel.task
     if owner != control.destination.owner:
         return 'not_authorized'
-    if not isinstance(value, dict) or set(value) != {'revision'} or type(value['revision']) is not int:
+    if not isinstance(value, dict) or type(value.get('revision')) is not int:
+        return 'stale'
+    notice = value.get('notice') is True
+    if set(value) != ({'revision', 'notice'} if notice else {'revision'}):
         return 'stale'
     revision = value['revision']
     if not task._viewer.acquire(blocking=False):
@@ -395,17 +419,23 @@ def snapshot(control, owner, value):
         if ticket is None:
             return 'hidden'
         engine, target, origin, _, _ = ticket
-        if reading:
-            from .reading import present
+        try:
+            if reading:
+                from .reading import present
 
-            result = present(control, ticket, revision, issued)
-        else:
-            result = read_layout(engine, target, origin)
+                result = present(control, ticket, revision, issued)
+            else:
+                result = read_layout(engine, target, origin)
+        except _NativeBlock as blocked:
+            # Even a fixed notice requires an unchanged, non-private viewer grant.
+            result = blocked
         if not result:
             return 'hidden'
         with panel.lock, task._state, task.engine.relay.lock:
             if time.monotonic() - start > 1 or ticket != _ticket(control, owner, revision):
                 return 'hidden'
+            if isinstance(result, _NativeBlock):
+                return result.reason if notice else 'hidden'
             if reading:
                 result, offer = result
                 if not control.reading or task.clock() >= offer.expires:

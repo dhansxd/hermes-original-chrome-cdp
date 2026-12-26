@@ -200,6 +200,18 @@ def run(runtime, links=False, reconnect=False):
                     )
                 )
                 assert selected('scrollY===0 && openings===1') and task.phase == 'paused'
+                wait(
+                    lambda: js(
+                        "document.body.innerText.includes('Periksa dialog di Chrome pada perangkat asal')"
+                    )
+                )
+                audit('native')
+                update(b'd')
+                wait(lambda: js("document.body.innerText.includes('Jendela Chrome belum dapat dipastikan')"))
+                assert not js(
+                    "document.querySelector('canvas').width || document.querySelector('[data-action=read_step]')!==null"
+                )
+                assert selected('scrollY===0 && !presses') and task.phase == 'paused'
                 update(b'c')
                 choose('[data-kind=down]')
                 wait(lambda: selected('scrollY>0') and js("!!document.querySelector('[data-kind=up]')"))
@@ -214,6 +226,7 @@ def run(runtime, links=False, reconnect=False):
                     assert str(exc) == 'task_paused'
                 else:
                     raise AssertionError('concurrent action admitted')
+
                 def pending_step():
                     return {'revision': panel.seq, 'serial': ctl.offer.serial, 'index': 0}
 
@@ -340,6 +353,7 @@ def run(runtime, links=False, reconnect=False):
                         dict(
                             tabs=5,
                             ax_popover_hidden=True,
+                            device_notices=2,
                             changes=3 + int(links),
                             disclosures=1,
                             owner_denials=1,

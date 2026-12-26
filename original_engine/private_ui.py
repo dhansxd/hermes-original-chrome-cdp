@@ -308,7 +308,11 @@ _PANEL = """if(d.panel){
  details.after(box);
  heading.textContent='Status tugas';
  scope.setAttribute('role','status');
+ const deviceNotice=code=>code==='native_dialog_pending'?
+    'Periksa dialog di Chrome pada perangkat asal. Panel tidak menampilkan isi dialog.':
+    code==='native_surface_unverified'?'Jendela Chrome belum dapat dipastikan. Periksa perangkat asal.':'';
  const progress={checking:'Memeriksa hasil',not_ready:'Menunggu hasil situs',
+    native_dialog_pending:'Dialog Chrome',native_surface_unverified:'Jendela belum terverifikasi',
     verification_pending:'Menunggu verifikasi di situs',child_pending:'Ada jendela popup',
     dialog_pending:'Ada dialog terbuka',paused:'Dijeda',idle:'Aktif',disconnected:'Sasaran tidak tersedia',
     unconfirmed:'Hasil belum terverifikasi'};
@@ -386,8 +390,9 @@ _PANEL = """if(d.panel){
     const current=()=>!ended&&!document.hidden&&version===paintVersion;
     const stale='Tampilan tidak tersedia. Menunggu keadaan baru…';
     try{
-       const body=await send('preview',{revision:r.revision});
+       const body=await send('preview',{revision:r.revision,notice:true});
        if(!current())return;
+       if(deviceNotice(body)){wipe(deviceNotice(body));return}
        if(body==='hidden'){wipe('Tampilan dilindungi atau belum tersedia.');return}
        const frame=JSON.parse(body);
        const left=1850-(performance.now()-started);
@@ -486,7 +491,7 @@ _PANEL = """if(d.panel){
      if(d.live&&r.changed)row('Perubahan terakhir',(r.followed?'Halaman baru di Tab ':'Tampilan Tab ')+r.change_slot);
      scope.textContent=!r.connected?'Sasaran terputus. Tugas tidak dialihkan ke tab lain.':
        r.selection_lost?'Tab pilihan ditutup. Pilih tab lain untuk melihat status.':
-       notice||(r.takeover?'Anda memegang kendali baca. Pilih tab untuk melihat bagian lain.':
+       deviceNotice(r.attention)||notice||(r.takeover?'Anda memegang kendali baca. Pilih tab untuk melihat bagian lain.':
        r.may_take?'Agen dijeda. Ambil alih untuk menggulir, membuka bagian atau mengikuti tautan situs.':
        r.phase==='paused'?'Dijeda. Lanjutkan hanya setelah selesai di Chrome.':
        r.phase==='unconfirmed'?'Periksa hasil sebelumnya. Tindakan tidak diulang.':

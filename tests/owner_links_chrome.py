@@ -82,7 +82,7 @@ def run(runtime):
                 lab.task() as relay,
                 patch(
                     'original_engine.reading._native_ready',
-                    side_effect=lambda r, t: r is relay and t in relay.owned_pages,
+                    side_effect=lambda r, t, *, report=False: r is relay and t in relay.owned_pages,
                 ),
             ):
                 task = Task(Identity(Path(tmp) / case, 'session', case, 'local', 'Default'), python, relay)

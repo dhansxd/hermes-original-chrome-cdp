@@ -50,7 +50,7 @@ class ReadingTests(unittest.TestCase):
         self.before = lambda: None
         self.enterContext(patch('original_engine.reading._observe', side_effect=self.observe))
 
-    def observe(self, engine, target, origin, *, reading):
+    def observe(self, engine, target, origin, *, reading, report=False):
         if not reading.offer:
             return reading.result([[125, [[3, 1, 1, 128, 28, 0, 0]]], [['down', 0]], 'a' * 64], self.loader)
         self.before()
@@ -214,7 +214,7 @@ class ReadingTests(unittest.TestCase):
         receipt = 'a' * 64
         arrived = False
 
-        def navigate(engine, target, origin, *, reading):
+        def navigate(engine, target, origin, *, reading, report=False):
             nonlocal count
             if hasattr(reading, 'receipt'):
                 return reading.result(receipt if arrived else 'c' * 64, 'dest')

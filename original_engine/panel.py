@@ -260,11 +260,12 @@ class Panel:
                 and self.target in relay.owned_pages
             )
             ids = set(relay.owned_pages) if connected else set()
+            native = task.engine.surface.status
             hidden = (
                 not connected
                 or relay.private_phase
                 or bool(relay.dialog_sessions)
-                or bool(task.engine.surface.status)
+                or bool(native)
                 or bool(task._private_binding)
                 or getattr(relay, 'private_residue', False) is True
             )
@@ -272,7 +273,9 @@ class Panel:
             phase = task.phase
             if not connected:
                 attention = 'disconnected'
-            elif relay.dialog_sessions or task.engine.surface.status:
+            elif self.live and native in ('native_dialog_pending', 'native_surface_unverified'):
+                attention = native
+            elif relay.dialog_sessions or native:
                 attention = 'dialog_pending'
             elif ids - ordinary:
                 attention = 'child_pending'

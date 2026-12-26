@@ -86,6 +86,8 @@ class ViewTests(unittest.TestCase):
                 dict(revision=False),
                 dict(revision=0, slot=1),
                 dict(revision=0, target='B'),
+                {'revision': 0, 'notice': 1},
+                {'revision': 0, 'notice': True, 'target': 'B'},
             ):
                 self.assertEqual(self.client.receive('42', 'preview', invalid), 'stale')
             self.assertEqual(self.frame(revision=1), 'hidden')
@@ -99,6 +101,41 @@ class ViewTests(unittest.TestCase):
             self.now = 15
             self.assertEqual(self.frame(new, 1), 'hidden')
             self.assertEqual(read.call_count, 2)
+
+    def test_native_block_only_reports_a_fixed_reason_on_a_current_live_panel(self):
+        def reason(revision=0):
+            return self.client.receive('42', 'preview', {'revision': revision, 'notice': True})
+
+        with patch('original_engine.preview.NativeSurface') as probe:
+            probe.return_value.check.return_value = 'native_dialog_pending'
+            self.assertEqual(self.frame(), 'hidden')
+            self.assertEqual(reason(), 'native_dialog_pending')
+            probe.return_value.check.return_value = 'unexpected private text'
+            self.assertEqual(reason(), 'native_surface_unverified')
+            self.relay.wire.call.assert_not_called()
+
+            def private_phase(target):
+                self.relay.private_phase = True
+                return 'native_dialog_pending'
+
+            probe.return_value.check.side_effect = private_phase
+            self.assertEqual(reason(), 'hidden')
+            self.relay.private_phase = False
+            probe.return_value.check.side_effect = None
+            self.client.receive('42', 'select', {'revision': 0, 'slot': self.panel.view()['tabs'][1]['slot']})
+            probe.return_value.check.side_effect = [None, 'native_dialog_pending']
+            self.assertEqual(reason(1), 'native_dialog_pending')
+            self.relay.wire.call.assert_not_called()
+
+    def test_known_native_attention_hides_the_view_and_never_interpolates_diagnostics(self):
+        for reason in ('native_dialog_pending', 'native_surface_unverified'):
+            self.task.engine.surface.status = reason
+            view = self.panel.view()
+            self.assertEqual(view['attention'], reason)
+            self.assertTrue(view['private'])
+            self.assertEqual(self.frame(), 'hidden')
+        self.task.engine.surface.status = 'unexpected private text'
+        self.assertNotIn('unexpected private text', self.client.receive('42', 'status'))
 
     def test_layout_not_read_with_privacy_popup_or_writer(self):
         with patch('original_engine.preview.read_layout') as read:

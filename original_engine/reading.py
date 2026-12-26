@@ -10,7 +10,7 @@ from dataclasses import dataclass, field
 
 from .native_surface import NativeSurface
 from .panel import CONTROL_IDLE_SECONDS
-from .preview import LABELS, _LAYOUT, _observe, _ticket, checkpoint, validated
+from .preview import LABELS, _LAYOUT, _clear_native, _observe, _ticket, checkpoint, validated
 from .surfaces import with_surfaces
 
 
@@ -138,12 +138,16 @@ _READ = (
 )
 
 
-def _native_ready(relay, target):
+def _native_ready(relay, target, *, report=False):
     # A missing observer is not evidence that the chosen Chrome window is clear.
     if sys.platform != 'darwin' or relay.desktop is not None or not isinstance(relay.identity, dict):
         return False
     identity = dict(relay.identity)
-    return not NativeSurface(relay).check(target) and relay.identity == identity and relay.desktop is None
+    return (
+        _clear_native(NativeSurface(relay), target, report)
+        and relay.identity == identity
+        and relay.desktop is None
+    )
 
 
 def _current(control, revision):
@@ -400,7 +404,7 @@ class Reading:
 
 def present(control, ticket, revision, start):
     engine, target, origin, _, _ = ticket
-    if not _native_ready(engine.relay, target):
+    if not _native_ready(engine.relay, target, report=True):
         return None
     task = control.panel.task
     with task._state:
@@ -408,7 +412,7 @@ def present(control, ticket, revision, start):
     if visit and not _arrived(task, target, visit):
         return None
     reading = Reading(control, ticket, revision)
-    result = _observe(engine, target, origin, reading=reading)
+    result = _observe(engine, target, origin, reading=reading, report=True)
     if not result:
         return None
     frame, choices, stamp, loader, receipts = result

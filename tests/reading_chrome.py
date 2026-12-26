@@ -101,7 +101,7 @@ def run(runtime):
             assert cmd('takeover') == 'reconcile'
             assert 'choices' not in sample()
 
-            def clear_window(session, target):
+            def clear_window(session, target, *, report=False):
                 return session is relay and target in (agent, selected) and target in relay.owned_pages
 
             with patch('original_engine.reading._native_ready', side_effect=clear_window):

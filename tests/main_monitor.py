@@ -67,9 +67,11 @@ def reading_roundtrip(lab, root, post, access, task, client, owner, target):
             update(b's')
             assert cmd('read_step', 5, **offer) == 'reconcile'
             assert cmd('preview', 6) == 'hidden' and position() == 0
+            assert cmd('preview', 6, notice=True) == 'native_dialog_pending' and position() == 0
             assert cmd('resume', 6) == 'reconcile'
             update(b'd')
             assert cmd('preview', 7) == 'hidden' and position() == 0
+            assert cmd('preview', 7, notice=True) == 'native_surface_unverified' and position() == 0
             update(b'c')
             offer = next_step(7)
             assert cmd('read_step', 7, **offer) == 'view_changed'
