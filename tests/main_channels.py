@@ -88,7 +88,14 @@ def call(client, route, params, tool='original_chrome'):
             clear_session_vars(bound)
 
 
-def run(runtime, local_model=(), *, interruptions=False, exports=False):
+def binding(wire, page):
+    info = wire.call('Target.getTargetInfo', {'targetId': page})
+    return info['targetInfo']['browserContextId']
+
+
+def run(runtime, local_model=(), *, interruptions=False, exports=False, ephemeral=False):
+    if ephemeral and (local_model or not exports or not interruptions):
+        raise ValueError('control requires the full transport-only export run')
     if exports and local_model:
         raise ValueError('export audit runs without inference')
     if not __debug__ or os.getenv('OC_DISPOSABLE_TEST') != 'yes':
@@ -156,6 +163,7 @@ def run(runtime, local_model=(), *, interruptions=False, exports=False):
             done = []
             denials = 0
             storage_checks = 0
+            retired = 0
             with (
                 test_host(home, package, settings=settings) as provider,
                 transport(notices),
@@ -186,7 +194,7 @@ def run(runtime, local_model=(), *, interruptions=False, exports=False):
                         auth.setUp()
                         marker = markers[len(done)]
                         master, slave = pty.openpty()
-                        pane = None
+                        pane = context = None
                         try:
                             state = call(client, route, dict(action='inspect'))
                             assert state.get('success'), state.get('error')
@@ -289,9 +297,17 @@ def run(runtime, local_model=(), *, interruptions=False, exports=False):
                                         signed = auth.launch()
                                         opening = parse_qs(signed)['signature'][0]
                                         address = surface + '/#' + urlencode({'tgWebAppData': signed})
-                                    pane = wire.call(
-                                        'Target.createTarget', dict(url=address, newWindow=True)
-                                    )['targetId']
+                                    viewer = {'url': address, 'newWindow': True}
+                                    if ephemeral:
+                                        # Counterfactual only: the task never receives this context.
+                                        context = wire.call(
+                                            'Target.createBrowserContext', {'disposeOnDetach': True}
+                                        )['browserContextId']
+                                        viewer['browserContextId'] = context
+                                    pane = wire.call('Target.createTarget', viewer)['targetId']
+                                    if ephemeral:
+                                        assert binding(wire, pane) == context
+                                        assert binding(wire, target) != context
                                     ui = wire.call(
                                         'Target.attachToTarget', dict(targetId=pane, flatten=True)
                                     )['sessionId']
@@ -370,7 +386,12 @@ def run(runtime, local_model=(), *, interruptions=False, exports=False):
                                 audit.sample()
                                 done.append(name)
                         finally:
-                            if pane:
+                            if context:
+                                lab.control.call('Target.disposeBrowserContext', {'browserContextId': context})
+                                all_contexts = lab.control.call('Target.getBrowserContexts')['browserContextIds']
+                                assert context not in all_contexts and pane not in lab.pages()
+                                retired += 1
+                            elif pane:
                                 lab.control.call('Target.closeTarget', dict(targetId=pane))
                             client.end()
                             auth.doCleanups()
@@ -386,11 +407,14 @@ def run(runtime, local_model=(), *, interruptions=False, exports=False):
             check_markers(json.dumps(public), host_markers)
             exported = audit_exports(home, host_markers, audit.events) if exports else {}
             assert not file_scan((root,), host_markers)['unreadable_files']
-            files = file_scan((root, lab.data), observed)
+            files = file_scan((root, lab.data), host_markers if ephemeral else observed)
             results = audit.finish(
                 local_model, cases=3 * len(cases), events=8 * len(cases) + 2 * denials, native=denials
             )
         assert flushed['files_checked'] and files['files_checked']
+        assert retired == (storage_checks if ephemeral else 0)
+        if ephemeral:
+            assert all(row['found'] == 0 for row in flushed['spent_launch'].values()), 'launch residue'
         assert not (flushed['unreadable_files'] or files['unreadable_files'])
         print(
             json.dumps(
@@ -404,6 +428,7 @@ def run(runtime, local_model=(), *, interruptions=False, exports=False):
                     host_launch_events=dict(audit.launch_events),
                     ui_storage_checks=storage_checks,
                     fresh_forms=storage_checks,
+                    ephemeral_viewers_retired=retired,
                     undo_redo_checks=storage_checks,
                     markers=len(markers),
                     session_grants=len(observed) - len(markers),
@@ -427,4 +452,7 @@ if __name__ == '__main__':
     exports = '--exports' in args
     if exports:
         args.remove('--exports')
-    run(Path(sys.argv[1]).resolve(), args, interruptions=interruptions, exports=exports)
+    ephemeral = '--ephemeral-viewer' in args
+    if ephemeral:
+        args.remove('--ephemeral-viewer')
+    run(Path(sys.argv[1]).resolve(), args, interruptions=interruptions, exports=exports, ephemeral=ephemeral)
