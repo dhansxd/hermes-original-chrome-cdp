@@ -3,7 +3,9 @@ import json
 import secrets
 import sys
 import tempfile
+import threading
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from pathlib import Path
 from contextlib import ExitStack
@@ -66,6 +68,89 @@ class PrivateIdentity(unittest.TestCase):
             self.launches.drop(self.start)
             self.assertIsNone(self.launches.request(reply['access']))
             self.assertEqual(self.r.status, 'cancelled')
+
+    def test_pending_claim_rechecks_time_after_verification(self):
+        for elapsed in (91, -6, 90, -5):
+            with self.subTest(elapsed=elapsed):
+                self.now = 1000
+                request = Request(self.d, lambda: self.d, lambda *_: True)
+                self.start = self.launches.add(request)
+                raw = self.launch()
+
+                def completed(data, bot, now):
+                    identity = verify(data, bot, now, public_key=self.public)
+                    self.now += elapsed
+                    return identity
+
+                with patch('original_engine.telegram_private.verify', side_effect=completed):
+                    if elapsed in (90, -5):
+                        reply = self.launches.claim(raw)
+                        self.assertIs(self.launches.request(reply['access']), request)
+                    else:
+                        with self.assertRaises(ValueError):
+                            self.launches.claim(raw)
+                        self.assertIsNone(self.launches.pending[self.start].session)
+                self.assertEqual(request.status, 'waiting')
+
+    def test_request_retired_while_building_launch_response(self):
+        for event in ('cancel', 'expire'):
+            with self.subTest(event=event):
+                request = Request(self.d, lambda: self.d, lambda *_: True)
+                self.start = self.launches.add(request)
+                describe = request.describe
+
+                def closing():
+                    details = describe()
+                    if event == 'expire':
+                        request._clock = lambda: request.deadline
+                    else:
+                        request.receive('42', 'cancel')
+                    return details
+
+                with (
+                    patch('original_engine.telegram_private.verify',
+                          side_effect=lambda s, b, n: verify(s, b, n, public_key=self.public)),
+                    patch.object(request, 'describe', closing),
+                    self.assertRaises(ValueError),
+                ):
+                    self.launches.claim(self.launch())
+                self.assertIsNone(self.launches.pending[self.start].session)
+
+    def test_retirement_or_competing_claim_during_description(self):
+        for event in ('drop', 'other_view'):
+            with self.subTest(event=event):
+                request = Request(self.d, lambda: self.d, lambda *_: True)
+                self.start = self.launches.add(request)
+                started, release = threading.Event(), threading.Event()
+                describe = request.describe
+
+                def delayed():
+                    if not started.is_set():
+                        started.set()
+                        if not release.wait(4):
+                            raise TimeoutError
+                    return describe()
+
+                with (
+                    patch('original_engine.telegram_private.verify',
+                          side_effect=lambda s, b, n: verify(s, b, n, public_key=self.public)),
+                    patch.object(request, 'describe', delayed),
+                    ThreadPoolExecutor(2) as pool,
+                ):
+                    first = pool.submit(self.launches.claim, self.launch())
+                    try:
+                        self.assertTrue(started.wait(2))
+                        if event == 'drop':
+                            pool.submit(self.launches.drop, self.start).result(timeout=2)
+                            self.assertEqual(request.status, 'cancelled')
+                        else:
+                            second = pool.submit(self.launches.claim, self.launch()).result(timeout=2)
+                    finally:
+                        release.set()
+                    with self.assertRaises(ValueError):
+                        first.result(timeout=2)
+                    if event == 'other_view':
+                        self.assertIs(self.launches.request(second['access']), request)
 
     def test_signature_checks_fail_closed(self):
         raw = self.launch()

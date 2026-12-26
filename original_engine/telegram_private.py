@@ -21,6 +21,10 @@ from .harness import EngineError
 _PRODUCTION = bytes.fromhex('e7bf03a2fa4602af4580703d88dda5bb59f32ed8b02a56c187fe7d34caed242d')
 
 
+def _fresh(issued, now):
+    return -5 <= now - issued <= 90
+
+
 def verify(raw, bot_id, now, *, public_key=_PRODUCTION):
     """Verify Telegram's signed, short-lived launch data. No custom signature implementation."""
     from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
@@ -47,7 +51,7 @@ def verify(raw, bot_id, now, *, public_key=_PRODUCTION):
         user = json.loads(fields['user'])['id']
         start = fields['start_param']
         if (
-            not -5 <= now - issued <= 90
+            not _fresh(issued, now)
             or type(user) is not int
             or user <= 0
             or not re.fullmatch('[A-Za-z0-9_-]{32}', start)
@@ -101,10 +105,25 @@ class Launches:
                 or item.request.status != 'waiting'
             ):
                 raise ValueError('unavailable')
+            previous = item.session
+        # Preparing a response must not hold up Stop or retirement. A completed
+        # claim, not a partly built response, owns the one-time session.
+        details = item.request.describe()
+        session = secrets.token_urlsafe(32)
+        with self.lock:
+            if (
+                self.pending.get(start) is not item
+                or item.session is not previous
+                or item.request.status != 'waiting'
+            ):
+                raise ValueError('unavailable')
+            now = self.clock()
+            if not _fresh(issued, now):
+                raise ValueError('unavailable')
             if isinstance(item.request, Panel):
-                item.controller = item.request.bind(issued, self.clock())
-            item.session = secrets.token_urlsafe(32)
-            return dict(item.request.describe(), access=start + '.' + item.session)
+                item.controller = item.request.bind(issued, now)
+            item.session = session
+            return dict(details, access=start + '.' + session)
 
     def request(self, token):
         start, _, session = token.partition('.')

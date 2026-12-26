@@ -518,6 +518,48 @@ class Controls(unittest.TestCase):
             tickets.drop(auth.start)
             self.assertIsNone(tickets.request(final))
 
+    def test_delayed_launch_cannot_claim_or_replace_panel_control(self):
+        from test_private_identity import PrivateIdentity
+        from original_engine.telegram_private import verify
+
+        self.panel.close()
+        panel = Panel(self.task, '42', ttl=150)
+        auth = PrivateIdentity()
+        auth.setUp()
+        self.addCleanup(auth.doCleanups)
+        tickets = auth.launches
+        auth.start = tickets.add(panel)
+        details = panel.describe
+        deadline = panel.deadline
+
+        def slow_response():
+            before = details()
+            self.now += elapsed
+            auth.now += elapsed
+            return before
+
+        with patch(
+            'original_engine.telegram_private.verify',
+            side_effect=lambda s, b, n: verify(s, b, n, public_key=auth.public),
+        ):
+            for elapsed in (91, 6):
+                before = panel.controller
+                revision = panel.seq
+                with patch.object(panel, 'describe', slow_response), self.assertRaises(ValueError):
+                    tickets.claim(auth.launch())
+                self.assertIs(panel.controller, before)
+                self.assertEqual(panel.seq, revision)
+                self.assertEqual(panel.deadline, deadline)
+                current = tickets.request(tickets.claim(auth.launch())['access'])
+                if before is None:
+                    self.assertEqual(current.receive('42', 'pause', dict(revision=0)), 'paused')
+                    self.assertEqual(current.receive('42', 'cancel'), 'closed')
+                    auth.now += 1
+                else:
+                    self.assertEqual(self.task.phase, 'paused')
+                    self.assertEqual(json.loads(current.receive('42', 'status'))['remaining'], 53)
+        tickets.drop(auth.start)
+
     def test_late_recheck_cannot_release_a_subsequent_wait_on_the_same_tab(self):
         task = self.task
         self.assertTrue(task.hold('waiting'))
