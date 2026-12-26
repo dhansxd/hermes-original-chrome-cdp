@@ -23,6 +23,7 @@ from private_window import wait
 from reading_chrome import Page, tab
 from viewport_chrome import settings
 from test_private_identity import PrivateIdentity
+from telegram_visibility import signal
 from original_engine.channels import Channels
 from original_engine.distribution import Distribution
 from original_engine.harness import EngineError
@@ -151,6 +152,20 @@ def run(runtime, links=False, reconnect=False):
                     raise AssertionError('second controller admitted')
                 assert ctl is panel.controller
                 if reconnect:
+                    js("window.oldExpand=document.querySelector('[data-kind=expand]');void 0")
+                    signal(js, False)
+                    assert js("""!document.hidden && document.querySelector('canvas').hidden &&
+                        !document.querySelector('canvas').width && !document.querySelector('dl').textContent &&
+                        !document.querySelector('[data-action]')"""), 'inactive host kept task controls'
+                    js('window.oldExpand.click();delete window.oldExpand')
+                    time.sleep(0.25)
+                    last = ctl.seen
+                    time.sleep(1.5)
+                    assert ctl.seen == last and task.phase == 'paused' and panel.selected == slot
+                    signal(js, True)
+                    wait(lambda: js("!!document.querySelector('[data-kind=expand]')"))
+                    assert ctl is panel.controller and panel.selected == slot and task.phase == 'paused'
+                    assert js("document.querySelector('figcaption').innerText").endswith(sibling)
                     # Real expansion, but the HTTPS socket closes before its result
                     # reaches the owner. Do not send that command a second time.
                     calls = []
@@ -360,6 +375,7 @@ def run(runtime, links=False, reconnect=False):
                             stale_denials=3 + int(reconnect),
                             network_loss='paused',
                             transient_recovery=reconnect,
+                            telegram_visibility=reconnect,
                             lost_step_reply=reconnect,
                             manual_reclaim=True,
                             peer_active=True,
