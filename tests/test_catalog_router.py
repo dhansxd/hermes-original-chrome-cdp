@@ -132,6 +132,62 @@ class Cases(unittest.TestCase):
         )
         action.assert_called_once()
 
+    def test_disable_during_stale_check_never_overwrites_revocation_or_repairs(self):
+        self.catalog.record(self.origin, self.variant, 'report', self.locator, '0', 0)
+        item = self.catalog.lookup(self.origin, self.variant)
+        engine = Mock()
+        router = Router(Identity(self.home, 'chat', 'job', 'local', 'Default'), engine)
+        repairs = []
+
+        def ui(spec):
+            if spec['mode'] == 'page':
+                return dict(status='page', page=self.page)
+            if spec['mode'] == 'proof':
+                return dict(status='ready')
+            if spec.get('locator'):
+                self.catalog.mark(self.origin, item['id'], 'disabled')
+                return dict(status='stale')
+            repairs.append(spec['mode'])
+            return dict(status='no_control')
+
+        engine.ui.side_effect = ui
+        result = router.run(self.intent)
+        self.assertEqual(self.catalog.list(self.origin)[0]['state'], 'disabled')
+        self.assertEqual(repairs, [])
+        self.assertEqual(result['status'], 'inactive')
+
+    def test_late_observation_cannot_override_a_newer_catalog_policy(self):
+        self.catalog.record(self.origin, self.variant, 'report', self.locator, '0', 0)
+        item = self.catalog.lookup(self.origin, self.variant)
+        self.catalog.mark(self.origin, item['id'], 'disabled')
+        self.catalog.restore(self.origin, item['id'])
+        for state in ('stale', 'quarantined'):
+            self.assertFalse(self.catalog.mark(self.origin, item['id'], state, generation=0))
+        self.assertEqual(self.catalog.list(self.origin)[0]['state'], 'candidate')
+        self.assertTrue(self.catalog.mark(self.origin, item['id'], 'stale', generation=2))
+
+    def test_only_pre_dispatch_locator_misses_can_repair(self):
+        self.catalog.record(self.origin, self.variant, 'report', self.locator, '0', 0)
+        for failure in (
+            'dialog_pending',
+            'obstructed',
+            'inactive',
+            'document_changed',
+            'unconfirmed',
+            'state_changed',
+            'outcome_unknown',
+            'verified',
+            'ambiguous',
+        ):
+            with self.subTest(failure=failure):
+                engine = Mock()
+                router = Router(Identity(self.home, 'chat', 'job', 'local', 'Default'), engine)
+                engine.ui.side_effect = [dict(status='page', page=self.page), dict(status=failure)]
+                reply = router.run(self.intent)
+                self.assertEqual(reply, dict(route='learned', status=failure))
+                self.assertEqual([c.args[0]['mode'] for c in engine.ui.call_args_list], ['page', 'act'])
+                self.assertEqual(self.catalog.list(self.origin)[0]['successes'], 1)
+
     def test_no_recipe_until_two_distinct_tasks(self):
         for task in ('one', 'one'):
             self.catalog.sequence(self.origin, task, ['report', 'expand'])

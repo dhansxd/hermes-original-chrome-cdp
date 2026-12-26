@@ -112,18 +112,30 @@ class Catalog:
             ).fetchone()
             return row is not None and row['state'] in ('disabled', 'quarantined')
 
-    def mark(self, site, identifier, status):
+    def mark(self, site, identifier, status, *, generation=None):
         if status not in ('quarantined', 'stale', 'disabled'):
             raise ValueError('Invalid control state')
         with self.db() as db:
+            # A late DOM observation must not overwrite a newer disable, forget,
+            # or restore. Policy check and state change share BEGIN IMMEDIATE.
+            if status != 'disabled':
+                if generation is None or self._policy(db, site)[1] != generation:
+                    return False
+                return (
+                    db.execute(
+                        "UPDATE controls SET state=? WHERE site=? AND id=? AND state IN ('active','candidate','stale')",
+                        (status, site, identifier),
+                    ).rowcount
+                    == 1
+                )
             count = db.execute(
                 'UPDATE controls SET state=? WHERE site=? AND id=?', (status, site, identifier)
             ).rowcount
             if count != 1:
                 raise ValueError('Unknown control')
-            if status == 'disabled':
-                paused, generation = self._policy(db, site)
-                db.execute('INSERT OR REPLACE INTO policy VALUES (?,?,?)', (site, paused, generation + 1))
+            paused, generation = self._policy(db, site)
+            db.execute('INSERT OR REPLACE INTO policy VALUES (?,?,?)', (site, paused, generation + 1))
+            return True
 
     def restore(self, site, identifier):
         with self.db() as db:

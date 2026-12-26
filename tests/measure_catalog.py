@@ -1,6 +1,7 @@
 """V38: 10 intents x 5 origins (2 each), one cold, three warm documents."""
 
 import json
+from statistics import median
 import sys
 from pathlib import Path
 from contextlib import ExitStack
@@ -61,6 +62,8 @@ def run(runtime):
                         total=len(items),
                         learned=sum(r['route'] == 'learned' for r in items),
                         broad=[r['counts']['broad'] for r in items],
+                        ui=[r['counts']['all'] for r in items],
+                        median_ui=median(r['counts']['all'] for r in items),
                         total_ui=sum(r['counts']['all'] for r in items),
                         output_bytes=sum(r['output_bytes'] for r in items),
                         model_calls=0,

@@ -89,9 +89,12 @@ DOM = with_surfaces(r"""(spec => {
     if (areas.length!==1) return status(areas.length?'ambiguous_area':'missing_area');
     root=areas[0];
   }
-  if (spec.mode==='proof') {
+  // A local navigation already has a structural locator. Check for an existing
+  // result before resolving it, in the same synchronous turn as the final guards.
+  if (spec.mode==='proof' || (spec.mode==='act' && spec.locator)) {
     const found=find(root,'h1,h2,h3,h4,h5,h6,[role=heading],[role=status]').filter(n=>name(n)===spec.expect);
-    return status(found.length>1?'ambiguous_result':found.length===1?'verified':'ready');
+    if(found.length)return status(found.length>1?'ambiguous_result':'verified');
+    if(spec.mode==='proof')return status('ready');
   }
   const role = spec.role === 'link' ? 'a[href],[role=link]' : 'button,[role=button]';
   let options;
@@ -108,9 +111,11 @@ DOM = with_surfaces(r"""(spec => {
   const n=options[0];
   if (!n.matches(role) || name(n)!==spec.label)
     return status(spec.locator?'stale':'semantic_conflict');
-  if (n.closest('[inert],:disabled,[aria-disabled=true],[contenteditable=true]')) return status('disabled');
-  if (n.closest('form') && !spec.area && !spec.object) return status('form_scope_required');
-  if (n.closest('form') && spec.effect==='navigate' && n.type==='submit') return status('effect_conflict');
+  if (layers.inside(n,'[hidden],[aria-hidden=true],[inert],:disabled,[aria-disabled=true],[contenteditable=true]'))
+    return status('disabled');
+  const form=n.form || layers.inside(n,'form');
+  if (form && !spec.area && !spec.object) return status('form_scope_required');
+  if (form && spec.effect==='navigate' && n.type==='submit') return status('effect_conflict');
   if (n.matches('a[href]') && (n.origin!==page.origin || n.hasAttribute('download'))) return status('link_scope_changed');
   const steps=[];
   for(let v=n; v && v!==document.body; v=v.parentElement) {

@@ -264,35 +264,43 @@ class Router:
         def valid():
             if not active() or self._packages(page) != packages:
                 return False
-            if candidate and not spec.get('discover'):
-                return self.catalog.lookup(site, variant) == candidate
+            if candidate:
+                if self.catalog.policy(site)[1] != generation:
+                    return False
+                if not spec.get('discover'):
+                    return self.catalog.lookup(site, variant) == candidate
             return True
 
         def proof():
             return self.engine.ui(dict(spec, mode='proof'))['status']
 
-        before = proof()
-        if before not in ('ready', 'verified'):
-            return dict(result, status=before)
-        if not valid():
-            return dict(result, status='inactive')
-        match = None
-        if before != 'verified' and not flows:
-            if candidate:
-                spec['locator'] = candidate['locator']
+        def resolve():
             match = self.engine.ui(dict(spec, mode='resolve'))
-            if match['status'] in ('no_control', 'stale') and (candidate or control):
-                if candidate:
-                    self.catalog.mark(site, candidate['id'], 'stale')
-                spec.pop('locator', None)
+            if match['status'] in ('no_control', 'stale') and control:
                 spec['discover'] = True
                 result['route'] = 'dom_repair'
                 match = self.engine.ui(dict(spec, mode='resolve'))
-            if match['status'] != 'matched':
-                if candidate and match['status'] in ('ambiguous_control', 'semantic_conflict'):
-                    self.catalog.mark(site, candidate['id'], 'quarantined')
-                return dict(result, status=match['status'])
-            spec['resolved'] = match['locator']
+            if match['status'] == 'matched':
+                spec['resolved'] = match['locator']
+            elif candidate and match['status'] in ('ambiguous_control', 'semantic_conflict'):
+                self.catalog.mark(site, candidate['id'], 'quarantined', generation=generation)
+            return match['status']
+
+        if candidate:
+            # Only a local, package-free navigation can have a candidate. Its
+            # proof and resolution run inside the guarded act, not as two reads.
+            spec.update(locator=candidate['locator'], resolved=candidate['locator'])
+            before = 'pending'
+        else:
+            before = proof()
+            if before not in ('ready', 'verified'):
+                return dict(result, status=before)
+            if not valid():
+                return dict(result, status='inactive')
+            if before != 'verified' and not flows:
+                state = resolve()
+                if state != 'matched':
+                    return dict(result, status=state)
 
         dispatched = False
         last = None
@@ -368,14 +376,28 @@ class Router:
             status = 'verified'
         else:
             act()
+            # Only these two synchronous locator misses occur before click.
+            # Never repair a failed receipt, a conflict or an uncertain dispatch.
+            if candidate and last in ('no_control', 'stale'):
+                if not valid() or not self.catalog.mark(
+                    site, candidate['id'], 'stale', generation=generation
+                ):
+                    return dict(result, status='inactive')
+                del spec['locator'], spec['resolved']
+                spec['discover'] = True
+                result['route'] = 'dom_repair'
+                state = resolve()
+                if state != 'matched':
+                    return dict(result, status=state)
+                act()
             status = inspect() if dispatched else last
             if candidate and status == 'ambiguous_control':
-                self.catalog.mark(site, candidate['id'], 'quarantined')
+                self.catalog.mark(site, candidate['id'], 'quarantined', generation=generation)
             if status == 'ready':
                 status = 'unconfirmed'
         if dispatched and status == 'verified' and valid() and learn and not paused:
             learned = self.catalog.record(
-                site, variant, intent.action, match['locator'], page['document'], generation
+                site, variant, intent.action, spec['resolved'], page['document'], generation
             )
             if learned:
                 result['learning'] = learned
