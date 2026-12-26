@@ -61,6 +61,7 @@ def run(runtime):
         'public',
         'direct',
         'secondary',
+        'retained',
         'wrong',
         'redirect',
         'modal',
@@ -89,7 +90,7 @@ def run(runtime):
                     chosen = task.perform('open', url=site + '/from/' + case)['target']
                     agent = (
                         task.perform('new_tab', url=site + '/agent')['target']
-                        if case in ('secondary', 'lost')
+                        if case in ('secondary', 'retained', 'lost')
                         else chosen
                     )
                     js = tab(lab, chosen)
@@ -241,7 +242,14 @@ def run(runtime):
                         else:
                             raise AssertionError('stale navigation admitted after handback')
                         assert len(Links.hits) == count
-                        if case == 'secondary':
+                        if case == 'retained':
+                            # Retain the owner's other tab. That tab and the original
+                            # agent tab must both survive the real Chrome readiness probe.
+                            relay.kept_target = chosen
+                            assert task.hold('parked', target=chosen) and panel.closed
+                            assert task.resume('session', 'parked')
+                            assert task.engine.target == agent and relay.kept_target == chosen
+                        if case in ('secondary', 'retained'):
                             try:
                                 task.perform('inspect', target=chosen)
                             except EngineError as exc:
@@ -254,10 +262,14 @@ def run(runtime):
                         assert reply['target'] == agent and reply['handback'] == {key: 'navigation_verified'}
                         assert 'handback' not in task.perform('inspect')
                         assert task._handoff is None
-                        if case == 'secondary':
+                        if case in ('secondary', 'retained'):
                             selected = task.perform('inspect', target=chosen)
                             assert selected['target'] == chosen and 'handback' not in selected
-                            assert panel.target == chosen and len(Links.hits) == count
+                            assert len(Links.hits) == count
+                            if case == 'secondary':
+                                assert panel.target == chosen
+                            else:
+                                assert task.panel is None and task.engine.target == chosen
                     assert Links.hits.count('/visit/' + case) == 1
                 finally:
                     task.stop()
@@ -270,8 +282,9 @@ def run(runtime):
                 visits=len(Links.hits) - 1,
                 deliberate_reload=1,
                 second_link=1,
-                cross_tab_held=1,
-                switch_after_read=1,
+                cross_tab_held=2,
+                switch_after_read=2,
+                retained_handback=1,
                 stale_changes=12,
                 submitted=0,
                 duplicates=0,
