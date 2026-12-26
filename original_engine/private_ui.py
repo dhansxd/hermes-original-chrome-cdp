@@ -194,6 +194,8 @@ stroke-width="2" aria-hidden="true"><rect x="4" y="10" width="16" height="12" rx
  };
  listen('pagehide',retire);
  if(!key){clear();scope.textContent='Permintaan tidak tersedia.';return}
+ // A delayed reply must not give the form a new lifetime on arrival.
+ const requested=performance.now(), wallStart=Date.now();
  try{d=JSON.parse(await send('describe'))}
  catch{clear();scope.textContent='Permintaan tidak tersedia. Periksa koneksi ke Mac atau minta formulir baru.';return}
  if(!d.access){clear();scope.textContent='Permintaan tidak tersedia.';return}
@@ -202,7 +204,7 @@ stroke-width="2" aria-hidden="true"><rect x="4" y="10" width="16" height="12" rx
     send('cancel',undefined,true).catch(()=>{});clear();return;
  }
  __PANEL__
- if(!d.seconds){clear();scope.textContent='Waktu habis.';return}
+ if(!d.remaining_ms){clear();scope.textContent='Waktu habis.';return}
  const names={password:'Kata sandi',passphrase:'Frasa sandi',otp:'Kode sekali pakai',
               pin:'PIN',token:'Token',api_key:'Kunci API'};
  const purpose={login:'Masuk',signup:'Pendaftaran',verification:'Verifikasi',
@@ -228,14 +230,17 @@ stroke-width="2" aria-hidden="true"><rect x="4" y="10" width="16" height="12" rx
      'Perubahan hanya berlaku di Keychain Mac. Formulir situs tidak akan diisi atau dikirim.';
  }
  let active=true, polling=false, suspended=false, revision=0;
- const end=Date.now()+1000*d.seconds;
- const left=()=>Math.ceil((end-Date.now())/1000);
+ // Keep the wall clock for sleep, but a clock rollback cannot extend
+ // the server's budget. Visibility changes never restart either clock.
+ const millis=()=>d.remaining_ms-Math.max(performance.now()-requested,Date.now()-wallStart);
+ const left=()=>Math.ceil(millis()/1000);
  const expired='Waktu habis. Minta formulir baru untuk melanjutkan.';
  const offline='Koneksi terputus. Input dihapus dari formulir.';
  const usable=()=>active&&!suspended&&!hidden()&&left()>0;
  function close(message){
     if(!active)return;
     active=false;
+    clearTimeout(expiry);
     clearInterval(timer);
     clear();
     scope.textContent=message;
@@ -271,6 +276,7 @@ stroke-width="2" aria-hidden="true"><rect x="4" y="10" width="16" height="12" rx
      if(version!==revision)restore();
    }
  }
+ const expiry=setTimeout(()=>close(expired),Math.max(0,millis()));
  const timer=setInterval(()=>{
    if(left()<=0)close(expired);
    else if(!suspended)remaining(left());

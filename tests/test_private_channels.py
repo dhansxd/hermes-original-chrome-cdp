@@ -71,6 +71,14 @@ class PrivateChannels(unittest.TestCase):
         self.assertEqual(self.r.receive('owner', 'use', self.marker), 'expired')
         self.assertEqual(self.count, 0)
 
+    def test_description_preserves_fractional_form_time_without_renewal(self):
+        deadline = self.r.deadline
+        for delta, seconds, ms in ((2.75, 2, 2750), (0.25, 0, 250), (0, 0, 0), (-1, 0, 0)):
+            self.now = deadline - delta
+            result = self.r.describe()
+            self.assertEqual((result['seconds'], result['remaining_ms']), (seconds, ms))
+            self.assertEqual(self.r.deadline, deadline)
+
     def test_cancel_and_simultaneous_calls(self):
         with ThreadPoolExecutor(4) as pool:
             results = list(pool.map(lambda _: self.r.receive('owner', 'use', self.marker), range(16)))

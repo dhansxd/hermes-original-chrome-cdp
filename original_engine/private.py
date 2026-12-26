@@ -117,6 +117,7 @@ class Request:
 
     def describe(self):
         d = self.destination
+        remaining = max(0, int(1000 * (self.deadline - self._clock())))
         return dict(
             origin=d.origin,
             kind=d.kind,
@@ -132,7 +133,8 @@ class Request:
             label=self.label,
             stored=self._choose is not None,
             generate=self._choose is not None and d.purpose == 'signup',
-            seconds=max(0, int(self.deadline - self._clock())),
+            seconds=remaining // 1000,
+            remaining_ms=remaining,
         )
 
     def _finish(self, status):
