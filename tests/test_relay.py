@@ -81,6 +81,47 @@ class RelayTests(unittest.TestCase):
                 self.command(method, {'targetId': 'manual'})
             self.assertFalse(any(c.args[0] == method for c in self.wire.call.call_args_list))
 
+    def test_device_change_while_waiting_to_close_keeps_tab_until_cleanup(self):
+        @contextmanager
+        def delayed_close(*args):
+            self.session.check_device = Mock(side_effect=RuntimeError('device changed'))
+            yield
+
+        with patch('relay.consent_guard', delayed_close), self.assertRaisesRegex(RuntimeError, 'device changed'):
+            self.command('Target.closeTarget', {'targetId': 'owned'})
+        self.assertEqual([t['targetId'] for t in self.targets], ['manual', 'owned'])
+        self.assertTrue(self.session.close())
+        self.assertEqual([t['targetId'] for t in self.targets], ['manual'])
+
+    def change_after_reply(self, boundary):
+        send = self.wire.call.side_effect
+
+        def change(method, *args, **kwargs):
+            result = send(method, *args, **kwargs)
+            if method == boundary:
+                self.session.check_device = Mock(side_effect=RuntimeError('device changed'))
+            return result
+
+        self.wire.call.side_effect = change
+
+    def test_late_target_info_is_not_released_to_a_different_device(self):
+        self.change_after_reply('Target.getTargetInfo')
+        with self.assertRaisesRegex(RuntimeError, 'device changed'):
+            self.command('Target.getTargetInfo', {'targetId': 'owned'})
+
+    def test_late_window_bounds_are_not_released_to_a_different_device(self):
+        self.change_after_reply('Browser.getWindowBounds')
+        with self.assertRaisesRegex(RuntimeError, 'device changed'):
+            self.command('Browser.getWindowBounds', {'windowId': 'window-owned'})
+
+    def test_late_attachment_is_detached_without_registering_it_or_following_children(self):
+        self.change_after_reply('Target.attachToTarget')
+        with self.assertRaisesRegex(RuntimeError, 'device changed'):
+            self.command('Target.attachToTarget', {'targetId': 'owned'})
+        self.assertNotIn('new-sid', self.session.clients[self.client])
+        self.assertFalse(any(c.args[0] == 'Target.setAutoAttach' for c in self.wire.call.call_args_list))
+        self.wire.call.assert_called_with('Target.detachFromTarget', {'sessionId': 'new-sid'}, timeout=2)
+
     def test_retained_task_with_closed_anchor_can_resume_its_surviving_popup(self):
         self.targets.append(self.info('popup', 'owned'))
         self.session.ready = True
@@ -339,15 +380,7 @@ class RelayTests(unittest.TestCase):
 
     def test_window_changed_after_lookup_cannot_receive_bounds_or_state(self):
         launch = self.profile_refusal()
-        send = self.wire.call.side_effect
-
-        def change_after_lookup(method, *args, **kwargs):
-            result = send(method, *args, **kwargs)
-            if method == 'Browser.getWindowForTarget':
-                self.session.check_device = Mock(side_effect=RuntimeError('device changed'))
-            return result
-
-        self.wire.call.side_effect = change_after_lookup
+        self.change_after_reply('Browser.getWindowForTarget')
         with (
             patch('relay.startup.endpoint_identity', return_value=self.session.identity),
             patch('relay.startup.notify_running_chrome', side_effect=launch),

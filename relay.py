@@ -372,6 +372,13 @@ class ChromeSession:
             self.owned_pages.update(t['targetId'] for t in targets if t.get('type') == 'page')
             return targets
 
+    def _command_targets(self):
+        # A client cannot use even its previously owned inventory once the
+        # binding has changed. Cleanup still needs _inventory on the old wire.
+        targets = self._inventory()
+        self.check_device()
+        return targets
+
     def _open_owned_tab(self, parent, url):
         # Target.createTarget cannot address a specific Chrome window by ID.
         # Opening from an owned page keeps ordinary tabs together. The marker
@@ -515,7 +522,7 @@ class ChromeSession:
                       'Browser.setPermission', 'Network.clearBrowserCookies', 'Network.clearBrowserCache'}:
             raise RuntimeError('This browser-wide operation would affect other Chrome users.')
         if method == 'Target.getTargets':
-            return {'targetInfos': self._inventory()}
+            return {'targetInfos': self._command_targets()}
         if method == 'Target.getBrowserContexts':
             return {'browserContextIds': [self.context] if self.context else []}
         if method == 'Target.setDiscoverTargets':
@@ -528,8 +535,7 @@ class ChromeSession:
             if self.desktop and bootstrap and self.initial_target:
                 # Returning our existing page does not start Chrome or change
                 # consent while another Windows session is still attaching.
-                targets = self._inventory()
-                self.check_device()
+                targets = self._command_targets()
                 with self.lock:
                     initial = self.initial_target
                     if (not self.closed and initial and not self.kept_target and
@@ -543,8 +549,7 @@ class ChromeSession:
                 # after acquiring it so no window can appear after the final inventory.
                 if self.closed:
                     raise RuntimeError('Browser session is closed.')
-                targets = self._inventory()
-                self.check_device()
+                targets = self._command_targets()
                 if self.kept_target and bootstrap and not sessions:
                     if self._retarget_kept_page(targets):
                         return {'targetId': self.kept_target}
@@ -585,7 +590,7 @@ class ChromeSession:
         if method in {'Target.attachToTarget', 'Target.getTargetInfo', 'Target.closeTarget',
                       'Target.activateTarget', 'Browser.getWindowForTarget'}:
             target = params.get('targetId') or sessions.get(sid)
-            if target not in {t['targetId'] for t in self._inventory()}:
+            if target not in {t['targetId'] for t in self._command_targets()}:
                 # Frame targets discovered through this client's page attachment also belong to it.
                 if target not in sessions.values():
                     raise RuntimeError('Chrome target does not belong to this browser session.')
@@ -598,19 +603,25 @@ class ChromeSession:
                 return {}
             if method == 'Target.closeTarget':
                 with consent_guard(self.data):
+                    self.check_device()
                     if target == self.kept_target:
                         raise RuntimeError('Use close_window to close the kept Chrome window.')
                     result = self.wire.call(method, params)
             else:
                 result = self.wire.call(method, params)
+            if method in {'Target.getTargetInfo', 'Browser.getWindowForTarget'}:
+                self.check_device()
             if method == 'Target.attachToTarget':
-                with self.lock:
-                    connected = client in self.clients
-                    if connected:
+                try:
+                    self.check_device()
+                    with self.lock:
+                        if client not in self.clients:
+                            raise ConnectionError('Browser client disconnected during attachment.')
                         sessions[result['sessionId']] = target
-                if not connected:
-                    self.wire.call('Target.detachFromTarget', {'sessionId': result['sessionId']}, timeout=2)
-                    raise ConnectionError('Browser client disconnected during attachment.')
+                except Exception:
+                    with suppress(CDPError, ConnectionError, TimeoutError):
+                        self.wire.call('Target.detachFromTarget', {'sessionId': result['sessionId']}, timeout=2)
+                    raise
                 # Keep cross-origin iframe targets discoverable to native helpers.
                 # This attaches children of this page, never other browser windows.
                 self.wire.call('Target.setAutoAttach', {
@@ -630,10 +641,14 @@ class ChromeSession:
                 raise RuntimeError('Unsupported browser-wide operation on shared Chrome.')
             if method != 'Browser.getVersion':
                 windows = {self.wire.call('Browser.getWindowForTarget', {'targetId': t['targetId']})['windowId']
-                           for t in self._inventory() if t.get('type') == 'page'}
+                           for t in self._command_targets() if t.get('type') == 'page'}
                 if params.get('windowId') not in windows:
                     raise RuntimeError('Chrome window does not belong to this browser session.')
-            return self.wire.call(method, params)
+                self.check_device()
+            result = self.wire.call(method, params)
+            if method == 'Browser.getWindowBounds':
+                self.check_device()
+            return result
         if not sid:
             raise RuntimeError('This command requires an owned page attachment.')
         if (not self.desktop and method == 'Input.dispatchKeyEvent' and 'nativeVirtualKeyCode' in params
