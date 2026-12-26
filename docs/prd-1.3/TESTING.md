@@ -487,3 +487,30 @@ main python -Bu tests/main_framed_choices.py "$lab/engine" --eager
 ```
 
 Per pin dan rute, tiga konteks kanal. Sebelum tindakan, pastikan inspeksi mendeteksi dialog tetapi tidak menekannya. Penolakan wajib jika nama iframe hilang dari permintaan eksplisit. CLI menjalankan pilihan eksplisit, Desktop dan Telegram memeriksa penyelesaian otomatis sebelum tindakan laporan. Ukur log efek di dokumen induk, saudara dan anak, kesamaan ID target, sisa halaman serta pembersihan sesi. Jalankan juga tes deteksi dan pengembalian kendali di atas: tidak boleh ada transfer izin ke dialog yang tidak dicakup.
+
+### V38 · Varian panduan langsung mandiri, arsip 1bb8d63
+
+Hanya di salinan uji dan hanya apabila mode mandiri serta konfigurasi berisi string eksplisit `tools.tool_search.enabled: "off"`. Ganti awalan panduan yang menyebut pencarian/deskripsi/pembungkus dengan kalimat ini, termasuk spasi sebelum bagian tetap yang dimulai dengan “Salin URL asli”:
+
+```text
+Untuk menjelajah situs selalu gunakan satu fungsi saja, original_chrome. Panggil original_chrome secara langsung. Jika tidak tersedia, berhenti dan laporkan. Jika diminta membuka URL, panggilan pertama hanya untuk navigasi. Contoh format: {"name":"original_chrome","arguments":{"action":"open","url":"https://docs.example/"}}.
+```
+
+Uji catalog_inputs untuk semua konfigurasi sebelum inferensi. Hash panduan mandiri langsung (digest seperti di [skrip](../../tests/catalog_inputs.py)) harus b137d8a186e5de06856fed0fc0e06a0a38ef23ce3abfc81ca0a62e44c667a062. Hanya dua panduan identik untuk mode mandiri langsung yang berubah, bukan skema, masukan native atau katalog. Di H3, ulangi probe_visible dan main_selection --offline di protokol daftar langsung untuk **independent** saja. Dua seri 30 + 30 per model, ditambah enam pemeriksaan V04 per model. Jangan menyalin ulang seri native dari log lain. Bandingkan dengan baris mandiri [A](SELECTION-DIRECT-06.csv) dan [B](SELECTION-DIRECT-4B.csv) per kasus. Kriteria tetap sesuai protokol awal.
+
+Untuk mengaudit ulang satu log mandiri (prefix dan log baru per model), gunakan pemeriksa baris yang sama. Potongan ini bukan pengganti laporan lengkap tiga seri atau syarat kelulusan V38.
+
+```bash
+labrun core python -B - "$prefix-independent.log" <<'PY'
+import json, sys
+from scripts.report_visible import reduced, METRICS
+with open(sys.argv[1]) as f:
+    data=[json.loads(s) for s in f if s.startswith('{"mode":')]
+assert len(data)==60
+for i in (0,30):
+    rows=[reduced(row,'independent',bool(i),n,eager=True)
+          for n,row in enumerate(data[i:i+30],1)]
+    print(rows[0][1],{key:sum(r[7+j] for r in rows) for j,key in enumerate(METRICS)},
+          'other_writer',sum(r[-1]!='-' for r in rows))
+PY
+```
