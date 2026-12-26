@@ -43,7 +43,7 @@ Checked = scope of task delivered, not full live scenario coverage. Gates are se
 - [ ] **T45** Take Over dan pengembalian kendali · [Stop saat menunggu](G4.md#stop-saat-menunggu-langkah-ambil-alih), [bukti parsial](G4.md#ketuk-langsung-dari-pratinjau), [IANA](G5.md#ketukan-pada-situs-publik), [lintas tab](G4.md#membuktikan-ulang-tab-yang-digulir)
 - [x] **T36** Matriks kompatibilitas · [G5](G5.md)
 - [x] **T37** Latihan migrasi dan rollback · [G5](G5.md)
-- [x] **T38** Ukur manfaat dan regresi · [pengukuran lengkap di 6e5a9d1](G5.md#v38-pada-revisi-pemeriksaan-editor), [verifikasi ulang 5e47a2b belum lengkap](G5.md#flagship-pada-5e47a2b)
+- [x] **T38** Ukur manfaat dan regresi · [pengukuran lengkap di 6e5a9d1](G5.md#v38-pada-revisi-pemeriksaan-editor), [90 pilihan pada 5e47a2b, dengan dua interupsi](G5.md#hasil-90-kasus-flagship-pada-5e47a2b)
 - [ ] **T39** Uji nyata terbatas · [bukti parsial](G5.md)
 - [ ] **T40** Berkas rilis dan keputusan G5 · [berkas peninjauan, tahan](RELEASE.md)
 - [ ] **T41** Aktivasi harian dan keputusan G6

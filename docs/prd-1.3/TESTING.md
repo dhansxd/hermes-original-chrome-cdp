@@ -1541,3 +1541,17 @@ PY
 Opsi penguji `--resume-log` menerima awalan satu mode, satu revisi, satu pengukuran nonpasangan. Periksa asal catatan dan pin sebelum menggunakannya: catatan per kasus tidak membuktikan pin sumber. Validasi menuntut urutan dari awal dan memeriksa setiap baris dengan aturan `audited`. Baris progres Hermes bukan hasil. Keluaran hanya berisi kasus lanjutan. Tidak ada mekanisme retry otomatis. Putus sebelum hasil lengkap bukan bukti bahwa panggilan tidak terjadi. Jangan mengulang permintaan yang tidak pasti atau menjalankan model setelah kegagalan akses tanpa keputusan pemilik.
 
 Uji H3: enam awalan tidak sah ditolak (kosong, mulai dari nomor kedua, duplikat, celah, potongan JSON dan seri berpasangan). Pada pengujian awal, catatan 43 kasus juga ditolak karena 30 baris progres katalog. Setelah memisahkan progres dari hasil, awalan 43 dan 44 lolos validasi struktur. Tiga tes `test_flagship_report` lulus. Laporan keseluruhan tetap menolak keduanya.
+
+### V38 · Hasil setelah kasus 75
+
+[Hasil](G5.md#hasil-90-kasus-flagship-pada-5e47a2b). Pemeriksaan **tanpa panggilan model**. Awalan `oc-t40-5e47a2b-prefix90` memakai native dari prefix74 dan catatan mandiri dari prefix74 diikuti keluaran tail75 apa adanya. Pastikan 30 + 43 + 1 + 16 hasil cocok dengan choice-native, choice-independent, tail dan tail75, tidak termasuk baris progres. Jangan gunakan rangkaian lengkap sebagai masukan `--resume-log`: penguji menolak keduanya dengan `expected a partial measurement`. Hal ini juga terjadi ketika pemeriksaan awal keliru mengharapkan awalan penuh diterima.
+
+```bash
+set -eu
+out=$(mktemp -d "$lab/runs/oc-v38-audit.XXXXXXXX")
+"$lab/run" core "${out##*/}" env -u HERMES_HOME python -B scripts/report_turn.py \
+  "$lab/logs/oc-t40-5e47a2b-prefix90" "$out/selection.csv"
+cmp "$out/selection.csv" docs/prd-1.3/SELECTION-5E47A2B.csv
+```
+
+Periksa 90 baris, 19 kolom, kelima kolom identitas dalam urutan yang sama dengan SELECTION-EDITOR.csv. Hitung metrik tiap seri terpisah. Panggilan pada upaya yang terputus tidak termasuk angka CSV.
