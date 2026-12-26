@@ -82,7 +82,9 @@ def different_profile(lab):
 
 @contextmanager
 def browser(*, initialized=False, public_example=False, public_iana=False, local_cert_pin=None, profile=None,
-            paired=False, after_close=None, recover=None, abrupt=False):
+            paired=False, after_close=None, recover=None, abrupt=False, graceful=False):
+    if graceful and (not __debug__ or not callable(after_close) or recover is not None or abrupt):
+        raise ValueError('Graceful audit requires a disposable after-close probe only')
     if abrupt and recover is None:
         raise ValueError('Abrupt exit requires a recovery probe')
     if recover is not None and (not __debug__ or sys.platform != 'darwin' or not callable(recover)
@@ -159,7 +161,9 @@ def browser(*, initialized=False, public_example=False, public_iana=False, local
                         proc.kill()
                         status = proc.wait(timeout=10)
                         assert status == -9
-                    elif restart:
+                    elif restart or graceful:
+                        assert proc.args[1] == '--user-data-dir=' + str(data)
+                        assert data.parent == home and proc.poll() is None
                         lab.control.call('Browser.close')
                         status = proc.wait(timeout=10)
                         assert status == 0

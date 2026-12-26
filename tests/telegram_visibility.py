@@ -150,7 +150,7 @@ def exercise(app, identity, lab, case):
 
 
 @contextmanager
-def mini_lab(*, after_close=None):
+def mini_lab(*, after_close=None, graceful=False):
     with ExitStack() as stack:
         identity = PrivateIdentity()
         identity.setUp()
@@ -159,7 +159,7 @@ def mini_lab(*, after_close=None):
         _, pin = stack.enter_context(local_tls(export=pem))
         app = MiniApp(settings(pem))
         stack.callback(app.close)
-        lab = stack.enter_context(browser(local_cert_pin=pin, after_close=after_close))
+        lab = stack.enter_context(browser(local_cert_pin=pin, after_close=after_close, graceful=graceful))
         stack.enter_context(
             patch(
                 'original_engine.telegram_private.verify',
