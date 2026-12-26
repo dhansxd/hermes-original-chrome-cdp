@@ -548,7 +548,7 @@ labrun core python -Bu tests/inspect_pause_chrome.py "$lab/engine"
 labrun core python -Bu tests/native_surface_chrome.py "$lab/engine"
 ```
 
-[Uji Chrome](../../tests/inspect_pause_chrome.py) memakai dua tab HTTPS lokal. Biarkan permintaan keluar melalui IPC asli, tahan pengambilan jawaban dengan Event, lalu jeda lewat panel yang memilih tampilan tab kedua. Selama jeda, verifikasi pratinjau tersembunyi, penolakan Take Over, Resume dan inspeksi tambahan. Catat tepat satu pengiriman. Lepaskan jawaban dan bandingkan pengembalian kendali untuk tujuan semula, perubahan akun lalu pemulihan, serta inspeksi eksplisit ke tab berbeda. Uji terpisah native_surface_chrome memastikan Pause yang **lebih awal** tetap mencegah pengiriman tindakan. AX memakai aplikasi uji, bukan dialog Chrome harian.
+[Uji Chrome](../../tests/inspect_pause_chrome.py) memakai dua tab HTTPS lokal. Biarkan permintaan keluar melalui IPC asli, tahan pengambilan jawaban dengan Event, lalu jeda lewat panel yang memilih tampilan tab kedua. Selama jeda, verifikasi pratinjau tersembunyi, penolakan Take Over, Resume dan inspeksi tambahan. Catat tepat satu pengiriman. Lepaskan jawaban dan bandingkan pengembalian kendali untuk tujuan semula, perubahan akun lalu pemulihan, serta inspeksi eksplisit ke tab berbeda. Pada 1c6e1d6, dua kasus tambahan menunda jawaban `capabilities` pada tab agen, dengan dan tanpa pergantian akun. Ulangi callback Resume yang sama setelah berhasil dan periksa bahwa hasilnya `stale`. Uji terpisah native_surface_chrome memastikan Pause yang **lebih awal** tetap mencegah pengiriman tindakan. AX memakai aplikasi uji, bukan dialog Chrome harian.
 
 ### V04/V09 · Percakapan Hermes asli di lab, bukan hanya parser
 
