@@ -18,6 +18,29 @@ from original_engine.task import Identity, Task
 from original_engine.vault import Vault
 
 
+def render_in_place(wire, target, case):
+    """Replace the test site's form in the original document; never trigger a submit."""
+    panels = {
+        'same_document': '',
+        'modal': '<dialog open aria-modal="true"><button>Close</button></dialog>',
+        'ambiguous': '<h2>Dashboard</h2>',
+        'password_visible': '<input type="password">',
+    }
+    html = '<h1>Dashboard</h1><p aria-label="Account">Example</p>' + panels[case]
+    sid = wire.call('Target.attachToTarget', {'targetId': target, 'flatten': True})['sessionId']
+    try:
+        frame = wire.call('Page.getFrameTree', {}, sid)['frameTree']['frame']
+        expression = (
+            "location.hostname==='127.0.0.1' && location.pathname==='/idle' && "
+            "!!document.querySelector('form') && !!(document.body.innerHTML=" + json.dumps(html) + ")"
+        )
+        reply = wire.call('Runtime.evaluate', {'expression': expression, 'returnByValue': True}, sid)
+        assert reply['result'].get('value') is True
+        assert wire.call('Page.getFrameTree', {}, sid)['frameTree']['frame']['loaderId'] == frame['loaderId']
+    finally:
+        wire.call('Target.detachFromTarget', {'sessionId': sid})
+
+
 def check_case(lab, origin, root, python, index, case, expected):
     with lab.task() as relay:
         identity = Identity(root, 'owner', 'settled' + str(index), 'local', 'Default')
@@ -49,7 +72,9 @@ def check_case(lab, origin, root, python, index, case, expected):
             def present(request):
                 seen.append(request)
                 assert task.pending is request and relay.private_phase and not relay.clients
-                if case != 'no_result':
+                if case in ('same_document', 'modal', 'ambiguous', 'password_visible'):
+                    render_in_place(lab.control, target, case)
+                elif case != 'no_result':
                     finish_on_site(lab.control, target, origin, '/wrong' if case == 'wrong' else '/done')
                 if case == 'cancel_first':
                     assert request.receive('owner', 'cancel') == 'cancelled'
@@ -57,7 +82,7 @@ def check_case(lab, origin, root, python, index, case, expected):
                     assert request.receive('owner', case, marker if case == 'save' else '') == 'site_changed'
                 else:
                     request.poll_site()
-                if case in ('no_result', 'no_proof', 'missing_account'):
+                if case in ('no_result', 'no_proof', 'missing_account', 'modal', 'password_visible'):
                     assert request.status == 'waiting'
                     request.receive('owner', 'cancel')
                 if case == 'changed_again':
@@ -87,6 +112,10 @@ def check_case(lab, origin, root, python, index, case, expected):
 def run(runtime):
     scenarios = {
         'idle': 'verified',
+        'same_document': 'verified',
+        'modal': 'cancelled',
+        'password_visible': 'cancelled',
+        'ambiguous': 'ambiguous',
         'otp': 'verified',
         'save': 'verified',
         'stored': 'verified',
