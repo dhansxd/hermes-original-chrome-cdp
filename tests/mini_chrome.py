@@ -9,12 +9,15 @@ import sys
 import time
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 from urllib.parse import urlencode
 from unittest.mock import patch
 
 from isolated_chrome import browser, server
 from private_chrome import local_tls
 from private_window import wait
+from private_outcome_chrome import Site, finish_on_site
+from original_engine.private_session import prompt
 from test_private_identity import PrivateIdentity
 from original_engine.private import Request
 from original_engine.distribution import Distribution
@@ -23,11 +26,47 @@ from original_engine.panel import Panel
 from original_engine.telegram_private import MiniApp, verify
 
 
+def check_late_launch(surface, case, task, tls, wire, sid, js):
+    """The account became active before the user ever tapped the Telegram notice."""
+    notices = []
+
+    def post(message):
+        notices.append(message)
+        finish_on_site(wire, target, origin)
+        return SimpleNamespace(ok=True)
+
+    def present(request):
+        request.deadline = min(request.deadline, time.monotonic() + 8)
+        return surface.present(request, post)
+
+    with server(Site, tls=tls) as origin:
+        target = task.perform('open', url=origin + '/idle')['target']
+        result = prompt(
+            task, '42', {'origin': origin, 'purpose': 'login', 'kind': 'password',
+                         'field': 'Primary', 'account': 'Example'}, present,
+            proof={'origin': origin, 'expect': 'Dashboard', 'account': 'Example', 'seconds': 3},
+        )
+        assert result['success'] and result['site_result'] == 'verified' and result['submits'] == 0
+        assert result['input_status'] == 'not_used' and result['storage'] == 'not_requested'
+        assert len(notices) == 1 and not surface.launches.pending and task.pending is None
+        case.start = notices[0].partition('?startapp=')[2].strip()
+        case.now = int(time.time())
+        signed = case.launch()
+        assert verify(signed, '123456', case.now, public_key=case.public)[1] == case.start
+        link = surface.origin + '/#' + urlencode({'tgWebAppData': signed})
+        wire.call('Page.navigate', {'url': link}, sid)
+        wait(lambda: js("document.querySelector('#scope')?.textContent.startsWith('Permintaan tidak tersedia.')"))
+        assert js("!location.hash && document.querySelector('form').hidden && !document.querySelector('input').value")
+        assert task.phase == 'active' and task.engine.target == target and Site.submissions == 0
+        wire.call('Page.navigate', {'url': 'about:blank'}, sid)
+        wait(lambda: js("location.href==='about:blank'"))
+
+
 def run(runtime):
     with TemporaryDirectory() as folder:
         pem = Path(folder) / 'lab.pem'
         with (
-            local_tls(export=pem) as (_, pin),
+            local_tls(export=pem) as (tls, pin),
             browser(local_cert_pin=pin) as lab,
             lab.task() as relay,
             server() as url,
@@ -80,6 +119,13 @@ def run(runtime):
                     'original_engine.telegram_private.verify',
                     side_effect=lambda s, b, n: verify(s, b, n, public_key=case.public),
                 ):
+                    with lab.task() as other:
+                        check = Task(Identity(Path(folder), '42', 'late', 'local', 'Default'),
+                                     Distribution(runtime).python(), other)
+                        try:
+                            check_late_launch(surface, case, check, tls, lab.control, sid, js)
+                        finally:
+                            check.stop()
                     for action in ['use', 'cancel', 'save', 'refresh', 'expired', 'other'] * 5:
                         marker = secrets.token_urlsafe(27)
                         markers.append(marker.encode())
@@ -280,6 +326,7 @@ def run(runtime):
                         dict(
                             markers=len(markers),
                             interruptions=20,
+                            unopened_launch_retired=True,
                             checked_files=inspected,
                             raw_marker_files=findings,
                             panel=True,
