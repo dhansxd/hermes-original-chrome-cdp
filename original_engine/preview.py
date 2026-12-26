@@ -2,6 +2,7 @@
 
 import json
 import re
+import secrets
 import time
 from urllib.parse import urlsplit
 
@@ -136,7 +137,7 @@ def validated(data):
     return dict(aspect=aspect, boxes=boxes)
 
 
-def read_layout(engine, target, origin):
+def _observe(engine, target, origin, *, pause=None):
     """Observe one authorized page, never the desktop or the URL of a different target."""
     relay = engine.relay
     relay.check_device()
@@ -168,14 +169,23 @@ def read_layout(engine, target, origin):
         reply = call(
             'Runtime.evaluate',
             dict(
-                expression=_LAYOUT,
+                expression=_LAYOUT if pause is None else '(' + _CHECKPOINT + ')(' + json.dumps(pause) + ')',
                 contextId=world['executionContextId'],
                 returnByValue=True,
+                awaitPromise=pause is not None,
                 silent=True,
                 timeout=220,
             ),
         )
-        result = validated(reply['result'].get('value'))
+        value = reply['result'].get('value')
+        if pause is None:
+            result = validated(value)
+        elif value == 'anonymous':
+            result = ('same_document', before[1])
+        elif isinstance(value, str) and re.fullmatch('[0-9a-f]{64}', value):
+            result = ('account', value)
+        else:
+            return None
         if 'exceptionDetails' in reply or not result or before != binding():
             return None
     finally:
@@ -184,6 +194,75 @@ def read_layout(engine, target, origin):
     if not observer.check(engine.target):
         return result
     return None
+
+
+def read_layout(engine, target, origin):
+    return _observe(engine, target, origin)
+
+
+# Unlike the layout this comparison never goes to the panel. No identifiers,
+# page text, account names or hashes are returned to the host or written to disk.
+# Without an account marker only the same document may be handed back.
+_CHECKPOINT = with_surfaces(r"""async ([nonce,returning])=>{
+ if(document.readyState!=='complete'||document.prerendering||document.wasDiscarded||
+    self!==top||location.protocol!=='https:'||document.contentType!=='text/html')return null;
+ const check=()=>{
+   if(returning&&(__SURFACES__(document).nodes.length||
+       document.querySelector('dialog[open],[aria-modal=true],[role=alertdialog],'+
+          'input[type=password],input[autocomplete~=one-time-code i]')))return null;
+   const found=document.querySelectorAll('[aria-label="Account"],[aria-label="Akun"]');
+   if(!found.length)return '';
+   if(found.length!==1)return null;
+   const label=found[0];
+   if(!label.checkVisibility({opacityProperty:true,visibilityProperty:true})||
+      label.closest('[inert],[aria-hidden=true],form,[contenteditable]')||
+      label.matches('input,textarea,select')||label.querySelector('input,textarea,select'))return null;
+   const value=label.innerText.trim();
+   return value&&value.length<=256?value:null;
+ };
+ const value=check();
+ if(value===null)return null;
+ if(!value)return 'anonymous';
+ const bytes=new TextEncoder().encode(nonce+':'+value);
+ const digest=await crypto.subtle.digest('SHA-256',bytes);
+ if(check()!==value)return null;
+ return Array.from(new Uint8Array(digest),b=>b.toString(16).padStart(2,'0')).join('');
+}""")
+
+
+def checkpoint(task, target, *, returning=False):
+    """Bind the agent tab, never the owner's selected preview, across controller changes."""
+    try:
+        relay = task.engine.relay
+        with task._state, relay.lock:
+            if (
+                task.phase != 'paused'
+                or task._prior != 'active'
+                or task.lock.locked()
+                or target != task.engine.target
+                or task._private_binding
+                or task.pending
+                or relay.private_phase
+                or getattr(relay, 'private_residue', False) is True
+                or relay.disconnected
+                or relay.closed
+                or relay.dialog_sessions
+                or target not in relay.owned_pages
+                or task.engine.aborted.is_set()
+            ):
+                return None
+            origin = task._origins.get(target)
+            if not origin:
+                return None
+            previous = task._pause_identity
+            if returning and (not previous or previous[:2] != (target, origin)):
+                return None
+            nonce = previous[2] if returning else secrets.token_hex(16)
+        binding = _observe(task.engine, target, origin, pause=[nonce, returning])
+        if binding:
+            return (target, origin, nonce, binding)
+    except Exception:
+        return None
 
 
 def _ticket(control, owner, revision):

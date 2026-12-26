@@ -242,12 +242,20 @@ class Panel:
                     if task.phase not in ('active', 'observing'):
                         return 'unavailable'
                     task._prior = task.phase
+                    task._pause_identity = None
                     task.pause_epoch += 1
                     task.observation_signal = None
                     task._phase = 'paused'
                     request = task.pending
                 if request:
                     request.receive(owner, 'cancel')
+                if self.live and task._prior == 'active':
+                    from .preview import checkpoint
+
+                    identity = checkpoint(task, self.target)
+                    with task._state:
+                        if task._phase == 'paused' and task.panel is self:
+                            task._pause_identity = identity
                 return 'paused'
             if action != 'resume' or task.phase != 'paused':
                 return 'unavailable'
@@ -263,6 +271,12 @@ class Panel:
                 relay.check_device()
                 if task.popup() or task.engine.surface.check(self.target):
                     return 'reconcile'
+                if self.live and task._prior == 'active':
+                    from .preview import checkpoint
+
+                    identity = checkpoint(task, self.target, returning=True)
+                    if not identity or identity != task._pause_identity:
+                        return 'reconcile'
             except Exception:
                 return 'reconcile'
             # The inventory query may have overlapped a dialog, child or disconnect.
@@ -290,5 +304,6 @@ class Panel:
                 ):
                     return 'reconcile'
                 task.observation_signal = None
+                task._pause_identity = None
                 task._phase, task._prior = task._prior, None
                 return 'resumed'

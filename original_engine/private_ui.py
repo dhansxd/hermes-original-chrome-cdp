@@ -332,7 +332,7 @@ if(d.panel){
        const result=await send(action,data);
        if(result==='stopped')finish('Tugas dihentikan.');
        else if(result==='inactive')finish(expired);
-       else if(result==='reconcile')notice='Masih dijeda. Periksa tab tugas, popup, dan dialog di Chrome.';
+       else if(result==='reconcile')notice='Masih dijeda. Periksa tab tugas, akun, popup, dan dialog di Chrome.';
        else if(['unavailable','unknown_tab','stale'].includes(result))
           notice='Status berubah. Periksa lagi sebelum memilih tindakan.';
      }catch{finish('Koneksi terputus. Buka kembali tautan status jika tugas dijeda.')}
