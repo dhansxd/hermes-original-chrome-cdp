@@ -594,21 +594,36 @@ class ChromeProvider(BrowserProvider):
                 sessions = self._browser_sessions(name)
                 if len(sessions) != 1:
                     raise RuntimeError('Open the Chrome page before using its window.')
-                _, session = sessions[0]
+                identifier, session = sessions[0]
+                task = self.independent.get(name)
         if action == 'auth_prompt':
             system_action = target is None and (verification_secret is not None or verification_keychain is not None)
 
             def owns_target(*, after_press=False):
-                with self.lock, session.lock:
+                # Native inspection can outlive tool admission and even a pause.
+                # Check the admitted identity, never reselect by name or follow
+                # a replacement relay. Metadata errors stay out of the tool reply.
+                try:
+                    session.check_device()
+                except (OSError, RuntimeError, ValueError, KeyError, TypeError):
+                    return False
+                with self.lock:
+                    if (self.sessions.get(identifier) is not session
+                            or self.profile_choices.get(self.profile_routes.get(name)) is not choice
+                            or self.independent.get(name) is not task
+                            or (task is None and identifier in self.independent_names)
+                            or (task is not None and (task.phase != 'active' or task.engine.relay is not session))):
+                        return False
                     if system_action and not after_press and any(key != name for key in self.owners):
                         raise RuntimeError('Cannot attribute a shared macOS prompt to this Chrome session.')
-                    return (not self.unloading and name not in self.finishing and self.owners.get(name) == owner
-                            and choice.owner == owner and choice.turn_id == turn_id
-                            and not (choice.parked or choice.finished or choice.switching)
-                            and choice.device == 'local' and session.desktop is None and session.ready
-                            and not session.closed and not session.disconnected
-                            and (bool(session.owned) if target is None else target in session.owned))
-            task = self.independent.get(name)
+                    with session.lock:
+                        return (not self.unloading and name not in self.finishing and self.owners.get(name) == owner
+                                and choice.owner == owner and choice.turn_id == turn_id
+                                and not (choice.parked or choice.finished or choice.switching)
+                                and choice.device == 'local' and session.desktop is None and session.ready
+                                and not session.closed and not session.disconnected
+                                and (bool(session.owned) if target is None else target in session.owned))
+
             if task is not None and system_action:
                 raise ValueError('Complete personal verification on the selected device.')
             with task.native_focus() if task is not None else nullcontext():

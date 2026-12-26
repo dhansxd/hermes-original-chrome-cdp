@@ -146,7 +146,8 @@ class PromptTests(unittest.TestCase):
         self.session = SimpleNamespace(
             lock=threading.RLock(), closed=False, ready=True, disconnected=False, desktop=None,
             owned={'page'}, identity={'pid': 31, 'started': 2}, context='profile',
-            wire=SimpleNamespace(call=self.cdp), cache_key='bu-named-' + self.name)
+            wire=SimpleNamespace(call=self.cdp), cache_key='bu-named-' + self.name,
+            check_device=lambda: None)
         self.session.owned_pages = self.session.owned  # This fixture contains only page targets.
         self.provider.sessions['id'] = self.session
         self.addCleanup(self.provider.sessions.clear)
@@ -188,6 +189,43 @@ class PromptTests(unittest.TestCase):
         result = self.prompt()
         self.assertEqual(result.get('kind'), 'passkey', result)
         self.assertNotIn(USER, json.dumps(result))
+        self.assertEqual(self.button.presses, 0)
+
+    def test_lost_session_binding_denies_tab_and_global_inspection_without_details(self):
+        def unavailable():
+            raise RuntimeError('unavailable /private/path')
+
+        self.session.check_device = unavailable
+        with patch('native_auth._chrome_dialog', return_value=False) as system, \
+                patch('native_auth._match', return_value=None) as picker:
+            for target in ('page', None):
+                result = self.prompt(target=target)
+                self.assertFalse(result['success'])
+                self.assertNotIn('/private/path', json.dumps(result))
+            system.assert_not_called()
+            picker.assert_not_called()
+
+    def test_reused_alias_cannot_authorize_previous_prompt(self):
+        def replaced(method, params=None, **kwargs):
+            self.provider.sessions['id'] = SimpleNamespace(**vars(self.session))
+            return self.cdp(method, params, **kwargs)
+
+        self.session.wire.call = replaced
+        result = self.prompt(focus=True)
+        self.assertFalse(result['success'])
+        self.assertNotIn('choices', result)
+        self.assertEqual(self.activations, [])
+        self.assertEqual(self.button.presses, 0)
+
+    def test_retired_route_during_tab_lookup_cannot_publish_choices(self):
+        def retired(method, params=None, **kwargs):
+            self.provider.profile_routes.pop(self.name, None)
+            return self.cdp(method, params, **kwargs)
+
+        self.session.wire.call = retired
+        result = self.prompt()
+        self.assertFalse(result['success'])
+        self.assertNotIn('choices', result)
         self.assertEqual(self.button.presses, 0)
 
     def test_login_turn_rejects_delayed_calls_by_alias_and_id(self):

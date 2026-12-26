@@ -42,6 +42,7 @@ int main(int argc, const char **argv) {
             if (poll(&fd, 1, 0) <= 0) continue;
             char op;
             if (read(STDIN_FILENO,&op,1) != 1 || op=='q') return 0;
+            if (op=='w') [root setAccessibilityDocument:@"https://example.com/"];
             duplicate = op=='d';
             NSString *role = op=='s' ? @"AXSheet" : op=='p' ? @"AXPopover" : op=='a' ? @"AXGroup" : nil;
             choice = role ? node(role, group, rect) : nil;

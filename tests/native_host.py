@@ -22,7 +22,10 @@ NAVIGATION_TIMEOUT = r'Page\.navigate timed out\b|_IPCResponseTimeout: Page\.nav
 
 @contextmanager
 def test_host(home, source, *, settings=None, reuse=False, discover=False, eager=False):
-    config = '''browser:
+    # Fixed reviewed commands go through the test presenter, never smart model routing.
+    config = '''approvals:
+  mode: manual
+browser:
   cloud_provider: original-chrome-default
   auto_local_for_private_urls: false
 plugins:

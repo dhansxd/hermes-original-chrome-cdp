@@ -34,6 +34,8 @@ def choose(interpreter, model, url):
 
 
 def run(options):
+    if options.prompt_binding and (options.model or not __debug__):
+        raise RuntimeError('Read-only prompt probe requires a disposable host without a model')
     with TemporaryDirectory() as folder, browser(initialized=True, public_example=True, public_iana=options.mode == 'independent') as lab, server() as local_url:
         url = 'https://example.com'
         root = Path(__file__).resolve().parents[1]
@@ -62,7 +64,9 @@ def run(options):
                         raise AssertionError('Model did not propose only the requested navigation')
                     print('Model selection:', selected['name'], flush=True)
                 try:
-                    if options.mode == 'independent':
+                    if options.mode == 'independent' and options.prompt_binding:
+                        client.call('original_chrome', action='open', url=url)
+                    elif options.mode == 'independent':
                         if selected:
                             action = selected['arguments']
                         else:
@@ -185,6 +189,9 @@ def run(options):
                         assert len(provider.sessions) == 1
                         session = next(iter(provider.sessions.values()))
                         assert any(page['url'].rstrip('/') == url for page in session._inventory())
+                    if options.prompt_binding:
+                        from prompt_binding_chrome import exercise
+                        exercise(client, provider, lab, Path(folder), options.mode)
                 finally:
                     client.end()
                 assert not provider.sessions and not provider.independent and lab.pages() == before
@@ -199,4 +206,5 @@ if __name__ == '__main__':
     parser.add_argument('--inference', type=Path)
     parser.add_argument('--model', type=Path)
     parser.add_argument('--check-skill', action='store_true')
+    parser.add_argument('--prompt-binding', action='store_true')
     run(parser.parse_args())
