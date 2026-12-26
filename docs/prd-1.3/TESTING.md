@@ -1093,3 +1093,19 @@ probe_gui && probe_gui --no-pages && probe_gui --relay && probe_gui --relay --no
 ```
 
 Hasil yang diperiksa: 9 tes unit, 4 ACK dengan profil benar, 4 sesi relay dengan `sends=1`, `endpoint_match=true`, `owned=1`, seluruhnya `cleanup=true`. Untuk kontrol negatif headless, tanpa `--visible` hanya di lapisan singleton: teramati `reply_kind=shutdown` dan exit 1, bukan keberhasilan. [Hasil dan batas](G2.md#v05--jendela-mac-pada-dua-profil-uji).
+
+### V41 · Izin notifikasi Chrome
+
+Khusus profil uji terpisah di Mac, dengan izin Accessibility yang sudah tersedia. Dari root pengembangan, gunakan lingkungan uji, runtime terkunci dan fungsi fresh_probe di atas. Kedua perintah dengan --visible membuka Chrome sementara. Jangan menjawab popup izin selama uji. Penguji menutup sesi tugas dan proses sementaranya. Tidak memakai model, akun atau layanan publik.
+
+```bash
+fresh_probe core env -u HERMES_HOME python -Bu tests/permission_surface_chrome.py "$lab/engine" --visible
+fresh_probe core env -u HERMES_HOME python -Bu tests/permission_surface_chrome.py "$lab/engine" --visible --peer
+for check in native_surface_chrome overlays_chrome modal_chrome decision_chrome popup_chrome continuity_chrome; do
+  fresh_probe core env -u HERMES_HOME python -Bu "tests/$check.py" "$lab/engine" || exit 1
+done
+# Per pin H1–H4, dengan lingkungan main pin tersebut:
+fresh_probe main python -B -c 'from hermes_agent.compat import install; install(); import sys, unittest; sys.path.insert(0, "tests"); unittest.main(module=None)' test_native_surface test_viewport test_continuity test_action_envelope test_reading
+```
+
+Kedua run GUI memerlukan pending/default, native_dialog_pending, dua penahanan, nol klik belakang, satu Resume tertahan, nol grant. Run peer juga memerlukan satu aksi pada tugas lain, sementara izin tugas pertama tetap pending. Status denied dari Chrome headless bukan pengganti hasil ini. [Bukti](G4.md#izin-notifikasi-chrome-berjendela).
