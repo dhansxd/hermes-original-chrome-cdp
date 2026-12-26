@@ -20,6 +20,11 @@ from original_engine.private_session import prompt
 from original_engine.task import Identity, Task
 
 CASES = {
+    "shadow_expiry": ("shadow", "select", "section-card billing cc-exp-month"),
+    "aria_code": ("aria", "input", "one-time-code"),
+    "aria_frame": ("aria-frame", "input", "one-time-code"),
+    "aria_shadow": ("aria-shadow", "password", ""),
+    "inert_shadow_frame": ("inert-shadow-frame", "password", ""),
     "frame_code": ("frame", "input", "one-time-code"),
     "frame_password": ("frame", "password", ""),
     "frame_shadow": ("frame-shadow", "input", "current-password"),
@@ -40,12 +45,16 @@ ATTACH = """([path,type,hint])=>{
  document.body.append(host);
  let area=host;
  for(const step of path.split('-').filter(Boolean)){
+    if(step==='aria'||step==='inert'){
+      area.setAttribute(step==='aria'?'aria-hidden':'inert','true');
+      continue;
+    }
     const child=document.createElement(step==='frame'?'iframe':'oc-step');
     if(step==='frame')child.style='display:block;width:230px;height:95px';
     area.append(child);
     area=step==='frame'?child.contentDocument.body:child.attachShadow({mode:'open'});
  }
- const field=document.createElement(type==='textarea'?'textarea':'input');
+ const field=document.createElement(type==='password'?'input':type);
  if(type==='password')field.type='password';
  if(hint)field.setAttribute('autocomplete',hint);
  area.append(field);
@@ -197,6 +206,7 @@ def check_siblings(task, lab, site):
     })()""")
     blocked(task, "private_or_verification", "act", intent=report)
     assert js("[actions,frames[0].actions,frames[1].actions]") == [[], [], []]
+    # A field no longer rendered is different from a visible but aria-hidden field.
     assert js("frames[1].document.querySelector('input').hidden=true")
     assert not task.perform("inspect")["state"].get("interruption")
     assert task.perform("act", intent=report)["success"]
@@ -222,6 +232,29 @@ def check_public(task, lab, site):
         task, {"origin": site, "expect": "Welcome", "seconds": 2}, interval=0.05
     )
     assert result["success"] and not result["notified"] and result["submits"] == 0
+    assert evaluate(lab, task, "actions") == []
+    # An excluded subtree cannot supply an account or an actionable dialog.
+    # CSS-hidden fields should not delay the site result.
+    assert evaluate(
+        lab,
+        task,
+        """(()=>{
+           const host=document.createElement('oc-inactive');
+           host.setAttribute('aria-hidden','true');
+           document.body.append(host);
+           const root=host.attachShadow({mode:'open'});
+           root.innerHTML='<input type=password style="display:none"><iframe></iframe>';
+           const d=root.querySelector('iframe').contentDocument;
+           d.body.innerHTML='<dialog open><button>Accept</button></dialog>'+
+             '<p aria-label="Account">Inactive</p><input autocomplete="one-time-code" hidden>';
+           return d.querySelector('button').checkVisibility();
+        })()""",
+    )
+    assert not task.perform("inspect")["state"].get("interruption")
+    outcome = wait_for(
+        task, {"origin": site, "expect": "Welcome", "seconds": 2}, interval=0.05
+    )
+    assert outcome["success"] and not outcome["notified"] and outcome["submits"] == 0
     assert evaluate(lab, task, "actions") == []
 
 

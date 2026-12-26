@@ -80,7 +80,7 @@ _LAYOUT_FUNCTION = with_surfaces(r"""(anchors=>{
  if(document.querySelector(protectedContent)||document.designMode==='on'||
     document.getElementsByTagName('*').length>12000)return null;
  const layers=__SURFACES__(document);
- if(layers.blocked||layers.shadowLayout||document.querySelector(layers.privateInputs))return null;
+ if(layers.blocked||layers.shadowLayout||layers.nestedPrivate||document.querySelector(layers.privateInputs))return null;
  for(const n of document.querySelectorAll('textarea,input:not([type=hidden])')){
    if(n.value&& !['button','submit','radio','checkbox','reset'].includes(n.type))return null;
  }
@@ -287,7 +287,7 @@ _CHECKPOINT = with_surfaces(r"""async ([nonce,returning,count])=>{
         !d.defaultView||d.defaultView.frameElement!==n||d.defaultView.length||
         d.designMode==='on'||d.wasDiscarded||d.prerendering)return null;
      const child=surfaces(d);
-     if(child.accounts().length||child.shadowPrivate||child.shadowLayout||
+     if(child.accounts().length||child.nestedPrivate||child.shadowLayout||
         child.across('form,input,textarea,select,[contenteditable],[role=textbox],iframe,frame,object,embed').length)
        return null;
      names.push([n.getAttribute('name'),n.getAttribute('title')]);

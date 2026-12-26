@@ -23,8 +23,9 @@ _SURFACES = r"""((doc,identifyFrame=false)=>{
     }
     return false;
   }
-  const visible=n=>n.checkVisibility({opacityProperty:true,visibilityProperty:true})
-    && !inside(n,'[hidden],[inert],[aria-hidden=true]');
+  const excluded='[hidden],[inert],[aria-hidden=true]';
+  const rendered=n=>n.checkVisibility({opacityProperty:true,visibilityProperty:true});
+  const visible=n=>rendered(n) && !inside(n,excluded);
   // Only walk the rendered children of a potential prompt. Unassigned light
   // children must not compete with an identically named button in a slot.
   function parts(container,selector){
@@ -70,8 +71,11 @@ _SURFACES = r"""((doc,identifyFrame=false)=>{
     '[autocomplete~=cc-number i],[autocomplete~=cc-csc i],[autocomplete~=cc-exp i],'+
     '[autocomplete~=cc-exp-month i],[autocomplete~=cc-exp-year i])';
   const protectedFields=privateInputs+',iframe[src*="captcha" i],iframe[title*="challenge" i]';
-  const hasPrivate=scope=>[...scope.querySelectorAll(protectedFields)].some(visible);
-  let shadowPrivate=false, shadowLayout=false;
+  // aria-hidden and inert constrain interaction, not rendering. A visible
+  // field can block even when it must never contribute a control or evidence.
+  const hasPrivate=scope=>[...scope.querySelectorAll(protectedFields)].some(rendered);
+  const privateOnly=[];
+  let nestedPrivate=false, shadowLayout=false;
   const candidates=dialogs+','+other;
   const parent=v=>v.assignedSlot||v.parentElement||v.getRootNode().host;
   const notices=new Map();
@@ -147,15 +151,16 @@ _SURFACES = r"""((doc,identifyFrame=false)=>{
       if(headingTags.has(type)||role==='heading')titles.push(host);
       if(type==='button'||role==='button'||(type==='input'&&(host.type==='button'||host.type==='submit')))
         buttons.push(host);
-      if(root && root.host===host && !host.closest('[hidden],[inert],[aria-hidden=true]'))
-        roots.push(root);
-      if((type==='iframe'||type==='frame') && visible(host)){
+      if(root && root.host===host)
+        (host.closest(excluded)?privateOnly:roots).push(root);
+      if((type==='iframe'||type==='frame') && rendered(host)){
         const child=host.contentDocument;
         if(!child||visited.has(child))continue;
         const b=host.getBoundingClientRect();
         if(b.width>0&&b.height>0){
           visited.add(child);
-          embeds.push(child);
+          const limited=roots===privateOnly || inside(host,excluded);
+          (limited?privateOnly:embeds).push(child);
         }
       }
     }
@@ -164,16 +169,16 @@ _SURFACES = r"""((doc,identifyFrame=false)=>{
   for(const scope of scopes){
     scan(scope,scopes,surfaces);
     if(scope===doc)continue;
-    if(!shadowPrivate)shadowPrivate=hasPrivate(scope);
+    if(!nestedPrivate)nestedPrivate=hasPrivate(scope);
     if(!shadowLayout)shadowLayout=!!scope.querySelector('input,textarea,[contenteditable],iframe,object,embed');
   }
   // A decision in a reachable frame blocks the page and sibling frames.
   // Never mix embedded labels, controls, accounts or evidence into the parent.
-  let embedded=false, decisionFrame=null, embeddedPrivate=false;
+  let embedded=false, decisionFrame=null;
   for(const scope of embeds){
     // Identifying the owner of a dialog is optional. Waiting for a private
     // field in a visible, reachable child is not. Only the boolean propagates.
-    if(!embeddedPrivate)embeddedPrivate=hasPrivate(scope);
+    if(!nestedPrivate)nestedPrivate=hasPrivate(scope);
     if(scan(scope,embeds).size){
       // Only a configured frame lookup needs to distinguish owners. A second
       // active document or a nested owner must not be treated as the first one.
@@ -184,6 +189,12 @@ _SURFACES = r"""((doc,identifyFrame=false)=>{
       embedded=true;
       if(!identifyFrame)break;
     }
+  }
+  // Walk excluded descendants for a veto only, never for a dialog decision.
+  for(const scope of privateOnly){
+    if(nestedPrivate)break;
+    nestedPrivate=hasPrivate(scope);
+    if(!nestedPrivate)collect(scope,privateOnly,[]);
   }
   const nodes=[...surfaces];
   const blocked=embedded||nodes.length>0;
@@ -241,7 +252,7 @@ _SURFACES = r"""((doc,identifyFrame=false)=>{
       v===n || encloses(v,n) || (!encloses(n,v)&&encloses(n,hits[j]))));
     return top.length===1?top[0]:null;
   }
-  const privateControls=()=>shadowPrivate || embeddedPrivate || hasPrivate(doc);
+  const privateControls=()=>nestedPrivate || hasPrivate(doc);
   const summary=()=>{
     const state={ready:doc.readyState,elements:doc.querySelectorAll('button,a,input').length};
     if(blocked)state.interruption='dialog_pending';
@@ -249,7 +260,7 @@ _SURFACES = r"""((doc,identifyFrame=false)=>{
     return state;
   };
   return {nodes,blocked,embedded,decisionFrame,title,referenced,heading,notices,front,center,point,
-    privateControls,privateInputs,embeddedPrivate,shadowPrivate,shadowLayout,summary,accounts,inside,parts,visible,across,encloses};
+    privateControls,privateInputs,nestedPrivate,shadowLayout,summary,accounts,inside,parts,visible,across,encloses};
 })"""
 
 

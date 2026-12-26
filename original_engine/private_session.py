@@ -559,7 +559,7 @@ _BIND = with_surfaces(r"""spec => {
        (!form || !tagged(first,'new-password') ||
         associated.some(n=>n!==first && n.type==='password' && visible(n))))return false;
     const layers=__SURFACES__(document);
-    if(layers.shadowPrivate||layers.embeddedPrivate)return false;
+    if(layers.nestedPrivate)return false;
     if(layers.blocked){
       const modal=layers.front();
       if(!modal || !modal.matches('dialog[open],[role=dialog],[aria-modal=true]') ||
