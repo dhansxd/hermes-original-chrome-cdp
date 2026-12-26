@@ -146,6 +146,9 @@ class NamedControlsTests(unittest.TestCase):
     def test_skill_discovers_automations_even_without_controls_and_never_runs_them(self):
         source = Path(__file__).resolve().parents[1] / 'skills/chrome-profiles/SKILL.md'
         lookup = source.read_text().split('```python\n', 1)[1].split('```', 1)[0]
+        plugins = self.home / 'plugins'
+        plugins.mkdir()
+        (plugins / 'original-chrome-default').symlink_to(source.parents[2], target_is_directory=True)
         folder = self.home / 'jobs'
         folder.mkdir()
         (folder / 'automation.py').write_text(
@@ -161,7 +164,9 @@ class NamedControlsTests(unittest.TestCase):
 
             output = []
             with patch.object(sys, 'path', sys.path.copy()):
+                before = sys.path.copy()
                 exec(lookup, {'js': js, 'print': lambda *values: output.extend(values)})
+                self.assertEqual(sys.path, before)
             return str(output)
 
         current = discover(self.origin, '/results')
@@ -171,6 +176,11 @@ class NamedControlsTests(unittest.TestCase):
         self.assertNotIn('open_report', discover(self.origin + ':8080', '/results'))
         disable_site('jobs')
         self.assertNotIn('open_report', discover(self.origin, '/results'))
+        before = sys.path.copy()
+        with patch.object(site_reader.__spec__, 'origin', str(folder / 'other.py')):
+            with self.assertRaisesRegex(ImportError, 'Unexpected site helper location'):
+                discover(self.origin, '/results')
+        self.assertEqual(sys.path, before)
 
     def test_no_implicit_choice_between_packages_and_no_use_after_removal(self):
         self.install()

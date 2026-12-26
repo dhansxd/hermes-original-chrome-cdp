@@ -12,11 +12,23 @@ If navigation or reload times out, Chrome may still finish loading. In a separat
 For ordinary site requests, **use a matching extension automation first, then named controls, then direct DOM**. Apply this even when the user only names the goal. After navigation, redirects or switching tabs, check the actual destination inside native `browser_exec` before exploring the page. Repeat imports in each fresh call.
 
 ```python
-import os, sys
-sys.path.insert(0, os.path.join(os.environ['HERMES_HOME'], 'plugins', 'original-chrome-default'))
-from site_packages import site_manifests
-from site_reader import list_controls, resolve_control
-from site_runner import run_site_step
+import sys
+from importlib.util import find_spec
+from pathlib import Path
+from hermes_constants import get_hermes_home
+
+plugin = (get_hermes_home() / 'plugins' / 'original-chrome-default').resolve(strict=True)
+sys.path.insert(0, str(plugin))
+try:
+    for module in ('package_lifecycle', 'site_packages', 'site_reader', 'site_observer', 'site_runner'):
+        spec = find_spec(module)
+        if not spec or not spec.origin or Path(spec.origin).resolve() != plugin / (module + '.py'):
+            raise ImportError('Unexpected site helper location')
+    from site_packages import site_manifests
+    from site_reader import list_controls, resolve_control
+    from site_runner import run_site_step
+finally:
+    sys.path.pop(0)
 origin, path = js('[location.origin, location.pathname]')
 packages = list(site_manifests(origin))
 for m in packages:

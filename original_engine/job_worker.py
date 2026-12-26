@@ -9,6 +9,7 @@ from types import SimpleNamespace
 from site_packages import PackageView, _step_active, _index
 from site_reader import list_controls, resolve_control
 import site_runner as jobs
+from original_engine import installed_steps
 from original_engine.model_port import complete
 
 
@@ -20,26 +21,52 @@ def _visit(helpers, url):
 
 
 class BoundJob(jobs._Context):
-    """The old context.browser snippets are already trusted as part of the verified module."""
+    """One trusted package, with no evaluator for runtime browser strings."""
 
     def __init__(self, identity, helpers, request):
         super().__init__(None, *identity)
-        self.helpers = helpers
+        self.helpers = {
+            name: value
+            for name, value in helpers.items()
+            if not name.startswith('_') and name not in ('request', 'reply', 'installed')
+        }
         self.request = request
 
     def check(self):
         super().check()
         _check(self.request)
 
-    def browser(self, code):
+    def invoke(self, source, job, inputs):
+        package, key, version = self.identity
+        fields = set(self.helpers) | {
+            'package',
+            'key',
+            'version',
+            'binding',
+            'account',
+            'inputs',
+            'visit',
+            'list_controls',
+            'resolve_control',
+            'effect',
+            'time',
+            'json',
+            'Path',
+        }
+        prepared = installed_steps.link(source, fields)
         self.check()
+        return jobs._invoke(prepared, package, version, job, self, inputs)
+
+    def browser(self, program, *, _steps=()):
+        self.check()
+        function, params = installed_steps.resolve(program, _steps)
         package, key, version = self.identity
         visit = partial(_visit, self.helpers)
         binding = jobs._page_binding(self.helpers['js'], visit if self.first else None, *self.identity)
         if not binding or binding['home'] != self.request['binding_owner']:
             raise jobs._Inactive()
         self.first = False
-        namespace = {name: value for name, value in self.helpers.items() if not name.startswith('_')}
+        namespace = dict(self.helpers, **params)
         namespace.update(
             package=package,
             key=key,
@@ -55,9 +82,9 @@ class BoundJob(jobs._Context):
             json=json,
             Path=Path,
         )
-        exec(compile(code, '<installed-site-step>', 'exec'), namespace)
+        result = function(namespace)
         self.check()
-        return namespace['result']
+        return result
 
     def complete(self, instructions, data):
         self.check()
@@ -125,7 +152,7 @@ def _execute(request, helpers, view):
         return jobs.scan_monitor(js, partial(_visit, helpers), name, key, request['attempt'])
     ctx = BoundJob((name, key, version), helpers, request)
     ctx.check()
-    result = jobs._invoke(active[2], name, version, job, ctx, binding['inputs'])
+    result = ctx.invoke(active[2], job, binding['inputs'])
     ctx.check()
     return result
 
@@ -138,8 +165,8 @@ def run(request, helpers):
     except jobs._Inactive:
         return {'status': 'inactive'}
     except RuntimeError as error:
-        if str(error) == 'model_unavailable':
-            return {'status': 'model_unavailable'}
+        if str(error) in ('model_unavailable', 'unsupported_browser_step'):
+            return {'status': str(error)}
         return {'status': 'unconfirmed'}
     # Never surface arbitrary module output, drafts, page content or exceptions.
     if not isinstance(value, dict):

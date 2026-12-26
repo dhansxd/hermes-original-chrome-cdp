@@ -21,7 +21,7 @@ NAVIGATION_TIMEOUT = r'Page\.navigate timed out\b|_IPCResponseTimeout: Page\.nav
 
 
 @contextmanager
-def test_host(home, source, *, settings=None, reuse=False):
+def test_host(home, source, *, settings=None, reuse=False, discover=False):
     config = '''browser:
   cloud_provider: original-chrome-default
   auto_local_for_private_urls: false
@@ -35,6 +35,9 @@ plugins:
     else:
         home.mkdir()
         (home / 'config.yaml').write_text(config)
+        if discover:
+            (home / 'plugins').mkdir()
+            (home / 'plugins' / PLUGIN).symlink_to(source, target_is_directory=True)
     with set_hermes_home_override(home):
         discover_builtin_tools()
         native = {}
@@ -44,7 +47,10 @@ plugins:
                 native[name] = (entry, entry.handler, copy.deepcopy(entry.schema))
         assert 'browser_exec' in native
         manager = get_plugin_manager()
-        manager._load_plugin(parse_manifest_file(source / 'plugin.yaml', source, 'user', ''))
+        if discover:
+            manager.discover_and_load()
+        else:
+            manager._load_plugin(parse_manifest_file(source / 'plugin.yaml', source, 'user', ''))
         provider = get_provider(PLUGIN)
         try:
             for name, (entry, handler, schema) in native.items():

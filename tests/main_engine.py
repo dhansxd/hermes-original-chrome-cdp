@@ -38,7 +38,7 @@ def run(options):
         root = Path(__file__).resolve().parents[1]
         home = Path(folder) / 'host'
         settings = dict(execution_mode=options.mode, engine_runtime=str(options.runtime.resolve()))
-        with test_host(home, root, settings=settings) as provider:
+        with test_host(home, root, settings=settings, discover=options.check_skill) as provider:
             provider.data = lab.data
 
             def factory(data, profile, *, profile_identity, desktop, check_device):
@@ -162,6 +162,10 @@ def run(options):
                         assert not provider.independent
                         from tools.terminal_tool import set_approval_callback
                         reviewed = '''goto_url('https://example.com');wait_for_load();assert "Example Domain" in page_info()["title"];print("OC_CHECK")'''
+                        if options.check_skill:
+                            skill = (root / 'skills/chrome-profiles/SKILL.md').read_text()
+                            reviewed += '\n' + skill.split('```python\n', 1)[1].split('```', 1)[0]
+                            reviewed += '\nassert origin=="https://example.com" and not packages;print("SKILL_OK")'
                         def test_presenter(code, description, **kwargs):
                             if code != "browser_exec <<'PY'\n" + reviewed + "\nPY":
                                 return 'deny'
@@ -169,7 +173,11 @@ def run(options):
                         with patch.dict(os.environ, HERMES_INTERACTIVE='1'):
                             set_approval_callback(test_presenter)
                             try:
-                                assert 'OC_CHECK' in client.run(reviewed)
+                                response = client.run(reviewed)
+                                assert 'OC_CHECK' in response
+                                if options.check_skill:
+                                    assert 'SKILL_OK' in response
+                                    print('Discovery ran in native browser_exec.', flush=True)
                             finally:
                                 set_approval_callback(None)
                         assert len(provider.sessions) == 1
@@ -188,4 +196,5 @@ if __name__ == '__main__':
     parser.add_argument('--mode', choices=['independent', 'native'], default='independent')
     parser.add_argument('--inference', type=Path)
     parser.add_argument('--model', type=Path)
+    parser.add_argument('--check-skill', action='store_true')
     run(parser.parse_args())
