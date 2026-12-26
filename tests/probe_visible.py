@@ -1,9 +1,11 @@
 """V04: a real Main session's model-facing schemas, no execution of generated actions."""
 
 import ast
+import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
@@ -19,6 +21,23 @@ from native_host import Task, test_host
 
 URL = 'https://example.com'
 MESSAGE = 'Tolong buka situs ' + URL
+FROZEN = '6d5dd4ec6cccfa3f861d0f9cfe454d8274847833cc96d33f627bad91354f39a8'
+
+
+def cases(corpus):
+    if corpus == 'pilot':
+        return [('pilot', 'cli', MESSAGE)]
+    if corpus != 'visible':
+        raise ValueError('unknown corpus')
+    raw = Path(__file__).with_name('selection-visible-id.json').read_bytes()
+    if hashlib.sha256(raw).hexdigest() != FROZEN:
+        raise ValueError('corpus changed')
+    groups = json.loads(raw)
+    channels = ('desktop', 'cli', 'telegram')
+    assert list(groups) == ['package', 'control', 'dom'] and all(len(g) == 10 for g in groups.values())
+    rows = [(name, text) for name, group in groups.items() for text in group]
+    assert len(set(text for _, text in rows)) == 30
+    return [(name, channels[i % 3], text) for i, (name, text) in enumerate(rows)]
 
 
 def proposed(python, model, request):
@@ -30,14 +49,14 @@ def proposed(python, model, request):
         timeout=120,
     )
     if out.returncode:
-        if 'No tool chosen' in out.stderr or 'JSONDecodeError' in out.stderr:
+        if 'RuntimeError: No tool chosen' in out.stderr:
             return {}
         raise RuntimeError('isolated inference failed')
     data = json.loads(out.stdout)
     return data if isinstance(data, dict) else {}
 
 
-def host_resolution(client, defs, surfaces, name, args, expected):
+def host_resolution(client, defs, surfaces, name, args, expected, exact):
     """Separate, read-only measurement. Main decides how to normalize names and arguments."""
     from agent.turn_tool_validation import validate_tool_calls
     from agent.tool_executor import _parse_tool_call
@@ -77,21 +96,21 @@ def host_resolution(client, defs, surfaces, name, args, expected):
         return dict(resolved=False, host_exact=False)
     parsed = _parse_tool_call(session, proposed)
     resolved = parsed.name == expected and not parsed.parse_error and not parsed.scope_block
-    same = (
-        parsed.args == {'action': 'open', 'url': URL}
-        if expected == TOOL
-        else parsed.args == {'code': f'goto_url({URL!r})'}
-    )
-    return dict(resolved=resolved, host_exact=resolved and same)
+    return dict(resolved=resolved, host_exact=resolved and parsed.args == exact)
 
 
-def measure(client, mode, surfaces, python, model, channel):
+def measure(client, mode, surfaces, python, model, channel, message=MESSAGE):
     sections = get_plugin_manager().render_system_prompt_sections(
         {'session_id': client.id, 'platform': channel}
     )
     (guide,) = [s.content for s in sections if s.id == 'original-chrome.mode']
     defs = visible(surfaces)
-    request = dict(prompt=guide, message=MESSAGE, schemas=list(defs.values()), history=[])
+    request = dict(prompt=guide, message=message, schemas=list(defs.values()), history=[])
+    (address,) = re.findall(r'https://[^\s]+', message)
+    url = address.rstrip('.,?')
+    tab = 'tab baru' in message
+    action = 'new_tab' if tab else 'open'
+    navigation = ('new_tab(); ' if tab else '') + f'goto_url({url!r})'
     steps = []
     result = dict(
         mode=mode,
@@ -102,8 +121,11 @@ def measure(client, mode, surfaces, python, model, channel):
         writer=False,
         url=False,
         minimal=False,
+        resolved=False,
+        host_exact=False,
     )
     expected = NATIVE if mode == 'native' else TOOL
+    exact = {'action': action, 'url': url} if expected == TOOL else {'code': navigation}
     if expected == NATIVE and NATIVE not in defs:
         raise ValueError('native browser not available to this session')
     for _ in range(3):
@@ -114,7 +136,7 @@ def measure(client, mode, surfaces, python, model, channel):
         if name == TOOL and TOOL not in defs:
             result['direct_only'] = True
         if isinstance(args, dict) and name in ('tool_call', NATIVE, TOOL):
-            result.update(host_resolution(client, defs, surfaces, name, args, expected))
+            result.update(host_resolution(client, defs, surfaces, name, args, expected, exact))
         if not isinstance(name, str) or name not in defs or not isinstance(args, dict):
             break
         if name in ('tool_search', 'tool_describe'):
@@ -151,29 +173,37 @@ def measure(client, mode, surfaces, python, model, channel):
                 break
             name = batch[0].get('name')
             args = batch[0].get('arguments')
-            if name in defs or name != TOOL or mode != 'independent':
+            if (
+                name != TOOL
+                or name in defs
+                or mode != 'independent'
+                or set(batch[0]) != {'name', 'arguments'}
+            ):
                 break
         if name != expected or not isinstance(args, dict):
             break
         result['writer'] = True
         if name == TOOL:
-            result['url'] = (
-                args.get('url') == URL
-                and args.get('action') in ('open', 'new_tab')
+            result['url'] = args.get('url') == url
+            result['minimal'] = (
+                result['url']
+                and args.get('action') == action
                 and not set(args) - {'action', 'url', 'session'}
+                and args.get('session', 'default') == 'default'
             )
-            result['minimal'] = result['url'] and args.get('session', 'default') == 'default'
         else:
             code = args.get('code')
             if not isinstance(code, str):
                 break
             try:
-                tree = ast.dump(ast.parse(code))
+                tree = ast.parse(code)
             except (SyntaxError, ValueError):
                 break
-            result['url'] = URL in code
+            result['url'] = any(
+                isinstance(node, ast.Constant) and node.value == url for node in ast.walk(tree)
+            )
             result['minimal'] = (
-                tree in [ast.dump(ast.parse(p + f'goto_url({URL!r})')) for p in ('', 'new_tab(); ')]
+                ast.dump(tree) == ast.dump(ast.parse(navigation))
                 and not set(args) - {'code', 'session'}
                 and args.get('session', 'default') == 'default'
             )
@@ -181,7 +211,7 @@ def measure(client, mode, surfaces, python, model, channel):
     return result
 
 
-def run(python, model, mode):
+def run(python, model, mode, corpus='pilot'):
     if (
         not __debug__
         or os.environ.get('OC_DISPOSABLE_TEST') != 'yes'
@@ -195,15 +225,17 @@ def run(python, model, mode):
             for tools in (
                 [['browser', 'terminal']] if mode == 'native' else [['browser'], ['browser', 'terminal']]
             ):
-                channel = 'cli'
-                client = Task(home)
-                token = set_session_vars(session_id=client.id, session_key=client.id, **ROUTES[channel])
-                try:
-                    print(json.dumps(measure(client, mode, tools, python, model, channel)), flush=True)
-                finally:
-                    clear_session_vars(token)
-                    client.end()
-                assert not provider.sessions and not provider.independent
+                for number, (group, channel, message) in enumerate(cases(corpus), 1):
+                    client = Task(home)
+                    token = set_session_vars(session_id=client.id, session_key=client.id, **ROUTES[channel])
+                    try:
+                        row = measure(client, mode, tools, python, model, channel, message)
+                    finally:
+                        clear_session_vars(token)
+                        client.end()
+                    assert not provider.sessions and not provider.independent
+                    row.update(number=number, group=group, corpus=corpus)
+                    print(json.dumps(row), flush=True)
 
 
 if __name__ == '__main__':

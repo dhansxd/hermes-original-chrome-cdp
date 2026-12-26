@@ -26,7 +26,12 @@ def infer(message, system=None):
     call = re.search(r'<tool_call>(.*?)</tool_call>', answer, re.S)
     if not call:
         raise RuntimeError('No tool chosen')
-    return json.loads(call[1])
+    try:
+        return json.loads(call[1])
+    except json.JSONDecodeError as error:
+        if 'history' in request:
+            raise RuntimeError('No tool chosen: malformed invocation') from error
+        raise
 
 
 def navigation_only(code, url):
