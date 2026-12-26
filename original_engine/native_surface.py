@@ -94,6 +94,37 @@ def _same_focus(ax, before, after):
     return all(a == b or (a and b and ax.cf.CFEqual(a, b)) for a, b in zip(before, after))
 
 
+def _automation_infobar(ax, node, pid):
+    # Chrome exposes its own persistent CDP status strip as an alert. Match the
+    # entire notice; never press Close or change the remote debugging setting.
+    if ax.text(node, 'AXTitle') != 'Infobar':
+        return False
+    groups = ax.children(node)
+    if len(groups) != 5:
+        return False
+    labels = []
+    for group in groups:
+        if (
+            ax.control_pid(group) != pid
+            or ax.text(group, 'AXRole') != 'AXGroup'
+            or ax.text(group, 'AXSubrole')
+        ):
+            return False
+        children = ax.children(group)
+        if len(labels) + len(children) > 3:
+            return False
+        for child in children:
+            role = ax.text(child, 'AXRole')
+            if role not in ('AXStaticText', 'AXButton') or ax.control_pid(child) != pid:
+                return False
+            labels.append((role, ax.text(child, 'AXValue' if role == 'AXStaticText' else 'AXTitle')))
+    return labels == [
+        ('AXStaticText', 'Chrome sedang dikontrol oleh software uji otomatis'),
+        ('AXButton', 'Nonaktifkan di setelan'),
+        ('AXButton', 'Tutup'),
+    ]
+
+
 def _blocked(ax, root, pid, *, match_alert=None):
     # Only inspect menus and sheets reached through the identified window.
     remaining = 160
@@ -115,6 +146,11 @@ def _blocked(ax, root, pid, *, match_alert=None):
             continue
         subrole = ax.text(node, 'AXSubrole')
         if subrole in ('AXApplicationAlertDialog', 'AXApplicationDialog', 'AXSystemDialog', 'AXDialog'):
+            if (
+                match_alert is None and role == parent == 'AXGroup'
+                and subrole == 'AXApplicationAlertDialog' and _automation_infobar(ax, node, pid)
+            ):
+                continue
             return match_alert is None or (
                 subrole == 'AXApplicationAlertDialog' and ax.cf.CFEqual(node, match_alert)
             )
