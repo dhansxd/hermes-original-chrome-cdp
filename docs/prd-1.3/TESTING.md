@@ -765,3 +765,25 @@ labrun core python -Bu tests/viewport_chrome.py "$lab/engine"
 - Panel: viewport 390×844, dua konteks Chrome di proses berbeda. Aktivasi sentuh dilakukan melalui CDP penampil terpisah; bukan klik pada desktop. Sesudah kendali awal diambil, periksa dua klik batal dari 12 klik, Jeda, ketujuh geometri tombol tetap ketika pratinjau tertunda, satu kunjungan, learning nol, Stop dan cleanup. Bandingkan gambar di HOME uji, jangan memasukkannya ke repositori. Tanpa OC_VIEW_AUDIT tidak menyimpan gambar.
 - Tab penutup, freeze dan resume harus benar-benar terjadi di Chrome. Saat kembali, periksa event tepercaya dan visibilitas, bukan hanya fokus. Jangan menimpa document.hidden atau menyuntikkan event visibilitychange untuk memaksa kelulusan. Kasus panggilan palsu terpisah tidak boleh melepaskan penahanan dari host.
 - Reproduksi dasar: arsip a40c4e9 di direktori baru, salin hanya pengujian telegram_gestures.py dan reading_panel.py dari d80248c. Perintah pertama menunjukkan perpindahan pilihan ke tugas baru; uji panel berhenti pada penggantian tawaran. Pengujian berhenti pada kegagalan pertama. Tidak ada akses akun, password manager, bot atau perangkat asli.
+
+### Perubahan profil tanpa panggilan alat baru · V05/V29/V45–47
+
+Gunakan fungsi lab di awal, perintah dari root pengembangan dan HOME uji baru. Jalankan pengujian dispatcher di empat pin G5 dan matriks main_family di H3/H4. Jangan memakai profil yang sudah ada. Runtime pada contoh adalah direktori Distribution yang sudah dipersiapkan di lab.
+
+```bash
+main python -Bu tests/main_profile_drift.py "$lab/engine"
+labrun core python -Bu tests/owner_links_chrome.py "$lab/engine"
+labrun core python -Bu tests/reading_panel.py "$lab/engine" --links --reconnect --gestures
+for layout in separate shared; do
+  for parent in Default 'Profile 1'; do
+    for peer in Default 'Profile 1'; do
+      main python -Bu tests/main_family.py "$lab/engine" "$parent" "$peer" "$layout"
+    done
+  done
+done
+```
+
+- Perubahan profil: preview_hidden, resume_refused, offline, same_target, form_retired dan cleanup benar, stale_resume = 2, inputs = 0. Hanya endpoint loopback dan kunci penerbit uji untuk UI privat. Navigasi publik ke example.com dilakukan oleh Chrome uji.
+- Uji tautan: profile_changes_denied = 1. Periksa penghitung klik di dokumen, permintaan di server dan status tugas; penolakan pada respons saja tidak cukup.
+- Untuk reproduksi kegagalan: pada arsip fa7e0cf gunakan hanya perangkat uji isolated_chrome.py dan owner_links_chrome.py dari 6dc498a. Jangan jalankan dengan Python -O. Helper memeriksa akar sementara, memindah Default sebentar, lalu mengembalikan direktori semula. Uji ini tidak boleh diarahkan ke data utama.
+- Matriks dua root menguji kedua arah: identitas benar diterima dan identitas yang sama tidak diakui pada root lain. Pada root bersama tidak ada penggantian pemetaan. Tidak ada panggilan model untuk keempat program ini.

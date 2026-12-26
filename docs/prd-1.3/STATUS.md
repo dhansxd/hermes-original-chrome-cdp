@@ -12,7 +12,7 @@ Checked = scope of task delivered, not full live scenario coverage. Gates are se
 - [x] **T08** Buktikan integrasi satu pintu · [G1](G1.md)
 - [x] **T09** Buktikan kanal privat tanpa data asli · [G1](G1.md)
 - [x] **T10** Kontrak inti dan distribusi · [G2](G2.md)
-- [ ] **T11** Profil, perangkat dan jendela
+- [ ] **T11** Profil, perangkat dan jendela · [bukti parsial](G2.md)
 - [x] **T12** Lifecycle dan pemulihan · [G2](G2.md)
 - [ ] **T13** Kesetaraan native dan adapter resmi
 - [x] **T14** Pertahankan kontrak paket · [G3](G3.md)
@@ -30,7 +30,7 @@ Checked = scope of task delivered, not full live scenario coverage. Gates are se
 - [x] **T26** Penyimpanan lokal · [G4](G4.md)
 - [ ] **T27** Login dan pendaftaran
 - [ ] **T28** OTP, dialog macOS dan CAPTCHA
-- [ ] **T29** Telegram Mini App
+- [ ] **T29** Telegram Mini App · [bukti parsial](G4.md)
 - [x] **T30** Desktop dan CLI · [G4](G4.md)
 - [x] **T31** Resume tanpa perintah lanjutan · [G4](G4.md)
 - [x] **T32** Secret generik · [G4](G4.md)
