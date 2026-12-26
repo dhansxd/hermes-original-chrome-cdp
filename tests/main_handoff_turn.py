@@ -47,6 +47,7 @@ def exercise(home, provider, lab, post, identity, notices, *, steps=None, challe
             assert TOOL in described['tools']
         opened = yield wrapped(TOOL, action='open', url=ORIGIN + START)
         (task,) = provider.independent.values()
+        steps.task = task
         target = task.engine.target
         assert opened['success'] and opened['target'] == target
         start, url = history(lab, task)
@@ -134,7 +135,6 @@ def exercise(home, provider, lab, post, identity, notices, *, steps=None, challe
             assert task.panel._waiter is None and notices.empty()
             assert history(lab, task) == (start + 1, ORIGIN + '/domains')
             assert task.router.catalog.list(ORIGIN) == []
-            steps.task = task
 
     steps.flow = flow()
     token = set_session_vars(session_id=session, session_key=session, **ROUTES['telegram'])
@@ -175,9 +175,10 @@ def exercise(home, provider, lab, post, identity, notices, *, steps=None, challe
                 raw = json.dumps(result['messages'])
                 assert not any(value in raw for value in steps.protected)
                 assert sum(m['role'] == 'user' for m in result['messages']) == 1
-                assert steps.requests == 7 + int(challenge_stale) + (
+                catalog_reads = len(getattr(steps, 'lookups', ())) + (
                     2 if getattr(steps, 'discover', False) else 0
                 )
+                assert catalog_reads <= 2 and steps.requests == 7 + int(challenge_stale) + catalog_reads
             finally:
                 agent.close()
                 steps.flow.close()

@@ -41,6 +41,9 @@ class Steps:
         self.pending = None
 
     def respond(self, data):
+        return self.advance(self.receive(data))
+
+    def receive(self, data):
         self.requests += 1
         last = data['messages'][-1]
         if last['role'] == 'tool':
@@ -59,6 +62,9 @@ class Steps:
         else:
             assert self.pending is None and last['role'] == 'user'
             reply = None
+        return reply
+
+    def advance(self, reply):
         try:
             self.pending = self.flow.send(reply)
         except StopIteration:

@@ -13,13 +13,18 @@ from functools import partial
 from pathlib import Path
 
 from flagship_choice import Flagship
+from main_agent_session import catalog_choice
 from main_handoff_turn import TOOL, Steps, exercise, run, wrapped
 from probe_visible import choices
 
 
 class Capture(Steps):
-    def __init__(self, gate=None, *, discover=False):
+    def __init__(self, gate=None, *, discover=False, live_catalog=False):
+        assert not live_catalog or (gate and not discover)
         self.discover = discover
+        self.live_catalog = live_catalog
+        self.lookups = []
+        self.held = None
         super().__init__()
         self.gate = gate
         self.samples = []
@@ -27,16 +32,25 @@ class Capture(Steps):
 
     def respond(self, data):
         messages = data['messages']
-        step = self.requests - (2 if self.discover else 0)
+        step = self.requests - (2 if self.discover else 0) - len(self.lookups)
+        reply = self.receive(data)
+        if self.held is not None:
+            # The intervening schema lookup really ran on Main. Deliver its result to
+            # the model, but do not advance the owner's flow until the right action.
+            assert isinstance(reply, dict) and TOOL in reply.get('tools', {})
+            reply = self.held
+            self.held = None
         if step == 1:
-            self.target = json.loads(messages[-1]['content'])['target']
+            self.target = reply['target']
             assert self.target
         expected = None
         if step in ((3, 4) if self.gate else (3, 4, 5)):
-            content = json.loads(messages[-1]['content'])
+            content = reply
             stage = content.get('error') or content['status']
             assert stage == ('task_paused', 'control_returned', 'inspect_after_takeover')[step - 3]
-            assert [m['role'] for m in messages] == ['system', 'user'] + ['assistant', 'tool'] * self.requests
+            assert [m['role'] for m in messages] == ['system', 'user'] + ['assistant', 'tool'] * (
+                self.requests - 1
+            )
             schemas = [t['function'] for t in data['tools']]
             assert 'tool_call' in {s['name'] for s in schemas}
             # Only a synthetic opaque tab name; no actual Chrome identifier in inference.
@@ -63,9 +77,19 @@ class Capture(Steps):
                     while not wait([job], timeout=1).done:
                         assert self.heartbeat()
                     result = job.result()
+                    if self.live_catalog:
+                        lookup = catalog_choice(result, {s['name'] for s in schemas}, self.lookups)
+                        if lookup:
+                            assert self.heartbeat() and self.task.phase == (
+                                'paused' if step == 3 else 'active'
+                            )
+                            self.held = reply
+                            self.pending = lookup
+                            self.lookups.append(lookup)
+                            return lookup
                     if result != expected:
                         raise RuntimeError('model_mismatch_' + stage + '_' + shape(result, action))
-        choice = super().respond(data)
+        choice = self.advance(reply)
         if expected and choice != expected:
             raise RuntimeError('unexpected_control')
         return choice
@@ -114,19 +138,35 @@ def probe(runtime, python, models, *, flagship=None):
 
 if __name__ == '__main__':
     runtime = Path(sys.argv[1]).resolve()
-    if sys.argv[2] == '--diagnose-flagship':
+    if sys.argv[2] == '--catalog-control':
+        # Each lookup must pass through the real dispatcher without advancing
+        # the handback generator or requiring a second user message.
+        from main_agent_session import DESCRIBE, SEARCH
+
+        responses = iter([SEARCH, wrapped(TOOL, action='monitor'), DESCRIBE, wrapped(TOOL, action='inspect')])
+        trial = Capture(lambda _: next(responses), live_catalog=True)
+        run(runtime, links=True, turn=partial(exercise, steps=trial, challenge_stale=False))
+        assert trial.complete and trial.lookups == [SEARCH, DESCRIBE]
+        assert trial.held is None and next(responses, None) is None
+    elif sys.argv[2] == '--diagnose-flagship':
         assert len(sys.argv) == 4
         probe(runtime, None, [None], flagship=Path(sys.argv[3]))
-    elif sys.argv[2] in ('--flagship-home', '--discovered-flagship'):
+    elif sys.argv[2] in ('--flagship-home', '--discovered-flagship', '--live-catalog-flagship'):
         assert len(sys.argv) == 4
-        trial = Capture(Flagship(Path(sys.argv[3])), discover=sys.argv[2] == '--discovered-flagship')
+        trial = Capture(
+            Flagship(Path(sys.argv[3])),
+            discover=sys.argv[2] == '--discovered-flagship',
+            live_catalog=sys.argv[2] == '--live-catalog-flagship',
+        )
         run(runtime, links=True, turn=partial(exercise, steps=trial, challenge_stale=False))
-        assert trial.complete and len(trial.samples) == 2
+        assert trial.complete and trial.held is None and len(trial.samples) == 2 + len(trial.lookups)
         print(
             json.dumps(
                 {
                     'model': 'Flagship',
                     'discover': trial.discover,
+                    'live_catalog': trial.live_catalog,
+                    'reads': [c['name'] for c in trial.lookups],
                     'gated': ['monitor', 'inspect'],
                     'exact_catalog': 2,
                 }
