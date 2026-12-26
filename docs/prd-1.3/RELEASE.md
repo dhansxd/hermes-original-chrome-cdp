@@ -2,6 +2,8 @@
 
 **TAHAN.** Ini bukti awal T40, bukan paket rilis, izin aktivasi atau bukti lulus V40. Identitas di bawah menunjuk pohon kode yang diperiksa, bukan HEAD yang terus bergerak. [Keputusan](G5.md) · [45 tugas](STATUS.md) · [47 skenario](VERIFICATION.md) · [batas harian](G6.md).
 
+[Pemeriksaan lanjutan 063c615](#pemeriksaan-lanjutan-063c615) mencatat pengujian ulang setelah perubahan produk. Bagian awal berikut tetap merujuk e9bf09c.
+
 ## Identitas dan selisih
 
 | Komponen | Pin yang diperiksa |
@@ -72,3 +74,16 @@ Jika ada regresi: tahan pekerjaan dan input baru, cabut izin sementara, rekonsil
 Pohon produk di atas: 358 blob biasa, 4.493.704 byte, tanpa symlink atau berkas dengan byte NUL. Tidak ada salinan profil, log, basis data, berkas sesi, kunci atau arsip yang teridentifikasi dari nama yang diperiksa. Pencocokan pola token bot, header Bearer, private key PEM, kredensial URL dan peluncuran Mini App panjang tidak menemukan nilai. Tiga kecocokan pola path/jaringan ditinjau: hostname contoh pada `docs/WINDOWS.md:38`, HOME lab di `docs/prd-1.3/TESTING.md:28`, dan path sintetis pada `tests/test_consent.py:341`. Pemeriksaan terbatas ini bukan bukti nol kebocoran pada seluruh artefak atau seluruh sink V35. Belum ada bundle rilis yang disahkan.
 
 **Yang belum dapat diputuskan:** integrasi final di pin rilis, seluruh kasus parsial/terhalang, jejak V35 dan keputusan aktivasi. Jalankan pemeriksa hanya-baca `python3 -B scripts/release_gate.py` terhadap catatan terbaru; exit 2 berarti tahan. Pembuatan catatan ini tidak mencentang T40 atau T41.
+
+## Pemeriksaan lanjutan 063c615
+
+**TAHAN · T40.** Revisi `063c615f46421b89c34d821eccc7bf649645cf42`, pohon `aa16614edccdac168cc99b8e8fe69fefbc4485bf`. Dibanding e9bf09c, berubah tujuh berkas produk: integrasi alat, pengiriman job, pengarah, pengelolaan tugas, panel dan formulir privat. [Bukti H1–H4 dan mandiri](G5.md#regresi-dan-pemulihan-pada-063c615) menggunakan pin host di atas, bukan klaim atas Main terbaru.
+
+| Acuan | Ditambah | Diubah | Dihapus |
+|---|---:|---:|---:|
+| GitHub b445451 | 239 | 23 | 0 |
+| Instalasi beku f923cc99 | 235 | 19 | 0 |
+
+Pohon contoh sama pada ketiga revisi. `plugin.yaml`, modul distribusi dan kunci mesin tidak berubah sejak e9bf09c. Slot uji siap; 12/12 versi dan lisensi metadata cocok, catatan fetch-use di atas tetap berlaku. Pemeriksaan 363 blob biasa (4.596.397 byte) memakai pola yang sama. Hanya tiga berkas contoh di atas yang cocok untuk path atau jaringan; tidak ditemukan pola rahasia, artefak terlarang atau byte NUL. Ini pemeriksaan kode sumber, bukan berkas sesi runtime.
+
+**Keputusan:** 889/889 tes per host, pembaruan plugin H3/H4, 10/10 pemulihan setelah interupsi dan 8/8 pengujian jadwal berhasil. Jejak tanda tangan peluncuran uji di Chrome [tetap menjadi kegagalan V35](G5.md#jejak-pembuka-panel-setelah-kedaluwarsa). Tidak ada perubahan kriteria, bukti HP tambahan, persetujuan rilis atau aktivasi harian.
