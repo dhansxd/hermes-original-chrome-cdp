@@ -984,3 +984,20 @@ done
 - owned_engine.py membutuhkan interpreter dari slot Distribution aktif, bukan direktori runtime. Periksa lima tab dalam satu jendela dan tidak ada sisa target. Untuk dispatcher dan pemilih akun ulangi H1–H4. Ulangi matriks main_family di H3/H4 seperti pada bagian perubahan profil tanpa panggilan alat baru.
 - Untuk mereproduksi dua temuan di [G2](G2.md#pemeriksaan-profil-setelah-chrome-merespons), siapkan arsip Git terpisah di lab. Pada 2eb6369 salin hanya tests/profile_dispatch_chrome.py dari d090d23: empat penggantian tidak ditolak, tiga permintaan tiba. Pada d090d23 gunakan pengujian dari 256776a: lima penggantian lain tidak ditolak; tab tugas dalam kasus close ditutup. Kedua pengujian lama harus gagal. Baca seluruh baris hasil, bukan hanya assert pertama.
 - Pada 256776a: 18 kasus, 9 penolakan, 18 tab tidak terkait selamat. Saat profil berubah, nol permintaan tujuan dan tidak ada penerusan sesudah batas pengukuran. Kasus startup tidak siap. Perubahan sewaktu menyiapkan navigasi tidak boleh melepas kepemilikan tab kosong untuk cleanup. Kontrol tanpa perubahan harus tetap berhasil.
+
+### Dialog yang dikecualikan dari pilihan · V41
+
+Gunakan HOME uji baru setiap putaran melalui fresh_probe. Chrome, server HTTPS lokal, frontend dan akun di halaman uji terpisah dari aktivitas harian. Jangan gunakan Python -O. Tidak ada dialog OS di pengujian ini.
+
+```bash
+for t in modal_visibility_chrome private_surfaces_chrome overlays_chrome decision_chrome shadow_chrome component_decisions_chrome frame_decisions_chrome framed_choices_chrome heading_decisions_chrome notice_decisions_chrome handoff_chrome frame_handoff_chrome modal_chrome viewport_chrome private_boundary_chrome view_handback_chrome; do
+  fresh_probe core env -u HERMES_HOME python -Bu "tests/$t.py" "$lab/engine" || exit 1
+done
+fresh_probe core env -u HERMES_HOME python -Bu tests/reading_panel.py "$lab/engine" --links --reconnect --gestures --direct
+fresh_probe main python -Bu tests/main_framed_choices.py "$lab/engine"
+fresh_probe main python -Bu tests/main_framed_choices.py "$lab/engine" --eager
+fresh_probe main python -Bu tests/main_verification_frame.py "$lab/engine"
+```
+
+- Bandingkan dengan arsip Git 63bee78 di direktori baru, salin hanya tests/modal_visibility_chrome.py dari 55e9fa2. Pada arsip lama, periksa daftar kegagalan sebelum assert: sebelas klik Report dan satu obstructed pada dua belas kasus. Dua kondisi inline ditambahkan setelah pembandingan pertama dan diuji kembali di arsip lama. Pada kandidat, periksa **12** penahanan dan **7** kontrol serta kedua urutan dialog. Kotak uji tidak menutupi tombol Report secara geometris kecuali penghalang modal Chrome.
+- H1–H4 untuk tiga perintah terakhir. Per panggilan main_framed_choices: tiga konteks, 12 penolakan termasuk tiga penahanan baru, tiga pilihan eksplisit, enam otomatis menurut preferensi dan sembilan Report. Periksa penghitung di dokumen induk dan kedua iframe, bukan hanya status API. Per panggilan main_verification_frame: enam penahanan, tiga akun cocok, tiga selisih dan nol submit. Perbandingan pasif dua acuan untuk R08 memakai bagian T11/T13/T43 di atas, bukan uji dialog sistem.
