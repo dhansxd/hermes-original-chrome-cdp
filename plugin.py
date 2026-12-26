@@ -841,6 +841,41 @@ class ChromeProvider(BrowserProvider):
         if not keep_profile:
             self.forget_profiles(task_id, session_id, session_name)
 
+    def compacted(self, session_id='', old_session_id='', kind='', **kwargs):
+        """Only a committed rotation, never a fork or the existence of a parent, proves continuity."""
+        old, new = old_session_id, session_id
+        if (kind not in ('summarize', 'provider_native') or old == new
+                or not all(isinstance(s, str) and s.strip() for s in (old, new))):
+            return
+        with self.lock:
+            if (self.unloading or old in self.parents or new in self.parents
+                    or self.waiting.get(old) or self.waiting.get(new)
+                    or any(c.owner[1] == new for c in self.profile_choices.values())):
+                return
+            for choice in self.profile_choices.values():
+                task_id, conversation, route = choice.owner
+                name = choice.browser_name
+                if (conversation != old or not route or not choice.parked or choice.kept_title is None
+                        or choice.finished or choice.switching or choice.writer != TOOL
+                        or name in self.finishing or self.owners.get(name) != choice.owner):
+                    continue
+                task = self.independent.get(name)
+                if (task is not None and task.identity.task == name
+                        and task.identity.device == choice.device and choice.profile is not None
+                        and task.identity.profile == choice.profile.id and task.rotate_parked(old, new)):
+                    # Stable gateway routes remain bound. A local ID used as its own route rotates too.
+                    choice.owner = self.owners[name] = (task_id, new, new if route == old else route)
+
+    def reset(self, old_session_id='', new_session_id='', **kwargs):
+        # session_id may refer to the newly opened chat. Never infer which session was replaced.
+        if isinstance(old_session_id, str) and old_session_id and old_session_id != new_session_id:
+            self.finalize(old_session_id)
+
+    def deleted(self, session_id='', deleted_ids=None, **kwargs):
+        ids = deleted_ids if isinstance(deleted_ids, (list, tuple)) else ()
+        for identifier in {s for s in (session_id, *ids) if isinstance(s, str) and s}:
+            self.finalize(identifier)
+
     def finalize(self, session_id=None, **kwargs):
         if session_id:
             self.finish(session_id=session_id, completed=True, interrupted=True)
@@ -1147,6 +1182,10 @@ def register(ctx):
     ctx.register_hook('agent_loop_stopped', provider.stopped)
     ctx.register_hook('on_session_finalize', provider.finalize)
     ctx.register_hook('on_session_end', provider.ended)
+    if mode == 'independent':
+        ctx.register_hook('post_compaction', provider.compacted)
+        ctx.register_hook('on_session_delete', provider.deleted)
+        ctx.register_hook('on_session_reset', provider.reset)
     ctx.register_hook('subagent_start', provider.child_started)
     ctx.register_hook('on_human_input_request', provider.human_wait)
     ctx.register_hook('on_human_input_resolved', provider.human_resume)

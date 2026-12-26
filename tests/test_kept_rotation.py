@@ -1,0 +1,144 @@
+"""Retained independent windows only move on explicit, committed host lineage."""
+
+import sys
+import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import Mock, patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import plugin
+from original_engine.task import Identity, Task
+
+
+class RetainedRotation(unittest.TestCase):
+    def setUp(self):
+        tmp = TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name)
+        self.provider = p = plugin.ChromeProvider({'execution_mode': 'independent'}.get, data=root)
+        self.addCleanup(p.unload)
+        task = self.task = Task(Identity(root, 'old', 'window', 'local', 'Default'), sys.executable, Mock())
+        task.engine.target = 'owned'
+        self.assertTrue(task.hold('parked'))
+        self.addCleanup(task.stop)
+        owner = ('begin', 'old', 'gateway-route')
+        self.choice = plugin.SessionProfile(
+            owner,
+            profile=plugin.ChromeProfile('Default', 'Lab', (1, 2, 3)),
+            browser_name='window',
+            turn_id='turn',
+            parked=True,
+            writer='original_chrome',
+            kept_title='Held',
+        )
+        p.owners['window'] = owner
+        p.profile_choices['window'] = self.choice
+        p.profile_routes['window'] = 'window'
+        p.independent['window'] = task
+        for data in (p.owners, p.profile_choices, p.profile_routes, p.independent):
+            self.addCleanup(data.clear)
+
+    def rotate(self):
+        self.provider.compacted(session_id='new', old_session_id='old', kind='summarize', reason='manual')
+
+    def unchanged(self):
+        self.assertEqual(self.task.identity.conversation, 'old')
+        self.assertEqual(self.choice.owner, ('begin', 'old', 'gateway-route'))
+        self.assertEqual(self.provider.owners['window'], self.choice.owner)
+
+    def test_route_stays_bound_and_old_owner_cannot_resume(self):
+        self.rotate()
+        self.rotate()
+        task = self.task
+        self.assertEqual(self.choice.owner, ('begin', 'new', 'gateway-route'))
+        self.assertEqual(self.provider.owners['window'], self.choice.owner)
+        self.assertIs(task.identity, task.router.identity)
+        self.assertIs(task.identity, task.router.decisions.identity)
+        with patch.object(task.engine, 'resumable', return_value=True) as check:
+            self.assertFalse(task.resume('old', 'parked'))
+            check.assert_not_called()
+            self.assertTrue(task.resume('new', 'parked'))
+            check.assert_called_once_with('owned')
+
+    def test_inflight_old_target_check_cannot_commit_after_rotation(self):
+        def race(target):
+            self.rotate()
+            return True
+
+        with patch.object(self.task.engine, 'resumable', side_effect=race):
+            self.assertFalse(self.task.resume('old', 'parked'))
+        self.assertEqual(self.task.phase, 'parked')
+        self.assertEqual(self.task.identity.conversation, 'new')
+
+    def test_no_inheritance_for_missing_lineage_and_in_place_notifications(self):
+        for kind, old, new in [
+            ('summarize', '', 'new'),
+            ('summarize', 'old', 'old'),
+            ('summarize', 'old', ''),
+            ('micro_summarize', 'old', 'new'),
+            ('prune_tool_results', 'old', 'new'),
+            ('fork', 'old', 'new'),
+        ]:
+            self.provider.compacted(session_id=new, old_session_id=old, kind=kind)
+            self.unchanged()
+        self.provider.child_started(parent_session_id='old', child_session_id='new', child_role='worker')
+        self.rotate()
+        self.unchanged()
+
+    def test_collision_with_live_conversation_and_unconfirmed_state(self):
+        p = self.provider
+        with patch.dict(p.profile_choices, {'other': plugin.SessionProfile(('other', 'new', 'peer'))}):
+            self.rotate()
+            self.unchanged()
+        with patch.dict(p.waiting, {'old': {'prompt'}}):
+            self.rotate()
+            self.unchanged()
+        for field, value in [
+            ('writer', 'browser_exec'),
+            ('parked', False),
+            ('finished', True),
+            ('switching', True),
+            ('device', 'peer'),
+            ('profile', None),
+        ]:
+            with self.subTest(field=field), patch.object(self.choice, field, value):
+                self.rotate()
+                self.unchanged()
+
+    def test_never_migrate_pending_private_action_or_manual_control(self):
+        task = self.task
+        for obj, field in [
+            (task, '_private_binding'),
+            (task, 'pending'),
+            (task, '_handoff'),
+            (task, '_inspection_target'),
+            (task, '_handback'),
+            (task, 'observation_end'),
+            (task.router, 'outstanding'),
+            (task.router.decisions, 'pending'),
+        ]:
+            with self.subTest(field=field), patch.object(obj, field, object()):
+                self.rotate()
+                self.unchanged()
+        for lock in (task.lock, task._viewer):
+            with lock:
+                self.rotate()
+                self.unchanged()
+        for phase in ('active', 'paused', 'manual', 'waiting', 'unconfirmed', 'stopped'):
+            with self.subTest(phase=phase), patch.object(task, '_phase', phase):
+                self.rotate()
+                self.unchanged()
+
+    def test_reset_never_finalizes_the_new_conversation(self):
+        p = self.provider
+        with patch.object(p, 'finalize') as close:
+            p.reset(session_id='new', new_session_id='new')
+            p.reset(session_id='new', old_session_id='new', new_session_id='new')
+            close.assert_not_called()
+            p.reset(session_id='new', old_session_id='old', new_session_id='new')
+            close.assert_called_once_with('old')
+            close.reset_mock()
+            p.deleted(session_id='archived', deleted_ids=['archived', 'other', None, 'other', ''])
+            self.assertEqual(2, close.call_count)
+            self.assertEqual({call.args[0] for call in close.call_args_list}, {'archived', 'other'})

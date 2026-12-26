@@ -1,5 +1,6 @@
 """V04/V09: two turns of one real Main agent around an intervening unrelated session."""
 
+import argparse
 import json
 import os
 import sys
@@ -66,7 +67,9 @@ class Steps:
         return self.pending
 
 
-def exercise(home, channel, provider, lab, before):
+def exercise(home, channel, provider, lab, before, *, boundary=None):
+    from hermes_cli.lifecycle import invoke_hook
+
     def begin():
         result = yield BRIDGE
         inspect_site(provider, lab, before, 'independent', result)
@@ -148,11 +151,57 @@ def exercise(home, channel, provider, lab, before):
             finally:
                 other.close()
             assert task.phase == 'parked' and lab.pages() == before | {target}
-            turn(owner, steps, 'Periksa tab tadi, lalu tutup jendelanya.', finish(), history)
+            if boundary:
+                successor = actor()
+                try:
+                    old, new = owner.session_id, successor.session_id
+                    if boundary == 'compaction':
+                        invoke_hook(
+                            'post_compaction',
+                            session_id=new,
+                            old_session_id=old,
+                            kind='summarize',
+                            reason='manual',
+                            before_tokens=8000,
+                            after_tokens=2000,
+                            messages_removed=10,
+                        )
+                        assert task.identity.conversation == new, (
+                            'committed compaction stranded retained window'
+                        )
+                        assert provider.owners[key][1:] == (new, new)
+                        turn(owner, steps, 'Periksa akses sesi lama.', peer(), history)
+                        invoke_hook('on_session_finalize', session_id=old, reason='session_boundary')
+                        assert task.phase == 'parked' and lab.pages() == before | {target}
+                        turn(successor, steps, 'Periksa tab tadi, lalu tutup jendelanya.', finish(), history)
+                    else:
+                        if boundary == 'delete':
+                            invoke_hook(
+                                'on_session_delete',
+                                session_id='other',
+                                deleted_ids=['other', old],
+                                reason='delete',
+                            )
+                        else:
+                            assert boundary == 'reset'
+                            invoke_hook(
+                                'on_session_reset',
+                                session_id=new,
+                                old_session_id=old,
+                                new_session_id=new,
+                                reason='new_session',
+                            )
+                        assert task.phase == 'stopped' and lab.pages() == before, (
+                            'retained window leaked at boundary'
+                        )
+                finally:
+                    successor.close()
+            else:
+                turn(owner, steps, 'Periksa tab tadi, lalu tutup jendelanya.', finish(), history)
             assert task.phase == 'stopped' and task.engine.proc.poll() is not None
         finally:
             owner.close()
-    assert steps.requests == 11
+    assert steps.requests == {None: 11, 'compaction': 14, 'delete': 6, 'reset': 6}[boundary]
     assert lab.pages() == before and not provider.sessions and not provider.independent
     assert not provider.profile_choices and not provider.independent_names and not provider.owners
     print(
@@ -161,8 +210,9 @@ def exercise(home, channel, provider, lab, before):
                 'channel': channel,
                 'parked': True,
                 'peer_held': True,
-                'resumed': True,
-                'native_denied': True,
+                'boundary': boundary,
+                'resumed': boundary in (None, 'compaction'),
+                'native_denied': boundary in (None, 'compaction'),
                 'closed': True,
                 'requests': steps.requests,
             }
@@ -170,7 +220,7 @@ def exercise(home, channel, provider, lab, before):
     )
 
 
-def run(runtime, channels):
+def run(runtime, channels, *, boundary=None):
     if not __debug__ or os.environ.get('OC_DISPOSABLE_TEST') != 'yes':
         raise RuntimeError('requires disposable host')
     root = Path(__file__).resolve().parents[1]
@@ -191,8 +241,13 @@ def run(runtime, channels):
 
             with patch.object(sys.modules[type(provider).__module__], 'ChromeSession', factory):
                 for channel in channels:
-                    exercise(home, channel, provider, lab, before)
+                    exercise(home, channel, provider, lab, before, boundary=boundary)
 
 
 if __name__ == '__main__':
-    run(sys.argv[1], sys.argv[2:] or ROUTES)
+    parser = argparse.ArgumentParser()
+    parser.add_argument('runtime')
+    parser.add_argument('channels', nargs='*')
+    parser.add_argument('--boundary', choices=['compaction', 'delete', 'reset'])
+    args = parser.parse_args()
+    run(args.runtime, args.channels or ROUTES, boundary=args.boundary)

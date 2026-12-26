@@ -4,7 +4,7 @@ import os
 import stat
 import time
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from threading import Lock, RLock
 
@@ -129,6 +129,34 @@ class Task:
         if panel and panel.live:
             panel.close()
         return True
+
+    def rotate_parked(self, previous, current):
+        """Update a retained conversation after host commit. Never resume or transfer a pending action."""
+        with self._state:
+            if (
+                self._phase != 'parked'
+                or self.identity.conversation != previous
+                or not isinstance(current, str)
+                or not current.strip()
+                or current == previous
+                or self.lock.locked()
+                or self._viewer.locked()
+                or self._private_binding is not None
+                or self.pending is not None
+                or self._handoff is not None
+                or self._handback is not None
+                or self._inspection_target is not None
+                or self.observation_end is not None
+                or self.router.outstanding is not None
+                or self.router.decisions.pending is not None
+                or (self.panel and self.panel.live)
+            ):
+                return False
+            identity = replace(self.identity, conversation=current)
+            # Invalidate any resume that released _state for the target check.
+            self._hold_revision += 1
+            self.identity = self.router.identity = self.router.decisions.identity = identity
+            return True
 
     def resume(self, conversation, reason, *, still_current=None):
         # Never reacquire by tab order, window focus or an alias from a different owner.
