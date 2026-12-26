@@ -5,7 +5,7 @@ import unittest
 from unittest.mock import Mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from navigation_proof import proposed_open, proposed_visible
+from navigation_proof import exact_label, labelled_open, proposed_open, proposed_visible
 from plugin import register
 from independent_tool import PROMPT
 
@@ -13,6 +13,23 @@ URL = 'https://example.com'
 
 
 class ModeGuidanceTests(unittest.TestCase):
+    def test_labelled_protocol_rejects_extra_steps_and_type_coercion(self):
+        fixed = labelled_open(URL)
+        args = fixed['arguments']
+        self.assertEqual(args['code'], "# Buka situs\nnew_tab('https://example.com')")
+        self.assertTrue(exact_label(json.loads(json.dumps(fixed)), fixed))
+        for change in (
+            {'code': args['code'] + '\nwait_for_load()'},
+            {'code': args['code'].splitlines()[1]},
+            {'timeout_s': 30.0},
+            {'session': 'other'},
+            {'extra': True},
+        ):
+            self.assertFalse(exact_label(dict(fixed, arguments={**args, **change}), fixed))
+        self.assertFalse(exact_label(dict(fixed, name='terminal'), fixed))
+        self.assertFalse(exact_label(labelled_open(URL + '/'), fixed))
+        self.assertFalse(proposed_open(fixed, 'native', URL))
+
     def registration(self, mode):
         ctx = Mock()
         ctx.get_config.side_effect = lambda key: mode if key == 'execution_mode' else None

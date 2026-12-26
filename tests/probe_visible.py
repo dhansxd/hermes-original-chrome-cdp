@@ -21,7 +21,7 @@ from gateway.session_context import set_session_vars, clear_session_vars
 from hermes_cli.plugins import get_plugin_manager
 from main_bridge import visible, call, NATIVE, TOOL, ROUTES
 from native_host import Task, test_host
-from navigation_proof import other_writer
+from navigation_proof import exact_label, labelled_open, other_writer
 
 URL = 'https://example.com'
 MESSAGE = 'Tolong buka situs ' + URL
@@ -110,8 +110,8 @@ def host_resolution(client, defs, surfaces, name, args, expected, exact):
     session = AIAgent.__new__(AIAgent)
     session.__dict__.update(
         _base_url='https://api.example.invalid/v1',
-        provider='local',
-        model='qwen',
+        provider='custom',
+        model='oc-lab',
         session_id=client.id,
         tools=[{'type': 'function', 'function': item} for item in defs.values()],
         valid_tool_names=set(defs),
@@ -198,6 +198,14 @@ def score(client, mode, surfaces, channel, message, defs, generate, request=None
             result['direct_only'] = True
         if isinstance(args, dict) and name in ('tool_call', NATIVE, TOOL):
             result.update(host_resolution(client, defs, surfaces, name, args, expected, exact))
+            if name == expected == NATIVE:
+                label = labelled_open(url)
+                result['labelled'] = (
+                    exact_label(proposal, label)
+                    and host_resolution(client, defs, surfaces, name, args, expected, label['arguments'])[
+                        'host_exact'
+                    ]
+                )
         if not isinstance(name, str) or name not in defs or not isinstance(args, dict):
             break
         if name in ('tool_search', 'tool_describe'):

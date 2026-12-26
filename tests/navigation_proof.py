@@ -3,6 +3,18 @@
 import ast
 
 
+def labelled_open(url):
+    """Candidate for Main's first navigation. No execution or input normalization."""
+    return {
+        'name': 'browser_exec',
+        'arguments': {'code': f'# Buka situs\nnew_tab({url!r})', 'session': 'default', 'timeout_s': 30},
+    }
+
+
+def exact_label(proposal, fixed):
+    return proposal == fixed and type(proposal['arguments']['timeout_s']) is int
+
+
 def proposed_visible(selected, mode, url):
     """Separate V04 navigation check, never a replacement for V38 selection scoring."""
     if mode == 'native':

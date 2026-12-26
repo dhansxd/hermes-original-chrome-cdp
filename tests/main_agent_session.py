@@ -35,6 +35,7 @@ from main_selection import (
     test_host,
     wait,
 )
+from navigation_proof import exact_label, labelled_open
 from run_agent import AIAgent
 from tools.terminal_tool import set_approval_callback
 
@@ -45,6 +46,7 @@ DESCRIBE = {'name': 'tool_describe', 'arguments': {'names': [TOOL]}}
 OPEN = control('independent', eager=True)
 BRIDGE = control('independent')
 NATIVE_OPEN = control('native')
+LABELLED_OPEN = labelled_open(SITE)
 
 # Alternate diagnostic: H3 advertises new_tab(url) on the very first navigation.
 # Never execute even AST-equivalent generated code; compare with fixed literals.
@@ -146,7 +148,8 @@ def inspect_site(provider, lab, before, mode, result):
 
 
 class Turn:
-    def __init__(self, mode, channel, mixed, eager, proposal, verify, *, first=False):
+    def __init__(self, mode, channel, mixed, eager, proposal, verify, *, first=False, labelled=False):
+        self.labelled = labelled
         self.first = first
         self.mode, self.channel, self.mixed, self.eager = mode, channel, mixed, eager
         self.proposal, self.verify = proposal, verify
@@ -179,18 +182,20 @@ class Turn:
             assert messages[-1]['tool_call_id'] == invocation['id']
             function = invocation['function']
             content = messages[-1]['content']
-            if prior == NATIVE_OPEN or prior in FIRST_OPENS:
+            if prior in (NATIVE_OPEN, LABELLED_OPEN) or prior in FIRST_OPENS:
                 # Browser output stays wrapped in the host transcript. Inspect only
                 # this copy of the result of a fixed public navigation.
                 assert content.startswith('<untrusted_tool_result source="browser_exec">\n')
                 assert content.endswith('\n</untrusted_tool_result>')
                 content = content.split('\n\n', 1)[1].removesuffix('\n</untrusted_tool_result>')
             result = json.loads(content)
-            if prior in (OPEN, BRIDGE, NATIVE_OPEN) or prior in FIRST_OPENS:
+            if prior in (OPEN, BRIDGE, NATIVE_OPEN, LABELLED_OPEN) or prior in FIRST_OPENS:
                 if prior == OPEN and not self.eager:
                     self.route = 'host_routed'
                 elif prior == BRIDGE:
                     self.route = 'bridge'
+                elif prior == LABELLED_OPEN:
+                    self.route = 'labelled'
                 else:
                     self.route = 'first_tab' if prior in FIRST_OPENS else 'direct'
                 expected = BRIDGE if self.route == 'host_routed' else prior
@@ -209,7 +214,10 @@ class Turn:
             if name in (NATIVE, TOOL, 'tool_search', 'tool_describe', 'tool_call', 'terminal')
             else ('other' if name else 'invalid')
         )
-        choice = allowed(self.mode, self.eager, self.sent, proposal)
+        if self.labelled:
+            choice = LABELLED_OPEN if not self.sent and exact_label(proposal, LABELLED_OPEN) else None
+        else:
+            choice = allowed(self.mode, self.eager, self.sent, proposal)
         if self.first and self.mode == 'native' and not self.sent and choice is None:
             args = proposal.get('arguments') if isinstance(proposal, dict) else None
             if isinstance(args, dict) and type(args.get('timeout_s')) is int:
@@ -321,8 +329,8 @@ def converse(home, turn, *, message=None, tools=None, client=None):
         clear_session_vars(token)
 
 
-def run(runtime, mode, eager=False, offline=None, *, flagship=None, first=False):
-    if first and (mode != 'native' or eager or offline):
+def run(runtime, mode, eager=False, offline=None, *, flagship=None, first=False, labelled=False):
+    if (first or labelled) and (mode != 'native' or eager or offline or (first and labelled)):
         raise ValueError('first navigation diagnostic requires a native catalog turn')
     if not __debug__ or os.environ.get('OC_DISPOSABLE_TEST') != 'yes':
         raise RuntimeError('requires disposable host')
@@ -352,7 +360,7 @@ def run(runtime, mode, eager=False, offline=None, *, flagship=None, first=False)
                 session.check_device = check_device
                 return session
 
-            scripts = {NAVIGATE}
+            scripts = {LABELLED_OPEN['arguments']['code'] if labelled else NAVIGATE}
             if first:
                 scripts.update(item['arguments']['code'] for item in FIRST_OPENS)
             approved = {"browser_exec <<'PY'\n" + s + '\nPY' for s in scripts}
@@ -365,6 +373,8 @@ def run(runtime, mode, eager=False, offline=None, *, flagship=None, first=False)
 
             checks = []
             paths = [[FIRST_OPENS[2] if first else control(mode, eager=eager)]]
+            if labelled:
+                paths = [[LABELLED_OPEN]]
             if mode == 'independent' and not eager:
                 paths = [[SEARCH, DESCRIBE, BRIDGE], [OPEN]]
             with (
@@ -380,7 +390,16 @@ def run(runtime, mode, eager=False, offline=None, *, flagship=None, first=False)
                                 def propose(request, n, path=path):
                                     return generate(request) if path is None else path[n]
 
-                                turn = Turn(mode, channel, mixed, eager, propose, verify, first=first)
+                                turn = Turn(
+                                    mode,
+                                    channel,
+                                    mixed,
+                                    eager,
+                                    propose,
+                                    verify,
+                                    first=first,
+                                    labelled=labelled,
+                                )
                                 converse(home, turn)
                                 assert (
                                     not provider.sessions and not provider.independent and not provider.owners
@@ -398,6 +417,7 @@ def run(runtime, mode, eager=False, offline=None, *, flagship=None, first=False)
                                             'fixed': fixed,
                                             'flagship': bool(flagship),
                                             'first_protocol': first,
+                                            'labelled_protocol': labelled,
                                             'route': turn.route,
                                             'proposals': turn.proposals,
                                             'verified': turn.observed,
@@ -419,13 +439,21 @@ if __name__ == '__main__':
     parser.add_argument('runtime')
     parser.add_argument('mode', choices=['native', 'independent'])
     parser.add_argument('--eager', action='store_true')
-    parser.add_argument('--first-tab', action='store_true')
+    protocol = parser.add_mutually_exclusive_group()
+    protocol.add_argument('--first-tab', action='store_true')
+    protocol.add_argument('--labelled', action='store_true')
     source = parser.add_mutually_exclusive_group(required=True)
     source.add_argument('--control', action='store_true')
     source.add_argument('--offline', nargs=2)
     source.add_argument('--flagship-home', type=Path)
     args = parser.parse_args()
     ok = run(
-        args.runtime, args.mode, args.eager, args.offline, flagship=args.flagship_home, first=args.first_tab
+        args.runtime,
+        args.mode,
+        args.eager,
+        args.offline,
+        flagship=args.flagship_home,
+        first=args.first_tab,
+        labelled=args.labelled,
     )
     raise SystemExit(0 if ok else 2)
