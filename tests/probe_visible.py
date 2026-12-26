@@ -1,0 +1,210 @@
+"""V04: a real Main session's model-facing schemas, no execution of generated actions."""
+
+import ast
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+from types import SimpleNamespace
+
+from hermes_agent.compat import install
+
+install()
+from gateway.session_context import set_session_vars, clear_session_vars
+from hermes_cli.plugins import get_plugin_manager
+from main_bridge import visible, call, NATIVE, TOOL, ROUTES
+from native_host import Task, test_host
+
+URL = 'https://example.com'
+MESSAGE = 'Tolong buka situs ' + URL
+
+
+def proposed(python, model, request):
+    out = subprocess.run(
+        [python, '-I', '-B', Path(__file__).resolve().with_name('local_choice.py'), model],
+        input=json.dumps(request),
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    if out.returncode:
+        if 'No tool chosen' in out.stderr or 'JSONDecodeError' in out.stderr:
+            return {}
+        raise RuntimeError('isolated inference failed')
+    data = json.loads(out.stdout)
+    return data if isinstance(data, dict) else {}
+
+
+def host_resolution(client, defs, surfaces, name, args, expected):
+    """Separate, read-only measurement. Main decides how to normalize names and arguments."""
+    from agent.turn_tool_validation import validate_tool_calls
+    from agent.tool_executor import _parse_tool_call
+
+    from run_agent import AIAgent
+
+    session = AIAgent.__new__(AIAgent)
+    session.__dict__.update(
+        _base_url='https://api.example.invalid/v1',
+        provider='local',
+        model='qwen',
+        session_id=client.id,
+        tools=[{'type': 'function', 'function': item} for item in defs.values()],
+        valid_tool_names=set(defs),
+        enabled_toolsets=surfaces,
+        disabled_toolsets=None,
+        log_prefix='',
+        api_mode='chat_completions',
+        _invalid_tool_retries=0,
+        _invalid_json_retries=0,
+        _vprint=lambda *a, **kw: None,
+    )
+    proposed = SimpleNamespace(
+        id='call_1', type='function', function=SimpleNamespace(name=name, arguments=json.dumps(args))
+    )
+    response = SimpleNamespace(content='', tool_calls=[proposed], provider_data=None)
+    verdict = validate_tool_calls(
+        session,
+        response,
+        'tool_calls',
+        messages=[],
+        conversation_history=[],
+        api_call_count=1,
+        effective_task_id=client.id,
+    )
+    if verdict.action != 'ok':
+        return dict(resolved=False, host_exact=False)
+    parsed = _parse_tool_call(session, proposed)
+    resolved = parsed.name == expected and not parsed.parse_error and not parsed.scope_block
+    same = (
+        parsed.args == {'action': 'open', 'url': URL}
+        if expected == TOOL
+        else parsed.args == {'code': f'goto_url({URL!r})'}
+    )
+    return dict(resolved=resolved, host_exact=resolved and same)
+
+
+def measure(client, mode, surfaces, python, model, channel):
+    sections = get_plugin_manager().render_system_prompt_sections(
+        {'session_id': client.id, 'platform': channel}
+    )
+    (guide,) = [s.content for s in sections if s.id == 'original-chrome.mode']
+    defs = visible(surfaces)
+    request = dict(prompt=guide, message=MESSAGE, schemas=list(defs.values()), history=[])
+    steps = []
+    result = dict(
+        mode=mode,
+        channel=channel,
+        terminal='terminal' in surfaces,
+        visible=list(defs),
+        calls=steps,
+        writer=False,
+        url=False,
+        minimal=False,
+    )
+    expected = NATIVE if mode == 'native' else TOOL
+    if expected == NATIVE and NATIVE not in defs:
+        raise ValueError('native browser not available to this session')
+    for _ in range(3):
+        proposal = proposed(python, model, request)
+        name = proposal.get('name')
+        args = proposal.get('arguments')
+        steps.append(name if isinstance(name, str) and name in defs else 'unavailable' if name else 'invalid')
+        if name == TOOL and TOOL not in defs:
+            result['direct_only'] = True
+        if isinstance(args, dict) and name in ('tool_call', NATIVE, TOOL):
+            result.update(host_resolution(client, defs, surfaces, name, args, expected))
+        if not isinstance(name, str) or name not in defs or not isinstance(args, dict):
+            break
+        if name in ('tool_search', 'tool_describe'):
+            # No free-form dispatch. Only the two exact, read-only catalog lookups in the guide.
+            fixed = {'queries': [TOOL]} if name == 'tool_search' else {'names': [TOOL]}
+            if args != fixed or steps.count(name) > 1 or mode != 'independent':
+                break
+            response = call(client, surfaces, name, **fixed)
+            assert 'error' not in response
+            request['history'].extend(
+                [
+                    {
+                        'role': 'assistant',
+                        'content': '',
+                        'tool_calls': [{'type': 'function', 'function': {'name': name, 'arguments': fixed}}],
+                    },
+                    {'role': 'tool', 'name': name, 'content': json.dumps(response)},
+                ]
+            )
+            continue
+        if name == 'tool_call':
+            from session_rules.tool_call_entries import normalize_tool_call_entries
+
+            entries, error = normalize_tool_call_entries(args)
+            result['host_parsed'] = not error and len(entries) == 1 and entries[0]['name'] == TOOL
+            batch = args.get('calls')
+            result['envelope'] = 'array' if isinstance(batch, list) else 'other'
+            if (
+                set(args) != {'calls'}
+                or not isinstance(batch, list)
+                or len(batch) != 1
+                or not isinstance(batch[0], dict)
+            ):
+                break
+            name = batch[0].get('name')
+            args = batch[0].get('arguments')
+            if name in defs or name != TOOL or mode != 'independent':
+                break
+        if name != expected or not isinstance(args, dict):
+            break
+        result['writer'] = True
+        if name == TOOL:
+            result['url'] = (
+                args.get('url') == URL
+                and args.get('action') in ('open', 'new_tab')
+                and not set(args) - {'action', 'url', 'session'}
+            )
+            result['minimal'] = result['url'] and args.get('session', 'default') == 'default'
+        else:
+            code = args.get('code')
+            if not isinstance(code, str):
+                break
+            try:
+                tree = ast.dump(ast.parse(code))
+            except (SyntaxError, ValueError):
+                break
+            result['url'] = URL in code
+            result['minimal'] = (
+                tree in [ast.dump(ast.parse(p + f'goto_url({URL!r})')) for p in ('', 'new_tab(); ')]
+                and not set(args) - {'code', 'session'}
+                and args.get('session', 'default') == 'default'
+            )
+        break
+    return result
+
+
+def run(python, model, mode):
+    if (
+        not __debug__
+        or os.environ.get('OC_DISPOSABLE_TEST') != 'yes'
+        or mode not in ('native', 'independent')
+    ):
+        raise ValueError('requires dedicated test host and explicit mode')
+    root = Path(__file__).resolve().parents[1]
+    with TemporaryDirectory() as tmp:
+        home = Path(tmp) / 'host'
+        with test_host(home, root, settings=dict(execution_mode=mode), discover=True) as provider:
+            for tools in (
+                [['browser', 'terminal']] if mode == 'native' else [['browser'], ['browser', 'terminal']]
+            ):
+                channel = 'cli'
+                client = Task(home)
+                token = set_session_vars(session_id=client.id, session_key=client.id, **ROUTES[channel])
+                try:
+                    print(json.dumps(measure(client, mode, tools, python, model, channel)), flush=True)
+                finally:
+                    clear_session_vars(token)
+                    client.end()
+                assert not provider.sessions and not provider.independent
+
+
+if __name__ == '__main__':
+    run(*sys.argv[1:])

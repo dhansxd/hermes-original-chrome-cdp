@@ -35,11 +35,14 @@ NATIVE_GUIDE = (
     'Periksa hasil sebelum melanjutkan. Jangan sertakan kredensial dalam kode atau keluaran.'
 )
 PROMPT = (
-    'Satu alat untuk semua tugas browser di Original Chrome: original_chrome. '
-    'Jika situs belum terbuka, panggil original_chrome untuk membuka URL pengguna dahulu. '
-    'Contoh: {"name":"original_chrome","arguments":{"action":"open","url":"https://docs.example/"}}. '
+    'Jelajahi situs dengan Original Chrome. Gunakan satu alat saja untuk seluruh sesi. '
+    'Jika daftar fungsi memuat tool_search, langkah pertama adalah mencari alat ini: '
+    '{"name":"tool_search","arguments":{"queries":["original_chrome"]}}. '
+    'Lihat skema lewat tool_describe dengan names=["original_chrome"]. '
+    'Jalankan lewat tool_call dengan calls=[{"name":"original_chrome","arguments":{"action":"open","url":"https://docs.example/"}}]. '
+    'Jika alat terdaftar langsung, gunakan original_chrome. Jika tidak tersedia, berhenti dan laporkan. '
     'Salin URL asli secara persis, jangan gunakan alamat contoh. Gunakan action=new_tab jika diminta tab lain. '
-    'Panggilan pertama hanya menyertakan action dan url. Tunggu hasilnya. Tombol, laporan dan pencarian ditangani dalam panggilan berikutnya. '
+    'Langkah navigasi hanya menyertakan action dan url. Tunggu hasilnya. Tombol, laporan dan pencarian ditangani dalam panggilan berikutnya. '
     'Untuk halaman yang sudah terbuka gunakan inspect, lalu capabilities. Gunakan act dengan origin, '
     'label dan bukti hasil yang tepat. Jangan menebak kontrol, mengulangi aksi yang belum pasti '
     'atau beralih alat saat gagal. Tangani dialog terlebih dahulu sesuai preferensi pengguna. '
@@ -161,6 +164,38 @@ SCHEMA = {
         'additionalProperties': False,
     },
 }
+
+
+def action_error(args):
+    """Reject a malformed envelope before it acquires a task, even without host schema validation."""
+    action = args.get('action') if isinstance(args, dict) else None
+    if not isinstance(action, str) or action not in SCHEMA['parameters']['properties']['action']['enum']:
+        return 'unsupported_action'
+    field = {
+        'open': 'url',
+        'new_tab': 'url',
+        'act': 'intent',
+        'catalog': 'catalog',
+        'private_input': 'private',
+        'wait_for': 'proof',
+    }.get(action)
+    allowed = {'action', 'session'}
+    if field:
+        allowed.add(field)
+        expected = str if field == 'url' else dict
+        if not isinstance(args.get(field), expected) or not args[field]:
+            return 'invalid_browser_arguments'
+    if action == 'inspect':
+        allowed.add('target')
+    if action == 'private_input':
+        allowed.add('proof')
+        if 'proof' in args and not isinstance(args['proof'], dict):
+            return 'invalid_private_request'
+    if set(args) - allowed or ('session' in args and not isinstance(args['session'], str)):
+        return 'invalid_browser_arguments'
+    if 'target' in args and (not isinstance(args['target'], str) or not args['target'].strip()):
+        return 'invalid_browser_arguments'
+    return None
 
 
 def _delivery_surface(ctx, read, session_id):
@@ -349,6 +384,8 @@ def register_independent(ctx, provider):
 
     def execute(args, task_id='', session_id='', **kwargs):
         try:
+            if error := action_error(args):
+                raise EngineError(error)
             if 'url' in args:
                 from tools.url_safety import is_safe_url
 

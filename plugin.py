@@ -18,7 +18,7 @@ from weakref import WeakSet
 from agent.browser_provider import BrowserProvider
 
 if __package__:
-    from .independent_tool import TOOL, register_independent
+    from .independent_tool import TOOL, action_error, register_independent
     from .native_auth import auth_prompt
     from .relay import ChromeSession, DISCONNECTED
     from .startup import CHROME, PERSONAL
@@ -26,7 +26,7 @@ if __package__:
     from .profile_rules import ProfileRules
     from .windows_chrome import WindowsChrome
 else:
-    from independent_tool import TOOL, register_independent
+    from independent_tool import TOOL, action_error, register_independent
     from native_auth import auth_prompt
     from relay import ChromeSession, DISCONNECTED
     from startup import CHROME, PERSONAL
@@ -396,6 +396,8 @@ class ChromeProvider(BrowserProvider):
                     return {'action': 'block', 'message': 'Original Chrome is not the selected browser.'}
                 return None
             kwargs['config'] = config
+            if tool_name == TOOL and (error := action_error(args)):
+                return {'action': 'block', 'message': error}
         if tool_name == PROFILE_TOOL and args.get('action') in WINDOW_ACTIONS:
             if args['action'] == 'auth_prompt':
                 # Hermes supplies the turn to the pre-tool hook but not the profile handler.
