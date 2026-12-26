@@ -1,6 +1,6 @@
 # PRD 1.3 · Development gates
 
-Checked = scope of task delivered, not full live scenario coverage. Gates are separate. G0/G1 development checks passed. G3 V11–V24 passed in isolation. G2 and G4 partial. G5 NO-GO · G6 withheld. See [47 cases](VERIFICATION.md) and [release decision](G5.md). No daily activation.
+Checked = scope of task delivered, not full live scenario coverage. Gates are separate. G0/G1 development checks passed. G3 V11–V24 passed in isolation. G2 and G4 partial. V35 fails on spent launch data persisted by regular Chrome; see [G4](G4.md). G5 NO-GO · G6 withheld. See [47 cases](VERIFICATION.md) and [release decision](G5.md). No daily activation.
 
 - [x] **T01** Rekonsiliasi revisi · [G0](G0.md)
 - [x] **T02** Inventaris data dan jadwal · [G0](G0.md)

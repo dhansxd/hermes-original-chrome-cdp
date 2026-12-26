@@ -698,3 +698,17 @@ main python -Bu tests/probe_handback.py "$lab/engine" --live-catalog-flagship "$
 ```
 
 Tiga perintah pertama tanpa model; dua kontrol giliran memakai transport terprogram tanpa inferensi. Uji Flagship hanya untuk dua keputusan berikutnya dan pencarian skema opsional. Periksa transient_recovery, lost_step_reply, stale_resume_denied, same_tab, satu kunjungan dan pencabutan akses. Tidak memindahkan model bila gagal.
+
+### V35 · Pemulihan tab dan jejak pembuka sekali pakai
+
+```bash
+labrun core python -Bu tests/private_loss_chrome.py
+labrun core python -B -m unittest discover -s tests -p test_channel_audit.py
+# Dua HOME baru per host. Jalankan ulang persiapan isolasi di antara kedua seri.
+main python -Bu tests/main_channels.py "$lab/engine" --interruptions --exports
+main python -Bu tests/main_channels.py "$lab/engine" --interruptions --exports --ephemeral-viewer
+```
+
+macOS, profil dan identitas buatan saja, tanpa model. private_loss_chrome tidak menerima PID, jalur profil atau alamat eksternal. Penampil uji Chrome yang baru dibuat dipaksa berhenti pada dua dari empat kondisi; pengendali memeriksa exit, data sementara dan pemulihan dokumen. Prosedur tidak mengaktifkan pelaporan crash.
+
+Baca **dua hasil berbeda**: raw_markers untuk input dan akses formulir; spent_launch untuk tiket pembuka yang telah ditukar. found menghitung tiap tiket satu kali, walaupun ada di beberapa berkas. Jumlah di sinks dapat melebihi found. Laporkan jejak pembuka di V35 meski uji pemulihan tab dan penolakan pengulangan lulus. ephemeral-viewer hanya alat pembanding, bukan fitur pembuka Desktop atau Telegram.
