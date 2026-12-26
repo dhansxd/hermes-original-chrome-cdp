@@ -133,9 +133,11 @@ def link_roundtrip(lab, root, post, access, task, client, owner, target, labels)
         return result
 
 
-def run(runtime, reading=False, links=False, *, turn=None, mobile=None, local=False):
+def run(runtime, reading=False, links=False, *, turn=None, mobile=None, local=False, window=None):
     if not __debug__ or os.getenv('OC_DISPOSABLE_TEST') != 'yes':
         raise RuntimeError('requires dedicated host')
+    if window is not None and not local:
+        raise ValueError('visible monitor test requires local TLS')
     if local and (turn is None or links or reading or mobile is not None):
         raise ValueError('local turn requires the loopback harness only')
     if reading and links:
@@ -152,7 +154,8 @@ def run(runtime, reading=False, links=False, *, turn=None, mobile=None, local=Fa
         with (
             local_tls(export=pem) as (site_tls, pin),
             browser(
-                initialized=True, public_example=not (links or local), public_iana=links,
+                initialized=window is None, paired=window is not None, visible=window is not None,
+                public_example=not (links or local), public_iana=links,
                 local_cert_pin=pin if local else None,
             ) as lab,
             transport(notices),
@@ -207,7 +210,7 @@ def run(runtime, reading=False, links=False, *, turn=None, mobile=None, local=Fa
                     return session
 
                 with (
-                    patch.object(adapter, 'ChromeSession', factory),
+                    window(adapter, lab) if window else patch.object(adapter, 'ChromeSession', factory),
                     patch.object(
                         tg,
                         'verify',
