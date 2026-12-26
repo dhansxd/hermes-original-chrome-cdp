@@ -1184,3 +1184,18 @@ fresh_probe main python -Bu tests/main_private_stop.py "$lab/engine"
 ```
 
 Setiap pin: hidden=2, late_store_operations=0, revoked=4, peers_preserved=2, closed_before_turn_end=2. Tidak membutuhkan token bot, akun pengguna atau penulisan Keychain.
+
+### V44 · Resume formulir yang dibatalkan
+
+```bash
+# Tiap pin H1–H4, HOME terpisah. Hanya HTTPS loopback dan profil uji.
+fresh_probe main python -Bu tests/main_private_resume.py "$lab/engine"
+fresh_probe main python -Bu tests/main_private_stop.py "$lab/engine"
+fresh_probe main python -B -c 'from hermes_agent.compat import install; install(); import sys, unittest; sys.path.insert(0, "tests"); unittest.main(module=None)' test_private_channels test_private_management test_private_identity test_receipt test_continuity test_viewport test_frame_handoff test_reading
+# Jalankan regresi Chrome terpisah dari host.
+for check in handoff_chrome frame_handoff_chrome inspect_pause_chrome private_cancel_chrome; do
+  fresh_probe core env -u HERMES_HOME OC_DISPOSABLE_TEST=yes python -Bu "tests/$check.py" "$lab/engine"
+done
+```
+
+Harapkan `resumed` hanya untuk anonymous dan account, `reconcile` untuk new_document dan ambiguous. Per pin: delapan balasan tidak berlaku, empat Resume selama kolom privat masih ada ditahan dan empat Stop final. Uji kedua memastikan pembatalan saat pemrosesan tidak dianggap formulir kosong.
