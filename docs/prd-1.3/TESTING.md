@@ -916,3 +916,23 @@ done
 ```
 
 Untuk mereproduksi masalah, salin hanya tests/private_surfaces_chrome.py ke arsip 691158a yang terpisah. Kasus frame_code harus gagal karena hasil sudah verified. Versi sesudah perbaikan: 12 penahanan hasil, tampilan, dan Resume, ditambah tiga kontrol. Dispatcher harus melaporkan enam penahanan, tiga hasil sesuai, tiga salah akun, nol submit, dua pemberitahuan dan cleanup per pin. Periksa spent_launch terpisah dari hasil perintah: penanda pembuka Mini App di luar batas privat membuat V35 gagal. Jalankan pengukuran waktu terakhir tanpa matriks lain, juga pada arsip acuan tanpa perubahan.
+
+## Kolom yang dirender · 48adfdf
+
+Gunakan perintah verifikasi iframe di atas. Pada versi ini private_surfaces_chrome memeriksa **17** penahanan dan tiga kontrol. Reproduksi sebelum perubahan: salin hanya versi baru tes ke arsip 9c52175. Kasus pertama shadow_expiry gagal pada pratinjau. Untuk memisahkan empat kegagalan pemeriksaan hasil, pilih satu kunci CASES per proses uji: aria_code, aria_frame, aria_shadow dan inert_shadow_frame. Jangan menggunakan data kartu atau akun nyata.
+
+```bash
+for name in aria_code aria_frame aria_shadow inert_shadow_frame; do
+  fresh_probe core env -u HERMES_HOME python -Bu - "$lab/engine" "$name" <<'PY'
+from pathlib import Path
+import sys
+sys.path.insert(0, 'tests')
+import private_surfaces_chrome as t
+case = sys.argv[2]
+t.CASES = {case: t.CASES[case]}
+t.run(Path(sys.argv[1]).resolve())
+PY
+done
+```
+
+Pada acuan, setiap percobaan menghasilkan AssertionError karena bukti diterima sebelum kolom privat ditutup. Jalankan kasus acuan yang diperkirakan gagal satu per satu bila shell berhenti pada galat. Pada kandidat, pastikan ketiga kontrol tambahan juga lulus. Untuk keseluruhan uji gunakan skrip aslinya tanpa pemilihan kasus.
