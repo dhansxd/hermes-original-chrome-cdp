@@ -9,6 +9,9 @@ from pathlib import Path
 import secrets
 import tempfile
 import unittest
+from unittest.mock import Mock, patch
+
+import psutil
 
 from channel_audit import Audit, STAGES, check, file_scan, read_profile_export, read_session_export
 
@@ -118,6 +121,35 @@ class ChannelAuditTests(unittest.TestCase):
                 audit.observe_process(event, args)
                 self.assertTrue(audit.found)
                 self.assertEqual(audit.launch_events, {event: 1})
+
+    def test_markers_issued_during_run_cover_later_launches_and_process_samples(self):
+        audit = Audit([self.marker])
+        ticket = secrets.token_urlsafe(32)
+        audit.watch(ticket)
+        audit.observe_process('os.posix_spawn', ('test', ['test'], {b'X': ticket.encode()}))
+        self.assertTrue(audit.found)
+        with patch('channel_audit.psutil.Process') as proc:
+            proc.return_value.children.return_value = []
+            proc.return_value.cmdline.return_value = ['test', ticket]
+            with self.assertRaisesRegex(AssertionError, 'private marker'):
+                audit.sample()
+        with self.assertRaises(AssertionError):
+            audit.watch(ticket)
+
+    def test_missing_argv_is_not_a_clean_sample(self):
+        audit = Audit([self.marker])
+        children = [Mock() for _ in range(5)]
+        children[0].cmdline.side_effect = psutil.ZombieProcess(1)
+        children[1].cmdline.side_effect = psutil.NoSuchProcess(2)
+        children[2].cmdline.side_effect = psutil.AccessDenied(3)
+        children[3].cmdline.return_value = []
+        children[4].cmdline.return_value = ['worker']
+        with patch('channel_audit.psutil.Process') as proc:
+            proc.return_value.children.return_value = children
+            proc.return_value.cmdline.return_value = ['runner']
+            audit.sample()
+        self.assertEqual(audit.args, 2)
+        self.assertEqual(audit.missing, {'zombie': 1, 'exited': 1, 'denied': 1, 'empty': 1})
 
     def test_non_launch_events_are_not_collected(self):
         audit = Audit([self.marker])

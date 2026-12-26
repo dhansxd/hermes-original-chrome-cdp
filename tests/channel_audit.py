@@ -190,14 +190,19 @@ def audit_exports(home, markers, events):
 class Audit(logging.Handler):
     def __init__(self, markers):
         super().__init__()
-        self.markers = markers
+        self.markers = list(markers)
         self.logs = 0
         self.found = False
         self.args = 0
-        self.unavailable = 0
+        self.missing = Counter()
         self.launch_events = Counter()
         self.transcripts = []
         self.observed = {stage: [] for stage in STAGES}
+
+    def watch(self, value):
+        """Register a new synthetic grant or ticket before the consumer receives it."""
+        assert len(value) >= 32 and value not in self.markers
+        self.markers.append(value)
 
     @property
     def events(self):
@@ -279,8 +284,17 @@ class Audit(logging.Handler):
         for proc in [parent, *parent.children(recursive=True)]:
             try:
                 cmd = proc.cmdline()
-            except (psutil.NoSuchProcess, psutil.AccessDenied):
-                self.unavailable += 1
+            except psutil.ZombieProcess:
+                self.missing['zombie'] += 1
+                continue
+            except psutil.NoSuchProcess:
+                self.missing['exited'] += 1
+                continue
+            except psutil.AccessDenied:
+                self.missing['denied'] += 1
+                continue
+            if not cmd:
+                self.missing['empty'] += 1
                 continue
             check(json.dumps(cmd), self.markers)
             self.args += 1
@@ -380,6 +394,7 @@ class Audit(logging.Handler):
             transcripts=len(self.transcripts),
             log_records=self.logs,
             argv_samples=self.args,
-            transient_or_unavailable_processes=self.unavailable,
+            transient_or_unavailable_processes=sum(self.missing.values()),
+            argv_missed=dict(self.missing),
             local_model_calls=calls,
         )

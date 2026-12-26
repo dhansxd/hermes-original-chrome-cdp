@@ -123,7 +123,7 @@ def run(runtime, local_model=(), *, interruptions=False, exports=False, ephemera
                 # secret part alone so a separated session value is detected too.
                 access = reply['access'].partition('.')[2] if isinstance(reply, dict) else reply
                 if access:
-                    assert len(access) >= 32 and access not in observed
+                    audit.watch(access)
                     observed.append(access)
                 return reply
 
@@ -161,9 +161,14 @@ def run(runtime, local_model=(), *, interruptions=False, exports=False, ephemera
             notices = Queue()
             private_windows = Queue()
 
+            def opened(ticket):
+                audit.watch(ticket)
+                private_windows.put(ticket)
+
             @contextmanager
             def link_control(origin, ticket):
                 # Explicit historical link comparison, not the native Desktop window.
+                audit.watch(ticket)
                 private_windows.put(origin + '/#' + ticket)
                 yield SimpleNamespace(poll=lambda: None)
 
@@ -259,7 +264,7 @@ def run(runtime, local_model=(), *, interruptions=False, exports=False, ephemera
                                 surface_window = apple_window(
                                     channels, marker, markers[3 * len(cases) + storage_checks],
                                     'cancel' if expected == 'cancelled' else 'use',
-                                    private_windows.put, observed, homes,
+                                    opened, audit.markers, homes,
                                 )
                             else:
                                 surface_window = patch.object(channels, '_open_window', link_control)
@@ -320,6 +325,7 @@ def run(runtime, local_model=(), *, interruptions=False, exports=False, ephemera
                                         auth.now = int(time.time())
                                         signed = auth.launch()
                                         opening = parse_qs(signed)['signature'][0]
+                                        audit.watch(opening)
                                         address = surface + '/#' + urlencode({'tgWebAppData': signed})
                                     viewer = {'url': address, 'newWindow': True}
                                     if ephemeral:
@@ -434,6 +440,7 @@ def run(runtime, local_model=(), *, interruptions=False, exports=False, ephemera
             assert len(observed) == len(markers) + storage_checks
             assert all(len(group) == len(cases) for group in spent.values())
             host_markers = observed + spent['desktop'] + spent['telegram']
+            assert len(audit.markers) == len(host_markers) and set(audit.markers) == set(host_markers)
             check_markers(json.dumps(public), host_markers)
             exported = audit_exports(home, host_markers, audit.events) if exports else {}
             assert not file_scan((root,), host_markers)['unreadable_files']
@@ -465,6 +472,7 @@ def run(runtime, local_model=(), *, interruptions=False, exports=False, ephemera
                     ephemeral_viewers_retired=retired,
                     undo_redo_checks=storage_checks - len(homes),
                     webkit_homes=homes,
+                    watched_markers=len(audit.markers),
                     markers=len(markers),
                     session_grants=len(observed) - len(markers),
                     closed_chrome_files=flushed['files_checked'],
