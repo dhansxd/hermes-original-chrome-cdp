@@ -51,10 +51,12 @@ plugins:
         assert 'browser_exec' in native
         manager = get_plugin_manager()
         if discover:
-            manager.discover_and_load()
+            # Unload alone doesn't invalidate a completed sweep for the same HOME.
+            manager.discover_and_load(force=reuse)
         else:
             manager._load_plugin(parse_manifest_file(source / 'plugin.yaml', source, 'user', ''))
         provider = get_provider(PLUGIN)
+        assert provider is not None, 'plugin not registered after discovery'
         try:
             for name, (entry, handler, schema) in native.items():
                 assert registry.get_entry(name) is entry, name
