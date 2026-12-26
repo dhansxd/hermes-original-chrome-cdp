@@ -241,11 +241,23 @@ def run(runtime):
                         else:
                             raise AssertionError('stale navigation admitted after handback')
                         assert len(Links.hits) == count
+                        if case == 'secondary':
+                            try:
+                                task.perform('inspect', target=chosen)
+                            except EngineError as exc:
+                                assert str(exc) == 'inspect_after_takeover'
+                            else:
+                                raise AssertionError('cross-tab read consumed a pending handback')
+                            assert task.engine.target == agent == panel.target and task._handback
                         reply = task.perform('inspect')
                         key = 'agent_tab' if chosen == agent else 'other_tabs'
                         assert reply['target'] == agent and reply['handback'] == {key: 'navigation_verified'}
                         assert 'handback' not in task.perform('inspect')
                         assert task._handoff is None
+                        if case == 'secondary':
+                            selected = task.perform('inspect', target=chosen)
+                            assert selected['target'] == chosen and 'handback' not in selected
+                            assert panel.target == chosen and len(Links.hits) == count
                     assert Links.hits.count('/visit/' + case) == 1
                 finally:
                     task.stop()
@@ -258,6 +270,8 @@ def run(runtime):
                 visits=len(Links.hits) - 1,
                 deliberate_reload=1,
                 second_link=1,
+                cross_tab_held=1,
+                switch_after_read=1,
                 stale_changes=12,
                 submitted=0,
                 duplicates=0,

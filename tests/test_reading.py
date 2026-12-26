@@ -340,6 +340,54 @@ class ReadingTests(unittest.TestCase):
         with self.task.writer():
             pass
 
+    def test_switch_cannot_consume_a_handback_for_the_agent_tab(self):
+        self.take()
+        self.assertEqual(self.step(self.offer()), 'view_changed')
+        self.assertEqual(self.command('resume'), 'resumed')
+        task = self.task
+
+        def inspect(target):
+            task.engine.target = target or task.engine.target
+            return {'target': task.engine.target, 'state': {}}
+
+        with (
+            patch.object(task.engine, 'proc', Mock()),
+            patch.object(task.engine, 'inspect', side_effect=inspect) as read,
+        ):
+            for selected in ('B', 'unknown'):
+                with self.assertRaisesRegex(EngineError, 'inspect_after_takeover'):
+                    task.perform('inspect', target=selected)
+            read.assert_not_called()
+            self.assertEqual((task.engine.target, self.panel.target), ('A', 'A'))
+            self.assertEqual(task.perform('inspect', target='A')['handback'], {'agent_tab': 'view_requested'})
+            self.assertIsNone(task._handback)
+            self.assertEqual(task.perform('inspect', target='B')['target'], 'B')
+            self.assertEqual(self.panel.target, 'B')
+
+    def test_kept_target_does_not_replace_pending_handback_on_resume(self):
+        self.take()
+        self.assertEqual(self.step(self.offer()), 'view_changed')
+        self.assertEqual(self.command('resume'), 'resumed')
+        task = self.task
+        self.assertTrue(task.hold('parked', target='B'))
+        with patch.object(task.engine, 'resumable', side_effect=lambda t: t == 'B'):
+            self.assertFalse(task.resume(task.identity.conversation, 'parked'))
+        self.assertEqual(task.phase, 'parked')
+        with patch.object(task.engine, 'resumable', return_value=True) as ready:
+            self.assertTrue(task.resume(task.identity.conversation, 'parked'))
+        self.assertEqual([c.args for c in ready.call_args_list], [('B',), ('A',)])
+        self.assertEqual(task.engine.target, 'A')
+        self.assertEqual(task._handback, {'agent_tab': 'view_requested'})
+        with (
+            patch.object(task.engine, 'proc', Mock()),
+            patch.object(task.engine, 'inspect', return_value={'target': 'A', 'state': {}}),
+        ):
+            self.assertIn('handback', task.perform('inspect'))
+        self.assertTrue(task.hold('parked', target='B'))
+        with patch.object(task.engine, 'resumable', return_value=True):
+            self.assertTrue(task.resume(task.identity.conversation, 'parked'))
+        self.assertEqual(task.engine.target, 'B')
+
     def test_pause_and_view_only_do_not_force_extra_inspection(self):
         self.take()
         self.offer()

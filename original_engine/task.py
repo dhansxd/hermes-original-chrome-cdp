@@ -168,17 +168,22 @@ class Task:
             ):
                 return False
             target, revision = self._target, self._hold_revision
-        if not self.engine.resumable(target):
+            # The retained tab can differ from the tab the agent must acknowledge.
+            agent_target = self.engine.target if self._handback else target
+        if not agent_target or not self.engine.resumable(target):
+            return False
+        if agent_target != target and not self.engine.resumable(agent_target):
             return False
         with self._state:
             if (
                 self.phase != reason
                 or self._target != target
                 or revision != self._hold_revision
+                or (self._handback and self.engine.target != agent_target)
                 or (still_current and not still_current())
             ):
                 return False
-            self.engine.target = target
+            self.engine.target = agent_target
             self._phase = 'active'
             self._target = self._until = None
             return True
@@ -194,17 +199,17 @@ class Task:
                 raise EngineError('task_' + self.phase)
             # An agent command prepared before a manual step may repeat it.
             # Only a fresh, successful tab inspection acknowledges the handback.
-            if self._handback and (not read or private):
+            # Inspecting another tab changes the engine target. Check before dispatch,
+            # not against the new target afterwards. Ellipsis is a non-inspect call.
+            current_read = read and not private and (
+                inspect_target is None
+                or (isinstance(inspect_target, str) and inspect_target == self.engine.target)
+            )
+            if self._handback and (not read or private or (inspect_target is not ... and not current_read)):
                 raise EngineError('inspect_after_takeover')
             if not self.lock.acquire(blocking=False):
                 raise EngineError('writer_busy')
-            # Admit the comparison atomically with the writer. Only inspect(None)
-            # or inspect(current) qualifies, not a general read, private request
-            # or tab switch. Ellipsis denotes an operation other than inspect.
-            if read and not private and (
-                inspect_target is None
-                or (isinstance(inspect_target, str) and inspect_target == self.engine.target)
-            ):
+            if current_read:
                 self._inspection_target = self.engine.target
             self._view_epoch += 1
         try:
@@ -440,7 +445,12 @@ class Task:
                 panel.follow(previous, result['target'], navigated=action != 'inspect')
             if action == 'inspect':
                 with self._state:
-                    if self._handback and self.phase == 'active' and result['target'] == self.engine.target:
+                    if (
+                        self._handback
+                        and self.phase == 'active'
+                        and self._inspection_target is not None
+                        and result['target'] == self.engine.target == self._inspection_target
+                    ):
                         result = dict(result, handback=self._handback)
                         self._handback = None
             return dict(success=True, executor='independent', **result)

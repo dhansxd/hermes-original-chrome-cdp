@@ -469,7 +469,8 @@ def register_independent(ctx, provider, *, mode=None):
                 result['next_action'] = 'inspect'
                 result['guidance'] = (
                     'No action was sent. Do not repeat the manual step. '
-                    'Call original_chrome now with action=inspect in this session.'
+                    'Call original_chrome now with action=inspect only. Read the current agent tab before switching. '
+                    'Omit target. Include session only for an existing named session.'
                 )
             elif str(error) == 'task_paused' and task is not None:
                 panel = task.panel
@@ -477,7 +478,8 @@ def register_independent(ctx, provider, *, mode=None):
                     result['next_action'] = 'monitor'
                     result['guidance'] = (
                         'The owner is using the task panel. Do not ask for another message. '
-                        'Call original_chrome now with action=monitor in this session to wait for handback.'
+                        'Call original_chrome now with action=monitor only to wait for handback. '
+                        'Include session only for an existing named session.'
                     )
         except Exception:
             result = dict(success=False, executor='independent', error='execution_unconfirmed')

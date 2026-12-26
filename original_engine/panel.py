@@ -194,7 +194,8 @@ class Panel:
             'next_action': 'inspect',
             'guidance': (
                 'The owner has returned control. Do not replay any previous action. '
-                'Call original_chrome now with action=inspect in this session to read the current page.'
+                'Call original_chrome now with action=inspect only. Read the current agent tab before switching. '
+                'Omit target. Include session only for an existing named session.'
             ),
         }
         if self.task._handback:
