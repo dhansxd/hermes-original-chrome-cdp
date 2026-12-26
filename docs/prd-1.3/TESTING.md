@@ -302,3 +302,7 @@ Dalam salinan terpisah 95f457b, satu-satunya tambahan di independent_tool.py set
 ```
 
 Jalankan catalog_inputs, main_engine untuk mode mandiri kedua model, main_selection --control dan prosedur probe_visible --reuse-model, bukan kode yang diusulkan model. Output deskripsi katalog mandiri yang diharapkan pada H3: cffd8f1d7576bfddaca5b81e87808457b0123f472f2fc8005182b63243a487a3. Salinan pengukuran bukan versi produk. [Hasil](G5.md).
+
+### T25/V35 · Pemeriksaan Undo dan Redo
+
+Ulangi private_window, private_manage_chrome, private_ui_chrome dan main_channels --interruptions seperti di atas pada ea2756e. Gunakan profil kosong dan nilai acak baru. Untuk mereproduksi temuan, ambil arsip 79da93f dan salin hanya tests/private_window.py dari ea2756e; jalankan labrun core python tests/private_window.py dalam arsip. Uji harus gagal, bukan melihat atau mencetak isi. Pada kode perbaikan jalankan juga uji visual tiga ukuran sebelum berpindah, selama tersembunyi dan setelah kembali. Tidak cukup mengatur properti value pada elemen. Pastikan peristiwa input tepercaya terjadi di kolom uji, lalu periksa setelah setiap Undo atau Redo bahwa nilai tidak muncul lagi. Angka undo_redo_checks pada main_channels adalah jumlah formulir yang diperiksa, bukan jumlah penekanan tombol.
