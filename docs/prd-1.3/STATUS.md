@@ -37,13 +37,13 @@ Checked = scope of task delivered, not full live scenario coverage. Gates are se
 - [x] **T33** Hasil situs ke lokal · [G4](G4.md)
 - [x] **T34** Rekonsiliasi hasil sekali tampil · [G4](G4.md)
 - [ ] **T35** Audit integrasi privasi · [bukti parsial](G5.md)
-- [ ] **T42** Popup lintas permukaan dan provider
+- [ ] **T42** Popup lintas permukaan dan provider · [bukti parsial](G4.md)
 - [x] **T43** Jeda nonblokir dan kontrol tugas · [G4](G4.md)
 - [ ] **T44** Tampilan langsung dan daftar tab · [bukti parsial](G4.md)
 - [ ] **T45** Take Over dan pengembalian kendali · [bukti parsial](G4.md)
 - [x] **T36** Matriks kompatibilitas · [G5](G5.md)
 - [x] **T37** Latihan migrasi dan rollback · [G5](G5.md)
 - [x] **T38** Ukur manfaat dan regresi · [G5, Flagship H3](G5.md)
-- [ ] **T39** Uji nyata terbatas
+- [ ] **T39** Uji nyata terbatas · [bukti parsial](G5.md)
 - [ ] **T40** Berkas rilis dan keputusan G5
 - [ ] **T41** Aktivasi harian dan keputusan G6

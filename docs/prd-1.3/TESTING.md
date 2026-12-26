@@ -842,3 +842,29 @@ fresh_probe core python -Bu tests/reading_panel.py "$lab/engine" --links --recon
 ```
 
 Gunakan HOME baru seperti fungsi fresh_probe di atas. Batas yang diamati: empty_swap dan rapid_swap termasuk dalam 12 kasus. Gunakan navigasi aktual ke /# dan pastikan href berakhir dengan pembatas fragmen sebelum mencoba tindakan lama. Percobaan awal dengan penetapan properti hash saja gagal menunggu pembatalan; tidak membuktikan bahwa navigasi terjadi. Pada panel, empty_relaunch_held, manual_reclaim dan verified_targets harus benar serta clicks_on_site tetap 1. Untuk mengulang kegagalan awal, gunakan arsip 711bbe9 tersendiri dan salin hanya tests/telegram_relaunch.py dari b5576dd. Periksa penanda pembuka secara terpisah meskipun kedua skenario pergantian lulus.
+
+### V41 · Pemberitahuan tanpa judul dan pengukuran V38
+
+Dengan fungsi fresh_probe di atas dan mesin terpin, jalankan dari checkout pengembangan. Dua baris terakhir diulangi untuk setiap pin H1–H4.
+
+```bash
+for t in notice_decisions_chrome heading_decisions_chrome overlays_chrome decision_chrome component_decisions_chrome frame_decisions_chrome framed_choices_chrome private_boundary_chrome private_outcome_chrome signup_chrome continuity_chrome private_chrome shadow_chrome frame_handoff_chrome owner_links_chrome late_submit_chrome measure_catalog; do
+  fresh_probe core env -u HERMES_HOME python -Bu "tests/$t.py" "$lab/engine"
+done
+for frames in 0 2; do
+  fresh_probe core env -u HERMES_HOME python -Bu tests/measure_surfaces.py --frames "$frames"
+done
+fresh_probe main python -Bu tests/main_framed_choices.py "$lab/engine"
+fresh_probe main python -Bu tests/main_framed_choices.py "$lab/engine" --eager
+```
+
+Untuk pembanding, buat arsip e0136de terpisah di lab dan salin hanya tests/notice_decisions_chrome.py dari ef36b65. Kasus pertama gagal ketika aksi halaman lolos di balik pemberitahuan. Pengukuran waktu sebelum dan sesudah memakai berkas measure_surfaces yang sama. Lihat batas perhitungan [G5](G5.md). Uji dispatcher terbaru mencakup tiga jenis permukaan. Tiap invokasi memeriksa sembilan penolakan, tiga keputusan eksplisit dan enam otomatis, sembilan laporan dan cleanup.
+
+### V39 · Berkas lokal dan eksternal
+
+```bash
+fresh_probe core env -u HERMES_HOME python -Bu tests/transfer_chrome.py "$lab/engine"
+fresh_probe core env -u HERMES_HOME python -Bu tests/public_transfer_chrome.py "$lab/engine"
+```
+
+Perintah kedua membuka formulir uji Selenium dan registri IANA melalui HTTPS di proses Chrome berbeda. Hanya nilai uji dibuat sendiri; tidak menerima opsi berkas, situs, selector atau profil. Formulir Selenium tidak dikirim. Jika jaringan, struktur tabel atau tautan berubah, catat kegagalan. Jangan menyamakan klik dengan unduhan, pemilihan berkas dengan unggahan, atau unggahan dengan publikasi. Berkas diperiksa sebelum direktori sementara ditutup; keluaran hanya berupa hitungan dan status.
