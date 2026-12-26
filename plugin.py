@@ -978,12 +978,18 @@ def register(ctx):
     provider.observation_context = observation_context
     ctx.register_browser_provider(provider)
     root = Path(__file__).parent
+    mode = ctx.get_config('execution_mode') or 'native'
     if hasattr(ctx, 'register_skill'):
-        # Hermes can defer chrome_profiles to tool search while browser_exec stays visible.
-        ctx.register_skill('chrome-profiles', root / 'skills' / 'chrome-profiles' / 'SKILL.md',
-                           description='browser_exec catalog. sign-in/sign-up 2FA passkeys CAPTCHA',
-                           frontmatter={'platforms': ['macos'],
-                                        'metadata': {'hermes': {'requires_tools': ['browser_exec']}}})
+        if mode == 'independent':
+            # Main may defer every browser tool. Its skill gates see only the direct names.
+            ctx.register_skill('chrome-profiles', root / 'skills' / 'independent' / 'chrome-profiles.md',
+                               description='If original_chrome is offered: sites, profiles and private input.',
+                               frontmatter={'platforms': ['macos']})
+        else:
+            ctx.register_skill('chrome-profiles', root / 'skills' / 'chrome-profiles' / 'SKILL.md',
+                               description='browser_exec catalog. sign-in/sign-up 2FA passkeys CAPTCHA',
+                               frontmatter={'platforms': ['macos'],
+                                            'metadata': {'hermes': {'requires_tools': ['browser_exec']}}})
 
     def profile_control(args, **context):
         return json.dumps(provider.profiles(args, **context), ensure_ascii=False)
@@ -1004,8 +1010,7 @@ def register(ctx):
                        'required': ['ticket'], 'additionalProperties': False},
     })
 
-    ctx.register_tool(name=PROFILE_TOOL, toolset='browser', handler=profile_control,
-                      check_fn=provider.is_available, schema={
+    profile_schema = {
         'name': PROFILE_TOOL,
         'description': 'Select one Chrome device for Original Chrome, and choose profiles within that device. '
                        'list_devices shows the active device. Use set_device only when the user requests a switch. '
@@ -1117,8 +1122,23 @@ def register(ctx):
                                        'chrome_profiles and browser_exec. Each agent selects its own session '
                                        'and may reuse an alias used by other agents.'},
         }},
-    })
-    register_independent(ctx, provider)
+    }
+    if mode == 'independent':
+        profile_schema['description'] = (
+            'Manage Original Chrome devices, profiles and retained windows, not web actions. '
+            'Use list_devices and list to inspect; change the device, default, selection or rules '
+            'only on request. Switching a profile closes its active session. Never switch on failure. '
+            'Use original_chrome for independent site actions, including private_input for an empty '
+            'field on HTTPS. Never send secret values in tool arguments. Keep the same session alias. '
+            'Use keep_window only on request. Resume a session from list_windows in the same conversation '
+            'with original_chrome inspect, or pass its ID to close_window when asked.'
+        )
+        profile_schema['parameters']['properties']['session']['description'] = (
+            'Use the same alias in chrome_profiles and original_chrome. Default: default.'
+        )
+    ctx.register_tool(name=PROFILE_TOOL, toolset='browser', handler=profile_control,
+                      check_fn=provider.is_available, schema=profile_schema)
+    register_independent(ctx, provider, mode=mode)
     ctx.register_hook('pre_tool_call', provider.prepare_call)
     ctx.register_hook('agent_loop_stopped', provider.stopped)
     ctx.register_hook('on_session_finalize', provider.finalize)

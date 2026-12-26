@@ -29,18 +29,17 @@ NATIVE_GUIDE = (
     'Untuk menjelajah dengan Original Chrome, nama alat selalu browser_exec. '
     'Hanya browser_exec yang menerima perintah. new_tab, goto_url, js dan wait_for_load adalah fungsi '
     'Python dalam parameter code, bukan alat. Langkah pertama hanya navigasi ke URL pengguna, tanpa langkah lain. Setelah halaman dimuat, gunakan panggilan berikutnya untuk tugas di situs. '
-    'Tulis kode Python satu baris. Masukkan alamat lengkap dari permintaan sebagai string ke goto_url. '
+    'Tab pertama sudah tersedia. Isi code dengan komentar singkat di baris pertama dan perintah Python di baris berikutnya. '
+    'Masukkan alamat lengkap dari permintaan sebagai string ke goto_url. '
     'Jika diminta tab lain, jalankan new_tab() lebih dahulu di dalam code yang sama. '
-    'Format: {"name":"browser_exec","arguments":{"code":"# perintah Python"}}. '
     'Periksa hasil sebelum melanjutkan. Jangan sertakan kredensial dalam kode atau keluaran.'
 )
 PROMPT = (
     'Jelajahi situs dengan Original Chrome. Gunakan satu alat saja untuk seluruh sesi. '
-    'Jika daftar fungsi memuat tool_search, langkah pertama adalah mencari alat ini: '
-    '{"name":"tool_search","arguments":{"queries":["original_chrome"]}}. '
-    'Lihat skema lewat tool_describe dengan names=["original_chrome"]. '
-    'Jalankan lewat tool_call dengan calls=[{"name":"original_chrome","arguments":{"action":"open","url":"https://docs.example/"}}]. '
-    'Jika alat terdaftar langsung, gunakan original_chrome. Jika tidak tersedia, berhenti dan laporkan. '
+    'Panggil original_chrome langsung jika terdaftar sebagai fungsi. Jika ada di katalog, gunakan '
+    'tool_describe dengan names=["original_chrome"] bila perlu skema. Gunakan tool_search hanya jika nama belum ditemukan. '
+    'Panggilan katalog lewat tool_call memakai argumen {"calls":[{"name":"original_chrome","arguments":{"action":"open","url":"URL"}}]}. '
+    'Jika tidak tersedia, berhenti dan laporkan. '
     'Salin URL asli secara persis, jangan gunakan alamat contoh. Gunakan action=new_tab jika diminta tab lain. '
     'Langkah navigasi hanya menyertakan action dan url. Tunggu hasilnya. Tombol, laporan dan pencarian ditangani dalam panggilan berikutnya. '
     'Untuk halaman yang sudah terbuka gunakan inspect, lalu capabilities. Gunakan act dengan origin, '
@@ -225,7 +224,7 @@ def runtime(ctx):
     return Distribution(root)
 
 
-def register_independent(ctx, provider):
+def register_independent(ctx, provider, *, mode=None):
     def setup(parser):
         parser.add_argument('operation', choices=['install', 'status', 'rebuild', 'rollback'])
         parser.add_argument('--wheelhouse', type=Path, help='Offline pinned wheels only')
@@ -278,7 +277,8 @@ def register_independent(ctx, provider):
         'original-chrome-scope', 'Review one installed site operation', scope_options, scope_action
     )
 
-    mode = ctx.get_config('execution_mode')
+    if mode is None:
+        mode = ctx.get_config('execution_mode')
 
     def instructions(info):
         from hermes_cli.config import load_config_readonly
