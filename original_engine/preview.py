@@ -363,6 +363,7 @@ def _ticket(control, owner, revision):
         or control.expired
         or task.panel is not panel
         or not panel.live
+        or panel.binding_lost
         or panel.status != 'waiting'
         or revision != panel.seq
         or task.lock.locked()

@@ -91,6 +91,7 @@ class Panel:
         self.slots = {}
         self.selected = 0
         self.seq = 0
+        self.binding_lost = False
         self.target = task.engine.target
         with task._state:
             if (
@@ -250,11 +251,29 @@ class Panel:
         # Disconnection never releases a pause, activates a tab or replays an action.
 
     def view(self):
+        with self.lock:
+            relay = self.task.engine.relay
+            # The socket and owned target IDs can outlive their admitted profile.
+            # Do not hold the relay event lock during the device/metadata check.
+            try:
+                relay.check_device()
+                lost = False
+            except (RuntimeError, OSError, ValueError, KeyError, TypeError):
+                lost = True
+            if lost != self.binding_lost:
+                self.binding_lost = lost
+                self.seq += 1
+                if self.controller:
+                    self.controller.offer = None
+            return self._view(relay)
+
+    def _view(self, relay):
         task = self.task
-        relay = task.engine.relay
-        with self.lock, task._state, relay.lock:
+        with task._state, relay.lock:
             connected = (
-                not relay.disconnected
+                not self.binding_lost
+                and relay is task.engine.relay
+                and not relay.disconnected
                 and not relay.closed
                 and self.target == task.engine.target
                 and self.target in relay.owned_pages
@@ -325,9 +344,9 @@ class Panel:
                     and not ids - ordinary
                     and any(t['view'] for t in tabs)
                 ),
-                changed=bool(self.change_slot),
-                change_slot=self.change_slot,
-                followed=self.followed,
+                changed=connected and bool(self.change_slot),
+                change_slot=self.change_slot if connected else 0,
+                followed=connected and self.followed,
                 remaining=max(0, math.ceil(self.deadline - task.clock())),
                 tabs=sorted(tabs, key=lambda t: t['slot']),
                 selection_lost=bool(self.selected and not any(t['view'] for t in tabs)),
@@ -372,6 +391,8 @@ class Panel:
                 task.stop()
                 self.close()
                 return 'stopped'
+            if self.binding_lost and action in ('resume', 'takeover', 'select'):
+                return 'reconcile'
             if action == 'select':
                 slot = value.get('slot')
                 if type(slot) is not int or not any(item['slot'] == slot for item in self.view()['tabs']):
@@ -442,6 +463,7 @@ class Panel:
                         or controller is None
                         or controller is not self.controller
                         or self.view()['selection_lost']
+                        or self.binding_lost
                         or not _native_ready(relay, self.target)
                         or not ready(task, self.target)
                     ):
@@ -454,6 +476,8 @@ class Panel:
                     identity = checkpoint(task, self.target, returning=True, allow_frames=True)
                     if not identity or identity != task._pause_identity:
                         return 'reconcile'
+                # A native surface check or checkpoint can overlap a profile change.
+                relay.check_device()
             except Exception:
                 return 'reconcile'
             # The inventory query may have overlapped a dialog, child or disconnect.

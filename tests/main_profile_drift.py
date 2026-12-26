@@ -128,10 +128,21 @@ def run(runtime):
                         with different_profile(lab):
                             hidden = post(access, 'preview', revision=1) == 'hidden'
                             refused = post(access, 'resume', revision=1) == 'reconcile'
-                            print(json.dumps({'preview_hidden': hidden, 'resume_refused': refused}))
+                            lost = json.loads(post(access, 'status'))
+                            offline = not lost['connected'] and not lost['tabs'] and lost['private']
+                            print(
+                                json.dumps(
+                                    {'preview_hidden': hidden, 'resume_refused': refused, 'offline': offline}
+                                )
+                            )
+                            assert offline and lost['attention'] == 'disconnected'
                         assert hidden and refused and task.phase == 'paused'
                         assert post(access, 'resume', revision=1) == 'stale'
-                        assert post(access, 'resume', revision=2) == 'resumed'
+                        current = json.loads(post(access, 'status'))
+                        assert current['connected'] and len(current['tabs']) == 1
+                        assert current['phase'] == 'paused' and current['revision'] > lost['revision']
+                        assert post(access, 'resume', revision=lost['revision']) == 'stale'
+                        assert post(access, 'resume', revision=current['revision']) == 'resumed'
                         assert ask('inspect')['target'] == target
                         assert relay.owned_pages == {target}
                         assert post(access, 'cancel') == 'closed'
@@ -185,7 +196,7 @@ def run(runtime):
                         json.dumps(
                             {
                                 'signed_checks': 2,
-                                'stale_resume': 1,
+                                'stale_resume': 2,
                                 'same_target': True,
                                 'form_retired': True,
                                 'inputs': 0,

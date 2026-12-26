@@ -524,6 +524,42 @@ class ReadingTests(unittest.TestCase):
         self.assertTrue(self.panel.view()['selection_lost'])
         self.assertEqual(self.task.phase, 'paused')
 
+    def test_lost_binding_retires_tabs_and_offer_until_a_new_verified_status(self):
+        self.take()
+        data = self.offer()
+        self.relay.check_device.side_effect = RuntimeError('unavailable /sensitive/location')
+        status = self.command('status')
+        self.assertNotIn('sensitive', status)
+        lost = json.loads(status)
+        self.assertFalse(lost['connected'] or lost['tabs'] or lost['may_take'])
+        self.assertTrue(lost['private'])
+        self.assertEqual(lost['attention'], 'disconnected')
+        self.assertGreater(lost['revision'], data['revision'])
+        self.assertEqual(self.command('status'), status)
+        self.assertIsNone(self.ctl.offer)
+        self.relay.check_device.side_effect = None
+        self.assertEqual(self.command('preview'), 'hidden')
+        self.assertEqual(self.command('resume'), 'reconcile')
+        fresh = json.loads(self.command('status'))
+        self.assertTrue(fresh['connected'] and fresh['tabs'])
+        self.assertEqual(fresh['phase'], 'paused')
+        self.assertEqual(self.step(data), 'stale')
+        self.assertEqual(self.ctl.receive('42', 'resume', {'revision': lost['revision']}), 'stale')
+        self.assertFalse(self.seen)
+        self.assertEqual(self.command('resume'), 'resumed')
+
+    def test_binding_lost_at_surface_probe_cannot_return_writer(self):
+        self.take()
+
+        def drift(_target):
+            self.relay.check_device.side_effect = RuntimeError('location changed')
+
+        with patch.object(self.task.engine.surface, 'check', side_effect=drift):
+            self.assertEqual(self.command('resume'), 'reconcile')
+        self.assertEqual(self.task.phase, 'paused')
+        self.assertTrue(self.ctl.reading)
+        self.assertEqual(self.command('stop'), 'stopped')
+
     def test_final_binding_change_does_not_record_or_dispatch_a_view(self):
         self.take()
         data = self.offer()
