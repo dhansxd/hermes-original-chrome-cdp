@@ -9,7 +9,7 @@ import json
 import secrets
 import threading
 import time
-from contextlib import ExitStack
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
@@ -147,7 +147,8 @@ def exercise(app, identity, lab, case):
         app.launches.drop(identity.start)
 
 
-def run():
+@contextmanager
+def mini_lab(*, after_close=None):
     with ExitStack() as stack:
         identity = PrivateIdentity()
         identity.setUp()
@@ -156,13 +157,18 @@ def run():
         _, pin = stack.enter_context(local_tls(export=pem))
         app = MiniApp(settings(pem))
         stack.callback(app.close)
-        lab = stack.enter_context(browser(local_cert_pin=pin))
+        lab = stack.enter_context(browser(local_cert_pin=pin, after_close=after_close))
         stack.enter_context(
             patch(
                 'original_engine.telegram_private.verify',
                 side_effect=lambda s, b, n: verify(s, b, n, public_key=identity.public),
             )
         )
+        yield app, identity, lab
+
+
+def run():
+    with mini_lab() as (app, identity, lab):
         cases = ['mobile', 'desktop', 'overlap', 'late', 'changed', 'expired', 'opening']
         for case in cases:
             exercise(app, identity, lab, case)

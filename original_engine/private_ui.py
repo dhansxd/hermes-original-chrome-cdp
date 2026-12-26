@@ -103,7 +103,19 @@ stroke-width="2" aria-hidden="true"><rect x="4" y="10" width="16" height="12" rx
 </div></form>
 </main>
 <script nonce="NONCE">
-(async()=>{
+(()=>{
+ // Telegram may park its WebView while the page itself is still visible.
+ // A visible event from one source cannot release a hold from another.
+ let hostHidden=false, frozen=false, visibility=()=>{}, retire=()=>{};
+ const hidden=()=>document.hidden||hostHidden||frozen||!!location.hash;
+ document.addEventListener('visibilitychange',()=>visibility());
+ document.addEventListener('freeze',()=>{frozen=true;visibility()});
+ document.addEventListener('resume',()=>{frozen=false;visibility()});
+ __LAUNCH__
+
+ // Each launch owns a separate DOM, grant, timer set and response handlers.
+ // Only the visibility holds live as long as the containing document.
+ async function render(key){
  const form=document.querySelector('form');
  let field=document.querySelector('input');
  const blank=field.cloneNode(false);
@@ -117,15 +129,7 @@ stroke-width="2" aria-hidden="true"><rect x="4" y="10" width="16" height="12" rx
  const scope=document.getElementById('scope'), heading=document.querySelector('h1');
  const details=document.querySelector('dl'), clock=document.querySelector('time');
  let approval=null;
- // Telegram may park its WebView while the page itself is still visible.
- // A visible event from one source cannot release a hold from another.
- let hostHidden=false, frozen=false, visibility=conceal;
- const hidden=()=>document.hidden||hostHidden||frozen;
- document.addEventListener('visibilitychange',()=>visibility());
- document.addEventListener('freeze',()=>{frozen=true;visibility()});
- document.addEventListener('resume',()=>{frozen=false;visibility()});
- __LAUNCH__
- history.replaceState(null,'','/');
+ visibility=conceal;
  function remaining(s){
    clock.hidden=false;
    clock.classList.toggle('urgent',s<=30);
@@ -153,14 +157,18 @@ stroke-width="2" aria-hidden="true"><rect x="4" y="10" width="16" height="12" rx
      return await response.text();
    }finally{clearTimeout(timer)}
  }
- let d, departed=false;
- const depart=()=>{departed=true;conceal();scope.textContent='Formulir ditutup.'};
- addEventListener('pagehide',depart);
+ let d, departed=false, leave=()=>{};
+ const events=new AbortController();
+ const listen=(name,handler)=>addEventListener(name,handler,{signal:events.signal});
+ retire=()=>{
+    if(departed)return;
+    departed=true;events.abort();leave();clear();
+    scope.textContent='Formulir ditutup.';
+ };
+ listen('pagehide',retire);
+ if(!key){clear();scope.textContent='Permintaan tidak tersedia.';return}
  try{d=JSON.parse(await send('describe'))}
  catch{clear();scope.textContent='Permintaan tidak tersedia. Periksa koneksi ke Mac atau minta formulir baru.';return}
- finally{
-    removeEventListener('pagehide',depart);
- }
  if(!d.access){clear();scope.textContent='Permintaan tidak tersedia.';return}
  key=d.access;delete d.access;
  if(departed){
@@ -252,11 +260,12 @@ stroke-width="2" aria-hidden="true"><rect x="4" y="10" width="16" height="12" rx
    finally{polling=false}
  },1500);
  visibility=()=>hidden()?suspend():restore();
- addEventListener('offline',()=>{suspend();restore()});
- addEventListener('pagehide',()=>{
+ listen('offline',()=>{suspend();restore()});
+ leave=()=>{
+   clearInterval(check);
    if(active)send('cancel',undefined,true).catch(()=>{});
    close('Formulir ditutup.');
- });
+ };
  if(d.manage){
    button('manage').onclick=()=>{if(usable()&&!changing)show('manage')};
    for(const action of ['prepare_update','prepare_delete','back'])button(action).onclick=async()=>{
@@ -304,10 +313,11 @@ stroke-width="2" aria-hidden="true"><rect x="4" y="10" width="16" height="12" rx
  // A link can be opened long after issuance. Check the live destination before
  // the first display too, not just when returning from a hidden tab.
  suspend();restore();
+ }
 })();
 </script></body></html>"""
 
-_MINI_LAUNCH = """let key=new URLSearchParams(location.hash.slice(1)).get('tgWebAppData')||'';
+_MINI_LAUNCH = """const pristine=document.querySelector('main').cloneNode(true);
 // Native Mini App callbacks carry only visibility here, never actions or identity.
 function hostEvent(type,data){
  if(type!=='visibility_changed'||typeof data?.is_visible!=='boolean')return;
@@ -321,12 +331,32 @@ window.Telegram.WebView.receiveEvent=hostEvent;
 window.TelegramGameProxy=window.TelegramGameProxy||{};
 window.TelegramGameProxy.receiveEvent=hostEvent;
 window.TelegramGameProxy_receiveEvent=hostEvent;
-addEventListener('hashchange',()=>{
- if(new URLSearchParams(location.hash.slice(1)).has('tgWebAppData')){
-   if(key)send('cancel',undefined,true).catch(()=>{});
-   clear();location.reload();
+// Outer launch parameters are not identity. A conflicting destination or
+// ambiguous payload must not claim even an otherwise valid signed request.
+function launchData(fragment,query){
+ const data=fragment.getAll('tgWebAppData');
+ if(data.length!==1||query.has('tgWebAppData'))return '';
+ const start=new URLSearchParams(data[0]).getAll('start_param');
+ if(start.length!==1||!start[0])return '';
+ for(const params of [fragment,query]){
+   const hints=params.getAll('tgWebAppStartParam');
+   if(hints.length&&(hints.length!==1||hints[0]!==start[0]))return '';
  }
-});"""
+ return data[0];
+}
+function openMini(){
+ let raw='';
+ try{
+   const fragment=new URLSearchParams(location.hash.slice(1)), query=new URLSearchParams(location.search);
+   history.replaceState(null,'','/');
+   raw=launchData(fragment,query);
+ }catch{} // Even if the host refuses history updates, retire the old view.
+ retire();
+ document.querySelector('main').replaceWith(pristine.cloneNode(true));
+ render(raw);
+}
+addEventListener('hashchange',()=>{if(location.hash)openMini()});
+openMini();"""
 
 _PANEL = """if(d.panel){
  const box=document.createElement('section');
@@ -536,20 +566,28 @@ _PANEL = """if(d.panel){
    hideView();
    if(!hidden())refresh();
  };
- addEventListener('offline',disconnected);
- addEventListener('online',()=>{if(recoverUntil)refresh()});
- addEventListener('pagehide',()=>{
+ listen('offline',disconnected);
+ listen('online',()=>{if(recoverUntil)refresh()});
+ let pollTimer;
+ leave=()=>{
+   clearInterval(pollTimer);
    if(!ended)send('cancel',undefined,true).catch(()=>{});
    finish('Panel ditutup.');
- });
- await refresh();const timer=setInterval(()=>ended?clearInterval(timer):refresh(),1200);
+ };
+ await refresh();
+ if(!ended)pollTimer=setInterval(()=>ended?clearInterval(pollTimer):refresh(),1200);
  return;
 }"""
 
-_LOCAL_LAUNCH = """let key=location.hash.slice(1);
-if(Object.hasOwn(window,'__ocFormTicket')){
+_LOCAL_LAUNCH = """{
+ let key=location.hash.slice(1);
+ if(Object.hasOwn(window,'__ocFormTicket')){
    key=window.__ocFormTicket;delete window.__ocFormTicket;
    document.body.classList.add('desktop');
+ }
+ try{history.replaceState(null,'','/')}catch{key=''}
+ render(key);
+ key='';
 }"""
 
 LOCAL_PAGE = _SHELL.replace('__LAUNCH__', _LOCAL_LAUNCH).replace('__PANEL__', '')

@@ -32,6 +32,7 @@ from native_host import Task, test_host
 from private_chrome import local_tls
 from private_outcome_chrome import Site
 from private_window import covered, edit_test_marker, no_old_edits, wait
+from telegram_visibility import CLEARED, signal as host_visibility
 from test_private_identity import PrivateIdentity
 from gateway.plugin_messages import bind_live_source
 from gateway.session_context import set_session_vars, clear_session_vars
@@ -353,7 +354,13 @@ def run(runtime, local_model=(), *, interruptions=False, exports=False, ephemera
                                     edit_test_marker(lab, ui, js, old)
                                     pending = task.pending
                                     deadline = pending.deadline
+                                    if name == 'telegram':
+                                        host_visibility(js, False)
+                                        assert js('!document.hidden') and js(CLEARED)
                                     with covered(lab, pane, ui, js, freeze=name == 'telegram'):
+                                        if name == 'telegram':
+                                            host_visibility(js, True)
+                                            assert js(CLEARED)
                                         assert not job.done() and pending.status == 'waiting'
                                         assert (
                                             task.engine.relay.private_phase and not task.engine.relay.clients
