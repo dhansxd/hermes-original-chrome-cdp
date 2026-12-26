@@ -57,7 +57,7 @@ figure{margin:16px 0;border:1px solid var(--edge);border-radius:14px;overflow:hi
 figcaption{padding:9px 12px;font-size:13px;font-weight:600}
 canvas{display:block;width:100%;max-height:45vh;object-fit:contain;background:var(--bg)}
 figure p{padding:8px 12px;font-size:12px;margin:0}
-.watch{padding:16px}
+.watch{padding:16px;align-self:flex-start}
 .watch h1{font-size:21px;margin-top:10px}
 .watch dl{margin:12px 0;padding:9px 12px}
 .watch dl>div+div{margin-top:2px}
@@ -108,6 +108,24 @@ stroke-width="2" aria-hidden="true"><rect x="4" y="10" width="16" height="12" rx
  // A visible event from one source cannot release a hold from another.
  let hostHidden=false, frozen=false, visibility=()=>{}, retire=()=>{};
  const hidden=()=>document.hidden||hostHidden||frozen||!!location.hash;
+ // A WebView can synthesize a click at the release position after the
+ // original button has been replaced. Never transfer that gesture to a
+ // newer offer, task or form. Keyboard activation has no pointer count.
+ let pressed=null;
+ const disarm=()=>{pressed=null};
+ const buttonAt=e=>e.target.closest?.('button');
+ document.addEventListener('pointerdown',e=>{
+   pressed=e.isPrimary&&e.button===0&&!hidden()?buttonAt(e):null;
+ },true);
+ document.addEventListener('pointercancel',disarm,true);
+ document.addEventListener('click',e=>{
+   const start=pressed, end=buttonAt(e);
+   disarm();
+   if(end&&e.detail>0&&(start!==end||hidden())){
+     e.preventDefault();
+     e.stopImmediatePropagation();
+   }
+ },true);
  document.addEventListener('visibilitychange',()=>visibility());
  document.addEventListener('freeze',()=>{frozen=true;visibility()});
  document.addEventListener('resume',()=>{frozen=false;visibility()});
@@ -136,6 +154,8 @@ stroke-width="2" aria-hidden="true"><rect x="4" y="10" width="16" height="12" rx
    clock.textContent=Math.floor(s/60)+':'+String(s%60).padStart(2,'0');
  }
  function conceal(){
+   // A retired claim can still finish after the next view is mounted.
+   if(form.isConnected)disarm();
    resetField(); approval=null; form.hidden=true;
    details.replaceChildren(); details.hidden=true; clock.hidden=true;
  }
@@ -186,7 +206,7 @@ stroke-width="2" aria-hidden="true"><rect x="4" y="10" width="16" height="12" rx
  const first=['use',...['save','stored','generate','manage'].filter(a=>d[a])];
  let stage='input',changing=false;
  function show(where){
-   stage=where;
+   disarm();stage=where;
    const actions=where==='input'?first:
      where==='manage'?['prepare_update','prepare_delete','back']:[where,'back'];
    for(const el of form.querySelectorAll('button')){
@@ -385,7 +405,9 @@ _PANEL = """if(d.panel){
    heading.textContent='Pantau Chrome';
    canvas.setAttribute('role','img');
    canvas.setAttribute('aria-label','Tata letak tab, tanpa isi privat');
-   figure.append(caption,canvas,reader,note);box.before(figure);
+   // Preview size and arrival are asynchronous. Keep task controls above
+   // it so that rendering or hiding a frame cannot move Resume or Stop.
+   figure.append(caption,canvas,reader,note);box.after(figure);
  }
  function wipe(message=''){
    paintVersion++;previewing=false;source='';erase(message);
@@ -460,7 +482,7 @@ _PANEL = """if(d.panel){
  }
  wipe();
  function hideView(){
-    wipe();
+    disarm();wipe();
     viewEpoch++;polling=false;snapshot='';notice='';
     box.replaceChildren(); details.replaceChildren(); details.hidden=true; clock.hidden=true;
     scope.textContent='Menunggu status terbaru…';

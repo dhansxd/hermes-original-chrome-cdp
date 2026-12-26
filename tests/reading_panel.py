@@ -31,7 +31,7 @@ from original_engine.task import Identity, Task
 from original_engine.telegram_private import MiniHandler, verify
 
 
-def run(runtime, links=False, reconnect=False):
+def run(runtime, links=False, reconnect=False, gestures=False):
     if not __debug__ or os.environ.get('OC_DISPOSABLE_TEST') != 'yes':
         raise RuntimeError('requires disposable host')
     auth = PrivateIdentity()
@@ -97,8 +97,13 @@ def run(runtime, links=False, reconnect=False):
                     reply = wire.call('Runtime.evaluate', dict(expression=source, returnByValue=True), sid)
                     return reply.get('result', {}).get('value')
 
+                touch = None
+
                 def choose(selector):
                     wait(lambda: js('!!document.querySelector(' + json.dumps(selector) + ')'))
+                    if touch:
+                        touch.tap(selector)
+                        return
                     assert js(
                         '(()=>{const b=document.querySelector('
                         + json.dumps(selector)
@@ -151,6 +156,11 @@ def run(runtime, links=False, reconnect=False):
                 else:
                     raise AssertionError('second controller admitted')
                 assert ctl is panel.controller
+                if gestures:
+                    from telegram_gestures import panel_gestures
+
+                    touch = panel_gestures(wire.call, sid, js, selected, ctl)
+                    assert task.phase == 'paused' and panel.selected == slot and panel.view()['takeover']
                 if reconnect:
                     js("window.oldExpand=document.querySelector('[data-kind=expand]');void 0")
                     signal(js, False)
@@ -361,6 +371,8 @@ def run(runtime, links=False, reconnect=False):
                     )
                 )
                 assert not channels._app.launches.pending
+                if touch:
+                    assert js('presses.blocked===2 && presses.start===presses.end && presses.click===presses.end')
                 assert first.close() and lab.pages() == private | other.owned_pages
                 assert peer.perform('inspect')['success']
                 print(
@@ -376,6 +388,7 @@ def run(runtime, links=False, reconnect=False):
                             network_loss='paused',
                             transient_recovery=reconnect,
                             telegram_visibility=reconnect,
+                            trusted_touch=js('presses') if touch else None,
                             lost_step_reply=reconnect,
                             manual_reclaim=True,
                             peer_active=True,
@@ -395,4 +408,9 @@ def run(runtime, links=False, reconnect=False):
 
 
 if __name__ == '__main__':
-    run(Path(sys.argv[1]).resolve(), '--links' in sys.argv[2:], '--reconnect' in sys.argv[2:])
+    run(
+        Path(sys.argv[1]).resolve(),
+        '--links' in sys.argv[2:],
+        '--reconnect' in sys.argv[2:],
+        '--gestures' in sys.argv[2:],
+    )
