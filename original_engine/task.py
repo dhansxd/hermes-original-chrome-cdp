@@ -80,6 +80,9 @@ class Task:
             raise EngineError('dialog_pending')
         if self.popup():
             raise EngineError('child_pending')
+        interruption = self.engine.surface.check(self.engine.target)
+        if interruption:
+            raise EngineError(interruption)
 
     def hold(self, reason, *, target=None, ttl=None):
         with self._state:
@@ -187,6 +190,7 @@ class Task:
                 old.close()
                 fresh = Harness(old.python, old.relay, timeout=old.timeout, dialog_wait=old.dialog_wait)
                 fresh.target = old.target
+                fresh.surface = old.surface
                 with self._state:
                     if self.phase != 'unconfirmed':
                         raise EngineError('task_cancelled')
@@ -251,6 +255,9 @@ class Task:
                     self.engine.__enter__()
                 if action == 'act':
                     result = self.router.run(Intent.parse(intent), active=self._active)
+                    interruption = self.engine.surface.check(self.engine.target)
+                    if interruption:
+                        result['interruption'] = interruption
                     if result.get('status') == 'verified' and not self._active():
                         result['status'] = 'unconfirmed'
                 elif action == 'capabilities':
@@ -330,7 +337,12 @@ class Task:
                 self._tabs.add(self.engine.target)
                 result = self.engine.navigate(url, new=create)
                 self._tabs.add(result['target'])
-                if result['state'].get('interruption') and self.router.dialog_preferences and self._active():
+                interruption = self.engine.surface.check(result['target'])
+                if interruption:
+                    result['state']['interruption'] = interruption
+                elif (
+                    result['state'].get('interruption') and self.router.dialog_preferences and self._active()
+                ):
                     # Navigation is complete, but page activity must wait until all choices have proof.
                     try:
                         decisions += self.router.decisions.prioritize(

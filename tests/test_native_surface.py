@@ -1,0 +1,127 @@
+import sys
+import unittest
+from operator import eq
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from original_engine import native_surface as native
+
+
+class Surface(unittest.TestCase):
+    def setUp(self):
+        self.enterContext(patch.object(native.sys, 'platform', 'darwin'))
+        self.reader = self.enterContext(patch.object(native, '_reader'))
+        self.alive = self.enterContext(patch.object(native, '_same_process', return_value=True))
+        self.relay = SimpleNamespace(
+            closed=False,
+            disconnected=False,
+            desktop=None,
+            identity=dict(pid=8, started=42),
+            owned_pages={'tab', 'other'},
+            wire=Mock(),
+        )
+        self.frame = dict(windowId=2, bounds=dict(left=10, top=20, width=500, height=700))
+        self.relay.wire.call.return_value = self.frame
+        self.observer = native.NativeSurface(self.relay)
+        self.ax = self.reader.return_value
+        self.ax.trusted.return_value = True
+        self.ax.control_pid.return_value = 8
+        self.ax.roots.return_value = ['root', 'peer']
+        self.ax.cf.CFEqual.side_effect = eq
+        self.ax.geometry.side_effect = lambda node: (10 if node == 'root' else 30, 20, 500, 700)
+        self.roles = {
+            'root': 'AXWindow',
+            'peer': 'AXWindow',
+            'web': 'AXWebArea',
+            'passive': 'AXStaticText',
+            'group': 'AXGroup',
+            'dialog': 'AXPopover',
+        }
+        self.tree = {'root': ['group', 'web'], 'group': ['passive']}
+        self.ax.children.side_effect = self.tree.__getitem__
+        self.attrs = []
+
+        def read(node, attr):
+            self.attrs.append((node, attr))
+            if attr == 'AXSubrole':
+                return 'AXStandardWindow' if node in ('root', 'peer') else ''
+            if attr == 'AXRole':
+                return self.roles[node]
+            raise AssertionError('unexpected AX string access')
+
+        self.ax.text.side_effect = read
+        self.ax.attr.return_value = None
+
+    def probe(self):
+        return self.observer.check('tab')
+
+    def test_only_structural_attributes_of_own_window(self):
+        self.assertIsNone(self.probe())
+        self.assertEqual({call.args[0] for call in self.ax.children.call_args_list}, {'root', 'group'})
+        self.assertEqual({name for node, name in self.attrs if node == 'peer'}, {'AXSubrole'})
+        self.assertEqual({name for node, name in self.attrs if node == 'web'}, {'AXRole'})
+        self.assertEqual(
+            {call.args for call in self.ax.attr.call_args_list}, {('root', 'AXFocused'), ('root', 'AXMain')}
+        )
+        self.assertEqual(
+            {call.args[0] for call in self.relay.wire.call.call_args_list}, {'Browser.getWindowForTarget'}
+        )
+        self.ax.clear.assert_called_once()
+
+    def test_hold_does_not_follow_a_tab_or_process(self):
+        self.tree['group'] = ['dialog']
+        self.assertEqual(self.probe(), 'native_dialog_pending')
+        self.tree['group'] = []
+        self.assertEqual(self.observer.check('other'), 'native_surface_unverified')
+        self.relay.identity['started'] = 22
+        self.assertEqual(self.probe(), 'native_surface_unverified')
+        self.relay.identity['started'] = 42
+        self.frame['windowId'] = 6
+        self.assertEqual(self.probe(), 'native_surface_unverified')
+        self.frame['windowId'] = 2
+        self.assertIsNone(self.probe())
+        self.assertIsNone(self.observer.held)
+
+    def test_changed_focus_geometry_and_pid_are_not_clean(self):
+        self.ax.attr.side_effect = [True, True, True, False]
+        self.assertEqual(self.probe(), 'native_surface_unverified')
+        self.ax.attr.side_effect = None
+        self.relay.wire.call.side_effect = [self.frame, dict(self.frame, windowId=4)]
+        self.assertEqual(self.probe(), 'native_surface_unverified')
+        self.relay.wire.call.side_effect = None
+        self.ax.control_pid.return_value = 9
+        self.assertEqual(self.probe(), 'native_surface_unverified')
+        self.assertEqual(self.ax.clear.call_count, 3)
+
+    def test_malformed_and_unavailable_tree_never_clears_a_hold(self):
+        self.tree['group'] = ['dialog']
+        self.assertEqual(self.probe(), 'native_dialog_pending')
+        self.ax.trusted.return_value = False
+        self.assertEqual(self.probe(), 'native_surface_unverified')
+        self.ax.trusted.return_value = True
+        self.tree['group'] = ['group']
+        self.assertEqual(self.probe(), 'native_surface_unverified')
+        self.tree['group'] = ['passive'] * 200
+        self.assertEqual(self.probe(), 'native_surface_unverified')
+        self.ax.children.side_effect = RuntimeError('private diagnostics')
+        self.assertEqual(self.probe(), 'native_surface_unverified')
+        self.assertIsNotNone(self.observer.held)
+        self.assertEqual(self.ax.clear.call_count, 5)
+
+    def test_out_of_scope_and_stale_process_never_read_accessibility(self):
+        self.relay.desktop = object()
+        self.assertIsNone(self.probe())
+        self.relay.desktop = None
+        self.assertEqual(self.observer.check('unowned'), 'native_surface_unverified')
+        self.alive.return_value = False
+        self.assertEqual(self.probe(), 'native_surface_unverified')
+        self.reader.assert_not_called()
+        self.relay.wire.call.assert_not_called()
+
+    def test_in_flight_result_cannot_be_borrowed(self):
+        with self.observer.lock:
+            self.assertEqual(self.probe(), 'native_surface_unverified')
+            self.reader.assert_not_called()
+        self.assertIsNone(self.probe())

@@ -127,3 +127,7 @@ Dalam shell Bash lab di atas, gunakan `labrun core python tests/keychain_chrome.
 Jalankan `labrun core python tests/receipt_keychain_chrome.py "$lab/engine"` di lab macOS yang sama. Diharapkan 6 penolakan, 5 permintaan tulis untuk 5 niat, 5 reload, 1 referensi baru tervalidasi, 0 duplikat. Uji putus koneksi bukan pengganti penghentian paksa: jalankan juga `labrun core python tests/receipt_restart.py` (8 kill pada pekerja uji, 16 pemeriksaan, backend memori).
 
 Untuk penghubung Main, jalankan `labrun main python tests/main_receipt.py "$lab/engine"` (fungsi **labrun**, bukan pembungkus main yang menyetel HERMES_HOME). Jalankan pada masing-masing pin host dengan direktori lab baru. Memakai plugin dimuat oleh Main, tidak memasang ke profil pengguna. Ekspektasi: 9 penolakan, satu penyerahan, satu rekonsiliasi, tidak ada perintah pembuatan rahasia pada skema original_chrome.
+
+### T42 · Pohon native tanpa jendela desktop
+
+Di lab macOS, `labrun core python tests/native_surface_chrome.py "$lab/engine"`. Memerlukan clang/AppKit dan akses AX yang **sudah ada**. Tidak meminta izin baru. File tests/ax_surface.m dikompilasi di direktori temporer dan dijalankan sebagai proses nonaktif tanpa NSWindow. Hanya memakai referensi AX uji dan Chrome dengan profil baru. Harapan: 6 penolakan, 2 Resume ditolak, 1 permintaan notifikasi ditolak oleh Chrome headless, 0 klik di balik overlay dan 0 replay. Bukan uji dialog Chrome berjendela. Ulangi pula modal_chrome, decision_chrome, overlays_chrome, continuity_chrome dan private_boundary_chrome untuk kedua sisi interupsi.

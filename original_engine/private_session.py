@@ -117,6 +117,7 @@ def private_page(task, *, destination=None, recheck=False, leave=False):
                     if task._phase != 'stopped' and not relay.closed:
                         fresh = Harness(old.python, relay, timeout=old.timeout, dialog_wait=old.dialog_wait)
                         fresh.target = target
+                        fresh.surface = old.surface
                         task.engine = task.router.engine = fresh
                 except EngineError:
                     task._phase = 'stopped'
@@ -160,6 +161,7 @@ def leave_private(task, url):
             raise EngineError('dialog_pending')
         if frame()['loaderId'] != previous['loaderId'] or task.popup():
             raise EngineError('private_pending')
+        task.guard()
         try:
             nav = call('Page.navigate', dict(url=url, frameId=previous['id']))
             loader = nav.get('loaderId')
@@ -180,7 +182,12 @@ def leave_private(task, url):
                     and not doc.get('unreachableUrl')
                 ):
                     state = examine(doc, _FRESH)
-                    if isinstance(state, dict) and state.get('ready') == 'complete' and not task.popup():
+                    if (
+                        isinstance(state, dict)
+                        and state.get('ready') == 'complete'
+                        and not task.popup()
+                        and not task.engine.surface.check(target)
+                    ):
                         last = frame()
                         with task._state, relay.lock:
                             if (

@@ -124,13 +124,14 @@ class Panel:
                 not connected
                 or relay.private_phase
                 or bool(relay.dialog_sessions)
+                or bool(task.engine.surface.status)
                 or getattr(relay, 'private_residue', False) is True
             )
             ordinary = task._tabs or {self.target}
             phase = task.phase
             if not connected:
                 attention = 'disconnected'
-            elif relay.dialog_sessions:
+            elif relay.dialog_sessions or task.engine.surface.status:
                 attention = 'dialog_pending'
             elif ids - ordinary:
                 attention = 'child_pending'
@@ -220,7 +221,7 @@ class Panel:
                 return 'reconcile'
             try:
                 relay.check_device()
-                if task.popup():
+                if task.popup() or task.engine.surface.check(self.target):
                     return 'reconcile'
             except Exception:
                 return 'reconcile'

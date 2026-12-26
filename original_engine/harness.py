@@ -12,6 +12,7 @@ import time
 from pathlib import Path
 
 from .fixed import ACTIONS, FixedClient
+from .native_surface import NativeSurface
 
 
 class EngineError(RuntimeError):
@@ -59,6 +60,7 @@ class Harness:
         if not self.python.is_absolute() or not self.python.is_file():
             raise EngineError('engine_not_installed')
         self.relay = relay
+        self.surface = NativeSurface(relay)
         self.timeout = timeout
         self.dialog_wait = dialog_wait
         self.lock = threading.RLock()
@@ -148,7 +150,12 @@ class Harness:
         """Require a live browser task queue, not just a matching ID in the inventory."""
         self._check(target)
         relay = self.relay
-        if self.aborted.is_set() or relay.dialog_sessions or relay.private_phase:
+        if (
+            self.aborted.is_set()
+            or relay.dialog_sessions
+            or relay.private_phase
+            or self.surface.check(target)
+        ):
             return False
         wire = relay.wire
         try:
@@ -264,6 +271,18 @@ class Harness:
                 raise EngineError('dialog_pending')
             target = target or self.target
             self._check(target, selecting=operation == 'inspect' and target != self.target)
+            spec = params.get('spec') or {}
+            if operation != 'ui' or spec.get('mode') in ('act', 'proof', 'dialog') or spec.get('press'):
+                # Guard again at dispatch: the browser may have opened a native
+                # choice since a DOM locator was resolved. Never select around it.
+                interruption = self.surface.check(self.target)
+                if not interruption and target != self.target:
+                    # A refused selection must not bind a hold to a tab we never selected.
+                    interruption = NativeSurface(self.relay).check(target)
+                if interruption:
+                    raise EngineError(interruption)
+                if self.relay.dialog_sessions:
+                    raise EngineError('dialog_pending')
             request = json.dumps(dict(operation=operation, target=target, **params), allow_nan=False)
             if len(request) > 65536:
                 raise EngineError('request_too_large')

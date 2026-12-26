@@ -19,6 +19,8 @@ def page_status(task, relay, sid, spec):
     if task.popup():
         return 'child_pending', None
     target = task.engine.target
+    if task.engine.surface.check(target):
+        return 'dialog_pending', None
     if target not in relay.owned_pages:
         raise EngineError('target_lost')
 
@@ -149,7 +151,12 @@ def observe_attached(task, relay, sid, spec, *, announce=None, interval=0.35, re
                         break
                 if state in ('verified', 'site_rejected'):
                     sample = (state, doc, epoch)
-                    if doc and last == sample and not task.popup():
+                    if (
+                        doc
+                        and last == sample
+                        and not task.popup()
+                        and not task.engine.surface.check(task.engine.target)
+                    ):
                         relay.check_device()
                         with task._state, relay.lock:
                             if relay.closed or relay.disconnected:
