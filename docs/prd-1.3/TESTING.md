@@ -729,3 +729,23 @@ main python -Bu tests/main_channels.py "$lab/engine" --interruptions --exports -
 ```
 
 Penampil khusus uji memuat salinan peluncur dengan kontrol tetap: mencegah aktivasi dan input desktop, memeriksa tampilan form serta pergantian visibilitas, dan menghentikan satu proses penampil khusus pada kasus loss. Produsen dan penerima nilai uji bersifat sintetis. Periksa 11 hasil, klaim unik, folder penampil dihapus, tidak ada konsumsi saat status tidak sah. Kasus per host: 12 sesi, 4 jendela WebKit, 4 formulir Mini App Chrome, 4 CLI. Empat pemeriksaan Undo/Redo adalah milik Chrome. spent_launch.desktop.found harus nol. Jangan memperlakukan hasil penampil sekali pakai Telegram sebagai implementasi produk, bukti perilaku HP atau izin membuka input di profil biasa.
+
+### T29/T35/T44–45 · Aplikasi disembunyikan dan WebView dipakai ulang
+
+Gunakan lingkungan terpisah seperti di atas. Tiap putaran kanal dan ekspor memakai HOME uji baru, bukan instalasi aktif. Jalur ini tidak membutuhkan akun Telegram, layanan bot atau data pengguna. Dua uji pertama memakai HTTPS loopback dan Chrome asli dengan penanda tangan dan callback Telegram khusus uji.
+
+```bash
+labrun core python -Bu tests/telegram_visibility.py
+labrun core python -Bu tests/telegram_relaunch.py
+labrun core python -Bu tests/reading_panel.py "$lab/engine" --links --reconnect
+labrun core python -Bu tests/viewport_chrome.py "$lab/engine"
+labrun core python -B -m unittest discover -s tests -p test_channel_audit.py
+# H1–H4, lalu ulangi H3 dengan --ephemeral-viewer sebagai pembanding terpisah
+main python -Bu tests/main_channels.py "$lab/engine" --interruptions --exports --webkit
+```
+
+- Visibilitas: lima penerimaan nilai baru dan dua penolakan. Dokumen yang terlihat belum cukup jika host disembunyikan. Cek bahwa membuka aplikasi bukan Resume agen.
+- Pergantian: tiga penggantian sah tanpa reload dan tujuh kasus tidak memperoleh akses baru. Uji menahan satu respons klaim sampai klaim baru tiba dan menolak pembaruan riwayat pada kasus lain. Tepat satu GET dokumen per pasangan sah. Periksa juga revoked_or_spent, **bukan hanya exit code**. Tanda tangan yang bertahan di profil berarti V35 belum lulus walaupun pengujian perilaku hijau. Penanda input dan akses sesi tetap menggagalkan uji bila ditemukan.
+- Panel: telegram_visibility, transient_recovery, lost_step_reply, manual_reclaim dan cleanup harus benar, network_loss tetap paused dan learning nol. Periksa pemisahan target, tidak ada aksi ganda dan hilangnya kontrol lama.
+- H1–H4: per pin watched_markers = 20 input + 8 akses sesi + 8 tanda tangan/tiket pembuka. Cek hasil argv_missed, jangan memperlakukan daftar argv kosong atau proses yang sudah berakhir sebagai sampel bersih. Catat hitungan yang luput, tidak mencetak nama, argumen atau nilai. Jangan menjumlahkan tiket yang disimpan Chrome dengan penanda input atau menyimpulkan bahwa tidak ada jejak lain.
+- Uji serah terima Flagship H3 mengikuti perintah V41/V45–V47 di atas; dijalankan terpisah dari audit kanal. Tidak mengirim data pengujian privat ke model.
