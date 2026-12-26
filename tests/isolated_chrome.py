@@ -82,8 +82,11 @@ def different_profile(lab):
 
 @contextmanager
 def browser(*, initialized=False, public_example=False, public_iana=False, public_selenium=False,
-            local_cert_pin=None, profile=None,
+            public_metadata=False, local_cert_pin=None, profile=None,
             paired=False, after_close=None, recover=None, abrupt=False, graceful=False):
+    if public_metadata and (public_selenium or public_example or public_iana or local_cert_pin
+                            or initialized or profile or paired or recover or after_close):
+        raise ValueError('File analysis requires its own fresh test profile')
     if public_selenium and (public_example or public_iana or local_cert_pin or profile or paired or recover):
         raise ValueError('Use a separate fresh profile for the public file-selection test')
     if graceful and (not __debug__ or not callable(after_close) or recover is not None or abrupt):
@@ -113,7 +116,8 @@ def browser(*, initialized=False, public_example=False, public_iana=False, publi
                 '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1'
                 + (', EXCLUDE example.com' if public_example else '')
                 + (', EXCLUDE www.iana.org' if public_iana else '')
-                + (', EXCLUDE www.selenium.dev' if public_selenium else ''),
+                + (', EXCLUDE www.selenium.dev' if public_selenium else '')
+                + (', EXCLUDE file-metadata-microservice.freecodecamp.rocks' if public_metadata else ''),
                 '--restore-last-session' if restore else 'about:blank'], env=dict(HOME=directory, TMPDIR=directory, PATH=os.defpath),
                 start_new_session=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         profiles = ('Default', 'Profile 1') if paired else ((profile,) if initialized else ())

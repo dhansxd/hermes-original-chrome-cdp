@@ -66,7 +66,7 @@ result={'status':'dispatched' if ready else 'held'}
 
 
 @contextmanager
-def bound(lab, workspace, runtime, origin, page, program, inputs=None):
+def bound(lab, workspace, runtime, origin, page, program, inputs=None, *, track=None, expected='dispatched'):
     source = workspace / 'source'
     source.mkdir(mode=0o700)
     package = {'format': 2, 'id': 'transfer', 'version': '1', 'origins': [origin], 'automations': ['run']}
@@ -90,8 +90,9 @@ def bound(lab, workspace, runtime, origin, page, program, inputs=None):
             relay,
         )
         try:
-            outcome = scheduled(task, 'automation', 'transfer', identifier, binding)
-            assert outcome['status'] == 'dispatched', outcome['status']
+            outcome = scheduled(task, 'automation', 'transfer', identifier, binding, track=track)
+            if expected is not None:
+                assert outcome['status'] == expected, outcome['status']
             target = task.engine.target
             assert target in relay.owned_pages and lab.pages() == before | {target}
             sid = lab.control.call('Target.attachToTarget', {'targetId': target, 'flatten': True})[
