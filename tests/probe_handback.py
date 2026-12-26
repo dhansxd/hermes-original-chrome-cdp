@@ -138,14 +138,20 @@ def probe(runtime, python, models, *, flagship=None):
 
 if __name__ == '__main__':
     runtime = Path(sys.argv[1]).resolve()
+    reconnect = sys.argv[-1] == '--reconnect'
+    if reconnect:
+        assert sys.argv[2] in ('--catalog-control', '--live-catalog-flagship')
+        sys.argv.pop()
+    turn = partial(exercise, reconnect=reconnect, challenge_stale=False)
     if sys.argv[2] == '--catalog-control':
+        assert len(sys.argv) == 3
         # Each lookup must pass through the real dispatcher without advancing
         # the handback generator or requiring a second user message.
         from main_agent_session import DESCRIBE, SEARCH
 
         responses = iter([SEARCH, wrapped(TOOL, action='monitor'), DESCRIBE, wrapped(TOOL, action='inspect')])
         trial = Capture(lambda _: next(responses), live_catalog=True)
-        run(runtime, links=True, turn=partial(exercise, steps=trial, challenge_stale=False))
+        run(runtime, links=True, turn=partial(turn, steps=trial))
         assert trial.complete and trial.lookups == [SEARCH, DESCRIBE]
         assert trial.held is None and next(responses, None) is None
     elif sys.argv[2] == '--diagnose-flagship':
@@ -158,7 +164,7 @@ if __name__ == '__main__':
             discover=sys.argv[2] == '--discovered-flagship',
             live_catalog=sys.argv[2] == '--live-catalog-flagship',
         )
-        run(runtime, links=True, turn=partial(exercise, steps=trial, challenge_stale=False))
+        run(runtime, links=True, turn=partial(turn, steps=trial))
         assert trial.complete and trial.held is None and len(trial.samples) == 2 + len(trial.lookups)
         print(
             json.dumps(

@@ -9,6 +9,7 @@ import sys
 import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
+from functools import partial
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -31,7 +32,9 @@ from native_surface_chrome import ax_peer
 from overlays_chrome import evaluate
 
 
-def exercise(home, provider, lab, post, identity, notices, *, steps=None, challenge_stale=True):
+def exercise(
+    home, provider, lab, post, identity, notices, *, steps=None, challenge_stale=True, reconnect=False
+):
     if steps is None:
         steps = Steps()
     # Only bounded non-sensitive progress can be returned to the agent.
@@ -99,7 +102,28 @@ def exercise(home, provider, lab, post, identity, notices, *, steps=None, challe
                     "document.readyState==='complete' && document.querySelector('h1')?.innerText.trim()==='Domain Name Services'",
                 )
             )
-            assert send('resume', 3) == 'resumed'
+            revision = 3
+            if reconnect:
+                # The owner lost the reply to the link tap. A returning viewer can
+                # read fresh status, but only a new gesture may release Main.
+                panel = task.panel
+                waiter = panel._waiter
+                control = panel.controller
+                seen = control.seen
+                visit = task._handoff.visits[target]
+                code, body = post(access, 'resync')
+                assert code == 200
+                fresh = json.loads(body)
+                assert fresh['revision'] == revision + 1
+                assert fresh['takeover'] and fresh['phase'] == 'paused'
+                assert any(t['current'] and t['view'] for t in fresh['tabs'])
+                assert send('resume', revision) == 'stale'
+                assert send('read_step', 2, **args) == 'stale'
+                assert task.panel is panel and panel.controller is control and control.seen == seen
+                assert panel._waiter is waiter and not waiter.is_set() and task.phase == 'paused'
+                assert task._handoff.visits[target] is visit and task.engine.target == target
+                revision = fresh['revision']
+            assert send('resume', revision) == 'resumed'
 
         with ax_peer(home.parent, task.engine.relay, target), ThreadPoolExecutor(max_workers=1) as pool:
             assert send('pause', 0) == 'paused'
@@ -190,6 +214,8 @@ def exercise(home, provider, lab, post, identity, notices, *, steps=None, challe
         'stream_requests': steps.requests,
         'user_messages': 1,
         'owner_links': 1,
+        'resync_while_waiting': int(reconnect),
+        'stale_resume_denied': int(reconnect),
         'stale_commands_denied': int(challenge_stale),
         'handback': summary,
         'same_tab': True,
@@ -200,4 +226,5 @@ def exercise(home, provider, lab, post, identity, notices, *, steps=None, challe
 
 
 if __name__ == '__main__':
-    run(Path(sys.argv[1]).resolve(), links=True, turn=exercise)
+    assert sys.argv[2:] in ([], ['--reconnect'])
+    run(Path(sys.argv[1]).resolve(), links=True, turn=partial(exercise, reconnect=len(sys.argv) == 3))
