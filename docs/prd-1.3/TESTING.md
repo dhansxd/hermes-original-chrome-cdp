@@ -1387,3 +1387,17 @@ done
 ```
 
 Masing-masing operasi memerlukan satu tekanan dan satu POST pemicu kosong. Nilai `links` menghitung pemeriksaan kecocokan objek ketika beberapa jendela memuat popup, bukan jumlah tekanan. Nol berarti kasus tumpang tindih **belum** dibuktikan. Periksa dua sampel `manager_closed` per pengujian, proses baru di direktori yang sama, profil lain tanpa isian, profil asal dua isian dan login dengan akun yang diharapkan, tanpa permintaan baru. Tujuh dan sembilan sampel berkas, semuanya terbaca dan tanpa penanda. [Hasil](G4.md#tawaran-google-saat-jendela-bertumpuk-dan-setelah-restart).
+
+### V27 · Akun OTP
+
+Gunakan HOME dan profil baru tiap pengujian. Chrome terpasang, sertifikat sementara, server lokal dan identitas peluncur pengujian. Tidak memerlukan akun pribadi, pembaca SMS atau bot aktif.
+
+```bash
+for t in private_otp_chrome private_submitter_chrome private_cancel_chrome private_outcome_chrome private_site_first_chrome private_boundary_chrome private_chrome; do
+  fresh_probe core env -u HERMES_HOME OC_DISPOSABLE_TEST=yes python -Bu "tests/$t.py" "$lab/engine" || exit 1
+done
+# Ulangi per pin H1–H4 di lingkungan yang bersangkutan.
+fresh_probe main env OC_DISPOSABLE_TEST=yes python -Bu tests/main_otp.py "$lab/engine"
+```
+
+`private_otp_chrome`: 18/18, delapan isian, nol POST, pemindaian berkas setelah penutupan. `main_otp`: per pin satu akun cocok, satu perubahan tujuan sebelum isian dan satu hasil akhir salah akun. Periksa tiga pencabutan, tiga pratinjau tersembunyi dan nol penyimpanan. Pemeriksaan status saja tidak membuktikan bahwa kode diterima provider sungguhan. [Bukti](G4.md#memastikan-akun-sebelum-isian-otp).

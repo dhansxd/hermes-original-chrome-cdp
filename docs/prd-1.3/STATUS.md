@@ -29,7 +29,7 @@ Checked = scope of task delivered, not full live scenario coverage. Gates are se
 - [ ] **T25** Batas fase privat · [tujuan tombol](G4.md#tujuan-pada-tombol-pengiriman-privat), [V35](G5.md#pemeriksaan-lintas-kanal-setelah-pengikatan-tombol)
 - [x] **T26** Penyimpanan lokal · [G4](G4.md)
 - [ ] **T27** Login dan pendaftaran · [login ulang Google](G4.md#login-ulang-dengan-isian-google-password-manager), [bukti parsial](G4.md#situs-selesai-lebih-dahulu)
-- [ ] **T28** OTP, dialog macOS dan CAPTCHA · [bukti parsial OTP](G4.md#verifikasi-di-halaman-dan-bingkai), [tenggat pengiriman](G4.md#jeda-sebelum-pengiriman-nilai-ke-chrome)
+- [ ] **T28** OTP, dialog macOS dan CAPTCHA · [akun OTP](G4.md#memastikan-akun-sebelum-isian-otp), [bukti parsial OTP](G4.md#verifikasi-di-halaman-dan-bingkai), [tenggat pengiriman](G4.md#jeda-sebelum-pengiriman-nilai-ke-chrome)
 - [ ] **T29** Telegram Mini App · [akses terlambat](G4.md#akses-mini-app-saat-respons-terlambat), [panel di HP](G4.md#panel-lima-tab-di-telegram-hp)
 - [x] **T30** Desktop dan CLI · [G4](G4.md)
 - [x] **T31** Resume tanpa perintah lanjutan · [G4](G4.md)
