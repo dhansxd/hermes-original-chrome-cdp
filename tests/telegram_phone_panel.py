@@ -8,7 +8,6 @@ import re
 import stat
 import sys
 import threading
-import time
 from collections import Counter
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -55,6 +54,19 @@ class OneNotice:
             assert str(message.chat.id) == self.config['owner_id'] and message.text == plain
             print('Telegram confirmed delivery and exact link', flush=True)
             return message
+
+
+def wait_for_stop(task, panel, agent, done):
+    # The operator sees this deadline in the Mini App. A separate shorter
+    # cutoff would close a still valid link. Report expiry after cleanup.
+    while not done.wait(0.25):
+        assert task.engine.target == agent
+        if task.phase != 'stopped':
+            assert panel.target == agent
+        if task.clock() >= panel.deadline:
+            return
+    assert task.phase == 'stopped' and task.panel is None and panel.closed
+    assert task.engine.target == agent
 
 
 def exercise(client, config, provider, notice):
@@ -104,14 +116,7 @@ def exercise(client, config, provider, notice):
         assert notice.delivered and result.get('status') == 'monitor_sent', 'owner notice unconfirmed'
         panel = task.panel
         assert panel and panel.live and len(panel.view()['tabs']) == 5
-        end = time.monotonic() + 540
-        while not done.wait(0.25):
-            assert time.monotonic() < end, 'owner test window elapsed'
-            assert task.engine.target == agent
-            if task.phase != 'stopped':
-                assert panel.target == agent
-        assert task.phase == 'stopped' and task.panel is None and panel.closed
-        assert task.engine.target == agent
+        wait_for_stop(task, panel, agent, done)
     return dict(counts)
 
 
@@ -178,7 +183,7 @@ def run():
             print(json.dumps({'observed': results, 'preserved': True, 'notices': 1}), flush=True)
             assert results.get('five_tabs') and results.get('preview')
             assert results.get('selected') and results.get('paused') and results.get('resumed')
-            assert results.get('stopped') == 1
+            assert results.get('stopped') == 1, 'no owner Stop before panel deadline'
 
 
 if __name__ == '__main__':
