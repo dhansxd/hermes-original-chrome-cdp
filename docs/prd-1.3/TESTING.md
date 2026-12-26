@@ -24,7 +24,10 @@ labrun() {
     VIRTUAL_ENV="$lab/$kind" OC_DISPOSABLE_TEST=yes DO_NOT_TRACK=1 ANONYMIZED_TELEMETRY=false "$@"
 }
 main() { labrun main env HERMES_HOME="$lab/home/main/.hermes" "$@"; }
-main python -c 'from hermes_agent.compat import install; install(); import unittest; unittest.main(module=None,argv=["unittest","discover","-s","tests","-p","test_*.py"])'
+main python -c 'from hermes_agent.compat import install; install(); import unittest; unittest.main(module=None,argv=["unittest","discover","-s","tests","-p","test_*.py","-v"])' >"$lab/run/suite.log" 2>&1
+tail -4 "$lab/run/suite.log"
+# unittest can return success even after a background relay thread crashed.
+if grep -nE 'Exception in thread|Traceback|Bad file descriptor|unraisable' "$lab/run/suite.log"; then exit 1; fi
 main hermes plugins validate "$PWD" --json
 labrun core python scripts/check_migration.py "$lab/old" .
 main python tests/scheduled_main.py "$lab/old"
@@ -370,3 +373,33 @@ NATIVE_GUIDE = (
 Pilot menggunakan permintaan di luar corpus, termasuk tiga perintah example.com dari main_selection. Bentuk ini dipilih setelah membandingkan komentar, posisi instruksi, penanganan tab dan penjelasan nama fungsi. Gunakan `probe_visible.py` mode native dengan corpus visible dan `--reuse-model` seperti di atas. Dua perbandingan terpisah, 30 perintah **native campuran** untuk A vs SELECTION-NESTED-06, B vs SELECTION-CURRENT-4B. Jangan ikut menghitung seri mandiri yang tidak dijalankan. Periksa kesamaan masukan mode mandiri dan skema native dengan catalog_inputs. Tidak ada perubahan ambang V38: 30/30 untuk setiap seri, termasuk kedua seri mandiri. Hasil native saja tidak dapat meluluskan V38.
 
 Kriteria perubahan parsial: pertahankan atau naikkan jumlah penulis, URL, minimal, dikenali Main dan argumen persis pada tiap model, tanpa usulan mesin lain. Periksa kehilangan per kasus. Wajib ada peningkatan navigasi minimal, contoh panduan lolos pemeriksaan AST, kedua model lulus satu permintaan langsung main_engine dan tidak boleh ada penurunan jumlah pemeriksaan navigasi V04 melalui main_selection dibanding hasil terdahulu. Tolak jika salah satu syarat gagal; jangan mengganti model, menyisipkan panggilan, menjalankan kode model atau mencampur penyebut. Simpan hasil negatif dan periksa kembali jalur yang belum terbukti.
+
+### Penolakan sebelum reservasi dan penutupan relay
+
+Di setiap pin, gunakan main_bridge, main_engine, kedua main_selection --control dan main_monitor --reading di atas. Selain pesan penolakan, periksa pilihan profil, pemilik, sesi, rute dan tab; new_tab yang ditolak pada jendela tersimpan harus mempertahankan keadaan parked. Jangan menyimpulkan pemilihan oleh model dari panggilan tetap. Periksa log suite penuh, bukan hanya kode keluar unittest. Tes registrasi kqueue membutuhkan macOS. Untuk pengukuran siklus, lakukan di proses kosong terpisah untuk setiap pin dan ulangi dengan labrun core untuk websockets 16, tanpa memulai Chrome:
+
+```bash
+main python -Bu - <<'PY'
+import gc, os, threading
+from pathlib import Path
+from importlib.metadata import version
+import relay
+failures = []
+threading.excepthook = lambda e: failures.append(e.exc_type.__name__)
+def count():
+    return len(os.listdir('/dev/fd'))
+gc.collect()
+before = count()
+for _ in range(1000):
+    s = relay.ChromeSession(Path('/fixture'), 'Default')
+    assert s.close() and not s.thread.is_alive() and not s.wakeup_pipe
+    assert s.server.socket.fileno() == -1 and s.close()
+pending = count()
+gc.collect()
+after = count()
+print(version('websockets'), before, pending, after, len(failures))
+assert before == after and not failures
+PY
+```
+
+Pemanggilan GC eksplisit hanya untuk pengukuran. Catat pula jumlah sebelum pengumpulan; jangan menyebut semua descriptor langsung dibebaskan.
