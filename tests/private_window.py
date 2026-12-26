@@ -66,8 +66,8 @@ def delayed_return(lab, channel, case):
 
     def current():
         checks.append(True)
-        if case == 'second_return':
-            if len(checks) != 1:
+        if case == 'second_return' and len(checks) > 1:
+            if len(checks) != 2:
                 return None
             started.set()
             release.wait(6)
@@ -105,6 +105,7 @@ def delayed_return(lab, channel, case):
                 assert started.wait(3)
             else:
                 wait(lambda: js("document.querySelector('form')?.hidden===false"))
+                assert len(checks) == 1
                 js("document.querySelector('input').value=" + json.dumps(old) + ';void 0')
             with covered(lab, pane, sid, js, freeze=case == 'expire'):
                 if case == 'late_description':
@@ -119,7 +120,7 @@ def delayed_return(lab, channel, case):
             if case == 'second_return':
                 assert started.wait(3)
                 with covered(lab, pane, sid, js):
-                    assert req.status == 'waiting' and len(checks) == 1
+                    assert req.status == 'waiting' and len(checks) == 2
             release.set()
             if case == 'fresh':
                 wait(lambda: js("!document.querySelector('form').hidden"))
@@ -130,7 +131,7 @@ def delayed_return(lab, channel, case):
                     + ";document.querySelector('[value=use]').click()"
                 )
                 assert req.done.wait(3) and req.status == 'used' and accepted == [True]
-                assert len(checks) == 2
+                assert len(checks) == 3
             else:
                 expected, text = {
                     'late_description': ('cancelled', 'Permintaan sudah berakhir'),

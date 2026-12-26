@@ -116,17 +116,16 @@ stroke-width="2" aria-hidden="true"><rect x="4" y="10" width="16" height="12" rx
      return await response.text();
    }finally{clearTimeout(timer)}
  }
- let d, interrupted=document.hidden, departed=false;
- const interrupt=()=>{interrupted=true;conceal()};
- const depart=()=>{departed=true;interrupt();scope.textContent='Formulir ditutup.'};
- document.addEventListener('visibilitychange',interrupt);
- document.addEventListener('freeze',interrupt);
+ let d, departed=false;
+ const depart=()=>{departed=true;conceal();scope.textContent='Formulir ditutup.'};
+ document.addEventListener('visibilitychange',conceal);
+ document.addEventListener('freeze',conceal);
  addEventListener('pagehide',depart);
  try{d=JSON.parse(await send('describe'))}
  catch{clear();scope.textContent='Permintaan tidak tersedia. Periksa koneksi ke Mac atau minta formulir baru.';return}
  finally{
-    document.removeEventListener('visibilitychange',interrupt);
-    document.removeEventListener('freeze',interrupt);
+    document.removeEventListener('visibilitychange',conceal);
+    document.removeEventListener('freeze',conceal);
     removeEventListener('pagehide',depart);
  }
  if(!d.access){clear();scope.textContent='Permintaan tidak tersedia.';return}
@@ -271,7 +270,9 @@ stroke-width="2" aria-hidden="true"><rect x="4" y="10" width="16" height="12" rx
    try{scope.textContent=status[await response]||'Hasil belum terkonfirmasi. Periksa status tugas.'}
    catch{scope.textContent='Koneksi terputus. Periksa status tugas sebelum mencoba lagi.'}
  };
- if(interrupted||document.hidden){suspend();restore()}else reveal();
+ // A link can be opened long after issuance. Check the live destination before
+ // the first display too, not just when returning from a hidden tab.
+ suspend();restore();
 })();
 </script></body></html>"""
 

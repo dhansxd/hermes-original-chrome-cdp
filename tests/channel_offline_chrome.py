@@ -45,7 +45,15 @@ def run(runtime):
             ),
         ):
             hidden = ('new_document', 'new_account', 'cancel_hidden', 'shutdown_hidden')
-            for case in ('delivery_failed', 'delivery_error', 'status_error', 'shutdown', 'cancel', *hidden):
+            for case in (
+                'before_launch',
+                'delivery_failed',
+                'delivery_error',
+                'status_error',
+                'shutdown',
+                'cancel',
+                *hidden,
+            ):
                 notices = Queue()
                 marker = secrets.token_urlsafe(24)
                 samples.append(marker)
@@ -103,7 +111,7 @@ def run(runtime):
                         auth.start = notice.partition('?startapp=')[2]
                         assert auth.start and notices.empty()
                         app = channel._app
-                        if case in ('shutdown', 'cancel', *hidden):
+                        if case in ('before_launch', 'shutdown', 'cancel', *hidden):
                             auth.now = int(time.time())
                             link = surface + '/#' + urlencode(dict(tgWebAppData=auth.launch()))
                             tab = lab.control.call(
@@ -122,11 +130,35 @@ def run(runtime):
                                 finally:
                                     wire('Target.detachFromTarget', dict(sessionId=sid))
 
+                            if case == 'before_launch':
+                                js(
+                                    target,
+                                    "document.querySelector('[autocomplete=username]').value='Other';void 0",
+                                )
                             js(tab, 'location.href=' + json.dumps(link) + ';void 0')
-                            wait(lambda: js(tab, "document.querySelector('form')?.hidden===false"))
                             assert tab not in relay.owned_pages
-                            js(tab, "document.querySelector('input').value=" + json.dumps(marker) + ';void 0')
-                            if case in hidden:
+                            if case != 'before_launch':
+                                wait(lambda: js(tab, "document.querySelector('form')?.hidden===false"))
+                                js(
+                                    tab,
+                                    "document.querySelector('input').value=" + json.dumps(marker) + ';void 0',
+                                )
+                            if case == 'before_launch':
+                                wait(
+                                    lambda: js(
+                                        tab,
+                                        """document.querySelector('form')?.hidden===false ||
+                                    document.body?.innerText.includes('Tujuan berubah')""",
+                                    )
+                                )
+                                assert js(
+                                    tab,
+                                    """document.querySelector('form').hidden &&
+                                    !document.querySelector('dl').textContent &&
+                                    document.querySelector('input').disabled &&
+                                    document.body.innerText.includes('Tujuan berubah')""",
+                                ), 'account changed before first display'
+                            elif case in hidden:
                                 sid = lab.control.call(
                                     'Target.attachToTarget', dict(targetId=tab, flatten=True)
                                 )['sessionId']
@@ -201,7 +233,7 @@ def run(runtime):
         print(
             json.dumps(dict(states=results, submits=Site.submissions, markers=len(samples), workspace_hits=0))
         )
-        assert results == ['channel_offline'] * 4 + [
+        assert results == ['destination_changed'] + ['channel_offline'] * 4 + [
             'cancelled',
             'destination_changed',
             'destination_changed',
