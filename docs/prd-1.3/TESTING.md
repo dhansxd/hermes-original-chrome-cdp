@@ -1319,3 +1319,20 @@ fresh_probe main python -Bu tests/main_channels.py "$lab/engine" --interruptions
 ```
 
 [Uji panel](../../tests/panel_expiry_chrome.py) harus memberi `[true,true,true,0]` per kasus: kosong sebelum balasan dilepas, tetap kosong sesudahnya, pesan akhir sesuai, nol permintaan terlambat. Setelah penutupan normal periksa tujuh akses sesi dan tujuh tanda tangan peluncuran secara terpisah. Exit 0 memverifikasi perilaku panel dan keberhasilan pengukuran, **bukan** kelulusan V35. Jejak apa pun dari tanda tangan pembuka tetap temuan meski tugas sudah berakhir. [Hasil](G5.md#jejak-pembuka-panel-setelah-kedaluwarsa).
+
+### V42 · Tawaran Google Password Manager
+
+Mac, Google Chrome terpasang, izin Accessibility yang sudah tersedia, runtime terkunci dan `fresh_probe` seperti di atas. Hanya profil sementara tanpa akun dan sinkronisasi, loopback HTTPS, data uji acak. Jangan berinteraksi dengan Chrome saat pengukuran. `cycle` memilih tombol Google untuk Simpan dan Perbarui pada penyimpanan profil uji yang langsung dimusnahkan. Tiga pengujian lain tidak menekan tombol manager.
+
+```bash
+fresh_probe core env -u HERMES_HOME python -B -c 'import sys,unittest;sys.path.insert(0,"tests");unittest.main(module=None)' test_password_offer
+for c in cycle changed mismatch use; do
+  fresh_probe core env -u HERMES_HOME OC_DISPOSABLE_TEST=yes python -Bu tests/save_surface_chrome.py "$lab/engine" --visible --choice "$c" || exit 1
+done
+fresh_probe core env -u HERMES_HOME OC_DISPOSABLE_TEST=yes python -Bu tests/private_ui_chrome.py
+for t in private_outcome_chrome private_storage_chrome signup_chrome; do
+  fresh_probe core env -u HERMES_HOME OC_DISPOSABLE_TEST=yes python -Bu "tests/$t.py" "$lab/engine" || exit 1
+done
+```
+
+`cycle`: tiga POST tanpa nilai, masing-masing satu tekanan pada dua langkah pertama dan nol pada langkah ketiga. `changed` dan `mismatch` harus menghasilkan `offer_mismatch`; `use` menghasilkan `not_requested`. Ketiganya tetap menampilkan tawaran asli yang diperiksa pada jendela tugas. Setiap proses harus menutup sesi dan menyelesaikan tiga pemindaian tanpa penanda atau berkas tak terbaca. Hasil [G4](G4.md#simpan-dan-perbarui-di-google-password-manager) berbeda dari pengujian [kanal dan jejak pembuka](G5.md#pemeriksaan-setelah-tawaran-google).
