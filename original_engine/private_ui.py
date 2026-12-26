@@ -318,7 +318,7 @@ _PANEL = """if(d.panel){
    canvas=document.createElement('canvas'), note=document.createElement('p');
  const reader=document.createElement('div');
  reader.className='reading';reader.setAttribute('aria-label','Kendali baca');
- let paintVersion=0, clearFrame=0;
+ let paintVersion=0, clearFrame=0, previewing=false, source='';
  if(d.live){
    heading.closest('main').classList.add('watch');
    heading.textContent='Pantau Chrome';
@@ -327,7 +327,10 @@ _PANEL = """if(d.panel){
    figure.append(caption,canvas,reader,note);box.before(figure);
  }
  function wipe(message=''){
-   paintVersion++;clearTimeout(clearFrame);reader.replaceChildren();
+   paintVersion++;previewing=false;source='';erase(message);
+ }
+ function erase(message=''){
+   clearTimeout(clearFrame);reader.replaceChildren();
    canvas.width=0;canvas.height=0;canvas.hidden=true;caption.textContent=message;
    figure.hidden=!message;note.hidden=true;
  }
@@ -372,7 +375,12 @@ _PANEL = """if(d.panel){
        !['active','paused'].includes(r.phase)){
        wipe();return;
     }
-    const version=++paintVersion;
+    // Never relabel an old canvas while waiting for a different tab or mode.
+    const binding=[r.revision,selected.slot,r.phase,r.takeover].join(':');
+    if(binding!==source){wipe();source=binding}
+    if(previewing)return;
+    previewing=true;
+    const version=paintVersion;
     const current=()=>!ended&&!document.hidden&&version===paintVersion;
     const stale='Tampilan tidak tersedia. Menunggu keadaan baru…';
     try{
@@ -383,8 +391,10 @@ _PANEL = """if(d.panel){
        const left=1850-(performance.now()-started);
        if(frame.revision!==r.revision||left<200){wipe(stale);return}
        paint(frame,selected.slot);
-       clearTimeout(clearFrame);clearFrame=setTimeout(()=>wipe(stale),left);
+       // Expiry removes only the displayed frame, not the next response in flight.
+       clearTimeout(clearFrame);clearFrame=setTimeout(()=>erase(stale),left);
     }catch{if(current())wipe(stale)}
+    finally{if(version===paintVersion)previewing=false}
  }
  wipe();
  function hideView(){

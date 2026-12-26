@@ -60,6 +60,64 @@ def settings(pem):
     )
 
 
+def check_updates(task, panel, chosen, slot, js, site, sibling):
+    """Delay healthy HTTPS replies, not the state changes in Chrome."""
+    control = panel.controller
+    receive = control.receive
+    original = task.engine.target
+    canvas = "!!document.querySelector('canvas').width"
+    caption = "document.querySelector('figcaption').textContent"
+    fresh, waiting, release = (threading.Event() for _ in range(3))
+    deliveries = []
+
+    def hold(who, action, params=None):
+        response = receive(who, action, params)
+        if action == 'preview' and response != 'hidden':
+            deliveries.append(time.monotonic())
+            if len(deliveries) == 1:
+                fresh.set()
+            elif len(deliveries) == 2:
+                waiting.set()
+                release.wait(2)
+            else:
+                # No later good frame may accidentally satisfy the assertion.
+                return 'hidden'
+        return response
+
+    with patch.object(control, 'receive', side_effect=hold):
+        try:
+            assert fresh.wait(3) and waiting.wait(3)
+            assert js(canvas) and js(caption).endswith(site)
+            wait(lambda: not js(canvas))
+            assert time.monotonic() - deliveries[1] < 1.1, 'previous frame too old'
+            release.set()
+            until = time.monotonic() + 0.4
+            while time.monotonic() < until and not js(canvas):
+                time.sleep(0.01)
+            assert js(canvas) and len(deliveries) == 2, 'expired frame discarded a newer preview'
+        finally:
+            release.set()
+
+    fresh.clear()
+    waiting.clear()
+    release.clear()
+    deliveries.clear()
+    with patch.object(control, 'receive', side_effect=hold):
+        try:
+            assert fresh.wait(3)
+            assert task.perform('inspect', target=chosen)['target'] == chosen
+            assert waiting.wait(3)
+            assert js(
+                "document.querySelector('button.selected')?.textContent.startsWith('Tab " + str(slot) + "')"
+            )
+            assert not js(canvas) and site not in js(caption), 'previous tab displayed under new selection'
+        finally:
+            release.set()
+        wait(lambda: js(canvas) and js(caption).endswith(sibling))
+    assert task.perform('inspect', target=original)['target'] == original
+    wait(lambda: js(canvas) and js(caption).endswith(site))
+
+
 def run(runtime):
     if not __debug__ or os.getenv('OC_DISPOSABLE_TEST') != 'yes':
         raise RuntimeError('disposable test environment required')
@@ -139,6 +197,7 @@ def run(runtime):
                 wait(lambda: js(shown))
                 assert js("document.querySelectorAll('[data-action=select]').length") == 5
                 assert js('document.querySelector("figcaption").textContent').endswith(site)
+                check_updates(task, panel, chosen, slot, js, site, sibling)
                 js(f"document.querySelectorAll('[data-action=select]')[{slot - 1}].click()")
                 wait(lambda: panel.selected == slot and js(shown))
                 assert js('document.querySelector("figcaption").textContent').endswith(sibling)
@@ -280,6 +339,8 @@ def run(runtime):
                             popups=1,
                             lost_selection=1,
                             stale_cleared=True,
+                            expired_while_refreshing=True,
+                            previous_tab_cleared=True,
                             disconnected_phase='paused',
                             pause_during_poll=True,
                             notices=len(notices),
