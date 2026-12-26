@@ -28,7 +28,7 @@ Checked = scope of task delivered, not full live scenario coverage. Gates are se
 - [x] **T24** Model tujuan dan referensi · [G4](G4.md)
 - [ ] **T25** Batas fase privat · [bukti parsial](G4.md), [V35](G5.md)
 - [x] **T26** Penyimpanan lokal · [G4](G4.md)
-- [ ] **T27** Login dan pendaftaran · [bukti parsial](G4.md#situs-selesai-lebih-dahulu)
+- [ ] **T27** Login dan pendaftaran · [login ulang Google](G4.md#login-ulang-dengan-isian-google-password-manager), [bukti parsial](G4.md#situs-selesai-lebih-dahulu)
 - [ ] **T28** OTP, dialog macOS dan CAPTCHA · [bukti parsial OTP](G4.md#verifikasi-di-halaman-dan-bingkai)
 - [ ] **T29** Telegram Mini App · [bukti parsial](G4.md)
 - [x] **T30** Desktop dan CLI · [G4](G4.md)

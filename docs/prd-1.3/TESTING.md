@@ -1336,3 +1336,15 @@ done
 ```
 
 `cycle`: tiga POST tanpa nilai, masing-masing satu tekanan pada dua langkah pertama dan nol pada langkah ketiga. `changed` dan `mismatch` harus menghasilkan `offer_mismatch`; `use` menghasilkan `not_requested`. Ketiganya tetap menampilkan tawaran asli yang diperiksa pada jendela tugas. Setiap proses harus menutup sesi dan menyelesaikan tiga pemindaian tanpa penanda atau berkas tak terbaca. Hasil [G4](G4.md#simpan-dan-perbarui-di-google-password-manager) berbeda dari pengujian [kanal dan jejak pembuka](G5.md#pemeriksaan-setelah-tawaran-google).
+
+### V25 dan V42 · Login ulang
+
+Gunakan lingkungan terpisah pada bagian [V42](#v42--tawaran-google-password-manager). Setiap perintah membuka Chrome berjendela hanya pada profil uji. Uji retensi memakai dua penanda acak baru yang hanya diterima situs HTTPS lokal. Lima sesi, dua POST login dengan akun yang benar, nol input baru setelah login dan nol login di profil lain. Periksa juga hasil `wrong_refused` dan ketujuh sampel berkas.
+
+```bash
+fresh_probe core env -u HERMES_HOME OC_DISPOSABLE_TEST=yes python -Bu tests/save_surface_chrome.py "$lab/engine" --visible --choice retention
+# Terpisah, masing-masing pin Hermes. Exit 2 = terhalang, bukan lulus.
+fresh_probe main env OC_DISPOSABLE_TEST=yes python -Bu tests/main_password_offer.py "$lab/engine" --visible
+```
+
+[Hasil Chrome](G4.md#login-ulang-dengan-isian-google-password-manager) dan [penolakan host](G5.md#batas-navigasi-hermes-pada-uji-google) diukur terpisah. Perintah kedua tidak mengubah aturan URL. Bila host menolak origin uji, langkah input, operasi provider dan pemeriksaan balasan pada perintah tersebut belum dijalankan.
