@@ -222,8 +222,9 @@ _FRESH = with_surfaces(r"""(()=>{
 
 
 class BoundField:
-    def __init__(self, relay, sid, target, spec):
+    def __init__(self, relay, sid, target, spec, *, admit_value):
         self.relay, self.sid, self.target = relay, sid, target
+        self._admit_value = admit_value
         frame = self._call('Page.getFrameTree')['frameTree']['frame']
         world = self._call('Page.createIsolatedWorld', dict(frameId=frame['id']))
         self.document = key(frame['id'], frame['loaderId'], world['executionContextId'])
@@ -233,17 +234,23 @@ class BoundField:
         if not self.handle:
             raise EngineError('private_field_unavailable')
 
-    def _call(self, method, params=None):
+    def _call(self, method, params=None, *, delivery=None):
         self.relay.check_device()
         with self.relay.lock:
             if (
                 not self.relay.private_phase
+                or self.relay.private_observer != self.sid
+                or self.relay.clients
                 or self.relay.closed
                 or self.relay.disconnected
                 or self.target not in self.relay.owned_pages
                 or self.relay.dialog_sessions
             ):
                 raise EngineError('private_target_lost')
+        # The profile check may have waited past Pause, Stop or the request TTL.
+        # Don't hold either state lock across the Chrome round trip.
+        if delivery is not None and not self._admit_value(delivery):
+            raise EngineError('task_cancelled')
         return self.relay.wire.call(method, params or {}, self.sid, timeout=4)
 
     def _invoke(self, mode, value=None):
@@ -256,6 +263,7 @@ class BoundField:
                 arguments=[dict(value=mode)] + ([] if value is None else [dict(value=value)]),
                 returnByValue=True,
             ),
+            delivery=mode if value is not None else None,
         )
         return result.get('result', {}).get('value')
 
@@ -330,7 +338,19 @@ def prompt(task, owner, spec, present, *, vault=None, proof=None, announce=None)
                         success=False, executor='independent', status=state, site_result=state, submits=0
                     )
                 return dict(result, storage=storage, input_status='not_requested')
-        field = BoundField(relay, sid, target, spec)
+
+        def admit_value(mode):
+            # Only an actual send can leave a site result to reconcile. Checking a
+            # generated candidate on detached controls is not an input attempt.
+            nonlocal attempted
+            with task._state:
+                if attempted or not can_dispatch():
+                    return False
+                if mode == 'apply':
+                    attempted = True
+                return True
+
+        field = BoundField(relay, sid, target, spec, admit_value=admit_value)
         d = Destination(
             owner,
             task.identity.task,
@@ -376,14 +396,12 @@ def prompt(task, owner, spec, present, *, vault=None, proof=None, announce=None)
             return bool(document) and state in ('verified', 'account_mismatch', 'ambiguous')
 
         def use(value):
-            nonlocal attempted
             if attempted or not can_dispatch():
                 return False
             task.guard()
             if not can_dispatch():
                 return False
             _protect(task, relay, target, spec)
-            attempted = True
             return field.check(value)
 
         def consume(destination, value, save):

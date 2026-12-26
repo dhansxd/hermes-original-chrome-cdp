@@ -1,6 +1,7 @@
-"""V32/V47: pause and stop during private destination checks, on disposable Chrome only."""
+"""V27/V32/V43/V47: cancel during private destination and dispatch checks, disposable Chrome only."""
 
 import json
+import secrets
 import sqlite3
 import sys
 from concurrent.futures import ThreadPoolExecutor
@@ -137,6 +138,72 @@ def exercise(task, origin, command, action, boundary):
     assert task.phase == phase
 
 
+def delivery(task, origin, kind, command):
+    """Hold the last device check, after destination approval but before CDP send."""
+    task.perform('open', url=origin)
+    control = Panel(task, 'owner', revoke=lambda _: None).bind(1, 1)
+    relay = task.engine.relay
+    spec = dict(origin=origin, kind=kind, purpose='document', field='Document passphrase')
+    if kind == 'otp':
+        spec.update(purpose='verification', field='Code')
+    marker = secrets.token_urlsafe(18)
+    reached, release = Event(), Event()
+    check, send = relay.check_device, relay.wire.call
+    sends = 0
+    filled = None
+
+    def delayed():
+        check()
+        if task._private_binding and not reached.is_set():
+            reached.set()
+            if not release.wait(6):
+                raise TimeoutError
+
+    def count(method, params=None, *args, **kwargs):
+        nonlocal sends
+        if method == 'Runtime.callFunctionOn' and marker in json.dumps(params):
+            sends += 1
+        return send(method, params, *args, **kwargs)
+
+    def present(request):
+        nonlocal filled
+        assert not request.allow_save and relay.private_phase and not relay.clients
+        with (
+            patch.object(relay, 'check_device', delayed),
+            patch.object(relay.wire, 'call', count),
+            ThreadPoolExecutor(1) as worker,
+        ):
+            reply = worker.submit(request.receive, 'owner', 'use', marker)
+            try:
+                assert reached.wait(6) and request.status == 'processing' and not sends
+                if command == 'expire':
+                    request._clock = lambda: request.deadline
+                elif command != 'current':
+                    phase = 'paused' if command == 'pause' else 'stopped'
+                    assert control.receive('owner', command, {'revision': 0}) == phase
+            finally:
+                release.set()
+            result = reply.result(6)
+        assert request.receive('owner', 'use', marker) == 'inactive'
+        assert relay.private_phase and not relay.clients and relay.private_observer
+        filled = send('Runtime.evaluate', {
+            'expression': 'Array.from(document.querySelectorAll("input")).filter(n=>n.value.length).length',
+            'returnByValue': True,
+        }, relay.private_observer)['result']['value']
+        return result
+
+    # A blocked delivery has no site outcome to wait for, even with proof requested.
+    proof = dict(origin=origin, expect='Completed', seconds=1) if kind == 'otp' and command != 'current' else None
+    response = prompt(task, 'owner', spec, present, proof=proof)
+    assert marker not in json.dumps(response) and task.pending is None
+    assert response['storage'] == 'not_requested' and response['site_result'] == 'not_verified'
+    allowed = command == 'current'
+    print(json.dumps(dict(kind=kind, command=command, sends=sends, filled=filled, phase=task.phase)), flush=True)
+    return sends == filled == int(allowed) and response['success'] is allowed and task.phase == {
+        'pause': 'paused', 'stop': 'stopped', 'expire': 'unconfirmed', 'current': 'active',
+    }[command]
+
+
 def run(runtime):
     python = Distribution(runtime).python()
     with (
@@ -168,6 +235,16 @@ def run(runtime):
                             task.stop()
         print(json.dumps({'cases': count, 'late_operations': late, 'backend': 'memory'}))
         assert count == 20 and not late
+        deliveries = []
+        for kind in ('otp', 'passphrase'):
+            for command in ('pause', 'stop', 'expire', 'current'):
+                with lab.task() as relay:
+                    task = Task(Identity(Path(folder), 'owner', kind + command, 'local', 'Default'), python, relay)
+                    try:
+                        deliveries.append(delivery(task, origin, kind, command))
+                    finally:
+                        task.stop()
+        assert len(deliveries) == 8 and all(deliveries)
 
 
 if __name__ == '__main__':

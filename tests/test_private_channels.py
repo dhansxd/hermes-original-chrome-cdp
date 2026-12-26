@@ -12,11 +12,51 @@ import termios
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from threading import Event
+from threading import Event, Lock
 from unittest.mock import Mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from original_engine.private import Destination, Request, LocalForm, terminal
+from original_engine.harness import EngineError
+from original_engine.private_session import BoundField
+
+
+class PrivateDispatch(unittest.TestCase):
+    def setUp(self):
+        self.relay = Mock(
+            lock=Lock(), private_phase=True, private_observer='sid', clients=set(),
+            closed=False, disconnected=False, owned_pages={'tab'}, dialog_sessions=set(),
+        )
+        self.admit = Mock(return_value=True)
+        self.send = self.relay.wire.call
+        self.send.side_effect = [
+            dict(frameTree=dict(frame=dict(id='tab', loaderId='doc'))),
+            dict(executionContextId=1),
+            dict(result=dict(objectId='field')),
+        ]
+        self.field = BoundField(self.relay, 'sid', 'tab', {}, admit_value=self.admit)
+        self.send.reset_mock(side_effect=True)
+
+    def test_replaced_observer_or_client_during_device_check(self):
+        for prop, wrong in (('private_observer', 'other'), ('clients', {'other'})):
+            with self.subTest(prop=prop):
+                original = getattr(self.relay, prop)
+                self.relay.check_device.side_effect = lambda: setattr(self.relay, prop, wrong)
+                with self.assertRaisesRegex(EngineError, 'private_target_lost'):
+                    self.field.check(secrets.token_hex(15))
+                setattr(self.relay, prop, original)
+        self.admit.assert_not_called()
+        self.send.assert_not_called()
+
+    def test_admit_after_device_check_before_sending_value(self):
+        self.relay.check_device.side_effect = lambda: setattr(self.admit, 'return_value', False)
+        for mode in ('apply', 'validate'):
+            self.admit.reset_mock()
+            self.admit.return_value = True
+            with self.assertRaisesRegex(EngineError, 'task_cancelled'):
+                self.field._invoke(mode, secrets.token_hex(15))
+            self.admit.assert_called_once_with(mode)
+        self.send.assert_not_called()
 
 
 class PrivateChannels(unittest.TestCase):
