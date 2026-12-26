@@ -27,10 +27,10 @@ from original_engine.channels import Channels
 from original_engine.distribution import Distribution
 from original_engine.harness import EngineError
 from original_engine.task import Identity, Task
-from original_engine.telegram_private import verify
+from original_engine.telegram_private import MiniHandler, verify
 
 
-def run(runtime, links=False):
+def run(runtime, links=False, reconnect=False):
     if not __debug__ or os.environ.get('OC_DISPOSABLE_TEST') != 'yes':
         raise RuntimeError('requires disposable host')
     auth = PrivateIdentity()
@@ -150,7 +150,37 @@ def run(runtime, links=False):
                 else:
                     raise AssertionError('second controller admitted')
                 assert ctl is panel.controller
-                choose('[data-kind=expand]')
+                if reconnect:
+                    # Real expansion, but the HTTPS socket closes before its result
+                    # reaches the owner. Do not send that command a second time.
+                    calls = []
+                    send_reply = MiniHandler._reply
+                    receive = ctl.receive
+
+                    def record(who, action, value=None):
+                        calls.append(action)
+                        return receive(who, action, value)
+
+                    def interrupt(handler, status, body='', nonce=None):
+                        if body == 'view_changed':
+                            handler.close_connection = True
+                            return
+                        return send_reply(handler, status, body, nonce)
+
+                    with (
+                        patch.object(MiniHandler, '_reply', interrupt),
+                        patch.object(ctl, 'receive', side_effect=record),
+                    ):
+                        choose('[data-kind=expand]')
+                        wait(lambda: selected('report.open&&openings===1'))
+                        wait(lambda: js("!!document.querySelector('[data-kind=collapse]')"))
+                        assert calls.count('read_step') == 1
+                        assert calls[calls.index('read_step') + 1 :][:2] == ['resync', 'preview'], calls
+                        assert panel.controller is ctl and panel.view()['takeover']
+                        assert task.phase == 'paused' and selected('openings===1')
+                        audit('recovered')
+                else:
+                    choose('[data-kind=expand]')
                 wait(
                     lambda: (
                         selected('report.open&&openings===1')
@@ -184,8 +214,8 @@ def run(runtime, links=False):
                     assert str(exc) == 'task_paused'
                 else:
                     raise AssertionError('concurrent action admitted')
-                old = ctl.offer
-                pending = dict(revision=panel.seq, serial=old.serial, index=0)
+                def pending_step():
+                    return {'revision': panel.seq, 'serial': ctl.offer.serial, 'index': 0}
 
                 def offline(value):
                     wire.call(
@@ -194,6 +224,23 @@ def run(runtime, links=False):
                         sid,
                     )
 
+                pending = pending_step()
+                if reconnect:
+                    offline(True)
+                    wait(lambda: js("document.body.innerText.includes('Koneksi terputus')"))
+                    assert js(
+                        "!document.querySelector('canvas').width && !document.querySelector('section button')"
+                    )
+                    assert not js("document.body.innerText.includes('Tab kendali')")
+                    assert task.phase == 'paused'
+                    offline(False)
+                    wait(lambda: js("!!document.querySelector('[data-kind=up]')"))
+                    assert panel.controller is ctl and panel.selected == slot and panel.view()['takeover']
+                    assert task.phase == 'paused' and task.engine.target == agent
+                    assert ctl.receive('42', 'read_step', pending) == 'stale'
+                    assert selected('scrollY>0 && report.open && openings===1 && !presses')
+                    assert len(notices) == 1
+                    pending = pending_step()
                 offline(True)
                 wait(
                     lambda: js(
@@ -204,6 +251,9 @@ def run(runtime, links=False):
                 audit('offline')
                 assert task.phase == 'paused'
                 time.sleep(15.1)
+                if reconnect:
+                    assert js("document.body.innerText.includes('Buka kembali tautan status')")
+                    assert ctl.receive('42', 'resync') == 'inactive'
                 assert ctl.receive('42', 'read_step', pending) == 'stale' and selected('scrollY>0')
                 assert ctl.receive('42', 'resume', dict(revision=panel.seq)) == 'inactive'
                 offline(False)
@@ -293,8 +343,10 @@ def run(runtime, links=False):
                             changes=3 + int(links),
                             disclosures=1,
                             owner_denials=1,
-                            stale_denials=3,
+                            stale_denials=3 + int(reconnect),
                             network_loss='paused',
+                            transient_recovery=reconnect,
+                            lost_step_reply=reconnect,
                             manual_reclaim=True,
                             peer_active=True,
                             learning=0,
@@ -313,4 +365,4 @@ def run(runtime, links=False):
 
 
 if __name__ == '__main__':
-    run(Path(sys.argv[1]).resolve(), '--links' in sys.argv[2:])
+    run(Path(sys.argv[1]).resolve(), '--links' in sys.argv[2:], '--reconnect' in sys.argv[2:])

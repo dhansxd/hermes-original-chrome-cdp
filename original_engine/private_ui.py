@@ -125,12 +125,12 @@ stroke-width="2" aria-hidden="true"><rect x="4" y="10" width="16" height="12" rx
    line.append(term,info); details.append(line);details.hidden=false;
  }
  async function send(action,value,keepalive=false) {
-   const stop=new AbortController(), timer=setTimeout(()=>stop.abort(),action==='preview'?1400:action==='status'?3500:12000);
+   const stop=new AbortController(), timer=setTimeout(()=>stop.abort(),action==='preview'?1400:['status','resync'].includes(action)?3500:12000);
    try{
      const response=await fetch('/input',{method:'POST',cache:'no-store',credentials:'omit',keepalive,
         signal:stop.signal,headers:{'Content-Type':'application/json','X-Private-Request':key},
         body:JSON.stringify({action,value})});
-     if(response.status===403&&action==='resume_input')return 'inactive';
+     if(response.status===403&&(action==='resume_input'||action==='resync'))return 'inactive';
      if(!response.ok)throw Error();
      return await response.text();
    }finally{clearTimeout(timer)}
@@ -314,6 +314,8 @@ _PANEL = """if(d.panel){
     unconfirmed:'Hasil belum terverifikasi'};
  let busy=false, polling=false, ended=false, notice='', snapshot='', viewEpoch=0;
  const expired='Akses panel berakhir. Buka lagi tautan status jika tugas masih berjalan.';
+ const offline='Koneksi terputus. Buka kembali tautan status jika tugas dijeda.';
+ let recoverUntil=0, recoveryTimer=0;
  const figure=document.createElement('figure'), caption=document.createElement('figcaption'),
    canvas=document.createElement('canvas'), note=document.createElement('p');
  const reader=document.createElement('div');
@@ -405,7 +407,19 @@ _PANEL = """if(d.panel){
  }
  function finish(message){
     if(ended)return;
-    ended=true;wipe();clear();box.replaceChildren();scope.textContent=message;
+    ended=true;clearTimeout(recoveryTimer);wipe();clear();box.replaceChildren();scope.textContent=message;
+ }
+ function disconnected(){
+    if(ended)return;
+    if(!d.live){finish(offline);return}
+    hideView();
+    // Only the current in-memory operator may request status again. No
+    // describe, re-claim, input or action retry, even on a lost reply.
+    if(!recoverUntil){
+       recoverUntil=Date.now()+9000;
+       recoveryTimer=setTimeout(()=>finish(offline),9000);
+    }
+    scope.textContent='Koneksi terputus. Memeriksa status kembali tanpa mengulang tindakan…';
  }
  function button(label,action,data,style='',group=box){
    const el=document.createElement('button');
@@ -431,7 +445,7 @@ _PANEL = """if(d.panel){
        else if(result==='resumed')notice='Kendali kembali ke agen.';
        else if(['unavailable','unknown_tab','stale'].includes(result))
           notice='Status berubah. Periksa lagi sebelum memilih tindakan.';
-     }catch{finish('Koneksi terputus. Buka kembali tautan status jika tugas dijeda.')}
+     }catch{disconnected()}
      finally{busy=false}
      if(!ended)refresh();
    };
@@ -439,13 +453,23 @@ _PANEL = """if(d.panel){
  }
  async function refresh(){
    if(ended||busy||polling||document.hidden)return;
+   if(recoverUntil&&Date.now()>=recoverUntil){finish(offline);return}
+   if(recoverUntil&&!navigator.onLine)return;
    polling=true;
    const updating=viewEpoch, started=performance.now();
    try{
-     const raw=await send('status');
+     let raw;
+     try{raw=await send(recoverUntil?'resync':'status')}
+     catch{if(updating===viewEpoch)disconnected();return}
      if(ended||document.hidden||updating!==viewEpoch)return;
-     if(raw==='inactive'){finish(expired);return}
+     if(raw==='inactive'||raw==='unavailable'){finish(expired);return}
      const r=JSON.parse(raw);
+     if(recoverUntil){
+       if(Date.now()>=recoverUntil){finish(offline);return}
+       clearTimeout(recoveryTimer);recoverUntil=0;
+       notice=r.phase==='paused'?'Koneksi pulih. Agen tetap dijeda. Periksa hasil terakhir.':
+          'Koneksi pulih. Periksa hasil terakhir. Tidak ada tindakan yang diulang.';
+     }
      remaining(r.remaining);
      showLive(r,started);
      const next=JSON.stringify({...r,remaining:0});
@@ -482,7 +506,10 @@ _PANEL = """if(d.panel){
    hideView();
    if(!document.hidden)refresh();
  });
- addEventListener('offline',()=>finish('Koneksi terputus. Buka kembali tautan status jika tugas dijeda.'));
+ document.addEventListener('freeze',()=>{if(!ended)hideView()});
+ document.addEventListener('resume',refresh);
+ addEventListener('offline',disconnected);
+ addEventListener('online',()=>{if(recoverUntil)refresh()});
  addEventListener('pagehide',()=>{
    if(!ended)send('cancel',undefined,true).catch(()=>{});
    finish('Panel ditutup.');

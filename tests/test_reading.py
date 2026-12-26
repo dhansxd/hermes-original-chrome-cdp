@@ -75,6 +75,44 @@ class ReadingTests(unittest.TestCase):
     def step(self, data):
         return self.ctl.receive('42', 'read_step', data)
 
+    def test_resync_retires_old_commands_without_resuming_or_extending_the_lease(self):
+        self.take()
+        self.assertEqual(self.command('select', slot=self.panel.slots['B']), 'selected')
+        old = self.offer()
+        last = self.ctl.seen
+        self.now += 1
+        self.assertEqual(self.ctl.receive('43', 'resync'), 'not_authorized')
+        self.assertEqual(self.ctl.receive('42', 'resync', old), 'unavailable')
+        self.assertEqual(self.panel.seq, old['revision'])
+        status = json.loads(self.ctl.receive('42', 'resync'))
+        self.assertTrue(status['takeover'])
+        self.assertEqual(status['phase'], 'paused')
+        self.assertEqual(status['revision'], old['revision'] + 1)
+        self.assertTrue(any(t['view'] and not t['current'] for t in status['tabs']))
+        self.assertEqual(self.task.engine.target, 'A')
+        self.assertEqual(self.step(old), 'stale')
+        for action in ('resume', 'stop', 'pause'):
+            self.assertEqual(self.ctl.receive('42', action, {'revision': old['revision']}), 'stale')
+        self.assertEqual(self.task.phase, 'paused')
+        self.assertEqual(self.ctl.seen, last)
+        self.assertIsNone(self.ctl.offer)
+        self.now += 14
+        self.assertEqual(self.ctl.receive('42', 'resync'), 'inactive')
+        self.assertEqual(self.task.phase, 'paused')
+        self.assertEqual(self.seen, [])
+
+    def test_resync_while_page_check_pending_retires_the_uncommitted_step(self):
+        self.take()
+        old = self.offer()
+        self.before = lambda: self.ctl.receive('42', 'resync')
+        self.assertEqual(self.step(old), 'reconcile')
+        self.assertEqual(self.seen, [])
+        self.assertEqual(self.task.phase, 'paused')
+        self.assertEqual(self.step(old), 'stale')
+        self.before = lambda: None
+        self.assertEqual(self.step(self.offer()), 'view_changed')
+        self.assertEqual(self.seen, [('A', 0)])
+
     def test_takeover_requires_signed_owner_pause_and_proven_local_window(self):
         self.assertEqual(self.command('pause'), 'paused')
         self.assertEqual(self.panel.receive('42', 'takeover', dict(revision=self.panel.seq)), 'unavailable')

@@ -47,6 +47,15 @@ class _Control:
                 return 'not_authorized'
             if self.released or self.expired or panel.controller is not self or panel.status != 'waiting':
                 return 'inactive'
+            if action == 'resync':
+                # A reconnect is not a new claim or a heartbeat. Cancel the
+                # previous UI revision before returning a fresh status. No
+                # command, pending navigation or pause is replayed or cleared.
+                if not panel.live or value is not None or panel.task.panel is not panel:
+                    return 'unavailable'
+                panel.seq += 1
+                self.offer = None
+                return json.dumps(panel.view())
             if action == 'cancel':
                 self.released = True
                 self.reading = False
