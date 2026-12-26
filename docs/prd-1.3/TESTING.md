@@ -593,3 +593,26 @@ labrun core python -B scripts/report_conversation.py "$prefix" "$prefix.csv"
 ```
 
 Gagal tertutup pada kontrol tidak lengkap, duplikasi, mode berubah, data di luar daftar, keberhasilan tanpa lintasan sah, kegagalan cleanup atau kegagalan utas di log. Laporan menolak menimpa berkas. Exit 2 sesudah laporan lengkap berarti ada percakapan yang tidak mencapai bukti navigasi. Ini bukan pengganti corpus V38, hitungan inferensi V38 atau tes ponsel.
+
+### V44, V46–V47 · Serah terima ke agen dalam satu giliran
+
+Gunakan lingkungan lab bersih per pin seperti di atas. Hanya direktori data sementara, Chrome headless, otoritas tanda tangan dan API streaming lokal, AX aplikasi uji tanpa jendela tampak. Satu navigasi baca publik IANA oleh agen dan satu klik pemilik ke Domains. Jangan menghubungkan bot, data pengguna atau proses AX harian. Jalankan masing-masing skrip pada HOME baru.
+
+```bash
+labrun core python -Bu tests/owner_links_chrome.py "$lab/engine"
+labrun core python -Bu tests/reading_panel.py "$lab/engine" --links
+main python -Bu tests/main_handoff_turn.py "$lab/engine"
+```
+
+Pengujian host dilakukan pada H1–H4. Verifikasi jumlah pesan pengguna, riwayat navigasi, pemeriksaan ulang tab, tidak ada pemberitahuan baru, tugas sejawat selama penantian dan penolakan kapabilitas panel sesudah tugas. Ulangi main_monitor --links dan --reading serta main_channels --interruptions pada H3/H4. Uji batas dan balapan dengan test_reading melalui suite tiap pin.
+
+Untuk diagnosis model saja, gunakan MLX lokal H3 yang sama dengan eksperimen percakapan. Terapkan batasan model sebelumnya, tanpa cache lintas permintaan. Jangan mengambil bobot atau kredensial dari profil aktif.
+
+```bash
+py="$lab/envs/inference/bin/python"
+main python -Bu tests/probe_handback.py "$lab/engine" "$py" "$lab/models/qwen" "$lab/models/qwen4b"
+main python -Bu tests/probe_handback.py "$lab/engine" --gate "$py" "$lab/models/qwen4b"
+```
+
+- Tanpa --gate, penguji menyelesaikan urutan tetap dahulu dan mencabut panel. Model hanya mengusulkan satu panggilan pada masing-masing dari tiga titik berbeda dalam salinan percakapan di memori, ID tab diganti token uji. Tidak mengeksekusi usulan tersebut. `other` berarti bentuk tidak persis sesuai; `no_valid_call` berarti pengurai tidak memperoleh satu panggilan valid. Jangan mengasumsikan alasan.
+- Dengan --gate, jangan menyisipkan perintah basi. Perlu persis satu `tool_call` yang membungkus satu panggilan `original_chrome` dengan hanya `action: monitor`, lalu bentuk sama untuk `inspect`. Bila model tidak cocok, uji gagal tanpa penggantian usulan, perbaikan atau percobaan kedua. Hanya dua konstanta yang sudah cocok dapat masuk ke dispatcher. Selama inferensi, klien pemilik uji memeriksa status seperti panel aktif. Awal navigasi, panggilan panel pertama, inspeksi saat Jeda, inspeksi akhir dan respons penutup dikendalikan penguji. Ini bukan uji pemilihan awal V38.
