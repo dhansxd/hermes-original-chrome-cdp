@@ -11,6 +11,7 @@ from unittest.mock import Mock, patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from original_engine import reading
 from original_engine.panel import Panel
+from original_engine.harness import EngineError
 from original_engine.task import Identity, Task
 
 
@@ -146,6 +147,86 @@ class ReadingTests(unittest.TestCase):
         self.assertNotIn(self.ctl.offer.salt, status)
         self.assertNotIn(self.ctl.offer.stamp, status)
         self.assertNotIn(str(self.ctl.offer.serial), status)
+
+    def test_only_fixed_link_labels_with_matching_local_receipts(self):
+        self.take()
+        self.offer()
+        op = reading.Reading(self.ctl, self.ctl.offer.ticket, self.panel.seq)
+        layout = [125, [[4, 1, 1, 128, 28, 0, 0]]]
+        label = reading.LABELS.index('Help')
+        receipt = 'a' * 64
+        good = [layout, [['follow', label]], 'b' * 64, [receipt]]
+        self.assertEqual(op.result(good, 'doc')[-1], (receipt,))
+        self.assertIsNone(op.result(good[:3], 'doc'))
+        for bad in ('https://example.com', [None], ['1' * 63], [receipt, receipt], [True], ['Z' * 64]):
+            self.assertIsNone(op.result([*good[:3], bad], 'doc'))
+        for verb, n in [
+            ('follow', reading.LABELS.index('Cancel')),
+            ('follow', 0),
+            ('open', label),
+            ('down', 0),
+            ('expand', label),
+        ]:
+            self.assertIsNone(op.result([layout, [[verb, n]], good[2], good[3]], 'doc'))
+
+    def test_lost_reply_never_replays_click_and_new_panel_must_verify_with_same_owner(self):
+        self.take()
+        label = reading.LABELS.index('Help')
+        count = 0
+        receipt = 'a' * 64
+        arrived = False
+
+        def navigate(engine, target, origin, *, reading):
+            nonlocal count
+            if hasattr(reading, 'receipt'):
+                return reading.result(receipt if arrived else 'c' * 64, 'dest')
+            if not reading.offer:
+                return reading.result(
+                    [[125, [[4, 1, 1, 128, 28, label, 0]]], [['follow', label]], 'b' * 64, [receipt]], 'doc'
+                )
+            with reading.dispatch('doc'):
+                count += 1
+                raise TimeoutError()
+
+        with patch('original_engine.reading._observe', side_effect=navigate):
+            frame = json.loads(self.command('preview'))
+            self.assertNotIn(receipt, str(frame))
+            self.assertNotIn(self.ctl.offer.salt, str(frame))
+            req = dict(revision=self.panel.seq, index=0, serial=frame['serial'])
+            with patch('original_engine.reading.time.monotonic', side_effect=[1, 3]):
+                self.assertEqual(self.step(req), 'reconcile')
+            self.assertEqual(self.step(req), 'stale')
+            self.assertEqual(count, 1)
+        self.assertTrue(self.task._handoff.visits)
+        self.panel.close()
+        with self.assertRaises(EngineError):
+            Panel(self.task, 'intruder', revoke=Mock())
+        self.panel = Panel(self.task, '42', revoke=Mock())
+        self.ctl = self.panel.bind(102, 102)
+        with patch('original_engine.reading._observe', side_effect=navigate):
+            self.assertEqual(self.command('resume'), 'reconcile')
+            self.assertEqual(self.task.phase, 'paused')
+            self.assertEqual(self.command('takeover'), 'reconcile')
+            arrived = True
+            self.assertEqual(self.panel.receive('42', 'resume', dict(revision=self.panel.seq)), 'reconcile')
+            self.assertEqual(self.command('resume'), 'resumed')
+        self.assertEqual(count, 1)
+        self.assertIsNone(self.task._handoff)
+
+    def test_renewed_panel_still_needs_the_native_interlock(self):
+        self.assertFalse(self.panel.handoff)
+        self.take()
+        self.assertTrue(self.panel.handoff)
+        self.panel.close()
+        self.assertFalse(self.panel.handoff)
+        self.panel = Panel(self.task, '42', revoke=Mock())
+        self.ctl = self.panel.bind(102, 102)
+        self.assertTrue(self.panel.handoff)
+        self.guard.return_value = False
+        self.assertEqual(self.command('resume'), 'reconcile')
+        self.assertEqual(self.task.phase, 'paused')
+        self.assertEqual(self.command('stop'), 'stopped')
+        self.assertIsNone(self.task._handoff)
 
     def test_slow_preview_never_issues_a_hidden_offer(self):
         self.take()

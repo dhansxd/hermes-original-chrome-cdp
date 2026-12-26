@@ -18,6 +18,14 @@ def tree(**changes):
 
 
 class FrameBindingTests(unittest.TestCase):
+    def test_selected_tab_window_needs_its_own_interlock_even_when_agent_is_clear(self):
+        engine = Mock(target='top')
+        with patch('original_engine.preview.NativeSurface') as probe:
+            probe.return_value.check.side_effect = [None, 'native_dialog_pending']
+            self.assertIsNone(_observe(engine, 'other', ORIGIN))
+            self.assertEqual([c.args[0] for c in probe.return_value.check.call_args_list], ['top', 'other'])
+        engine.relay.wire.call.assert_not_called()
+
     def test_no_frames_for_viewer_or_control(self):
         with self.assertRaises(ValueError):
             _frame_binding(tree(), ORIGIN)

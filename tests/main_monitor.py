@@ -84,16 +84,71 @@ def reading_roundtrip(lab, root, post, access, task, client, owner, target):
         wire.call('Target.detachFromTarget', dict(sessionId=sid))
 
 
-def run(runtime, reading=False):
+def link_roundtrip(lab, root, post, access, task, client, owner, target, labels):
+    """Only the visible, predetermined IANA Domains link; never follow a changed destination."""
+    from native_surface_chrome import ax_peer
+    from main_public_catalog import check_source, history, ORIGIN, START
+    from overlays_chrome import evaluate
+
+    def command(action, revision, **kwargs):
+        code, body = post(access, action, dict(revision=revision, **kwargs))
+        assert code == 200
+        return body
+
+    with ax_peer(root, task.engine.relay, target):
+        assert command('pause', 2) == 'paused'
+        assert command('takeover', 3) == 'taken'
+        start, source = history(lab, task)
+        assert source == ORIGIN + START
+        check_source(lab, task, 'Domains', '/domains', False)
+        raw = command('preview', 4)
+        assert raw != 'hidden' and not any(
+            s in raw for s in (target, START, '/domains', 'stamp', 'salt', 'receipt')
+        )
+        frame = json.loads(raw)
+        item = ['follow', labels.index('Domains')]
+        assert frame['site'] == ORIGIN and frame['choices'].count(item) == 1
+        offer = dict(index=frame['choices'].index(item), serial=frame['serial'])
+        assert command('read_step', 4, url=ORIGIN, **offer) == 'stale'
+        result = command('read_step', 4, **offer)
+        assert result in ('view_changed', 'reconcile'), result
+        assert command('read_step', 4, **offer) == 'stale'
+        wait(lambda: history(lab, task) == (start + 1, ORIGIN + '/domains'))
+        wait(
+            lambda: evaluate(
+                lab,
+                task,
+                "document.readyState==='complete' && document.querySelector('h1')?.innerText.trim()==='Domain Name Services'",
+            )
+        )
+        assert call(client, owner, dict(action='inspect')).get('error') == 'task_paused'
+        assert task.router.catalog.list(ORIGIN) == []
+        assert command('resume', 5) == 'resumed'
+        assert call(client, owner, dict(action='inspect'))['target'] == target
+        assert history(lab, task) == (start + 1, ORIGIN + '/domains')
+        assert task._handoff is None and task.router.catalog.list(ORIGIN) == []
+        return result
+
+
+def run(runtime, reading=False, links=False):
     if not __debug__ or os.getenv('OC_DISPOSABLE_TEST') != 'yes':
         raise RuntimeError('requires dedicated host')
+    if reading and links:
+        raise ValueError('run one mode per clean profile')
+    origin = 'https://www.iana.org' if links else 'https://example.com'
+    address = origin + '/help/example-domains' if links else origin
+    link_result = None
     source = Path(__file__).resolve().parents[1]
     with TemporaryDirectory() as tmp:
         home = Path(tmp) / 'host'
         pem = Path(tmp) / 'app.pem'
         notices = Queue()
         owner = dict(platform='telegram', chat_id='42', user_id='42', chat_type='dm')
-        with local_tls(export=pem), browser(initialized=True, public_example=True) as lab, transport(notices):
+        with (
+            local_tls(export=pem),
+            browser(initialized=True, public_example=not links, public_iana=links) as lab,
+            transport(notices),
+        ):
             wait(lambda: (lab.data / 'Local State').is_file())
             config = settings(pem)
             url = config['origin']
@@ -155,7 +210,7 @@ def run(runtime, reading=False):
                             and not provider.sessions
                             and not provider.profile_choices
                         )
-                        info = call(client, owner, dict(action='open', url='https://example.com'))
+                        info = call(client, owner, dict(action='open', url=address))
                         assert info.get('success'), info.get('error')
                         (task,) = provider.independent.values()
                         for route in (
@@ -185,7 +240,7 @@ def run(runtime, reading=False):
                         code, frame = post(access, 'preview', dict(revision=0))
                         assert code == 200 and frame != 'hidden'
                         parsed = json.loads(frame)
-                        assert parsed['site'] == 'https://example.com' and parsed['boxes']
+                        assert parsed['site'] == origin and parsed['boxes']
                         assert not any(
                             s in frame + status
                             for s in ('Example Domain', 'Learn more', info['target'], identity.start)
@@ -196,6 +251,18 @@ def run(runtime, reading=False):
                         assert call(client, owner, dict(action='inspect')).get('error') == 'task_paused'
                         assert post(access, 'resume', dict(revision=1))[1] == 'resumed'
                         assert call(client, owner, dict(action='inspect'))['target'] == info['target']
+                        if links:
+                            link_result = link_roundtrip(
+                                lab,
+                                Path(tmp),
+                                post,
+                                access,
+                                task,
+                                client,
+                                owner,
+                                info['target'],
+                                json.loads(body)['labels'],
+                            )
                         if reading:
                             reading_roundtrip(
                                 lab, Path(tmp), post, access, task, client, owner, info['target']
@@ -219,7 +286,9 @@ def run(runtime, reading=False):
                 stale_denials=2,
                 after_end=2,
                 read_changes=int(reading),
-                ax_peer=reading,
+                ax_peer=reading or links,
+                link_state=link_result,
+                verified_owner_links=int(links),
                 cleanup=True,
             )
         )
@@ -227,4 +296,4 @@ def run(runtime, reading=False):
 
 
 if __name__ == '__main__':
-    run(Path(sys.argv[1]).resolve(), '--reading' in sys.argv[2:])
+    run(Path(sys.argv[1]).resolve(), '--reading' in sys.argv[2:], '--links' in sys.argv[2:])

@@ -44,6 +44,10 @@ LABELS = (
     'Hasil',
     'Daftar',
     'Filter',
+    'Domains',
+    'About',
+    'Tentang',
+    'More information',
 )
 
 
@@ -174,7 +178,7 @@ def _observe(engine, target, origin, *, pause=None, reading=None, allow_frames=F
     relay = engine.relay
     relay.check_device()
     observer = NativeSurface(relay)
-    if observer.check(engine.target):
+    if observer.check(engine.target) or (target != engine.target and observer.check(target)):
         return None
     wire = relay.wire
     sid = wire.call('Target.attachToTarget', dict(targetId=target, flatten=True), timeout=0.35)['sessionId']
@@ -229,7 +233,7 @@ def _observe(engine, target, origin, *, pause=None, reading=None, allow_frames=F
     finally:
         wire.call('Target.detachFromTarget', dict(sessionId=sid), timeout=0.35)
     relay.check_device()
-    if not observer.check(engine.target):
+    if not observer.check(engine.target) and (target == engine.target or not observer.check(target)):
         return result
     return None
 

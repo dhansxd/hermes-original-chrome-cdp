@@ -77,7 +77,7 @@ class Panel:
         self.announced = False
         self.moving = False
         self.change_slot = 0
-        self.handoff = False
+        self.followed = False
         self.lock = threading.RLock()
         self.slots = {}
         self.selected = 0
@@ -92,12 +92,20 @@ class Panel:
                 raise EngineError('controls_unavailable')
             if self.live and (self.target not in task._tabs or task.lock.locked() or task._private_binding):
                 raise EngineError('controls_unavailable')
+            if task._handoff and (not self.live or task._handoff.owner != owner):
+                raise EngineError('controls_unavailable')
             if task.panel and not task.panel.closed and task.panel.deadline > task.clock():
                 raise EngineError('controller_busy')
             self.observation = task.observation_end
             if self.observation is not None:
                 self.deadline = min(self.observation, self.deadline)
             task.panel = self
+
+    @property
+    def handoff(self):
+        """Keep the panel's read-only handoff indicator across controller renewals."""
+        with self.task._state:
+            return self.task.panel is self and self.task._handoff is not None
 
     def bind(self, issued, now):
         # Only the signed owner may re-open the same notice. Never extend the task deadline.
@@ -238,6 +246,7 @@ class Panel:
                 ),
                 changed=bool(self.change_slot),
                 change_slot=self.change_slot,
+                followed=self.followed,
                 remaining=max(0, math.ceil(self.deadline - task.clock())),
                 tabs=sorted(tabs, key=lambda t: t['slot']),
                 selection_lost=bool(self.selected and not any(t['view'] for t in tabs)),
@@ -289,21 +298,31 @@ class Panel:
                 self.selected = slot
                 return 'selected'
             if action == 'takeover':
-                from .reading import available
+                from .reading import Handoff, available
 
                 try:
                     if not available(controller):
                         return 'reconcile'
                 except Exception:
                     return 'reconcile'
-                self.handoff = True
-                controller.reading = True
+                with task._state:
+                    if (
+                        task.panel is not self
+                        or task.phase != 'paused'
+                        or self.status != 'waiting'
+                        or controller.expired
+                    ):
+                        return 'inactive'
+                    if not task._handoff:
+                        task._handoff = Handoff(owner)
+                    controller.reading = True
                 return 'taken'
             if action == 'pause':
                 with task._state:
                     if task.phase not in ('active', 'observing'):
                         return 'unavailable'
                     self.change_slot = 0
+                    self.followed = False
                     task._prior = task.phase
                     task._pause_identity = None
                     task.pause_epoch += 1
@@ -332,17 +351,26 @@ class Panel:
                 return 'reconcile'
             try:
                 relay.check_device()
-                if self.handoff:
-                    from .reading import _native_ready
+                handoff = task._handoff
+                if handoff:
+                    from .reading import _native_ready, ready
 
-                    if self.view()['selection_lost'] or not _native_ready(relay, self.target):
+                    if (
+                        handoff.owner != owner
+                        or controller is None
+                        or controller is not self.controller
+                        or self.view()['selection_lost']
+                        or task._viewer.locked()
+                        or not _native_ready(relay, self.target)
+                        or not ready(task, self.target)
+                    ):
                         return 'reconcile'
                 if task.popup() or task.engine.surface.check(self.target):
                     return 'reconcile'
-                if self.live and task._prior == 'active':
+                if self.live and task._prior == 'active' and not handoff:
                     from .preview import checkpoint
 
-                    identity = checkpoint(task, self.target, returning=True, allow_frames=not self.handoff)
+                    identity = checkpoint(task, self.target, returning=True, allow_frames=True)
                     if not identity or identity != task._pause_identity:
                         return 'reconcile'
             except Exception:
@@ -366,8 +394,10 @@ class Panel:
                     or relay.disconnected
                     or relay.dialog_sessions
                     or self.target not in relay.owned_pages
+                    or task._handoff is not handoff
+                    or (handoff and not handoff.visits.keys() <= (relay.owned_pages & task._tabs))
                     or (
-                        self.handoff
+                        handoff
                         and self.selected
                         and not any(
                             self.slots.get(key) == self.selected for key in relay.owned_pages & task._tabs
@@ -380,7 +410,7 @@ class Panel:
                     return 'reconcile'
                 if self.controller:
                     self.controller.reading = False
-                self.handoff = False
+                task._handoff = None
                 task.observation_signal = None
                 task._pause_identity = None
                 task._phase, task._prior = task._prior, None

@@ -1,12 +1,12 @@
-"""Owner reading controls. Only discrete document presentation changes in a live paused panel."""
+"""Owner reading and same-site navigation on a live paused panel."""
 
 import json
 import re
 import secrets
 import sys
 import time
-from contextlib import contextmanager
-from dataclasses import dataclass
+from contextlib import contextmanager, nullcontext
+from dataclasses import dataclass, field
 
 from .native_surface import NativeSurface
 from .panel import CONTROL_IDLE_SECONDS
@@ -14,9 +14,31 @@ from .preview import LABELS, _LAYOUT, _observe, _ticket, checkpoint, validated
 from .surfaces import with_surfaces
 
 
+# Only a fixed, non-sensitive vocabulary can label a link in the private panel.
+LINKS = tuple(
+    LABELS.index(name)
+    for name in (
+        'Beranda',
+        'Home',
+        'Bantuan',
+        'Help',
+        'Overview',
+        'Ringkasan',
+        'Laporan',
+        'Reports',
+        'Riwayat',
+        'History',
+        'Detail',
+        'Domains',
+        'About',
+        'Tentang',
+        'More information',
+    )
+)
+
 # Display the same reduced layout as the monitor. The second pass must still
 # describe this exact view after the asynchronous digest, before any change.
-# No clicks, URLs, selectors, key events or text can be supplied by the client.
+# No coordinates, URLs, selectors, key events or text can be supplied by the client.
 _READ = (
     with_surfaces(r"""async spec=>{
  const labels=__LABELS__.map(s=>s.toLowerCase());
@@ -33,8 +55,10 @@ _READ = (
    const root=document.scrollingElement;
    if(!root)return null;
    const range=root.scrollHeight-innerHeight;
-   const choices=[], elements=[];
-   const add=(op,label=0,n=null)=>{choices.push([op,label]);elements.push(n)};
+   const choices=[], elements=[], urls=[];
+   const add=(op,label=0,n=null)=>{
+     choices.push([op,label]);elements.push(n);urls.push(op==='follow'?n.href:null);
+   };
    if(scrollY>1)add('up');
    if(scrollY<range-1)add('down');
    const seen=new Set(), entries=[], duplicates=new Set();
@@ -56,21 +80,49 @@ _READ = (
      if(entries.length>12)return null;
    }
    for(const entry of entries)if(!duplicates.has(entry[1]))add(...entry);
+   // A visible link, not a generic click. Never authorize the destination by label alone.
+   const seenLinks=new Map();
+   if(!document.querySelector('base[target]'))for(const n of document.querySelectorAll('a[href]')){
+     if(n.childNodes.length!==1||n.firstChild.nodeType!==3||!layers.visible(n))continue;
+     const text=n.firstChild.nodeValue.trim(), label=labels.indexOf(text.toLowerCase());
+     if(!__LINKS__.includes(label)||n.innerText.trim()!==text)continue;
+     if(seenLinks.has(label)){seenLinks.set(label,null);continue;}
+     seenLinks.set(label,null);
+     if(n.origin!==location.origin||n.protocol!=='https:'||n.username||n.password||
+        n.href===location.href||n.href.includes('?')||n.href.includes('#')||
+        (n.target&&n.target!=='_self')||n.matches('[download],[ping],[attributionsrc],[onclick],[role],[aria-label],[aria-labelledby]')||
+        layers.inside(n,'[aria-disabled=true],:disabled,[inert],button,[role=button],summary'))continue;
+     const b=n.getBoundingClientRect();
+     if(b.width<4||b.height<4||b.left<0||b.right>innerWidth||b.top<0||b.bottom>innerHeight||
+        layers.center(n)!==n)continue;
+     seenLinks.set(label,n);
+   }
+   for(const [label,n] of seenLinks)if(n && choices.length<14)add('follow',label,n);
    const mark=JSON.stringify([spec.salt,performance.timeOrigin,location.href,account,
-        innerWidth,innerHeight,scrollX,scrollY,root.scrollHeight,layout,choices]);
-   return {layout,choices,elements,mark};
+        innerWidth,innerHeight,scrollX,scrollY,root.scrollHeight,layout,choices,urls]);
+   return {layout,choices,elements,mark,urls,account};
  };
  const first=sample();
- if(!first)return null;
- const digest=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(first.mark));
- const stamp=Array.from(new Uint8Array(digest),b=>b.toString(16).padStart(2,'0')).join('');
+ if(!first)return false;
+ const digest=async value=>{
+    const hash=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(value));
+    return Array.from(new Uint8Array(hash),b=>b.toString(16).padStart(2,'0')).join('');
+ };
+ const receipt=url=>digest(JSON.stringify([spec.salt,url,first.account]));
+ const stamp=await (spec.proof?receipt(location.href):digest(first.mark));
+ const targets=spec.apply||spec.proof?null:await Promise.all(first.urls.map(url=>url&&receipt(url)));
  const current=sample();
  if(!current||first.mark!==current.mark||
-    first.elements.some((el,i)=>el!==current.elements[i]))return null;
- if(!spec.apply)return [current.layout,current.choices,stamp];
+    first.elements.some((el,i)=>el!==current.elements[i]))return false;
+ if(spec.proof)return stamp;
+ if(!spec.apply)return [current.layout,current.choices,stamp,targets];
  const i=spec.index;
- if(stamp!==spec.stamp||!current.choices[i]||now()>=spec.until)return null;
+ if(stamp!==spec.stamp||!current.choices[i]||now()>=spec.until)return false;
  const [verb]=current.choices[i];
+ if(verb==='follow'){
+   current.elements[i].click();
+   return true;
+ }
  if(verb==='up'||verb==='down'){
    const before=scrollY;
    scrollBy({top:(verb==='up'?-1:1)*Math.floor(innerHeight*.8),behavior:'instant'});
@@ -81,6 +133,7 @@ _READ = (
  return section.isConnected&&section.open===expand;
 }""")
     .replace('__LABELS__', json.dumps(LABELS))
+    .replace('__LINKS__', json.dumps(LINKS))
     .replace('__LAYOUT__', _LAYOUT)
 )
 
@@ -95,11 +148,103 @@ def _native_ready(relay, target):
 
 def _current(control, revision):
     task = control.panel.task
-    with task._state, task.engine.relay.lock:
+    with control.panel.lock, task._state, task.engine.relay.lock:
         ticket = _ticket(control, control.destination.owner, revision)
         if ticket and task._pause_identity and task.phase == 'paused':
             return ticket
     return None
+
+
+@dataclass(eq=False)
+class Visit:
+    """In-memory proof of the address and account seen by the owner. No raw page strings."""
+
+    origin: str
+    salt: str = field(repr=False)
+    receipt: str = field(repr=False)
+    loader: str | None = field(default=None, repr=False)
+
+    def dispatch(self, loader):
+        return nullcontext()
+
+    def expression(self):
+        return '(' + _READ + ')(' + json.dumps(dict(salt=self.salt, proof=True)) + ')'
+
+    def result(self, data, loader):
+        return loader if isinstance(data, str) and secrets.compare_digest(data, self.receipt) else None
+
+
+@dataclass
+class Handoff:
+    # Tied to the pause, not the launch ticket. Closing a panel cannot release a pending visit.
+    owner: str
+    visits: dict = field(default_factory=dict)
+
+
+def _arrived(task, target, visit):
+    relay = task.engine.relay
+    with task._state, relay.lock:
+        if (
+            task.phase != 'paused'
+            or not task._handoff
+            or task._handoff.visits.get(target) is not visit
+            or task._private_binding
+            or task.pending
+            or task.lock.locked()
+            or relay.closed
+            or relay.disconnected
+            or relay.dialog_sessions
+            or relay.private_phase
+            or getattr(relay, 'private_residue', False) is True
+            or target not in task._tabs
+            or target not in relay.owned_pages
+            or task._origins.get(target) != visit.origin
+        ):
+            return None
+    if not _native_ready(relay, target):
+        return None
+    loader = _observe(task.engine, target, visit.origin, reading=visit)
+    with task._state:
+        if not loader or not task._handoff or task._handoff.visits.get(target) is not visit:
+            return None
+        if visit.loader is None:
+            visit.loader = loader
+        return loader if visit.loader == loader else None
+
+
+def ready(task, target):
+    """Recheck every manually followed route, even after the viewer switches back to the agent tab."""
+    with task._state:
+        handoff = task._handoff
+        previous = task._pause_identity
+        visits = dict(handoff.visits) if handoff else {}
+    if not previous:
+        return False
+    arrived = {}
+    for tab, visit in visits.items():
+        arrived[tab] = _arrived(task, tab, visit)
+        if not arrived[tab]:
+            return False
+    current = checkpoint(task, target, returning=True)
+    with task._state, task.engine.relay.lock:
+        if (
+            not current
+            or task._pause_identity != previous
+            or task._handoff is not handoff
+            or (handoff and visits != handoff.visits)
+            or not visits.keys() <= task.engine.relay.owned_pages
+        ):
+            return False
+    if current == previous:
+        return True
+    # Only a verified owner navigation can replace an anonymous document. Never
+    # accept a lost/changed account marker or apply a sibling tab's receipt.
+    return (
+        target in arrived
+        and current[:3] == previous[:3]
+        and previous[-1][0] == 'same_document'
+        and current[-1] == ('same_document', arrived[target])
+    )
 
 
 def available(control):
@@ -110,7 +255,7 @@ def available(control):
     return bool(
         ticket
         and _native_ready(task.engine.relay, ticket[1])
-        and checkpoint(task, panel.target, returning=True) == task._pause_identity
+        and ready(task, panel.target)
         and _current(control, panel.seq) == ticket
     )
 
@@ -124,6 +269,7 @@ class Offer:
     size: int
     serial: int
     expires: float
+    receipts: tuple = field(repr=False)
 
 
 class Reading:
@@ -136,6 +282,8 @@ class Reading:
         self.offer = offer
         self.salt = offer.salt if offer else secrets.token_hex(16)
         self.index = index
+        self.visit = None
+        self.previous = None
 
     @contextmanager
     def dispatch(self, loader):
@@ -160,6 +308,16 @@ class Reading:
                 or task.clock() >= self.offer.expires
             ):
                 raise ValueError('stale')
+            receipt = self.offer.receipts[self.index]
+            if receipt:
+                if not task._handoff or task._handoff.owner != control.destination.owner:
+                    raise ValueError('stale')
+                # Reserve before the browser call: navigation can destroy the execution
+                # context before its reply. Never retry the press on a lost response.
+                tab = self.ticket[1]
+                self.previous = task._handoff.visits.get(tab)
+                self.visit = Visit(self.ticket[2], self.salt, receipt)
+                task._handoff.visits[tab] = self.visit
             yield
 
     def expression(self):
@@ -176,10 +334,21 @@ class Reading:
 
     def result(self, data, loader):
         if self.offer:
+            if self.visit and data is False:
+                # The fixed program explicitly declined before calling click().
+                task = self.control.panel.task
+                tab = self.ticket[1]
+                with task._state:
+                    if task._handoff and task._handoff.visits.get(tab) is self.visit:
+                        if self.previous:
+                            task._handoff.visits[tab] = self.previous
+                        else:
+                            del task._handoff.visits[tab]
+                self.visit = None
             return data is True
-        if not isinstance(data, list) or len(data) != 3:
+        if not isinstance(data, list) or len(data) not in (3, 4):
             return None
-        layout, choices, stamp = data
+        layout, choices, stamp = data[:3]
         frame = validated(layout)
         if (
             not frame
@@ -189,31 +358,47 @@ class Reading:
             or not re.fullmatch('[0-9a-f]{64}', stamp)
         ):
             return None
-        for choice in choices:
+        receipts = data[3] if len(data) == 4 else [None] * len(choices)
+        if not isinstance(receipts, list) or len(receipts) != len(choices):
+            return None
+        for choice, receipt in zip(choices, receipts):
             if not isinstance(choice, list) or len(choice) != 2 or type(choice[1]) is not int:
                 return None
             verb, label = choice
-            if not (
+            if verb == 'follow':
+                if (
+                    label not in LINKS
+                    or not isinstance(receipt, str)
+                    or not re.fullmatch('[0-9a-f]{64}', receipt)
+                ):
+                    return None
+                continue
+            if receipt is not None or not (
                 (verb in ('up', 'down') and label == 0)
                 or (verb in ('expand', 'collapse') and 0 < label < len(LABELS))
             ):
                 return None
-        return frame, choices, stamp, loader
+        return frame, choices, stamp, loader, tuple(receipts)
 
 
 def present(control, ticket, revision, start):
     engine, target, origin, _, _ = ticket
     if not _native_ready(engine.relay, target):
         return None
+    task = control.panel.task
+    with task._state:
+        visit = task._handoff and task._handoff.visits.get(target)
+    if visit and not _arrived(task, target, visit):
+        return None
     reading = Reading(control, ticket, revision)
     result = _observe(engine, target, origin, reading=reading)
     if not result:
         return None
-    frame, choices, stamp, loader = result
+    frame, choices, stamp, loader, receipts = result
     serial = secrets.randbelow(2**48 - 1) + 1
     # A late status heartbeat can renew the session, never a previously offered action.
     expires = min(start + 1.85, control.seen + CONTROL_IDLE_SECONDS, control.panel.deadline)
-    offer = Offer(ticket, loader, reading.salt, stamp, len(choices), serial, expires)
+    offer = Offer(ticket, loader, reading.salt, stamp, len(choices), serial, expires, receipts)
     return dict(frame, choices=choices, serial=serial), offer
 
 
@@ -247,13 +432,30 @@ def step(control, owner, value):
         op = Reading(control, offer.ticket, panel.seq, offer=offer, index=value['index'])
     try:
         engine, target, origin, _, _ = offer.ticket
-        if checkpoint(task, panel.target, returning=True) != task._pause_identity:
+        if not ready(task, panel.target):
             return 'reconcile'
-        result = _observe(engine, target, origin, reading=op)
+        try:
+            result = _observe(engine, target, origin, reading=op)
+        except Exception:
+            if not op.visit:
+                raise
+        if op.visit:
+            # Inspect only. A navigation can commit before Runtime.evaluate returns.
+            until = time.monotonic() + 1.25
+            result = None
+            while time.monotonic() < until and _current(control, op.revision) == offer.ticket:
+                try:
+                    result = _arrived(task, target, op.visit)
+                except Exception:
+                    result = None
+                if result:
+                    break
+                time.sleep(0.08)
         with panel.lock:
             if not result or _current(control, op.revision) != offer.ticket:
                 return 'reconcile'
             panel.change_slot = panel.slots.setdefault(target, len(panel.slots) + 1)
+            panel.followed = op.visit is not None
             return 'view_changed'
     except Exception:
         return 'reconcile'

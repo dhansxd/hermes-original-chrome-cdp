@@ -53,6 +53,7 @@ class Task:
         self._hold_revision = 0
         self._prior = None
         self._pause_identity = None
+        self._handoff = None
         self._tabs = set()
         self._origins = {}
         self._view_epoch = 0
@@ -399,6 +400,7 @@ class Task:
         with self._state:
             self._phase = 'stopped'
             self._pause_identity = None
+            self._handoff = None
             self._origins.clear()
             request = self.pending
             panel = self.panel

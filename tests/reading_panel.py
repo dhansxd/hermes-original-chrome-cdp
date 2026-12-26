@@ -30,7 +30,7 @@ from original_engine.task import Identity, Task
 from original_engine.telegram_private import verify
 
 
-def run(runtime):
+def run(runtime, links=False):
     if not __debug__ or os.environ.get('OC_DISPOSABLE_TEST') != 'yes':
         raise RuntimeError('requires disposable host')
     auth = PrivateIdentity()
@@ -228,6 +228,49 @@ def run(runtime):
                 assert not panel.view()['takeover'] and task.perform('inspect')['target'] == agent
                 assert selected('report.open && !presses && openings===1')
                 assert current('scrollY===0&&!report.open&&!presses')
+                if links:
+                    # The site presents a real, same-origin anchor on the selected tab.
+                    # The private panel must operate through its own one-use control.
+                    assert selected("""(()=>{
+                        const a=document.createElement('a');
+                        a.href='/manual-help';
+                        a.style='display:inline-block;padding:12px';
+                        a.textContent='Help';
+                        document.querySelector('main').prepend(a);
+                        a.addEventListener('click',()=>{sessionStorage.visits=1+Number(sessionStorage.visits||0)});
+                        return true;
+                    })()""")
+                    act('pause')
+                    act('takeover')
+                    wait(
+                        lambda: js("document.querySelector('[data-kind=follow]')?.innerText.includes('Help')")
+                    )
+                    assert js("!document.body.innerText.includes('/manual-help')")
+                    audit('offered')
+                    choose('[data-kind=follow]')
+                    wait(
+                        lambda: selected(
+                            "location.pathname==='/manual-help' && document.readyState==='complete'"
+                        )
+                    )
+                    wait(
+                        lambda: js(
+                            "document.body.innerText.includes('Halaman baru di Tab " + str(slot) + "')"
+                        )
+                    )
+                    assert selected("sessionStorage.visits==='1' && !presses")
+                    assert task.phase == 'paused' and task.engine.target == agent
+                    assert current('!presses && scrollY===0')
+                    assert task.router.catalog.list(sibling) == []
+                    audit('followed')
+                    act('resume')
+                    wait(
+                        lambda: (
+                            task.phase == 'active' and js("!!document.querySelector('[data-action=pause]')")
+                        )
+                    )
+                    assert task.perform('inspect')['target'] == agent and task._handoff is None
+                    assert selected("sessionStorage.visits==='1' && location.pathname==='/manual-help'")
                 act('stop')
                 wait(
                     lambda: (
@@ -242,7 +285,7 @@ def run(runtime):
                         dict(
                             tabs=5,
                             ax_popover_hidden=True,
-                            changes=3,
+                            changes=3 + int(links),
                             disclosures=1,
                             owner_denials=1,
                             stale_denials=3,
@@ -250,7 +293,7 @@ def run(runtime):
                             manual_reclaim=True,
                             peer_active=True,
                             learning=0,
-                            clicks_on_site=0,
+                            clicks_on_site=int(links),
                             verified_targets=True,
                             cleanup=True,
                             screens=len(screens),
@@ -265,4 +308,4 @@ def run(runtime):
 
 
 if __name__ == '__main__':
-    run(Path(sys.argv[1]).resolve())
+    run(Path(sys.argv[1]).resolve(), '--links' in sys.argv[2:])
