@@ -4,11 +4,11 @@ import json
 from pathlib import Path
 import sys
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from independent_tool import TOOL, SCHEMA, action_error, register_independent
-from plugin import ChromeProvider, NAME
+from independent_tool import TOOL, SCHEMA, action_error, can_start_task, register_independent
+from plugin import ChromeProvider, NAME, SessionProfile
 
 
 class EnvelopeTests(unittest.TestCase):
@@ -29,7 +29,11 @@ class EnvelopeTests(unittest.TestCase):
         for action, details in options.items():
             for session in ({}, {'session': ''}, {'session': 'work'}):
                 with self.subTest(action=action, session=session):
-                    self.assertIsNone(action_error(dict(action=action, **details, **session)))
+                    payload = dict(action=action, **details, **session)
+                    self.assertIsNone(action_error(payload))
+                    self.assertEqual(can_start_task(payload), action in ('open', 'new_tab'))
+        self.assertTrue(can_start_task(dict(action='inspect')))
+        self.assertTrue(can_start_task(dict(action='inspect', session='work')))
 
     def test_invalid_requests_never_allocate_or_echo(self):
         ctx = Mock()
@@ -62,3 +66,134 @@ class EnvelopeTests(unittest.TestCase):
                 self.assertFalse(
                     provider.sessions or provider.independent or provider.owners or provider.profile_choices
                 )
+
+    def test_url_refusal_and_failed_resolution_never_allocate_or_echo(self):
+        provider = ChromeProvider(lambda k: 'independent' if k == 'execution_mode' else None)
+        self.addCleanup(provider.unload)
+        cfg = dict(browser=dict(cloud_provider=NAME))
+        with patch('tools.url_safety.is_safe_url', side_effect=[False, OSError('test-only')]) as check:
+            for action in ('open', 'new_tab'):
+                pre = provider.prepare_call(
+                    TOOL,
+                    dict(action=action, url='https://example.com/test-only'),
+                    'task',
+                    session_id='chat',
+                    session_key='route',
+                    config=cfg,
+                )
+                self.assertEqual(pre, dict(action='block', message='host_url_refused'))
+                self.assertFalse(provider.sessions or provider.profile_choices or provider.owners)
+        self.assertEqual(check.call_count, 2)
+
+    def test_dispatch_does_not_reuse_an_earlier_url_decision(self):
+        ctx = Mock()
+        ctx.get_config.return_value = 'independent'
+        provider = ChromeProvider(lambda k: 'independent' if k == 'execution_mode' else None)
+        self.addCleanup(provider.unload)
+        register_independent(ctx, provider)
+        execute = ctx.register_tool.call_args.kwargs['handler']
+        provider.choose_profile = Mock(return_value=Mock())
+        provider.allocate_independent = Mock(side_effect=AssertionError('must not allocate a relay'))
+        args = dict(action='open', url='https://example.com')
+        cfg = dict(browser=dict(cloud_provider=NAME))
+        with patch('tools.url_safety.is_safe_url', side_effect=[True, False]) as check:
+            pre = provider.prepare_call(
+                TOOL, args, 'task', session_id='chat', session_key='route', config=cfg
+            )
+            self.assertEqual(pre['action'], 'modify')
+            result = json.loads(execute(dict(args, **pre['args']), task_id='task', session_id='chat'))
+            self.assertEqual(result, dict(success=False, executor='independent', error='host_url_refused'))
+        self.assertEqual(check.call_count, 2)
+        provider.allocate_independent.assert_not_called()
+        self.assertFalse(provider.sessions or provider.independent)
+        provider.finish(task_id='task', completed=True)
+        self.assertFalse(provider.owners or provider.profile_choices)
+
+    def test_target_required_requests_do_not_claim_selected_profile(self):
+        provider = ChromeProvider(lambda key: 'independent' if key == 'execution_mode' else None)
+        self.addCleanup(provider.unload)
+        provider.choose_profile = Mock(side_effect=AssertionError('should not select'))
+        provider.verify_at = Mock(side_effect=AssertionError('should not verify'))
+        for alias in ('default', 'test-only'):
+            choice = SessionProfile(('task', 'chat', 'route'), profile=Mock(), alias=alias)
+            provider.profile_choices[alias + '-base'] = choice
+            for request in (
+                dict(action='inspect', target='test-only'),
+                dict(action='capabilities'),
+                dict(action='act', intent={'label': 'test-only'}),
+                dict(action='catalog', catalog={'operation': 'export'}),
+                dict(action='private_input', private={'field': 'test-only'}),
+                dict(action='wait_for', proof={'expect': 'test-only'}),
+                dict(action='monitor'),
+            ):
+                if alias != 'default':
+                    request['session'] = alias
+                pre = provider.prepare_call(
+                    TOOL,
+                    request,
+                    'task',
+                    session_id='chat',
+                    session_key='route',
+                    config={'browser': {'cloud_provider': NAME}},
+                )
+                self.assertEqual(pre, dict(action='block', message='open_site_first'))
+                self.assertIs(provider.profile_choices[alias + '-base'], choice)
+                self.assertIsNone(choice.writer)
+                self.assertFalse(provider.owners or provider.profile_routes or provider.sessions)
+        provider.choose_profile.assert_not_called()
+        provider.verify_at.assert_not_called()
+
+    def test_lost_task_before_handler_does_not_recreate_its_relay(self):
+        ctx = Mock()
+        ctx.get_config.return_value = 'independent'
+        provider = ChromeProvider(lambda k: 'independent' if k == 'execution_mode' else None)
+        self.addCleanup(provider.unload)
+        register_independent(ctx, provider)
+        execute = ctx.register_tool.call_args.kwargs['handler']
+        name = 'test-only'
+        choice = SessionProfile(('task', 'chat', 'chat'), profile=Mock(), browser_name=name, writer=TOOL)
+        provider.profile_choices[name] = choice
+        provider.profile_routes[name] = name
+        provider.owners[name] = choice.owner
+        provider.allocate_independent = Mock(side_effect=AssertionError('unexpected new relay'))
+        try:
+            for args in (
+                dict(action='inspect', target='test-only'),
+                dict(action='monitor'),
+                dict(action='act', intent={'label': 'test-only'}),
+            ):
+                result = json.loads(execute(dict(args, session=name), task_id='task', session_id='chat'))
+                self.assertEqual(result, dict(success=False, executor='independent', error='open_site_first'))
+            provider.allocate_independent.assert_not_called()
+            self.assertFalse(provider.independent)
+        finally:
+            provider.owners.clear()
+
+    def test_parked_writer_is_not_disclosed_to_a_different_conversation(self):
+        provider = ChromeProvider(lambda k: 'independent' if k == 'execution_mode' else None)
+        self.addCleanup(provider.unload)
+        choice = SessionProfile(
+            ('task', 'chat', 'route'), browser_name='held', turn_id='t1', writer='browser_exec', parked=True
+        )
+        provider.profile_choices['held'] = choice
+        provider.profile_routes['held'] = 'held'
+
+        def attempt(chat, route):
+            return provider.prepare_call(
+                TOOL,
+                dict(action='monitor', session='held'),
+                'another',
+                session_id=chat,
+                session_key=route,
+                turn_id='t2',
+                config={'browser': {'cloud_provider': NAME}},
+            )
+
+        for chat, route in [('other', 'route'), ('chat', 'other')]:
+            blocked = attempt(chat, route)
+            self.assertEqual(blocked['action'], 'block')
+            self.assertNotIn('writer', blocked['message'])
+            self.assertNotIn('native', blocked['message'])
+        self.assertIn('Current mode: native', attempt('chat', 'route')['message'])
+        self.assertTrue(choice.parked)
+        self.assertFalse(provider.sessions or provider.owners)

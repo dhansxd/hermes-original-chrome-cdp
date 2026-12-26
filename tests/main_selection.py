@@ -108,8 +108,10 @@ def check_native_first(home, provider, lab, before):
             check_site(client, tools, 'native', provider)
             pages = lab.pages()
             (session,) = provider.sessions.values()
-            refused = wrapped(client, tools, action='inspect')
-            assert not refused.get('success') and 'writer' in str(refused)
+            for action in ('inspect', 'monitor'):
+                refused = wrapped(client, tools, action=action)
+                assert not refused.get('success') and 'writer' in str(refused)
+                assert 'Current mode: native' in refused['error']
             assert not provider.independent and list(provider.sessions.values()) == [session]
             assert lab.pages() == pages
         finally:

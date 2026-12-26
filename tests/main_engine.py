@@ -69,6 +69,7 @@ def run(options):
                             action = dict(action='open', url=url)
                         blocked = client.call('original_chrome', action='open', url=local_url, expect_success=False)
                         assert blocked['error'] == 'host_url_refused' and not provider.independent
+                        assert not provider.profile_choices and not provider.owners and not provider.sessions
                         result = client.call('original_chrome', **action)
                         assert result['executor'] == 'independent' and result['state']['elements'] == 1
                         assert len(provider.independent) == 1 and len(provider.sessions) == 1
@@ -148,6 +149,11 @@ def run(options):
                         finally:
                             foreign.end()
                         client.turn_id += '-resume'
+                        original_pages = lab.pages()
+                        denied = client.call('original_chrome', action='new_tab', url=local_url,
+                                             session=kept['session'], expect_success=False)
+                        assert denied['error'] == 'host_url_refused' and independent.phase == 'parked'
+                        assert lab.pages() == original_pages and independent.engine.target == result['target']
                         assert client.call('original_chrome', action='inspect', session=kept['session']) == result
                         assert independent.phase == 'active'
                         client.call('chrome_profiles',action='close_window',session=kept['session'])

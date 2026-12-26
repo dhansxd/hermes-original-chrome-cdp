@@ -200,6 +200,29 @@ def action_error(args):
     return None
 
 
+def admission_error(args):
+    """Check before taking ownership and again before dispatch. Never cache a URL decision."""
+    if error := action_error(args):
+        return error
+    if 'url' in args:
+        try:
+            from tools.url_safety import is_safe_url
+
+            if is_safe_url(args['url']):
+                return None
+        except Exception:
+            # A pre-tool exception may let the host run the handler. Refuse
+            # explicitly and never include URL or resolver output in the result.
+            pass
+        return 'host_url_refused'
+    return None
+
+
+def can_start_task(args):
+    """Called only after envelope validation. A supplied target is not a grant."""
+    return args['action'] in ('open', 'new_tab') or (args['action'] == 'inspect' and 'target' not in args)
+
+
 def _delivery_surface(ctx, read, session_id):
     """Resolve a Main client without using tool arguments or mistaking a chat for the local UI."""
     platform = read('HERMES_SESSION_PLATFORM', '')
@@ -387,18 +410,13 @@ def register_independent(ctx, provider, *, mode=None):
 
     def execute(args, task_id='', session_id='', **kwargs):
         try:
-            if error := action_error(args):
+            if error := admission_error(args):
                 raise EngineError(error)
-            if 'url' in args:
-                from tools.url_safety import is_safe_url
-
-                if not isinstance(args['url'], str) or not is_safe_url(args['url']):
-                    raise EngineError('host_url_refused')
             name = args.get('session')
             with provider.lock:
                 choice, task = admitted(name, task_id, session_id)
                 if task is None:
-                    if args['action'] == 'monitor':
+                    if not can_start_task(args):
                         raise EngineError('open_site_first')
                     python = runtime(ctx).python()
                     identity = Identity(

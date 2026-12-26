@@ -65,6 +65,7 @@ def run(engine):
         writer_denied=0,
         scope_denied=0,
         wrong_bridge_denied=0,
+        needs_page_denied=0,
         invalid_denied=0,
         url_denied=0,
     )
@@ -118,6 +119,48 @@ def run(engine):
                                 assert not provider.sessions and not provider.independent
                                 assert not provider.profile_choices and lab.pages() == before
                                 counts['wrong_bridge_denied'] += 1
+                            # These calls all require an existing owned page. Rejection
+                            # must not reserve a profile or a writer for a later action.
+                            origin = 'https://example.com'
+                            for request in (
+                                dict(action='capabilities'),
+                                dict(action='inspect', target='unknown-test-target'),
+                                dict(action='catalog', catalog=dict(operation='export', origin=origin)),
+                                dict(
+                                    action='act',
+                                    intent=dict(
+                                        origin=origin, action='read', label='Detail', expect='Report'
+                                    ),
+                                ),
+                                dict(action='wait_for', proof=dict(origin=origin, expect='Report')),
+                                dict(
+                                    action='private_input',
+                                    private=dict(
+                                        origin=origin, kind='pin', purpose='document', field='Document'
+                                    ),
+                                ),
+                                dict(action='monitor'),
+                            ):
+                                denied = wrapped(client, surfaces, **request)
+                                assert not denied.get('success') and 'open_site_first' in str(
+                                    denied.get('error')
+                                ), request['action']
+                                held = [
+                                    len(items)
+                                    for items in (
+                                        provider.profile_choices,
+                                        provider.owners,
+                                        provider.sessions,
+                                        provider.independent,
+                                    )
+                                ]
+                                assert (
+                                    not any(held)
+                                    and not provider.independent_names
+                                    and not provider.profile_routes
+                                ), (request['action'], held)
+                                assert lab.pages() == before
+                                counts['needs_page_denied'] += 1
                             found = call(client, surfaces, 'tool_search', queries=[TOOL])
                             assert TOOL in found['results'][0]['matches']
                             counts['search'] += 1
@@ -132,6 +175,15 @@ def run(engine):
                             counts['invalid_denied'] += 1
                             local = wrapped(client, surfaces, action='open', url='http://127.0.0.1/')
                             assert local['error'] == 'host_url_refused' and not provider.sessions, local
+                            assert (
+                                not provider.profile_choices
+                                and not provider.owners
+                                and not provider.profile_routes
+                            ), (
+                                'URL refusal reserved a profile',
+                                len(provider.profile_choices),
+                                len(provider.owners),
+                            )
                             counts['url_denied'] += 1
                             page = wrapped(client, surfaces, action='open', url='https://example.com')
                             assert page.get('success') and page['executor'] == 'independent', page
@@ -146,6 +198,7 @@ def run(engine):
                             if NATIVE in schemas:
                                 refused = call(client, surfaces, NATIVE, code='print(1)')
                                 assert not refused.get('success') and 'writer' in str(refused), refused
+                                assert 'Current mode: independent' in refused['error']
                                 counts['writer_denied'] += 1
                             result = wrapped(client, surfaces, action='inspect')
                             assert result['target'] == task.engine.target and result['state'] == page['state']

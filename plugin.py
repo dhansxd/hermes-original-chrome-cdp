@@ -18,7 +18,7 @@ from weakref import WeakSet
 from agent.browser_provider import BrowserProvider
 
 if __package__:
-    from .independent_tool import TOOL, action_error, register_independent
+    from .independent_tool import TOOL, admission_error, can_start_task, register_independent
     from .native_auth import auth_prompt
     from .relay import ChromeSession, DISCONNECTED
     from .startup import CHROME, PERSONAL
@@ -26,7 +26,7 @@ if __package__:
     from .profile_rules import ProfileRules
     from .windows_chrome import WindowsChrome
 else:
-    from independent_tool import TOOL, action_error, register_independent
+    from independent_tool import TOOL, admission_error, can_start_task, register_independent
     from native_auth import auth_prompt
     from relay import ChromeSession, DISCONNECTED
     from startup import CHROME, PERSONAL
@@ -396,7 +396,7 @@ class ChromeProvider(BrowserProvider):
                     return {'action': 'block', 'message': 'Original Chrome is not the selected browser.'}
                 return None
             kwargs['config'] = config
-            if tool_name == TOOL and (error := action_error(args)):
+            if tool_name == TOOL and (error := admission_error(args)):
                 return {'action': 'block', 'message': error}
         if tool_name == PROFILE_TOOL and args.get('action') in WINDOW_ACTIONS:
             if args['action'] == 'auth_prompt':
@@ -424,15 +424,19 @@ class ChromeProvider(BrowserProvider):
                 base = self._resolve_choice(alias, owner, turn, named=bool(args.get('session')),
                                             browse=browse, selection=selection, device=device)
                 existing = self.profile_choices.get(base)
-                if tool_name == TOOL and args.get('action') == 'monitor' and (
-                        not existing or existing.parked or existing.browser_name not in self.independent):
-                    return {'action': 'block', 'message': 'open_site_first'}
-                if browse and existing and existing.writer not in (None, tool_name):
-                    raise ValueError('This Chrome task already has a different browser writer.')
                 resume = existing is not None and existing.parked
+                if resume and (existing.owner[1:] != owner[1:] or not session_id or existing.turn_id == turn):
+                    raise ValueError('The kept window requires its original Hermes conversation.')
+                if browse and existing and existing.writer not in (None, tool_name):
+                    mode = 'independent' if existing.writer == TOOL else 'native'
+                    raise ValueError('This Chrome task already has a different browser writer. '
+                                     f'Current mode: {mode}. No action sent. Do not replay it.')
+                # No profile, writer, or relay for an operation that needs a page we do not own.
+                if tool_name == TOOL and not can_start_task(args) and (
+                        not existing or existing.browser_name not in self.independent
+                        or (resume and args['action'] == 'monitor')):
+                    return {'action': 'block', 'message': 'open_site_first'}
                 if resume:
-                    if existing.owner[1:] != owner[1:] or not session_id or existing.turn_id == turn:
-                        raise ValueError('The kept window requires its original Hermes conversation.')
                     if selection and (existing.device != device or existing.profile.id != selection):
                         raise ValueError('Close the kept Chrome window before switching its profile.')
                     if existing.finished or not any(s.kept_window_exists() for _, s in self._browser_sessions(existing.browser_name)):
