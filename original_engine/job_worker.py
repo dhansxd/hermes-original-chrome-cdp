@@ -117,6 +117,15 @@ def _check(request):
         raise jobs._Inactive()
 
 
+# Re-evaluate the router's page predicate inside the worker. A modal or a private
+# field can appear during IPC without changing the URL or the document.
+_STEP_PAGE = f"""(() => {{
+    const state = {DOM}({{mode: 'page'}});
+    if (state.status !== 'page') return null;
+    return [state.page.origin, state.page.path, state.page.document];
+}})()"""
+
+
 class _ProfileCheck:
     """A reviewed secondary-tab predicate; do not switch the writer or retain the profile URL."""
 
@@ -156,14 +165,13 @@ def _execute(request, helpers, view):
     js = helpers['js']
     if mode == 'step':
         identity, source = view.step(request['origin'], request['path'], name, job)
-        if identity['version'] != version or js(
-            '[location.origin,location.pathname,String(performance.timeOrigin)]'
-        ) != [request['origin'], request['path'], request['document']]:
+        expected = [request['origin'], request['path'], request['document']]
+        if identity['version'] != version or js(_STEP_PAGE) != expected:
             raise jobs._Inactive()
 
         profile = None
 
-        def active():
+        def authorized():
             _check(request)
             # Selection in the adapter precedes IPC. Verify the same grant in
             # the browser worker, before loading code and on each activity check.
@@ -173,8 +181,10 @@ def _execute(request, helpers, view):
                 and rule['effect'] == request['effect']
                 and rule.get('grant') == request['grant']
                 and _step_active(view.root, identity)
-                and (profile is None or profile.current())
             )
+
+        def active():
+            return authorized() and (profile is None or profile.current())
 
         inputs = dict(request['inputs'], cdp=helpers['cdp'])
         if not active():
@@ -183,7 +193,8 @@ def _execute(request, helpers, view):
             if request['effect'] != 'read':
                 raise jobs._Inactive()
             profile = _ProfileCheck(js, request)
-            if not active():
+            # Reconsult the editor after the profile and the grant after both browser reads.
+            if not active() or js(_STEP_PAGE) != expected or not authorized():
                 raise jobs._Inactive()
         context = SimpleNamespace(js=profile or js, active=active, identity=identity, session=request['attempt'])
         result = jobs._invoke(source, name, version, job, context, inputs)

@@ -246,6 +246,29 @@ def exercise(home, provider, lab, post, identity, notices, *, site_tls):
             answers = [interrupt(effect) for effect in (None, 'navigate', 'read')]
             extra = js('opens') - 3
             assert extra == 0 and answers == ['inactive'] * 3, ('late menu opens', extra, answers)
+            # A decision or a private field can appear after the router's last page check.
+            def covered(html):
+                arrivals = []
+
+                def insert(operation, **options):
+                    if operation == 'installed':
+                        assert js(f"document.body.insertAdjacentHTML('beforeend',{json.dumps(html)});true")
+                        arrivals.append(operation)
+                    return dispatch(operation, **options)
+
+                with patch.object(task.engine, '_call', insert):
+                    held = check()
+                assert arrivals == ['installed'] and task.phase == 'active'
+                assert js("document.querySelector('#late').remove();menu.hidden")
+                assert not held['success']
+                return held.get('error') or held['status']
+
+            denied = [
+                covered('<div id="late" role="dialog" aria-modal="true"><button>Cookies</button></div>'),
+                covered('<input id="late" type="password">'),
+            ]
+            behind = js('opens') - 3
+            assert behind == 0 and denied == ['dialog_pending', 'private_or_verification'], (behind, denied)
             # Only a new call can consume a new grant.
             assert check()['success'] and js('opens') == 4
             scope('revoke')
@@ -265,6 +288,8 @@ def exercise(home, provider, lab, post, identity, notices, *, site_tls):
                 'revoked': 1,
                 'revoked_in_flight': len(answers),
                 'late_menu_opens': extra,
+                'late_interruptions': len(denied),
+                'opens_behind_interruption': behind,
                 'private_denied': 1,
                 'file_changes': 0,
                 'posts': 0,

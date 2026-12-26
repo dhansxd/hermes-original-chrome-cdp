@@ -306,9 +306,15 @@ class Cases(unittest.TestCase):
         touched = []
 
         def js(expression, target_id=None):
+            nonlocal saw_profile
             if target_id is None:
+                if saw_profile and mode == 'covered':
+                    return None
+                if saw_profile and mode == 'revoke':
+                    jobs.review(self.home, self.origin, '/report', 'app', 'report', 'revoke')
                 return [self.origin, '/report', self.page['document']]
             self.assertEqual(target_id, 'profile')
+            saw_profile = True
             if expression == 'check':
                 touched.append(target_id)
                 return True
@@ -333,7 +339,8 @@ class Cases(unittest.TestCase):
             patch.object(jobs, '_worker', side_effect=lambda engine, data: job_worker.run(data, helpers)),
             patch.object(job_worker.jobs, '_invoke', side_effect=invoke),
         ):
-            for mode in ('unread', 'other', 'document', 'account', 'valid', 'malformed'):
+            for mode in ('unread', 'other', 'document', 'account', 'valid', 'malformed', 'covered', 'revoke'):
+                saw_profile = False
                 state[:] = ['doc', True]
                 expected = {'valid': 'verified', 'malformed': 'unconfirmed'}.get(mode, 'inactive')
                 self.assertEqual(router.run(intent)['status'], expected)
@@ -429,6 +436,26 @@ class Cases(unittest.TestCase):
         for change in ('document', 'target', 'revoke', 'pause'):
             with self.subTest(change=change):
                 verify(change)
+
+    def test_direct_worker_requires_a_clear_unchanged_document_before_import(self):
+        from original_engine import job_worker, jobs
+
+        self.install(controls={})
+        args = (self.home, self.origin, '/report', 'app', 'report')
+        router = Router(Identity(self.home, 'chat', 'job', 'local', 'Default'), Mock())
+        (package,) = self.view.packages(self.origin, '/report')
+        step = self.view.step(self.origin, '/report', 'app', 'report')
+        helpers = {'js': Mock(), 'cdp': Mock()}
+        with patch.object(jobs, '_worker', side_effect=lambda engine, data: job_worker.run(data, helpers)):
+            for effect_scope in ('read', 'draft', 'submit', 'navigate'):
+                jobs.review(*args, effect_scope)
+                intent = Intent(self.origin, 'report', 'Report', 'ready', effect=effect_scope)
+                run = jobs.workflow(router, self.page, package, intent)
+                for blocked in (None, [self.origin, '/report', 'other-document']):
+                    helpers['js'].return_value = blocked
+                    self.assertEqual(run(*step, intent, lambda: True), 'inactive')
+                    self.assertFalse(self.marker.exists())
+        helpers['cdp'].assert_not_called()
 
     def test_direct_worker_keeps_existing_reviews_but_not_revoked_authority(self):
         from original_engine import job_worker, jobs
