@@ -89,10 +89,39 @@ class Windows:
     def __init__(self, root):
         self.root = Path(root)
 
+    @staticmethod
+    def _interrupted(row, conversation):
+        return (not row['manual'] and row['conversation'] == conversation
+                and row.get('operation') in ('public', 'pending')
+                and (row['writer'] or row.get('interrupted')) and not _active(row)
+                and (row['deadline'] is None or row['deadline'] > time.time()))
+
+    def interrupted(self, session, route):
+        """Read-only hint to an existing Hermes turn, never a new turn or a browser command."""
+        path = self.root / 'windows.db'
+        if not session or not route or not path.is_file():
+            return []
+        from contextlib import closing
+
+        conversation = fingerprint(session, route)
+        with closing(sqlite3.connect(path.as_uri() + '?mode=ro', uri=True, timeout=1)) as db:
+            return [(name, row.get('progress'), row['operation'] == 'pending')
+                    for name, payload in db.execute('SELECT id,data FROM windows')
+                    if self._interrupted(row := json.loads(payload), conversation)]
+
+    def mark(self, relay, operation):
+        name, writer = relay.window_key
+        with self.transaction() as rows:
+            row = rows.get(name)
+            if not row or row['writer'] != writer:
+                raise RuntimeError('Chrome window lease changed.')
+            row['operation'] = operation
+
     def lookup(self, name=None, *, owner=None, alias=None):
         with self.transaction() as rows:
             candidates = [(key, row) for key, row in rows.items()
-                          if row['kept'] and not _active(row)
+                          if not _active(row) and row.get('operation') != 'private'
+                          and (row['kept'] or (name and owner and self._interrupted(row, fingerprint(*owner[1:]))))
                           and (key == name if name else
                                row['conversation'] == fingerprint(*owner[1:]) and row['alias'] == fingerprint(alias))]
         if len(candidates) > 1:
@@ -184,12 +213,13 @@ class Windows:
                 origin=old['origin'] if old else fingerprint(*owner), manual=manual,
                 tabs=sorted(relay.owned_pages), target=target,
                 deadline=old.get('deadline') if old else None, kept=bool(old and old['kept']),
+                operation=old.get('operation') if old else 'pending',
                 progress=old['progress'] if old else 'open',
             )
         relay.main_window = window
         relay.window_key = (name, writer)
 
-    def checkpoint(self, relay, *, target=None, progress=None, keep=False, release=False):
+    def checkpoint(self, relay, *, target=None, progress=None, keep=False, release=False, interrupted=False):
         name, writer = relay.window_key
         display = None
         if target and not relay.closed and not relay.disconnected:
@@ -207,11 +237,16 @@ class Windows:
             if display:
                 row['display'] = display
             if progress:
-                row['progress'] = progress
+                if progress == 'unconfirmed':
+                    row['operation'] = 'pending'
+                else:
+                    row['progress'] = progress
+                    row['operation'] = 'public'
             if keep:
                 row['kept'] = True
             if release:
                 row['writer'] = None
+                row['interrupted'] = interrupted
 
     def discard(self, relay):
         name, writer = relay.window_key

@@ -19,7 +19,9 @@ This is the independent mode guide, not permission to start a task. Check that O
 
 ## Profiles and privacy
 
-- Use `chrome_profiles` for device, profile and window management. Keep the session alias consistent across both tools. Change selection and defaults only as requested. Retain with `keep_window` only on request. Use the session ID from `list_windows` in the same conversation to resume with `inspect` or to close with `close_window`.
+- Use `chrome_profiles` for device, profile and window management. Keep the same alias across both tools. Retain with `keep_window` on request or while waiting for a manual step. No countdown unless requested. Use `window_timer` for that one window. Use `minimize_window` and `restore_window` as needed.
+- Use an idle agent window from `list_windows` across conversations when asked; inspect the session ID first. Never share an active agent window. Only use a manually opened window on explicit request, and disconnect without closing it unless asked. Recheck changes made by the owner. On resumption verify the actual result before continuing; never repeat an uncertain action.
+- For private exchange without a site, use `action=credential` with `credential.operation` (save, view, update, delete or copy), `provider`, `kind`, `label`. For copy, also specify `source_provider` and `source_label`. Use `keychain` if the owner selects local Mac Keychain. Pass the same provider, kind and label for an explicitly requested stored item on a site. Never send the value through tools or chat.
 - For a requested, empty field on HTTPS use `private_input` with destination metadata only. Never put credentials, codes or private values into chat, tool arguments, URLs or saved controls. Use only the requested manager or supported private surface. Filling a field does not prove login.
 - Use `wait_for` with `proof` on the original site and account to check an expected heading or status. Do not resubmit. Telegram Mini App is for private exchange only. Do not open a site to save or view a standalone secret. Ask if the source, operation or destination is unclear.
 

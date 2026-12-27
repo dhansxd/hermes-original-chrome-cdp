@@ -198,21 +198,30 @@ class BrowserUse:
                     timeout=2,
                 )
                 # A direct synchronous evaluation can succeed on a frozen page. Require a
-                # browser-scheduled callback in the same document, without focusing or reloading it.
-                probe = wire.call(
-                    'Runtime.evaluate',
-                    dict(
-                        expression="""new Promise(done=>setTimeout(()=>done(
+                # browser-scheduled callback in the same document. Never replay a site action.
+                def tick():
+                    return wire.call(
+                        'Runtime.evaluate',
+                        dict(expression="""new Promise(done=>setTimeout(()=>done(
                         document.readyState==='complete' && !document.prerendering &&
                         !document.wasDiscarded && self===top && location.origin!=='null'
                     ),0))""",
-                        contextId=world['executionContextId'],
-                        returnByValue=True,
-                        awaitPromise=True,
-                    ),
-                    sid,
-                    timeout=1.8,
-                )
+                             contextId=world['executionContextId'], returnByValue=True, awaitPromise=True),
+                        sid, timeout=1.8)
+
+                try:
+                    probe = tick()
+                except TimeoutError:
+                    if not getattr(relay, 'window_key', None) or relay.dialog_sessions or relay.private_phase:
+                        return False
+                    state = wire.call('Browser.getWindowForTarget', {'targetId': target}, timeout=1)
+                    if state['windowId'] != relay.main_window or state['bounds']['windowState'] != 'minimized':
+                        return False
+                    from .windows import visibility
+                    visibility(relay, target, 'normal')
+                    if frame() != before or self.aborted.is_set() or relay.closed or relay.disconnected:
+                        return False
+                    probe = tick()
                 after = frame()
                 if probe['result'].get('value') is not True or any(
                     before[k] != after[k] for k in ('id', 'loaderId', 'url')

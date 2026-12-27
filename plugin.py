@@ -341,6 +341,17 @@ class ChromeProvider(BrowserProvider):
     def unload(self):
         with self.lock:
             self.unloading = True
+            # Unloading the host is not a user Stop. No pending secret or browser action is replayed.
+            if self.windows:
+                for name, task in self.independent.items():
+                    relay = task.engine.relay
+                    if (name in self.finishing or not relay.window_key or relay.closed or relay.manual_window
+                            or relay.private_phase or relay.private_residue or task.pending
+                            or task.phase not in ('active', 'waiting', 'unconfirmed', 'parked')):
+                        continue
+                    relay.detach_only = True
+                    relay.release_on_close = task.phase == 'parked'
+                    relay.interrupted_on_close = not relay.release_on_close
         self.finish(completed=True, interrupted=True)
         with self.lock:
             identifiers = list(self.sessions)
@@ -462,7 +473,8 @@ class ChromeProvider(BrowserProvider):
                     if list(profile.identity) != saved['profile_id']:
                         raise ValueError('The profile of this Chrome window was replaced.')
                     self.profile_choices[base] = SessionProfile(
-                        owner, profile, base, alias=alias, turn_id=turn, kept_title='Google Chrome',
+                        owner, profile, base, alias=alias, turn_id=turn,
+                        kept_title='Google Chrome' if saved['kept'] else None,
                         requested_target=saved['target'], attachment=saved)
                     self.profile_routes[base] = base
                 else:
@@ -1068,6 +1080,27 @@ class ChromeProvider(BrowserProvider):
         for base in unused:
             self.forget_profiles(session_name=base)
 
+    def recovery_context(self, session_id='', parent_session_id='', **kwargs):
+        """Hermes owns restart scheduling. Provide only the matching interrupted task's checkpoint."""
+        if self.unloading or not self.windows or not session_id or parent_session_id:
+            return
+        from gateway.session_context import get_session_env
+
+        if get_session_env('HERMES_CRON_SESSION', '') or get_session_env('HERMES_SESSION_ID', '') != session_id:
+            return
+        route = get_session_env('HERMES_SESSION_KEY', '') or session_id
+        rows = self.windows.interrupted(session_id, route)
+        hints = []
+        for name, progress, pending in rows:
+            if SESSION_ID.fullmatch(name) and progress in ('open', 'inspect', 'new_tab', 'act', 'capabilities',
+                                                           'catalog', 'recovered'):
+                hints.append(f"{name}: {progress}" + ('; last action not confirmed' if pending else ''))
+        if hints:
+            return {'context': 'Interrupted Original Chrome task in this conversation: ' + '; '.join(hints)
+                    + '. When resuming this work use original_chrome action=inspect with its session ID first. '
+                      'Verify the site, account and prior result. Continue only remaining steps; never replay an '
+                      'uncertain operation or restart a stopped, completed or cancelled task.'}
+
     def human_wait(self, session_id=None, request_id='pending', **kwargs):
         with self.lock:
             self.waiting.setdefault(session_id, set()).add(request_id)
@@ -1356,6 +1389,7 @@ def register(ctx):
     ctx.register_hook('pre_tool_call', provider.prepare_call)
     if mode == 'independent':
         ctx.register_hook('pre_tool_call', approve_browser_step)
+        ctx.register_hook('pre_llm_call', provider.recovery_context)
     ctx.register_hook('agent_loop_stopped', provider.stopped)
     ctx.register_hook('on_session_finalize', provider.finalize)
     ctx.register_hook('on_session_end', provider.ended)

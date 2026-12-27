@@ -23,6 +23,48 @@ class WindowState(unittest.TestCase):
         self.owner = ('owner', 'session', 'chat')
         self.book.claim(self.relay, 'first', self.owner, 'reading')
 
+    def test_resume_only_same_interrupted_conversation_after_owner_exit(self):
+        self.book.checkpoint(self.relay, progress='inspect')
+        self.book.mark(self.relay, 'pending')
+        self.assertEqual(self.book.interrupted('session', 'chat'), [])
+        with patch('original_engine.windows._active', return_value=False):
+            self.assertEqual(self.book.interrupted('session', 'chat'), [('first','inspect',True)])
+            self.assertEqual(self.book.interrupted('new', 'chat'), [])
+            self.assertIsNone(self.book.lookup('first', owner=('task', 'other', 'chat'))[0])
+            self.assertIsNone(self.book.lookup('first')[0])
+            self.assertEqual(self.book.lookup('first', owner=('task','session','chat'))[0], 'first')
+            self.book.mark(self.relay, 'private')
+            self.assertEqual(self.book.interrupted('session', 'chat'), [])
+            self.assertIsNone(self.book.lookup('first', owner=self.owner)[0])
+
+    def test_unload_without_keep_is_not_park_cancel_or_completion(self):
+        self.book.checkpoint(self.relay, progress='act', release=True, interrupted=True)
+        self.assertEqual(self.book.interrupted('session','chat'), [('first','act',False)])
+        self.assertIsNone(self.book.lookup('first')[0])
+        _, row = self.book.lookup('first', owner=self.owner)
+        self.book.claim(self.relay, 'first', self.owner, 'reading', expected=row)
+        self.book.discard(self.relay)
+        self.assertFalse(self.book.interrupted('session', 'chat'))
+
+    def test_restart_hook_only_offers_matching_session_and_known_progress(self):
+        from plugin import ChromeProvider
+
+        provider = ChromeProvider()
+        self.addCleanup(provider.unload)
+        provider.windows = self.book
+        name = 'hc-' + '1' * 20 + '-' + '2' * 20
+        self.book.checkpoint(self.relay, progress='inspect', interrupted=True, release=True)
+        with self.book.transaction() as rows:
+            rows[name] = rows.pop('first')
+        env = {'HERMES_SESSION_ID':'session','HERMES_SESSION_KEY':'chat'}
+        with patch('gateway.session_context.get_session_env', side_effect=env.get):
+            self.assertIn(name, provider.recovery_context(session_id='session')['context'])
+            self.assertIsNone(provider.recovery_context(session_id='another'))
+            self.assertIsNone(provider.recovery_context(session_id='session', parent_session_id='parent'))
+            env['HERMES_SESSION_KEY'] = 'different'
+            self.assertIsNone(provider.recovery_context(session_id='session'))
+        self.wire.call.assert_called_once()
+
     def test_one_writer_per_physical_window_even_with_a_different_tab(self):
         self.relay.initial_target = 'different'
         with self.assertRaises(RuntimeError):
@@ -127,3 +169,34 @@ class WindowState(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             visibility(self.relay, 'agent', 'minimized')
         self.assertEqual(self.wire.call.call_count, 7)
+
+    def test_only_a_stalled_background_callback_restores_its_own_minimized_window(self):
+        from original_engine.harness import BrowserUse
+
+        engine = object.__new__(BrowserUse)
+        engine._check = Mock()
+        engine.relay = self.relay
+        engine.aborted = threading.Event()
+        engine.surface = Mock()
+        engine.surface.check.return_value = None
+        self.relay.dialog_sessions = set()
+        self.relay.private_phase = False
+        page = dict(frameTree={'frame':dict(url='https://example.org/', id='f', loaderId='d')})
+        opened = dict(windowId=7, bounds={'windowState':'normal'})
+        mini = dict(windowId=7, bounds={'windowState':'minimized'})
+        ready = dict(result={'value':True})
+        start = [dict(sessionId='attached'), page, dict(executionContextId=9)]
+        for steps, restored, success in [
+            ([ready,page],0,True),
+            ([TimeoutError(),opened],0,False),
+            ([TimeoutError(),dict(mini,windowId=9)],0,False),
+            ([TimeoutError(),mini,mini,{},opened,page,ready,page],1,True),
+            ([TimeoutError(),mini,mini,{},opened,page,TimeoutError()],1,False),
+        ]:
+            self.wire.reset_mock()
+            self.wire.call.side_effect = start + steps + [{}]
+            self.assertEqual(engine.resumable('agent'), success)
+            calls = [c.args[0] for c in self.wire.call.call_args_list]
+            self.assertEqual(calls.count('Browser.setWindowBounds'),restored)
+            self.assertEqual(calls[-1],'Target.detachFromTarget')
+            self.assertNotIn('Page.navigate',calls)

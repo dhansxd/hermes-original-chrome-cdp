@@ -611,8 +611,16 @@ def register_independent(ctx, provider, *, mode=None):
             # admitted check can release that hold; do not retry a previous operation.
             if task.phase == 'waiting' and not provider.resume_waiter(task):
                 raise EngineError('task_waiting')
+            relay = task.engine.relay
+            if (provider.windows and relay.window_key and choice.device == 'local'
+                    and args['action'] in ('private_input', 'private_result')):
+                provider.windows.mark(relay, 'private')
             if args['action'] == 'private_result':
-                return json.dumps(site_result(args['result'], task, session_id))
+                try:
+                    return json.dumps(site_result(args['result'], task, session_id))
+                finally:
+                    if provider.windows and relay.window_key and not relay.private_residue and not relay.private_phase:
+                        provider.windows.mark(relay, 'public')
             if args['action'] in ('private_input', 'wait_for'):
                 from gateway.session_context import get_session_env
 
@@ -625,15 +633,18 @@ def register_independent(ctx, provider, *, mode=None):
                 proof = args.get('proof')
                 if observe or proof is not None:
                     proof = bound_wait(proof, ctx.get_config('site_wait_seconds'))
-                return json.dumps(
-                    channels.run(
+                try:
+                    result = channels.run(
                         task,
                         proof if observe else args.get(field),
                         observe=observe,
                         proof=None if observe else proof,
                         **channel_context(get_session_env, session_id),
                     )
-                )
+                finally:
+                    if provider.windows and relay.window_key and not relay.private_residue and not relay.private_phase:
+                        provider.windows.mark(relay, 'public')
+                return json.dumps(result)
             if args['action'] == 'passkey_prompt':
                 return json.dumps(task.passkey_prompt(args['target'], trigger=args.get('trigger', 'button')))
             if args['action'] == 'captcha_status':
@@ -646,6 +657,9 @@ def register_independent(ctx, provider, *, mode=None):
                     choice.requested_target = choice.kept_title = None
             elif recovered and choice.requested_target and choice.requested_target not in task.engine.relay.owned_pages:
                 choice.requested_target = task.engine.target
+            if (not recovered and provider.windows and relay.window_key and not relay.private_residue
+                    and args['action'] in ('open', 'new_tab', 'act', 'catalog')):
+                provider.windows.mark(relay, 'pending')
             result = recovered or task.perform(
                 args.get('action'),
                 url=args.get('url'),
@@ -654,7 +668,7 @@ def register_independent(ctx, provider, *, mode=None):
                 catalog=args.get('catalog'),
             )
             relay = task.engine.relay
-            if provider.windows and relay.window_key:
+            if provider.windows and relay.window_key and not relay.private_residue:
                 provider.windows.checkpoint(relay, target=task.engine.target,
                                             progress='recovered' if recovered else args['action'] if result.get('success') else 'unconfirmed')
         except EngineError as error:

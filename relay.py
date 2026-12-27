@@ -192,6 +192,7 @@ class ChromeSession:
         self.main_window = self.window_key = self.ledger = None
         self.detach_only = self.manual_window = False
         self.release_on_close = False
+        self.interrupted_on_close = False
         self.window_request = None
         self.dispatching = {}
         self.seed_dir = None
@@ -988,8 +989,9 @@ class ChromeSession:
                     success = False
             if success:
                 if self.window_key:
-                    if self.release_on_close:
-                        self.ledger.checkpoint(self, target=self.kept_target, keep=True, release=True)
+                    if self.release_on_close or self.interrupted_on_close:
+                        self.ledger.checkpoint(self, target=self.kept_target, keep=self.release_on_close,
+                                               release=True, interrupted=self.interrupted_on_close)
                     else:
                         self.ledger.discard(self)
                     self.window_key = None
