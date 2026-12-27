@@ -8,7 +8,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from threading import Lock, RLock
 
-from .harness import DispatchRefused, EngineError, Harness, SelectionRejected
+from .harness import BrowserUse, DispatchRefused, EngineError, SelectionRejected
 from .router import Router, Intent
 
 
@@ -42,7 +42,7 @@ class Task:
     def __init__(self, identity, python, session, *, clock=time.monotonic, on_owner_stop=None):
         self.identity = identity
         self.on_owner_stop = on_owner_stop
-        self.engine = Harness(python, session)
+        self.engine = BrowserUse(python, session)
         self.router = Router(identity, self.engine, clock=clock)
         self.clock = clock
         self.lock = Lock()

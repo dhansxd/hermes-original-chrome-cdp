@@ -1,6 +1,6 @@
 # Contributor instructions
 
-> **dev/prd-1.3** — [Branch contract](docs/prd-1.3/CONTRACT.md) supersedes native-only, no-learning and storage restrictions **only for explicitly selected independent tasks**. The original instructions below describe native compatibility, not a fallback within a task. Historical tests are not evidence for the new mode.
+> **Development · PRD 1.3.1** — [Active mode contract](docs/prd-1.3/CONTRACT.md). Independent tasks use upstream Browser Use CLI through the Site Extensions relay. Learn from verified use; ask before disabling or deleting. Private exchange works by design with or without a site. Telegram Mini App is for credentials only. These are requirements, not claims of readiness. The legacy guidance below applies to native compatibility or historical builds only, never as a fallback or a test mandate.
 
 Read [PLAN.md](PLAN.md), [HANDOFF.md](HANDOFF.md), the README and the tutorial before changing the provider.
 

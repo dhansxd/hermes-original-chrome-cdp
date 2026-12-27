@@ -3,7 +3,7 @@ version: 0.22.0
 manifest_version: 2
 api_version: 1
 homepage: https://github.com/dhansxd/hermes-original-chrome-cdp
-description: Use original, signed-in Chrome through native Hermes browser tools, with separate agent windows via CDP.
+description: Use original, signed-in Chrome via CDP with separate agent windows, native compatibility or independent Browser Use CLI execution.
 author: dhansxd
 license: MIT
 kind: backend
@@ -18,6 +18,9 @@ provides_hooks:
   - agent_loop_stopped
   - on_session_finalize
   - on_session_end
+  - post_compaction
+  - on_session_delete
+  - on_session_reset
   - subagent_start
   - on_human_input_request
   - on_human_input_resolved

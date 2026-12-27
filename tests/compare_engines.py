@@ -7,8 +7,9 @@ from isolated_chrome import browser, server
 from original_engine.harness import Harness
 
 
-class BrowserUse(Harness):
-    _entry = 'from browser_use.cli import main; raise SystemExit(main())'
+class HistoricalHarness(Harness):
+    """The old comparison arm only, not an executor used by the plugin."""
+    _entry = 'from browser_harness.run import main; raise SystemExit(main())'
 
 
 def compare(harness, cli):
@@ -18,7 +19,7 @@ def compare(harness, cli):
         with lab.task() as session:
             session._start()
             initial = session.initial_target
-            for kind, path in ((Harness, harness), (BrowserUse, cli)):
+            for kind, path in ((HistoricalHarness, harness), (Harness, cli)):
                 start = time.perf_counter()
                 with kind(Path(path).absolute(), session) as engine:
                     ready = time.perf_counter()

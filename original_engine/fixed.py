@@ -1,4 +1,4 @@
-"""A single task's bounded data channel to the official Browser Harness CLI.
+"""A single task's bounded data channel to the official Browser Use CLI.
 
 The CLI reads one static program. Later requests are data, not executable text.
 No listening socket, global registry, shared workspace, or reconnect-on-error.
@@ -42,7 +42,7 @@ class FixedClient:
         self.channel.sendall(str(self.sequence).encode() + b'\t' + payload + b'\n')
 
     def communicate(self, payload, *, timeout):
-        # Same timeout/resume contract as Popen.communicate for Harness._exchange.
+        # Same timeout/resume contract as Popen.communicate for BrowserUse._exchange.
         # An interrupted send is terminal: no retries of partially dispatched actions.
         deadline = time.monotonic() + timeout
         if payload is not None:

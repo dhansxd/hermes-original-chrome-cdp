@@ -3,7 +3,7 @@ name: chrome-profiles
 description: Use before website actions to check site automations and controls, and for Chrome profiles, windows, sign-in, sign-up, 2FA, passkeys, CAPTCHA and Mac verification.
 ---
 
-If the host explicitly selects independent mode and offers `original_chrome`, use it for the entire task (automation → control → DOM). Never switch writers on error. Learn only verified, used non-private controls, never page sessions or values. Request private input via a supported private surface, not chat text. Otherwise use **native compatibility** below. Never infer custom-host features from this guide.
+In independent mode use `original_chrome` throughout (automation → control → Browser Use CLI/DOM). If unavailable, report the gap. Never switch writers on error. Learn and repair only from verified non-private use. Ask before disabling or deleting. Private input, view or storage does not require a site unless the operation concerns a page. Use a supported private surface, not chat text. Telegram Mini App is only for credentials. The instructions below are **native compatibility** only. Never infer custom-host features from this guide.
 
 Use native `browser_exec` in the selected Chrome. Open the first URL with `goto_url(url)` in the existing task tab. If the task needs another tab, call `new_tab()` and then `goto_url(url)`. On a blank tab, `new_tab(url)` can retry a slow navigation in a second tab. Reuse a task tab by its `targetId` when returning to its editor or result. Open another window when the task needs it. Check the signed-in account before writing and the result before retrying.
 

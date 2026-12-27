@@ -1,4 +1,4 @@
-"""Pinned Harness process boundary. Never discover Chrome or borrow host daemons."""
+"""Official Browser Use CLI process boundary, scoped to one Site Extensions relay."""
 
 import json
 import os
@@ -38,6 +38,7 @@ def _environment(root, endpoint, owner):
         LANG='en_US.UTF-8',
         BU_NAME=owner,
         BU_CDP_WS=endpoint,
+        PYTHONDONTWRITEBYTECODE='1',
         BH_OWNER=owner,
         BH_OWNER_PID=str(os.getpid()),
         BH_HOME=str(root),
@@ -55,10 +56,10 @@ def _environment(root, endpoint, owner):
     )
 
 
-class Harness:
-    """One relay, one daemon child and one serialized CLI. No global daemon registry."""
+class BrowserUse:
+    """One upstream CLI and its CDP transport per task. No global daemon registry."""
 
-    _entry = 'from browser_harness.run import main; raise SystemExit(main())'
+    _entry = 'from browser_use.cli import main; raise SystemExit(main())'
 
     def __init__(self, python, relay, *, timeout=30, dialog_wait=600):
         self.python = Path(python)
@@ -75,12 +76,13 @@ class Harness:
         self._client = None
         self.fixed = None
         self.proc = None
+        self._transport = None
         self._tmp = None
         self.name = 'oc-' + secrets.token_hex(10)
         self.target = None
 
     def replacement(self, target):
-        fresh = Harness(self.python, self.relay, timeout=self.timeout, dialog_wait=self.dialog_wait)
+        fresh = type(self)(self.python, self.relay, timeout=self.timeout, dialog_wait=self.dialog_wait)
         fresh.target = target
         fresh.surface = self.surface
         fresh.dispatch = self.dispatch
@@ -101,14 +103,12 @@ class Harness:
             self.root = Path(self._tmp.name).resolve()
             try:
                 self.env = _environment(self.root, self.relay.url, self.name)
-                self.proc = subprocess.Popen(
-                    [self.python, '-I', '-B', '-m', 'browser_harness.daemon'],
-                    cwd=self.root,
-                    env=self.env,
-                    stdin=subprocess.DEVNULL,
-                    stdout=subprocess.DEVNULL,
-                    stderr=subprocess.DEVNULL,
-                )
+                # Only the initial CLI process may start its own transport. The explicit
+                # WebSocket selects CDP; all later CLI invocations require this daemon.
+                boot = ("import os; os.environ['BH_OWNER_PID']=str(os.getpid()); "
+                        "os.environ.pop('BH_REQUIRE_EXISTING_DAEMON'); " + self._entry)
+                self.fixed = FixedClient([self.python, '-I', '-B', '-c', boot], self.root, self.env)
+                self.proc = self.fixed.process
                 until = time.monotonic() + self.timeout
                 while not self._owns_socket():
                     if self.aborted.is_set() or self.proc.poll() is not None or time.monotonic() >= until:
@@ -129,12 +129,20 @@ class Harness:
                 channel.sendall((json.dumps(dict(meta='ping', owner=self.name)) + '\n').encode())
                 with channel.makefile('rb') as msg:
                     reply = json.loads(msg.readline(8192))
-            return (
-                reply.get('pong') is True
-                and reply.get('pid') == self.proc.pid
-                and reply.get('browser_kind') == 'cdp'
-                and not reply.get('active')
-            )
+            pid = reply.get('pid')
+            if (reply.get('pong') is not True or type(pid) is not int or pid <= 1
+                    or reply.get('browser_kind') != 'cdp' or reply.get('active')):
+                return False
+            if self._transport is None:
+                import psutil
+                try:
+                    child = psutil.Process(pid)
+                    if child.ppid() != self.proc.pid:
+                        return False
+                    self._transport = child
+                except psutil.Error:
+                    return False
+            return self._transport.pid == pid and self._transport.is_running()
         except (OSError, ValueError, AttributeError):
             return False
 
@@ -254,7 +262,7 @@ class Harness:
             if self.aborted.is_set():
                 raise EngineError('engine_lost')
             if self.fixed is None:
-                self.fixed = FixedClient([self.python, '-I', '-B', '-c', self._entry], self.root, self.env)
+                raise EngineError('engine_lost')
             self._client = self.fixed.process
         try:
             response = self._exchange(self.fixed, request.encode(), self.timeout)
@@ -309,10 +317,9 @@ class Harness:
             request = json.dumps(dict(operation=operation, target=target, **params), allow_nan=False)
             if len(request) > 65536:
                 raise EngineError('request_too_large')
-            if operation != 'installed' and self._entry == Harness._entry:
+            if operation != 'installed':
                 return self._fixed_call(request, target, operation == 'new')
-            # Installed programs always run in a separate short-lived process. The G1
-            # comparative CLI also keeps its original one-command invocation.
+            # Installed programs run in a short-lived CLI on the same verified socket.
             source = 'import json\nrequest = json.loads(' + repr(request) + ')\n' + _CLIENT
             with self._state:
                 if self.aborted.is_set():
@@ -404,13 +411,19 @@ class Harness:
             if self.fixed is not None:
                 self.fixed.close()
                 self.fixed = None
-            if self.proc and self.proc.poll() is None:
-                self.proc.terminate()
+            if self._transport is not None:
+                import psutil
                 try:
-                    self.proc.wait(3)
-                except subprocess.TimeoutExpired:
-                    self.proc.kill()
-                    self.proc.wait()
+                    # Verified CLI child only. Never signal a PID read from a file.
+                    self._transport.terminate()
+                    try:
+                        self._transport.wait(3)
+                    except psutil.TimeoutExpired:
+                        self._transport.kill()
+                        self._transport.wait(3)
+                except psutil.NoSuchProcess:
+                    pass
+                self._transport = None
             if self._tmp:
                 self._tmp.cleanup()
                 self._tmp = None
@@ -418,6 +431,9 @@ class Harness:
     def __exit__(self, *exc):
         self.close()
 
+
+# Existing import name for consumers of the process boundary, not a second executor.
+Harness = BrowserUse
 
 _CLIENT = (
     ACTIONS

@@ -46,7 +46,7 @@ def _check_root(root):
 def _environment(root):
     return dict(HOME=str(root), TMPDIR=str(root), PATH=os.defpath, LANG='en_US.UTF-8',
                 PIP_CONFIG_FILE=os.devnull, BH_HOME=str(root), BH_TELEMETRY='0',
-                BH_UPDATE_CHECK='0', BH_RECORD='0', DO_NOT_TRACK='1')
+                BH_UPDATE_CHECK='0', BH_RECORD='0', DO_NOT_TRACK='1', ANONYMIZED_TELEMETRY='false')
 
 
 def _artifacts():
@@ -56,10 +56,12 @@ def _artifacts():
     tag = 'cp3' + str(sys.version_info.minor)
     for record in json.loads(_lock_bytes()):
         files = [f for f in record['files'] if f['name'].endswith(
-            ('-py3-none-any.whl', f'-{tag}-{tag}-macosx_11_0_arm64.whl'))]
+            ('-py3-none-any.whl', '-py2.py3-none-any.whl', '-cp311-abi3-macosx_11_0_arm64.whl',
+             f'-{tag}-{tag}-macosx_11_0_arm64.whl'))]
         if len(files) != 1 or not record['license']:
             raise EngineError('missing_runtime_artifact')
-        yield record, files[0]
+        wheel = files[0]
+        yield dict(record, version=wheel.get('version', record['version'])), wheel
 
 
 def _download(wheel, folder, offline):
@@ -106,7 +108,10 @@ def _build(slot, temp, offline):
                 '--no-compile', '--find-links', temp, '-r', req], temp)
     _run(pip + ['check'], temp)
     _run([python, '-I', '-B', '-c',
-          'import sys, json, importlib.metadata as m; from browser_harness import helpers, run; '
+          'import sys, json, importlib.metadata as m; from browser_harness import helpers; '
+          'from browser_use.cli import main; '
+          'assert any(e.name=="browser-use" and e.group=="console_scripts" and e.load() is main '
+          'for e in m.distribution("browser-use").entry_points); '
           'assert sys.prefix != sys.base_prefix; '
           'assert all(m.version(k)==v for k,v in json.loads(sys.argv[1]).items()); '
           'assert all(callable(getattr(helpers, k)) for k in ("switch_tab","current_tab","goto_url","new_tab","js"))',
