@@ -1,5 +1,13 @@
 # Original Chrome 1.3 · berkas peninjauan G5
 
+**TAHAN · H3 Main `d790f951`, kandidat `1f7937e`, pohon `e12293f4`.** 378/378 berkas cocok, 4.933.073 byte. Dibanding GitHub `b445451`: 254 tambahan, 23 berubah. Dibanding instalasi beku `f923cc99`: 250 tambahan, 20 berubah. Nol berkas dihapus. Validasi resmi 15/15, dua catatan lama (registrasi bersyarat dan impor peluncur). Di instalasi uji, 44/44 tes kode terarah:
+
+```sh
+python -B -m unittest tests/test_fixed_pipe.py tests/test_independent.py tests/test_independent_captcha.py tests/test_chrome_captcha.py tests/test_action_envelope.py tests.test_private_channels.PrivateDispatch
+```
+
+[Bukti agen dan batasnya](G5.md#pengujian-agen--prd-131). Bukan pengulangan matriks penuh. V35 belum pulih; tidak ada aktivasi harian.
+
 **TAHAN · kandidat `34543c0`, pohon `a43d2ef1`.** 378/378 berkas, 4.920.657 byte, validasi H3 OK (15 pemeriksaan, 2 catatan). Dibanding `6759cec`, hanya pesan Mini App dan catatan pengujian berubah. Klon instalasi dangkal tidak memiliki `0132a8a`; pemeriksaan diff pada SHA yang sama di repo sumber tidak menunjukkan perubahan sejak pin itu pada plugin.py, native_auth.py, chrome_captcha.py atau startup.py. Ini tidak membuktikan seluruh V28. Gerbang tetap menahan G5 dan G6.
 
 **TAHAN · PRD 1.3.1 · H3 Main `d790f951`, revisi `6759cec`, pohon `4bde5a39`.** Plugin terpasang di profil uji: 378/378 berkas cocok, 4.917.858 byte. Validasi Hermes: OK, 15 pemeriksaan dan 2 catatan. GitHub `b445451`: +254, 23 berubah; acuan terpasang `f923cc99`: +250, 20 berubah. Tidak ada berkas hilang. Empat pin host mendeklarasikan `register_telegram_handler` dan `post_message`; pengujian tombol langsung hanya di H3. [Bukti per kasus](G5.md#pengujian-agen--prd-131). Gerbang: 32/45 tugas, 35/47 lulus menurut cakupan masing-masing, 9 parsial, 2 terhalang, 1 gagal (V35). Bukan 35 uji nyata pada revisi ini.
