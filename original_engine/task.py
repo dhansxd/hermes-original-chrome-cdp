@@ -548,6 +548,8 @@ class Task:
                     ):
                         result = dict(result, handback=self._handback)
                         self._handback = None
+            if result['state'].get('interruption') != 'private_or_verification':
+                result['state'].pop('private_fields', None)
             return dict(success=True, executor='independent', **result)
 
     def stop(self):

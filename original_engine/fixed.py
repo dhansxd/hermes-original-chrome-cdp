@@ -90,6 +90,21 @@ ACTIONS = (
     + """
 _oc_captcha_presence = {}
 
+# Discovery hints only. Explicit labels remain supported by private_input.
+_oc_fields = [('password', label) for label in (
+    'Password', 'Current password', 'New password', 'Confirm password',
+    'Sandi', 'Kata sandi', 'Sandi baru', 'Konfirmasi sandi',
+)] + [('otp', label) for label in ('OTP', 'Verification code', 'One-time code', 'Kode verifikasi')]
+
+def _oc_summary(state):
+    indices = state.pop('private_fields', None)
+    if state.get('interruption') == 'private_or_verification' and isinstance(indices, list):
+        found = {n for n in indices if type(n) is int and 0 <= n < len(_oc_fields)}
+        state['private_fields'] = [
+            dict(kind=kind, field=label) for i, (kind, label) in enumerate(_oc_fields) if i in found
+        ]
+    return state
+
 def _oc_step(request):
     operation = request['operation']
     if operation == 'captcha_status':
@@ -134,7 +149,7 @@ def _oc_step(request):
             click_at_xy(state['x'], state['y'])
             state = {'status': 'dispatched'}
     else:
-        state = js(_OC_QUERY + "({mode:'summary'})")
+        state = _oc_summary(js(_OC_QUERY + "({mode:'summary',labels:" + json.dumps(_oc_fields) + "})"))
     return dict(target=target, state=state)
 """
 )

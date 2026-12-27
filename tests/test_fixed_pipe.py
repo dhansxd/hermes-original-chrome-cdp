@@ -6,7 +6,32 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from original_engine.fixed import FixedClient
+from original_engine.fixed import ACTIONS, FixedClient
+
+
+class PublicFieldNames(unittest.TestCase):
+    def setUp(self):
+        worker = {}
+        exec(ACTIONS, worker)
+        self.summary = worker['_oc_summary']
+        self.labels = worker['_oc_fields']
+
+    def test_only_distinct_indices_can_name_fields(self):
+        password = self.labels.index(('password', 'Password'))
+        otp = self.labels.index(('otp', 'Kode verifikasi'))
+        state = self.summary(dict(interruption='private_or_verification', private_fields=[
+            otp, -1, 'Page label', {'value': 'ignored'}, True, 2.0, None, len(self.labels), password, otp,
+        ]))
+        self.assertEqual(state['private_fields'], [
+            dict(kind='password', field='Password'), dict(kind='otp', field='Kode verifikasi'),
+        ])
+
+    def test_no_names_for_other_interruptions_or_invalid_data(self):
+        self.assertEqual(self.summary(dict(private_fields=[0])), {})
+        self.assertEqual(self.summary(dict(interruption='dialog_pending', private_fields=[0])),
+                         dict(interruption='dialog_pending'))
+        self.assertNotIn('private_fields', self.summary(dict(
+            interruption='private_or_verification', private_fields='Password')))
 
 
 class FixedPipe(unittest.TestCase):

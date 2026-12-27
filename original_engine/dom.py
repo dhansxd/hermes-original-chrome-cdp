@@ -4,7 +4,28 @@ from .surfaces import with_surfaces
 
 DOM = with_surfaces(r"""(spec => {
   const surfaces=__SURFACES__;
-  if(spec.mode==='summary')return surfaces(document).summary();
+  if(spec.mode==='summary'){
+    const layers=surfaces(document), state=layers.summary();
+    if(state.interruption!=='private_or_verification'||layers.nestedPrivate||
+       location.protocol!=='https:'||window!==top||!spec.labels)return state;
+    // Only match public names understood by the private form. Never read a
+    // value or return arbitrary text. The private binder still checks the
+    // empty field, submit routes, purpose and account in its isolated world.
+    const inputs=[...document.querySelectorAll('input')].filter(n=>layers.visible(n));
+    state.private_fields=[];
+    spec.labels.forEach(([kind,label],index)=>{
+      const hits=inputs.filter(n=>n.getAttribute('aria-label')===label||
+        Array.from(n.labels||[]).some(l=>l.textContent.trim()===label));
+      if(hits.length!==1)return;
+      const n=hits[0], otp=n.matches('[autocomplete~=one-time-code i]');
+      if(n.matches(':disabled,[readonly]')||layers.inside(n,'[aria-disabled=true]'))return;
+      if(kind==='otp'? !otp||!['text','tel','password'].includes(n.type) : otp||n.type!=='password')return;
+      const r=n.getBoundingClientRect();
+      if(r.width&&r.height&&document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)===n)
+        state.private_fields.push(index);
+    });
+    return state;
+  }
   const visible = n => n.checkVisibility({opacityProperty:true,visibilityProperty:true})
       && !n.closest('[hidden],[aria-hidden="true"],[inert]');
   const find = (root,selector) => [...root.querySelectorAll(selector)].filter(visible);
