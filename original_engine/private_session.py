@@ -270,6 +270,14 @@ class BoundField:
     def check(self, value=None):
         return self._invoke('apply', value) is True
 
+    def initial_status(self):
+        result = self._invoke('apply')
+        if result is True:
+            return 'empty'
+        if result == 'already_filled':
+            return result
+        raise EngineError('private_field_unavailable')
+
     def generate(self):
         # Only public length bounds come back; test the candidate against both fields
         # on detached controls before authorizing any storage or changing the page.
@@ -369,8 +377,9 @@ def prompt(task, owner, spec, present, *, vault=None, proof=None, announce=None)
             if 'project' in spec
             else key(spec.get('account', ''), spec['field']),
         )
-        if not field.check():
-            raise EngineError('private_field_unavailable')
+        if field.initial_status() == 'already_filled':
+            return dict(success=False, executor='independent', error='private_field_unavailable',
+                        input_status='already_filled', site_result='not_verified', storage=storage, submits=0)
         label = spec.get('label')
         if label:
             vault = vault or Vault(task.identity.workspace)
@@ -688,7 +697,7 @@ _BIND = with_surfaces(r"""spec => {
        const same=byName(fields[i]);
        if(!n.isConnected || n.ownerDocument!==document || same.length!==1 || same[0]!==n ||
           n.form!==form || (formKeys && n.name!==formKeys[i]) ||
-          n.matches(':disabled') || n.readOnly || n.value!=='' || !visible(n)) return false;
+          n.matches(':disabled') || n.readOnly || !visible(n)) return false;
        const box=n.getBoundingClientRect();
        if(!box.width || !box.height || document.elementFromPoint(box.x+box.width/2,box.y+box.height/2)!==n)return false;
        if(spec.kind==='otp') return tagged(n,'one-time-code') && ['text','tel','password'].includes(n.type);
@@ -701,6 +710,11 @@ _BIND = with_surfaces(r"""spec => {
     if(mode==='rejected')return wrote && !hadError && location.href===href && form?.isConnected &&
         nodes.every(n=>n.isConnected&&n.form===form) && error();
     if(wrote || !safe())return false;
+    // Only the isolated binder can distinguish an already filled login.
+    // Never return the value, infer its source or authorize a write over it.
+    if(nodes.some(n=>n.value!=='')){
+      return mode==='apply' && value===undefined && spec.purpose==='login' ? 'already_filled' : false;
+    }
     if(mode==='length'){
       const max=Math.min(128,...nodes.map(n=>n.maxLength<0?128:n.maxLength));
       const min=Math.max(12,...nodes.map(n=>n.minLength));

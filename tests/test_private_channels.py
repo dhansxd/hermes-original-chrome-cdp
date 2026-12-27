@@ -37,6 +37,23 @@ class PrivateDispatch(unittest.TestCase):
         self.field = BoundField(self.relay, 'sid', 'tab', {}, admit_value=self.admit)
         self.send.reset_mock(side_effect=True)
 
+    def test_filled_is_not_authorization_to_overwrite(self):
+        self.send.return_value = dict(result=dict(value='already_filled'))
+        self.assertEqual(self.field.initial_status(), 'already_filled')
+        self.assertFalse(self.field.check())
+        self.admit.assert_not_called()
+        for call in self.send.call_args_list:
+            self.assertEqual(call.args[1]['arguments'], [dict(value='apply')])
+
+    def test_only_exact_statuses_reach_initial_prompt_check(self):
+        self.send.return_value = dict(result=dict(value=True))
+        self.assertEqual(self.field.initial_status(), 'empty')
+        for other in (False, 1, 'true', 'unknown', None):
+            self.send.return_value = dict(result=dict(value=other))
+            with self.assertRaisesRegex(EngineError, '^private_field_unavailable$'):
+                self.field.initial_status()
+        self.admit.assert_not_called()
+
     def test_replaced_observer_or_client_during_device_check(self):
         for prop, wrong in (('private_observer', 'other'), ('clients', {'other'})):
             with self.subTest(prop=prop):
