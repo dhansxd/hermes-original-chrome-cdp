@@ -13,15 +13,6 @@ from .private import Destination, Request
 from .vault import Vault
 from .surfaces import with_surfaces
 
-_TYPES = {
-    'login': {'password'},
-    'signup': {'password'},
-    'verification': {'otp'},
-    'document': {'passphrase', 'pin', 'password'},
-    'settings': {'api_key', 'token', 'passphrase', 'pin'},
-}
-
-
 @dataclass(frozen=True, repr=False)
 class _PrivateBinding:
     target: str
@@ -298,7 +289,7 @@ class BoundField:
         return self._invoke('rejected') is True
 
 
-def prompt(task, owner, spec, present, *, vault=None, proof=None, announce=None):
+def prompt(task, owner, spec, present, *, vault=None, stores=None, proof=None, announce=None):
     from .continuity import page_status, validate_proof, observe_attached
 
     # An account named only in an OTP result check is still the intended
@@ -308,10 +299,11 @@ def prompt(task, owner, spec, present, *, vault=None, proof=None, announce=None)
         spec = dict(spec, account=proof['account'])
     if (
         not isinstance(spec, dict)
-        or set(spec) - {'origin', 'kind', 'purpose', 'field', 'confirmation', 'label', 'account', 'project', 'manager'}
+        or set(spec) - {'origin', 'kind', 'purpose', 'field', 'confirmation', 'label', 'account', 'project', 'manager', 'provider'}
         or not all(isinstance(s, str) and 0 < len(s) <= 160 and s.isprintable() for s in spec.values())
         or not {'origin', 'kind', 'purpose', 'field'} <= spec.keys()
-        or spec['kind'] not in _TYPES.get(spec['purpose'], ())
+        or not all(v.strip() for v in spec.values())
+        or ('provider' in spec and 'label' not in spec)
         or ('confirmation' in spec and (spec['purpose'] != 'signup' or spec['field'] == spec['confirmation']))
         or ('project' in spec and (spec['purpose'] != 'settings' or 'account' not in spec))
         or (spec['kind'] == 'otp' and 'label' in spec)
@@ -320,6 +312,7 @@ def prompt(task, owner, spec, present, *, vault=None, proof=None, announce=None)
     manager = spec.get('manager')
     if manager and (
         manager not in ('google_save', 'google_update') or spec['purpose'] not in ('login', 'signup')
+        or spec['kind'] != 'password'
         or not spec.get('account', '').strip() or 'label' in spec
     ):
         raise EngineError('invalid_storage_scope')
@@ -382,10 +375,15 @@ def prompt(task, owner, spec, present, *, vault=None, proof=None, announce=None)
                         input_status='already_filled', site_result='not_verified', storage=storage, submits=0)
         label = spec.get('label')
         if label:
-            vault = vault or Vault(task.identity.workspace)
+            if 'provider' in spec:
+                if stores is None:
+                    raise EngineError('provider_unavailable')
+                vault, ref = stores.resolve(spec['provider'], d.kind, label)
+            else:
+                vault = vault or Vault(task.identity.workspace)
+                ref = vault.reference(d, task.identity.device, label)
             if vault.workspace != task.identity.workspace.resolve():
                 raise EngineError('invalid_storage_scope')
-            ref = vault.reference(d, task.identity.device, label)
 
         def bound():
             with task._state:
@@ -443,7 +441,7 @@ def prompt(task, owner, spec, present, *, vault=None, proof=None, announce=None)
                     return False
                 storage = vault.apply(ref, use)
                 return storage == 'used' and attempted
-            if action == 'generate' and destination.purpose == 'signup':
+            if action == 'generate' and destination.purpose == 'signup' and destination.kind == 'password':
                 password = field.generate()
                 if not password:
                     storage = 'policy_unavailable'
@@ -476,7 +474,8 @@ def prompt(task, owner, spec, present, *, vault=None, proof=None, announce=None)
             allow_save=bool(label),
             manager=manager,
             choose=choose if label else None,
-            manage=manage if label else None,
+            manage=manage if label and not spec.get('provider') else None,
+            provider=spec.get('provider'),
             device=task.identity.device,
             label=label,
             field=spec['field'],
@@ -486,11 +485,6 @@ def prompt(task, owner, spec, present, *, vault=None, proof=None, announce=None)
             if proof is not None and spec.get('account') and spec['purpose'] in ('login', 'signup', 'verification')
             else None,
         )
-        panel = task.panel
-        if panel and panel.live and panel.target == target and not task._private_binding:
-            from .preview import private_checkpoint
-
-            request._pause_identity = private_checkpoint(field, d.origin)
         with task._state:
             if task.phase != 'active':
                 raise EngineError('task_cancelled')
@@ -598,7 +592,7 @@ _BIND = with_surfaces(r"""spec => {
       && !n.closest('[inert],[hidden],[aria-hidden=true],[aria-disabled=true]');
   const tagged=(n,token)=>n.autocomplete.toLowerCase().split(/\s+/).includes(token);
   const byName=label=>{
-    const hits=Array.from(document.querySelectorAll('input')).filter(n=>visible(n) &&
+    const hits=Array.from(document.querySelectorAll('input,textarea')).filter(n=>visible(n) &&
       (n.getAttribute('aria-label')===label || Array.from(n.labels||[]).some(l=>l.textContent.trim()===label)));
     // Shared labels are common on adjacent sign-in and registration forms. Do not
     // use presentation order, proximity, or a random username as a tie breaker.
@@ -701,6 +695,8 @@ _BIND = with_surfaces(r"""spec => {
        const box=n.getBoundingClientRect();
        if(!box.width || !box.height || document.elementFromPoint(box.x+box.width/2,box.y+box.height/2)!==n)return false;
        if(spec.kind==='otp') return tagged(n,'one-time-code') && ['text','tel','password'].includes(n.type);
+       if(!['login','signup'].includes(spec.purpose) && ['text','textarea'].includes(n.type))
+         return !['one-time-code','new-password','current-password','username'].some(t=>tagged(n,t));
        if(n.type!=='password' || tagged(n,'one-time-code'))return false;
        if(spec.purpose==='signup')return !tagged(n,'current-password');
        return !tagged(n,'new-password');
@@ -734,7 +730,10 @@ _BIND = with_surfaces(r"""spec => {
     if(typeof value!=='string'||!value.length || nodes.some(n=>n.maxLength>=0 && value.length>n.maxLength))return false;
     wrote=true;
     hadError=error();
-    for(const n of nodes) Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(n,value);
+    for(const n of nodes){
+      const proto=n instanceof HTMLTextAreaElement?HTMLTextAreaElement.prototype:HTMLInputElement.prototype;
+      Object.getOwnPropertyDescriptor(proto,'value').set.call(n,value);
+    }
     let submitted=false;
     const record=event=>{if(event.target===form)submitted=true};
     if(form)document.addEventListener('submit',record,true);

@@ -61,6 +61,7 @@ class Request:
         project=None,
         settled=None,
         manager=None,
+        provider=None,
     ):
         self.destination = destination
         self._current = current
@@ -81,6 +82,7 @@ class Request:
         ):
             raise ValueError('invalid_storage_scope')
         self.manager = manager
+        self.provider = provider
         self._choose = choose
         if manage is not None and (
             not label or not allow_save or destination.kind in ('otp', 'device', 'captcha', 'passkey')
@@ -116,7 +118,7 @@ class Request:
                 self.hint,
                 self.field,
                 d.kind,
-                'Keychain Mac (local)' if self.label else None,
+                (self.provider or 'Keychain Mac (local)') if self.label else None,
                 'Google Password Manager' if self.manager else None,
                 self.label,
                 str(self.describe()['seconds']) + 's',
@@ -136,13 +138,13 @@ class Request:
             account_hint=self.hint,
             profile=d.profile,
             device=self.device,
-            storage_location='Google Password Manager' if self.manager else ('Keychain Mac · lokal' if self.label else None),
+            storage_location='Google Password Manager' if self.manager else ((self.provider or 'Keychain Mac · lokal') if self.label else None),
             **({'manager': self.manager} if self.manager else {}),
             manage=self._manage is not None,
             save=self.allow_save,
             label=self.label,
             stored=self._choose is not None,
-            generate=self._choose is not None and d.purpose == 'signup',
+            generate=self._choose is not None and d.purpose == 'signup' and d.kind == 'password',
             seconds=remaining // 1000,
             remaining_ms=remaining,
         )
@@ -328,6 +330,46 @@ def terminal(request, *, fd=None, save=False):
         _TTY_OWNER.release()
 
 
+def _terminal_item(request, fd):
+    """Use the existing exclusive, non-echo tty. Do not send a view through stdout."""
+    d = request.destination
+
+    def line():
+        while request.status in ('waiting', 'showing'):
+            if select.select([fd], [], [], 0.1)[0]:
+                data = os.read(fd, 8193)
+                if data.endswith(b'\n') and not any(c in data for c in (0, 3, 4, 27)):
+                    return data[:-1].decode('utf8')
+                break
+        return None
+
+    os.write(fd, (request.summary() + '\nType ' + d.operation.upper() + ' to confirm: ').encode())
+    if line() != d.operation.upper():
+        return request.receive(d.owner, 'cancel')
+    if d.operation == 'view':
+        def display(value):
+            # Never interpret provider data as terminal control sequences.
+            text = ''.join(c if c.isprintable() or c == '\n' else ascii(c)[1:-1] for c in value)
+            data = (text + '\nEnter: close').encode()
+            return os.write(fd, data) == len(data)
+
+        os.write(fd, b'\x1b[?1049h\x1b[2J\x1b[H')
+        try:
+            result = request.reveal(d.owner, display)
+            if result != 'showing':
+                return result
+            return request.receive(d.owner, 'done' if line() is not None else 'cancel')
+        finally:
+            os.write(fd, b'\x1b[2J\x1b[H\x1b[?1049l')
+    if d.operation in ('save', 'update'):
+        os.write(fd, b'Private value (empty cancels): ')
+        value = line()
+        if not value:
+            return request.receive(d.owner, 'cancel')
+        return request.receive(d.owner, d.operation, value)
+    return request.receive(d.owner, d.operation)
+
+
 def _terminal(request, *, fd=None, save=False):
     """No getpass echo fallback and no reads from redirected stdin."""
     fd = sys.stdin.fileno() if fd is None else fd
@@ -344,6 +386,9 @@ def _terminal(request, *, fd=None, save=False):
     approval = None
     try:
         termios.tcsetattr(fd, termios.TCSAFLUSH, hidden)
+        from .exchange import ItemRequest
+        if isinstance(request, ItemRequest):
+            return _terminal_item(request, fd)
         if request.manager or (request.label and request.allow_save):
             choices = '1 use once; 2 use and save; 0 cancel'
             if request.manager == 'google_update':
@@ -565,7 +610,24 @@ class _Handler(BaseHTTPRequestHandler):
                 return self._reply(200, json.dumps(dict(request.describe(), access=access)))
             if not form._matches(ticket):
                 return self._reply(403)
-            result = request.receive(request.destination.owner, body['action'], body.get('value'))
+            return self._respond(request, body)
         except (TypeError, ValueError, KeyError, RecursionError, OSError):
             return self._reply(400)
-        self._reply(200, result)
+
+    def _respond(self, request, body):
+        from .exchange import ItemRequest
+        owner = request.destination.owner
+        if isinstance(request, ItemRequest) and body == {'action': 'view'}:
+            sent = False
+
+            def display(value):
+                nonlocal sent
+                sent = True
+                self._reply(200, json.dumps({'display': value}))
+                return True
+
+            status = request.reveal(owner, display)
+            if not sent:
+                self._reply(200, json.dumps({'status': status}))
+            return
+        self._reply(200, request.receive(owner, body['action'], body.get('value')))

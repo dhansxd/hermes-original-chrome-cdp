@@ -39,9 +39,8 @@ class Identity:
 
 
 class Task:
-    def __init__(self, identity, python, session, *, clock=time.monotonic, on_owner_stop=None):
+    def __init__(self, identity, python, session, *, clock=time.monotonic):
         self.identity = identity
-        self.on_owner_stop = on_owner_stop
         self.engine = BrowserUse(python, session)
         self.router = Router(identity, self.engine, clock=clock)
         self.clock = clock
@@ -64,7 +63,6 @@ class Task:
         self._email_click = None
         self._view_epoch = 0
         self._viewer = Lock()
-        self.panel = None
         self.pause_epoch = 0
         self.observation_end = None
         self.observation_signal = None
@@ -129,9 +127,6 @@ class Task:
             self._until = self.clock() + ttl if ttl is not None else None
             self._hold_revision += 1
             self._phase = reason
-            panel = self.panel if reason == 'parked' else None
-        if panel and panel.live:
-            panel.close()
         return True
 
     def can_detach(self):
@@ -139,8 +134,7 @@ class Task:
             return (self._phase == 'parked' and not self.lock.locked() and not self._viewer.locked()
                     and self._private_binding is None and self.pending is None and self._handoff is None
                     and self._handback is None and self._inspection_target is None and self.observation_end is None
-                    and self.router.outstanding is None and self.router.decisions.pending is None
-                    and not (self.panel and self.panel.live))
+                    and self.router.outstanding is None and self.router.decisions.pending is None)
 
     def rotate_parked(self, previous, current):
         """Update a retained conversation after host commit. Never resume or transfer a pending action."""
@@ -593,9 +587,6 @@ class Task:
                         result['state']['interruption'] = str(exc)
             if decisions:
                 result['decisions'] = decisions
-            panel = self.panel
-            if panel and panel.live:
-                panel.follow(previous, result['target'], navigated=action != 'inspect')
             if action == 'inspect':
                 with self._state:
                     if (
@@ -620,9 +611,6 @@ class Task:
             self._origins.clear()
             self._navigation.clear()
             request = self.pending
-            panel = self.panel
-        if panel and panel.live:
-            panel.close()
         if request:
             request.receive(request.destination.owner, 'cancel')
         self.engine.close()

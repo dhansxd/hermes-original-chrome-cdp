@@ -1,6 +1,6 @@
 """Private delivery of a new result from a trusted, explicitly bound provisioner.
 
-There is deliberately no DOM reader, network client, or model-facing create/read operation.
+There is deliberately no DOM reader, network client, or model-facing value operation.
 A provisioner must obtain the owner's request and implement read-only site reconciliation.
 """
 
@@ -27,14 +27,15 @@ class Creation:
     kind: str = 'api_key'
 
     def __post_init__(self):
-        if self.kind not in ('api_key', 'token') or not all(
+        if not all(
             isinstance(v, str) and v.strip() and v.isprintable() and len(v) <= (100 if k == 'label' else 120)
             for k, v in vars(self).items()
         ):
             raise ValueError('invalid_receipt')
 
 
-def receive_new(identity, target, document, order, source, *, active, vault=None):
+def receive_new(identity, target, document, order, source, *, active, vault=None, item=None,
+                display=None, before_issue=None):
     """Call only inside the private boundary with an owner-authorized provisioning connector.
 
     source.state(order) returns ready / verified / unavailable for this exact request.
@@ -53,8 +54,9 @@ def receive_new(identity, target, document, order, source, *, active, vault=None
         order.kind,
         key(order.account, order.field, order.project),
     )
-    vault = vault or Vault(workspace)
-    if vault.workspace != workspace.resolve():
+    if display is None:
+        vault = vault or Vault(workspace)
+    if display is None and vault.workspace != workspace.resolve():
         return dict(
             success=False,
             creation='not_attempted',
@@ -62,12 +64,15 @@ def receive_new(identity, target, document, order, source, *, active, vault=None
             current_storage='unavailable',
             label=order.label,
         )
-    ref = vault.reference(d, identity.device, order.label)
+    if display is None:
+        ref = item if item is not None else vault.reference(d, identity.device, order.label)
+        if item is not None and (not item.valid() or item.scope != key(str(vault.workspace), item.service, item.item)):
+            raise ValueError('invalid_reference')
     ledger = identity.prepare_workspace() / 'automations.sqlite3'
     if ledger.is_symlink():
         raise ValueError('unexpected_ledger')
     receipt = key(order.origin, order.account, order.project, order.event)
-    bound = key(ref.service, ref.item)
+    bound = key('view', order.owner, order.field, order.kind) if display is not None else key(ref.service, ref.item)
     with closing(sqlite3.connect(ledger, timeout=8)) as db:
         db.execute('PRAGMA trusted_schema=OFF')
         prepare(db)
@@ -80,6 +85,7 @@ def receive_new(identity, target, document, order, source, *, active, vault=None
             if row is None:
                 return 'not_received'
             known = (
+                'viewed',
                 'verified',
                 'unconfirmed',
                 'not_available',
@@ -117,7 +123,7 @@ def receive_new(identity, target, document, order, source, *, active, vault=None
             # Never reinterpret a previous receipt as authorization to issue again.
             if status() != 'not_received':
                 return 'held'
-            return 'not_attempted' if vault.backend is None else 'ready'
+            return 'not_attempted' if display is None and vault.backend is None else 'ready'
 
         def issue():
             with db:
@@ -148,8 +154,12 @@ def receive_new(identity, target, document, order, source, *, active, vault=None
                     record('not_available')
                     return False
                 try:
+                    if display is not None:
+                        delivered = display(value) is True
+                        record('viewed' if delivered else 'unconfirmed')
+                        return delivered
                     result = vault.save(ref, value)
-                    if result == 'locked' and active():
+                    if item is None and result == 'locked' and active():
                         # At most one more add of this exact in-memory result, never a second create.
                         result = vault.save(ref, value)
                     if result == 'saved':
@@ -172,6 +182,8 @@ def receive_new(identity, target, document, order, source, *, active, vault=None
                 )
 
             try:
+                if before_issue:
+                    before_issue()
                 source.create_once(order, deliver)
             finally:
                 open_callback = False
@@ -195,6 +207,10 @@ def receive_new(identity, target, document, order, source, *, active, vault=None
         except Exception:
             site = 'unconfirmed'
         storage = status()
+        if display is not None:
+            return dict(success=site == 'verified' and delivered, creation=site,
+                        display='viewed' if delivered else 'previously_viewed' if storage == 'viewed' else storage,
+                        storage='not_requested', current_storage='not_requested')
         if site == 'not_attempted':
             storage = 'unavailable'
         # storage captures the original handoff, not the continued availability of its label.
@@ -215,7 +231,7 @@ def receive_new(identity, target, document, order, source, *, active, vault=None
         )
 
 
-def provision(task, order, source, *, vault=None):
+def provision(task, order, source, *, vault=None, item=None, display=None, from_tool=False):
     """Standalone integration for trusted site connectors. No default site or account."""
     from .private_session import private_page
     from .continuity import page_status
@@ -243,4 +259,9 @@ def provision(task, order, source, *, vault=None):
         def matches():
             return current() and page_status(task, relay, sid, spec) == (status, document) and current()
 
-        return receive_new(task.identity, target, key(*document), order, source, active=matches, vault=vault)
+        def protect_result():
+            from .private_session import _protect
+            _protect(task, relay, target, dict(spec, field=order.field))
+
+        return receive_new(task.identity, target, key(*document), order, source, active=matches, vault=vault,
+                           item=item, display=display, before_issue=protect_result if from_tool else None)

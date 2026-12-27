@@ -1,0 +1,215 @@
+"""Component checks of the credential boundary, not evidence of a live channel."""
+
+import http.client
+import json
+import os
+import pty
+import secrets
+import select
+import sys
+import tempfile
+import unittest
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from unittest.mock import Mock, patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from independent_tool import TOOL, register_independent, action_error
+from plugin import ChromeProvider, NAME
+from original_engine.channels import Channels
+from original_engine.exchange import ItemRequest, Stores
+from original_engine.harness import EngineError
+from original_engine.private import Destination, LocalForm, terminal
+from original_engine.private_ui import MINI_PAGE
+from original_engine.telegram_private import Launches
+
+
+class Backend:
+    def __init__(self):
+        self.values = {}
+
+    def perform(self, action, ref, *, value=None, consume=None):
+        if action == 'add' and ref in self.values:
+            return 'label_exists'
+        if action != 'add' and ref not in self.values:
+            return 'not_found'
+        if action == 'apply':
+            return 'used' if consume(self.values[ref]) else 'unconfirmed'
+        if action == 'delete':
+            del self.values[ref]
+            return 'deleted'
+        self.values[ref] = value
+        return 'updated' if action == 'update' else 'saved'
+
+
+class Exchange(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.stores = Stores(self.root)
+        self.source = Backend()
+        self.stores.register('source', self.source)
+        self.other = Backend()
+        self.stores.register('other', self.other)
+        self.marker = secrets.token_urlsafe(28)
+        self.now = 2
+        self.spec = dict(provider='source', kind='arsip tertentu', label='catatan')
+
+    def request(self, op, owner='42', **kwargs):
+        return ItemRequest(self.stores, owner, 'task', dict(self.spec, operation=op, **kwargs),
+                           clock=lambda: self.now)
+
+    def test_one_item_cross_channel_fresh_owner_no_site(self):
+        a = self.request('save')
+        self.assertNotIn('origin', a.describe())
+        self.assertNotIn('profile', a.describe())
+        self.assertEqual(a.receive('42', 'save', self.marker), 'saved')
+        self.assertEqual(a.receive('42', 'save', 'again'), 'inactive')
+        b = self.request('view', 'local:1')
+        self.assertEqual(a.ref, b.ref)
+        self.assertEqual(b.receive('local:1', 'view'), 'inactive')
+        self.assertEqual(b.reveal('42', self.fail), 'inactive')
+        self.assertEqual(b.reveal('local:1', lambda x: x == self.marker), 'showing')
+        self.assertFalse(b.done.is_set())
+        self.assertNotIn(self.marker, json.dumps(b.describe()) + b.summary() + repr(b))
+        self.assertEqual(b.reveal('local:1', self.fail), 'inactive')
+        self.assertEqual(b.receive('local:1', 'done'), 'viewed')
+        self.assertTrue(b.done.is_set())
+        d = Destination('42','task','profile','tab','doc','https://example.org','login',a.destination.kind)
+        self.assertNotEqual(a.ref, a.store.reference(d, 'local', 'catatan'))
+        self.assertNotEqual(a.ref, self.request('view', kind='different').ref)
+        self.assertNotEqual(a.ref, self.request('view', provider='other').ref)
+
+    def test_copy_never_deletes_or_replaces_and_no_other_store(self):
+        self.request('save').receive('42', 'save', self.marker)
+        args = dict(provider='other', source_provider='source', source_label='catatan')
+        self.assertEqual(self.request('copy', **args).receive('42', 'copy'), 'saved')
+        self.assertEqual(self.request('copy', **args).receive('42', 'copy'), 'label_exists')
+        self.assertEqual(self.request('update').receive('42', 'update', 'different'), 'updated')
+        self.assertEqual(self.request('delete').receive('42', 'delete'), 'deleted')
+        self.assertFalse(self.source.values)
+        self.assertTrue(list(self.other.values.values()) == [self.marker])
+        with self.assertRaisesRegex(EngineError, 'provider_unavailable'):
+            self.request('save', provider='absent')
+        self.other.capabilities = {'use'}
+        with self.assertRaisesRegex(EngineError, 'provider_operation_unavailable'):
+            self.request('view', provider='other')
+        with self.assertRaisesRegex(EngineError, 'invalid_credential_request'):
+            self.request('save', value=self.marker)
+
+    def test_timeout_stop_and_failure_return_only_status(self):
+        a = self.request('save')
+        self.now += 301
+        self.assertEqual(a.receive('42','save',self.marker),'inactive')
+        self.assertEqual(a.status,'expired')
+        self.assertFalse(self.source.values)
+        channels = Channels(lambda: {}, None, workspace=self.root)
+        channels.stores = self.stores
+        def stop(request):
+            channels.cancel('other')
+            self.assertEqual(request.status, 'waiting')
+            channels.cancel('route')
+            self.assertEqual(request.receive(request.destination.owner, 'save', self.marker), 'inactive')
+            return request.status
+        with patch('original_engine.channels.desktop', side_effect=stop):
+            result = channels.exchange(dict(self.spec, operation='save'), 'task','route', platform='desktop',
+                                       actor='', chat_id='', chat_type='')
+        self.assertEqual(result, dict(success=False, operation='save', status='cancelled'))
+        self.assertFalse(channels.pending)
+        self.source.perform = Mock(side_effect=RuntimeError(self.marker))
+        self.assertEqual(self.request('view').reveal('42',self.fail), 'unconfirmed')
+
+    def test_route_has_no_window_no_chrome_no_raw_argument(self):
+        ctx = Mock()
+        ctx.get_config.return_value = 'independent'
+        ctx.state.data_dir = self.root
+        ctx.session_surface.return_value = 'desktop'
+        provider = ChromeProvider(lambda k:'independent' if k=='execution_mode' else None)
+        self.addCleanup(provider.unload)
+        register_independent(ctx, provider)
+        provider.credential_stores.register('source', self.source)
+        execute = ctx.register_tool.call_args.kwargs['handler']
+        provider.allocate_independent = Mock(side_effect=AssertionError)
+        spec = dict(self.spec, operation='save')
+        args = dict(action='credential', credential=spec)
+        config = {'browser':{'cloud_provider': NAME}}
+        self.assertIsNone(provider.prepare_call(TOOL,args,'t','s',config=config))
+        self.assertIsNotNone(action_error(dict(action='monitor')))
+        self.assertIsNotNone(action_error(dict(args, value=self.marker)))
+        def present(request):
+            return request.receive(request.destination.owner, 'save', self.marker)
+        env = {'HERMES_SESSION_ID':'s','HERMES_SESSION_PLATFORM':'desktop'}
+        with patch('gateway.session_context.get_session_env', side_effect=env.get), \
+             patch('original_engine.channels.desktop', side_effect=present):
+            result = json.loads(execute(args, task_id='t', session_id='s'))
+            self.assertEqual(result, dict(success=True, operation='save', status='saved'))
+            self.assertFalse(json.loads(execute(args,task_id='t',session_id='else'))['success'])
+        self.assertFalse(provider.owners or provider.sessions or provider.profile_choices)
+        provider.allocate_independent.assert_not_called()
+
+    def test_view_only_after_claim_no_cache_and_only_once(self):
+        self.request('save').receive('42', 'save', self.marker)
+        req = self.request('view')
+        with LocalForm(req) as form:
+            def post(ticket, action):
+                c = http.client.HTTPConnection(form.host, timeout=2)
+                try:
+                    c.request('POST','/input',json.dumps(dict(action=action)),
+                              {'Content-Type':'application/json','Origin':form.origin,'X-Private-Request':ticket})
+                    r=c.getresponse()
+                    self.assertEqual(r.getheader('Cache-Control'),'no-store')
+                    return r.status, r.read().decode()
+                finally:
+                    c.close()
+            ticket = form.launch(lambda origin, code: code)
+            self.assertEqual(post(ticket,'view')[0],403)
+            _, raw = post(ticket,'describe')
+            self.assertNotIn(self.marker, raw)
+            access = json.loads(raw)['access']
+            self.assertEqual(post(ticket,'view')[0],403)
+            self.assertTrue(json.loads(post(access,'view')[1])['display'] == self.marker)
+            self.assertNotIn(self.marker, post(access,'view')[1])
+            self.assertEqual(post(access,'done'),(200,'viewed'))
+            self.assertEqual(req.status,'viewed')
+
+    def test_telegram_inline_has_no_monitor_and_cannot_reuse_query(self):
+        tickets = Launches('123456', clock=lambda:self.now)
+        owner = self.request('save')
+        tickets.add(self.request('view','other'))
+        a = tickets.add(owner)
+        tickets.add(self.request('view'))
+        with patch('original_engine.telegram_private.verify',return_value=('42','query',self.now)):
+            choices = tickets.claim('signed',button='inline')
+            self.assertEqual(len(choices['choices']),2)
+            token = tickets.claim('signed',button=a)['access']
+            self.assertIs(tickets.request(token),owner)
+            with self.assertRaises(ValueError):
+                tickets.claim('signed',button='inline')
+        self.assertEqual(owner.receive('42','stop'),'inactive')
+        self.assertNotIn('Pantau tab',MINI_PAGE)
+        tickets.drop(a)
+        self.assertIsNone(tickets.request(token))
+
+    def test_hidden_terminal_only_exposes_view_on_the_tty(self):
+        master, slave = pty.openpty()
+        self.addCleanup(os.close, master)
+        self.addCleanup(os.close, slave)
+        self.request('save').receive('42', 'save', self.marker)
+        with ThreadPoolExecutor(1) as pool:
+            req = self.request('view')
+            try:
+                future = pool.submit(terminal, req, fd=slave)
+                self.assertTrue(select.select([master],[],[],2)[0])
+                self.assertIn(b'VIEW', os.read(master,2048))
+                os.write(master,b'VIEW\n')
+                seen = b''
+                while b'Enter: close' not in seen and select.select([master],[],[],2)[0]:
+                    seen += os.read(master,2048)
+                self.assertTrue(self.marker.encode() in seen)
+                os.write(master,b'\n')
+                self.assertTrue(select.select([master],[],[],2)[0])
+                self.assertIn(b'\x1b[?1049l',os.read(master,2048))
+                self.assertEqual(future.result(2),'viewed')
+            finally:
+                req.receive('42','cancel')
+                if select.select([master],[],[],0.1)[0]:
+                    os.read(master,2048)

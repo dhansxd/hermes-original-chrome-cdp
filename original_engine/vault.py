@@ -77,6 +77,14 @@ class Vault:
         item = key(label)
         return Reference(service, item, key(str(self.workspace), service, item))
 
+    def item(self, kind, label, *, provider='keychain'):
+        """An explicitly selected item in this Hermes workspace, not an old site binding."""
+        if not all(type(x) is str and x.strip() and x.isprintable() and len(x) <= 160 for x in (kind, label)):
+            raise ValueError('invalid_storage_scope')
+        service = _PREFIX + key(str(self.workspace), 'standalone', provider, kind)
+        item = key(label)
+        return Reference(service, item, key(str(self.workspace), service, item))
+
     def _perform(self, action, ref, *, admit=None, **kwargs):
         if (
             not isinstance(ref, Reference)

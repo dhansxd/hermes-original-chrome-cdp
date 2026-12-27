@@ -202,7 +202,7 @@ class ChromeProvider(BrowserProvider):
         check_profile = live_profile(profile, data) if profile and desktop is None else None
 
         def check_binding():
-            # Panel and private callbacks can run long after pre_tool_call,
+            # Private callbacks can run long after pre_tool_call,
             # with no new host admission. Never resolve a replacement session.
             self.require_device(device)
             if desktop is not None:
@@ -235,24 +235,6 @@ class ChromeProvider(BrowserProvider):
         self.sessions[identifier] = session
         self.independent_names[identifier] = name
         return session
-
-    def release_stopped(self, task):
-        """Release only the stopped panel's ordinary window, without ending its Hermes turn."""
-        name = task.identity.task
-        with self.lock:
-            choice = self.profile_choices.get(self.profile_routes.get(name))
-            if (self.independent.get(name) is not task or task.phase != 'stopped'
-                    or not choice or choice.browser_name != name or choice.kept_title is not None
-                    or choice.finished or choice.switching or name in self.finishing):
-                return
-            identifier = next((key for key, registered in self.independent_names.items()
-                               if registered == name and self.sessions.get(key) is task.engine.relay), None)
-            if identifier is None:
-                return
-            # Retain the finished admission until the normal end hook. Otherwise
-            # a late inspect on the same alias could allocate a fresh writer.
-            choice.finished = True
-        self.close_session(identifier)
 
     def create_session(self, task_id):
         # Startup failures stay on this provider's CDP endpoint. A create_session
@@ -441,6 +423,8 @@ class ChromeProvider(BrowserProvider):
             kwargs['config'] = config
             if tool_name == TOOL and (error := admission_error(args)):
                 return {'action': 'block', 'message': error}
+            if tool_name == TOOL and args['action'] == 'credential':
+                return None
         if tool_name == PROFILE_TOOL and args.get('action') in WINDOW_ACTIONS + INDEPENDENT_WINDOWS:
             if args['action'] == 'auth_prompt':
                 # Hermes supplies the turn to the pre-tool hook but not the profile handler.
@@ -489,17 +473,17 @@ class ChromeProvider(BrowserProvider):
                 handover = resume and existing.owner[1:] != owner[1:]
                 if resume and (not session_id or not task_id or (not handover and existing.turn_id == turn)
                                or (handover and (alias != existing.browser_name or self.waiting.get(existing.owner[1])
-                                                or existing.writer != TOOL))
-                               or self.owners.get(existing.browser_name) != existing.owner):
+                                                or existing.writer != TOOL))):
                     raise ValueError('Use the ID of an idle kept window from list_windows.')
                 if browse and existing and existing.writer not in (None, tool_name):
                     mode = 'independent' if existing.writer == TOOL else 'native'
                     raise ValueError('This Chrome task already has a different browser writer. '
                                      f'Current mode: {mode}. No action sent. Do not replay it.')
+                if resume and self.owners.get(existing.browser_name) != existing.owner:
+                    raise ValueError('Use the ID of an idle kept window from list_windows.')
                 # No profile, writer, or relay for an operation that needs a page we do not own.
                 if tool_name == TOOL and not can_start_task(args) and (
-                        not existing or (existing.browser_name not in self.independent and not existing.attachment)
-                        or (resume and args['action'] == 'monitor')):
+                        not existing or (existing.browser_name not in self.independent and not existing.attachment)):
                     return {'action': 'block', 'message': 'open_site_first'}
                 if resume:
                     if selection and (existing.device != device or existing.profile.id != selection):
@@ -1071,6 +1055,8 @@ class ChromeProvider(BrowserProvider):
         """Match Hermes's Stop route to the browser names admitted in that context."""
         if not session_key:
             return
+        if hasattr(self, 'cancel_exchange'):
+            self.cancel_exchange(session_key)
         with self.lock:
             names = [name for name, owner in self.owners.items() if owner[-1] == session_key
                      and not ((choice := self._kept_choice(name)) and choice.parked)]

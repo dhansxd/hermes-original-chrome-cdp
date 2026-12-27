@@ -11,6 +11,11 @@ class ReleaseGate(unittest.TestCase):
         tasks, cases = read()
         self.assertEqual(set(tasks), TASKS)
         self.assertEqual(set(cases), CASES)
+        self.assertEqual((len(tasks), len(cases)), (43, 44))
+        self.assertNotIn('T44', tasks)
+        self.assertNotIn('V45', cases)
+        with self.assertRaises(ValueError):
+            evaluate(tasks, dict(cases, V45='LULUS'))
         with self.assertRaises(ValueError):
             checklist(list(tasks.items()) + list(tasks.items())[:1], TASKS)
         with self.assertRaises(ValueError):

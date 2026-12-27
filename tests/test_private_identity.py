@@ -35,7 +35,7 @@ class PrivateIdentity(unittest.TestCase):
         self.signer = Ed25519PrivateKey.generate()
         self.public = self.signer.public_key().public_bytes_raw()
 
-    def launch(self, owner=42, **extras):
+    def launch(self, owner=42, *, inline=False, **extras):
         fields = {
             'user': json.dumps({'id': owner}),
             'auth_date': str(self.now),
@@ -43,6 +43,8 @@ class PrivateIdentity(unittest.TestCase):
             'query_id': 'test-query',
             **extras,
         }
+        if inline:
+            fields.pop('start_param')
         message = '123456:WebAppData\n' + '\n'.join(f'{k}={v}' for k, v in sorted(fields.items()))
         sig = self.signer.sign(message.encode())
         return urlencode(
@@ -410,18 +412,24 @@ class PrivateIdentity(unittest.TestCase):
 
         with patch(
             'original_engine.telegram_private.verify',
-            side_effect=lambda s, b, n: verify(s, b, n, public_key=self.public),
+            side_effect=lambda s, b, n, **kw: verify(s, b, n, public_key=self.public, **kw),
         ):
             for action in ('cancel', 'use'):
                 self.r = Request(self.d, lambda: self.d, lambda *_: True)
                 self.start = self.launches.add(self.r)
-                raw = self.launch()
-                self.assertEqual(call(raw, 'describe', 'https://other.example')[0], 403)
-                self.assertEqual(call(self.launch(43), 'describe')[0], 403)
-                code, reply = call(raw, 'describe')
-                self.assertEqual(code, 200)
-                access = json.loads(reply)['access']
+                raw = self.launch(inline=True, query_id=action)
+                self.assertEqual(call(raw, 'describe', 'https://other.example', 'inline')[0], 403)
+                self.assertEqual(call(self.launch(43, inline=True), 'describe', value='inline')[0], 403)
+                self.assertEqual(call(self.launch(), 'describe', value='inline')[0], 403)
                 self.assertEqual(call(raw, 'describe')[0], 403)
+                code, reply = call(raw, 'describe', value='inline')
+                self.assertEqual(code, 200)
+                selected = json.loads(reply)
+                if 'choices' in selected:
+                    self.assertIn(self.start, {i['id'] for i in selected['choices']})
+                    selected = json.loads(call(raw, 'describe', value=self.start)[1])
+                access = selected['access']
+                self.assertEqual(call(raw, 'describe', value='inline')[0], 403)
                 marker = secrets.token_urlsafe(23)
                 self.assertEqual(
                     call(access, action, value=marker), (200, 'cancelled' if action == 'cancel' else 'used')

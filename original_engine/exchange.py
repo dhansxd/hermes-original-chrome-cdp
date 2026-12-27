@@ -1,0 +1,185 @@
+"""Private owner-to-store operations. There is no browser or agent-readable value endpoint."""
+
+import threading
+import time
+from dataclasses import dataclass
+
+from .harness import EngineError
+from .vault import Vault
+
+
+class Stores:
+    """Trusted integrations register a backend in process, never from tool arguments."""
+
+    def __init__(self, workspace):
+        self.workspace = workspace
+        self.backends = {}
+        self.lock = threading.Lock()
+
+    def register(self, name, backend):
+        if (type(name) is not str or not name.strip() or not name.isprintable()
+                or name == 'keychain' or not callable(getattr(backend, 'perform', None))):
+            raise ValueError('invalid_provider')
+        with self.lock:
+            if name in self.backends:
+                raise ValueError('duplicate_provider')
+            self.backends[name] = backend
+
+    def resolve(self, name, kind, label, *, operation=None):
+        if name == 'keychain':
+            store = Vault(self.workspace)
+        else:
+            with self.lock:
+                backend = self.backends.get(name)
+            if backend is None:
+                raise EngineError('provider_unavailable')
+            try:
+                supported = getattr(backend, 'capabilities', (operation,))
+                if operation and operation not in supported:
+                    raise ValueError()
+                if callable(getattr(backend, 'for_item', None)):
+                    backend = backend.for_item(kind=kind, label=label)
+                if not callable(getattr(backend, 'perform', None)):
+                    raise ValueError()
+            except Exception:
+                raise EngineError('provider_operation_unavailable') from None
+            store = Vault(self.workspace, backend)
+        return store, store.item(kind, label, provider=name)
+
+
+@dataclass(frozen=True)
+class Item:
+    owner: str
+    task: str
+    operation: str
+    provider: str
+    kind: str
+    label: str
+    source_provider: str = ''
+    source_label: str = ''
+
+
+class ItemRequest:
+    def __init__(self, stores, owner, task, spec, *, clock=time.monotonic, site_value=None):
+        fields = {'operation', 'provider', 'kind', 'label'}
+        if type(spec) is not dict or spec.get('operation') not in ('save', 'view', 'update', 'delete', 'copy'):
+            raise EngineError('invalid_credential_request')
+        if spec['operation'] == 'copy':
+            fields.update(('source_provider', 'source_label'))
+        if not owner or not task or set(spec) != fields or not all(
+                type(v) is str and v.strip() and v.isprintable() and len(v) <= 160 for v in spec.values()):
+            raise EngineError('invalid_credential_request')
+        self.destination = d = Item(owner, task, **spec)
+        self._site_value = site_value
+        if site_value is None:
+            self.store, self.ref = stores.resolve(d.provider, d.kind, d.label,
+                                                 operation='save' if d.operation == 'copy' else d.operation)
+        elif d.operation != 'view' or not callable(site_value):
+            raise EngineError('invalid_credential_request')
+        if d.operation == 'copy':
+            if (d.source_provider, d.source_label) == (d.provider, d.label):
+                raise EngineError('same_item')
+            self.source, self.original = stores.resolve(d.source_provider, d.kind, d.source_label, operation='copy')
+        self.clock = clock
+        self.deadline = clock() + (90 if d.kind == 'otp' else 300)
+        self.done = threading.Event()
+        self.lock = threading.RLock()
+        self._status = 'waiting'
+        self.cancelled = False
+
+    def summary(self):
+        d = self.destination
+        return ' · '.join(filter(None, (d.operation, d.kind, d.source_provider, d.source_label, d.provider, d.label)))
+
+    def describe(self):
+        d = self.destination
+        return dict(operation=d.operation, kind=d.kind, label=d.label, provider=d.provider,
+                    source_provider=d.source_provider, source_label=d.source_label,
+                    remaining_ms=max(0, int((self.deadline - self.clock()) * 1000)))
+
+    def _finish(self, result):
+        self._site_value = None
+        self._status = result
+        self.done.set()
+        return result
+
+    @property
+    def status(self):
+        with self.lock:
+            if self._status in ('waiting', 'showing') and self.clock() >= self.deadline:
+                self._finish('expired')
+            return self._status
+
+    def poll_site(self):
+        # Same presenter lifecycle as a site form, without an observation callback.
+        return self.status
+
+    def _admit(self):
+        with self.lock:
+            return self._status == 'processing' and not self.cancelled and self.clock() < self.deadline
+
+    def _start(self, owner, operation):
+        with self.lock:
+            if owner != self.destination.owner or operation != self.destination.operation or self.status != 'waiting':
+                return False
+            self._status = 'processing'
+            return True
+
+    def reveal(self, owner, display):
+        """Only an authenticated presenter can provide this sink, never a tool result."""
+        if not self._start(owner, 'view'):
+            return 'inactive'
+        shown = False
+
+        def present(value):
+            nonlocal shown
+            if not self._admit():
+                return False
+            shown = display(value) is True
+            return shown
+
+        if self._site_value is not None:
+            try:
+                result = 'used' if self._site_value(present) else 'unconfirmed'
+            except Exception:
+                result = 'unconfirmed'
+            finally:
+                self._site_value = None
+        else:
+            result = self.store.apply(self.ref, present)
+        with self.lock:
+            if result == 'used' and shown and self._admit():
+                self._status = 'showing'
+                return self._status
+            return self._finish('unconfirmed' if shown else result)
+
+    def receive(self, owner, action, value=None):
+        with self.lock:
+            if owner != self.destination.owner:
+                return 'inactive'
+            state = self.status
+            if action in ('status', 'resume_input'):
+                return state
+            if action == 'cancel':
+                self.cancelled = True
+                return self._finish('cancelled') if state in ('waiting', 'showing') else state
+            if state == 'showing' and action == 'done':
+                return self._finish('viewed')
+            if action not in ('save', 'copy', 'update', 'delete') or not self._start(owner, action):
+                return 'inactive'
+        if action == 'delete':
+            result = self.store.remove(self.ref, admit=self._admit)
+        elif action == 'copy':
+            outcome = None
+
+            def write(secret):
+                nonlocal outcome
+                outcome = self.store.save(self.ref, secret, admit=self._admit)
+                return True
+
+            source = self.source.apply(self.original, write)
+            result = outcome if outcome is not None else source
+        else:
+            result = self.store.save(self.ref, value, replace=action == 'update', admit=self._admit)
+        with self.lock:
+            return self._finish(result)

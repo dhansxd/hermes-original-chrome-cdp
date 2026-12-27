@@ -11,8 +11,8 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from .continuity import wait_for
+from .exchange import ItemRequest, Stores
 from .harness import EngineError
-from .panel import Panel
 from .private import LocalForm, terminal
 from .private_session import prompt
 from .telegram_private import MiniApp
@@ -52,8 +52,8 @@ def desktop(request):
         try:
             with form.launch(_open_window) as child:
                 deadline = time.monotonic() + VIEW_START_SECONDS
-                while request.status in ('waiting', 'processing') and not request.done.wait(0.2):
-                    if request.status != 'waiting':
+                while request.status in ('waiting', 'processing', 'showing') and not request.done.wait(0.2):
+                    if request.status == 'processing':
                         continue
                     result = child.poll()
                     if result is None and (form.claimed or time.monotonic() < deadline):
@@ -69,9 +69,11 @@ def desktop(request):
 
 
 class Channels:
-    def __init__(self, settings, post):
+    def __init__(self, settings, post, *, workspace=None):
         self.settings = settings
         self.post = post
+        self.stores = Stores(workspace)
+        self.pending = {}
         self._app = None
         self._endpoint = None
         self.lock = threading.Lock()
@@ -80,6 +82,8 @@ class Channels:
     def close(self):
         with self.lock:
             self.closed = True
+            for request in self.pending:
+                request.receive(request.destination.owner, 'cancel')
             if self._app:
                 self._app.close()
                 self._app = None
@@ -93,10 +97,9 @@ class Channels:
             if not config or not isinstance(config, dict):
                 raise EngineError('channel_offline')
             if (
-                not config.get('owner_id')
-                or not actor
+                not actor or not actor.isdecimal()
                 or actor != chat_id
-                or actor != str(config.get('owner_id'))
+                or (config.get('owner_id') and actor != str(config['owner_id']))
                 or chat_type not in ('dm', 'private')
             ):
                 raise EngineError('owner_dm_required')
@@ -117,60 +120,64 @@ class Channels:
                     raise EngineError('channel_offline') from None
             return self._app
 
-    def monitor(self, task, **context):
+    def cancel(self, route):
+        with self.lock:
+            for request, key in self.pending.items():
+                if key == route:
+                    request.receive(request.destination.owner, 'cancel')
+
+    def exchange(self, spec, task_id, route, **context):
         owner, config = self.principal(**context)
-        if context['platform'] != 'telegram':
-            raise EngineError('unsupported_channel')
-        app = self._telegram(config)
-        prior = task.panel
-        if prior and prior.status == 'waiting':
-            return prior.monitor(owner)
-        if prior:
-            prior.close()
-        panel = Panel(task, owner, revoke=app.launches.revoke)
+        request = ItemRequest(self.stores, owner, task_id, spec)
+        return self._present(request, route, context, config)
+
+    def show_result(self, order, value, task, route, context):
+        owner, config = self.principal(**context)
+        if owner != order.owner:
+            return False
+        spec = dict(operation='view', provider=order.origin, label=order.field, kind=order.kind)
+        request = ItemRequest(self.stores, owner, task.identity.task, spec, site_value=lambda display: display(value))
+        with task._state:
+            if task.phase != 'active' or task.pending is not None:
+                return False
+            task.pending = request
         try:
-            app.announce(panel, self.post)
-            if panel.status != 'waiting':
-                raise EngineError('controls_unavailable')
-            panel.announced = True
-        except Exception:
-            panel.close()
-            raise
-        return dict(success=True, executor='independent', status='monitor_sent')
+            return self._present(request, route, context, config)['status'] == 'viewed'
+        finally:
+            with task._state:
+                if task.pending is request:
+                    task.pending = None
+
+    def _present(self, request, route, context, config):
+        with self.lock:
+            if self.closed:
+                raise EngineError('channel_offline')
+            self.pending[request] = route
+        try:
+            if context['platform'] == 'telegram':
+                status = self._telegram(config).present(request, self.post)
+            elif context['platform'] == 'desktop':
+                status = desktop(request)
+            elif sys.stdin and sys.stdin.isatty():
+                status = terminal(request)
+            else:
+                status = 'interactive_terminal_required'
+            return dict(success=status in ('saved', 'updated', 'deleted', 'viewed'),
+                        operation=request.destination.operation, status=status)
+        finally:
+            request.receive(request.destination.owner, 'cancel')
+            with self.lock:
+                self.pending.pop(request, None)
 
     def run(self, task, spec, *, platform, actor, chat_id, chat_type, observe=False, proof=None):
         if self.closed:
             raise EngineError('channel_offline')
-        if observe and platform != 'telegram':
+        if observe:
             return wait_for(task, spec)
         owner, config = self.principal(platform=platform, actor=actor, chat_id=chat_id, chat_type=chat_type)
         if platform == 'telegram':
             app = self._telegram(config)
-            if observe or proof is not None:
-                launch = None
-
-                def notify(state):
-                    nonlocal launch
-                    existing = task.panel
-                    if existing and existing.live:
-                        if existing.status == 'waiting':
-                            if existing.destination.owner != owner or not existing.announced:
-                                raise EngineError('controller_busy')
-                            return
-                        existing.close()
-                    panel = Panel(task, owner)
-                    launch = app.announce(panel, self.post)
-
-                try:
-                    if observe:
-                        return wait_for(task, spec, announce=notify)
-                    return prompt(
-                        task, owner, spec, lambda r: app.present(r, self.post), proof=proof, announce=notify
-                    )
-                finally:
-                    if launch:
-                        app.launches.drop(launch)
-            return prompt(task, owner, spec, lambda r: app.present(r, self.post))
+            return prompt(task, owner, spec, lambda r: app.present(r, self.post), proof=proof, stores=self.stores)
         if platform != 'desktop' and (not sys.stdin or not sys.stdin.isatty()):
             raise EngineError('interactive_terminal_required')
         return prompt(
@@ -179,4 +186,5 @@ class Channels:
             spec,
             desktop if platform == 'desktop' else terminal,
             proof=proof,
+            stores=self.stores,
         )

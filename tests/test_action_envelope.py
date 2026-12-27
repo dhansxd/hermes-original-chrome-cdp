@@ -25,7 +25,8 @@ class EnvelopeTests(unittest.TestCase):
             'capabilities': {},
             'private_input': dict(private={'field': 'Document'}, proof={'expect': 'Ready'}),
             'wait_for': dict(proof={'expect': 'Ready'}),
-            'monitor': {},
+            'credential': dict(credential={'operation': 'view'}),
+            'private_result': dict(result={'operation': 'view'}),
         }
         self.assertEqual(set(options), set(SCHEMA['parameters']['properties']['action']['enum']))
         for action, details in options.items():
@@ -88,6 +89,7 @@ class EnvelopeTests(unittest.TestCase):
             {'action': 'catalog'},
             {'action': 'capabilities', 'extra': 'test-only'},
             {'action': 'monitor', 'target': 'test-only'},
+            {'action': 'monitor'},
             {'action': 'monitor', 'owner': 'test-only'},
         ):
             with self.subTest(keys=list(args)):
@@ -158,7 +160,6 @@ class EnvelopeTests(unittest.TestCase):
                 dict(action='catalog', catalog={'operation': 'export'}),
                 dict(action='private_input', private={'field': 'test-only'}),
                 dict(action='wait_for', proof={'expect': 'test-only'}),
-                dict(action='monitor'),
             ):
                 if alias != 'default':
                     request['session'] = alias
@@ -193,7 +194,6 @@ class EnvelopeTests(unittest.TestCase):
         try:
             for args in (
                 dict(action='inspect', target='test-only'),
-                dict(action='monitor'),
                 dict(action='act', intent={'label': 'test-only'}),
             ):
                 result = json.loads(execute(dict(args, session=name), task_id='task', session_id='chat'))
@@ -202,28 +202,6 @@ class EnvelopeTests(unittest.TestCase):
             self.assertFalse(provider.independent)
         finally:
             provider.owners.clear()
-
-    def test_late_owner_stop_never_follows_reused_name_or_replaced_relay(self):
-        provider = ChromeProvider()
-        self.addCleanup(provider.unload)
-        name = 'work'
-        choice = SessionProfile(('task', 'chat', 'chat'), browser_name=name, writer=TOOL)
-        provider.profile_choices[name] = choice
-        provider.profile_routes[name] = name
-        retired = Mock(phase='stopped')
-        retired.identity.task = name
-        provider.independent_names['new'] = name
-        with (
-            patch.dict(provider.sessions, new=retired.engine.relay),
-            patch.dict(provider.independent, {name: Mock()}),
-            patch.object(provider, 'close_session') as close,
-        ):
-            provider.release_stopped(retired)
-            provider.sessions['new'] = Mock()
-            provider.independent[name] = retired
-            provider.release_stopped(retired)
-            self.assertFalse(choice.finished)
-            close.assert_not_called()
 
     def test_parked_writer_is_not_disclosed_to_a_different_conversation(self):
         provider = ChromeProvider(lambda k: 'independent' if k == 'execution_mode' else None)
@@ -237,7 +215,7 @@ class EnvelopeTests(unittest.TestCase):
         def attempt(chat, route):
             return provider.prepare_call(
                 TOOL,
-                dict(action='monitor', session='held'),
+                dict(action='capabilities', session='held'),
                 'another',
                 session_id=chat,
                 session_key=route,

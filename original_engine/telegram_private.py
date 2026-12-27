@@ -15,7 +15,6 @@ from urllib.parse import parse_qsl, urlsplit
 
 from .private import Request, _Handler, _PrivateHTTPServer
 from .private_ui import MINI_PAGE
-from .panel import Panel, _Control
 from .harness import EngineError
 
 # https://core.telegram.org/bots/webapps#validating-data-for-third-party-use
@@ -70,8 +69,6 @@ class Pending:
     request: object
     created: int
     session: str | None = None
-    controller: object | None = None
-    notice: str | None = None
 
 
 class Launches:
@@ -85,32 +82,34 @@ class Launches:
 
     def add(self, request):
         with self.lock:
-            if self.closed or (isinstance(request, Panel) and request.status != 'waiting'):
+            if self.closed or request.status != 'waiting':
                 raise EngineError('channel_offline')
             start = secrets.token_urlsafe(24)
             self.pending[start] = Pending(request, int(self.clock()))
             return start
 
-    def revoke(self, panel):
-        """Remove a long-lived panel without calling back into the task while locked."""
-        with self.lock:
-            for key, item in list(self.pending.items()):
-                if item.request is panel:
-                    del self.pending[key]
-
     def claim(self, raw, *, button=None):
         if button is None:
             user, start, issued = verify(raw, self.bot_id, self.clock())
         else:
-            if not isinstance(button, str) or not re.fullmatch('[A-Za-z0-9_-]{32}', button):
+            if not isinstance(button, str) or not re.fullmatch('inline|[A-Za-z0-9_-]{32}', button):
                 raise ValueError('invalid_button')
             user, query, issued = verify(raw, self.bot_id, self.clock(), inline=True)
             start = button
         with self.lock:
+            if button == 'inline':
+                choices = [(key, item) for key, item in self.pending.items()
+                           if item.session is None and item.request.destination.owner == user
+                           and item.created <= issued + 5 and item.request.status == 'waiting']
+                if query in self.used_queries or not choices:
+                    raise ValueError('unavailable')
+                if len(choices) > 1:
+                    return dict(choices=[dict(id=key, text=item.request.summary()) for key, item in choices])
+                start = choices[0][0]
             item = self.pending.get(start)
             if (
                 item is None
-                or (item.session and not isinstance(item.request, Panel))
+                or item.session is not None
                 or item.created > issued + 5
                 or item.request.destination.owner != user
                 or item.request.status != 'waiting'
@@ -137,8 +136,6 @@ class Launches:
                 if query in self.used_queries:
                     raise ValueError('unavailable')
                 self.used_queries[query] = issued
-            if isinstance(item.request, Panel):
-                item.controller = item.request.bind(issued, now)
             item.session = session
             return dict(details, access=start + '.' + session)
 
@@ -147,43 +144,7 @@ class Launches:
         with self.lock:
             item = self.pending.get(start)
             if item and item.session and secrets.compare_digest(item.session.encode(), session.encode()):
-                return item.controller or item.request
-
-    def form_status(self, control, raw):
-        """Only the authenticated Mini App may see the same public link as its owner's DM."""
-        panel = control.panel
-        if not panel.live or not raw.startswith('{'):
-            return raw
-        view = json.loads(raw)
-        if not view['private'] or not view['connected'] or view['attention'] != 'idle':
-            return raw
-        task = panel.task
-        with panel.lock, task._state:
-            request = task.pending
-            if (
-                not panel._current(control) or view['revision'] != panel.seq or task.phase != 'active'
-                or not task.engine.relay.private_phase or not isinstance(request, Request)
-            ):
-                return raw
-            d = request.destination
-            if (
-                d.owner != panel.destination.owner or d.task != task.identity.task
-                or d.profile != task.identity.profile or d.target != panel.target or d.target != task.engine.target
-            ):
-                return raw
-        # Never take the registry lock while holding a panel or task lock.
-        with self.lock:
-            item = next((i for i in self.pending.values() if i.request is request), None)
-            if not item or not item.notice or not any(i.controller is control for i in self.pending.values()):
-                return raw
-            status = request.status
-            if status == 'processing':
-                view['attention'] = 'form_processing'
-            elif status == 'waiting' and item.session:
-                view['attention'] = 'form_open'
-            elif status == 'waiting':
-                view.update(attention='form_ready', form_link=item.notice)
-        return json.dumps(view)
+                return item.request
 
     def drop(self, start):
         with self.lock:
@@ -205,7 +166,7 @@ class Launches:
 class MiniHandler(_Handler):
     def do_GET(self):
         form = self.server.form
-        if self.headers.get_all('Host') != [form.host] or self.path.partition('?')[0] != '/':
+        if self.headers.get_all('Host') != [form.host] or self.path not in ('/', '/private'):
             return self._reply(404)
         nonce = secrets.token_urlsafe(24)
         self._reply(200, MINI_PAGE.replace('NONCE', nonce), nonce)
@@ -217,17 +178,12 @@ class MiniHandler(_Handler):
         access = self.headers.get('X-Private-Request', '')
         try:
             body = self._input()
-            if body == {'action': 'describe'}:
-                return self._reply(200, json.dumps(form.launches.claim(access)))
             if body['action'] == 'describe' and isinstance(body.get('value'), str):
                 return self._reply(200, json.dumps(form.launches.claim(access, button=body['value'])))
             request = form.launches.request(access)
             if request is None:
                 return self._reply(403)
-            status = request.receive(request.destination.owner, body['action'], body.get('value'))
-            if isinstance(request, _Control) and body['action'] in ('status', 'resync'):
-                status = form.launches.form_status(request, status)
-            self._reply(200, status)
+            return self._respond(request, body)
         except (TypeError, ValueError, OSError, RecursionError, KeyError, ImportError):
             return self._reply(403)
 
@@ -262,8 +218,7 @@ class TelegramButtons:
             or str(bot.id) != app.launches.bot_id or bot.username.lower() != app.bot.lower()
         ):
             return False
-        label = 'Pantau tab tugas' if isinstance(request, Panel) else 'Buka input privat'
-        button = InlineKeyboardButton(label, web_app=WebAppInfo(app.origin + '/?oc_task=' + start))
+        button = InlineKeyboardButton('Buka input privat', web_app=WebAppInfo(app.origin + '/private'))
         receipt = self.post(text)
         if not receipt.ok or not receipt.message_id:
             return False
@@ -316,31 +271,14 @@ class MiniApp:
         except EngineError:
             request.receive(request.destination.owner, 'cancel')
             raise
-        link = 'https://t.me/' + self.bot + '?startapp=' + start
-        message = (
-            'Menunggu hasil di situs. Status dan jeda:'
-            if isinstance(request, Panel)
-            else 'Input privat. Jangan kirim nilainya ke chat.'
-        )
-        if isinstance(request, Panel) and request.live:
-            message = 'Pantau tab tugas, jeda, atau hentikan:'
         try:
-            text = 'Original Chrome · ' + message
-            if isinstance(post, TelegramButtons):
-                sent = not self.launches.closed and post.deliver(self, request, text, start)
-            else:
-                sent = not self.launches.closed and post(text + '\n' + link).ok
+            text = 'Original Chrome · Permintaan privat. Jangan kirim nilainya ke chat.'
+            sent = not self.launches.closed and post.deliver(self, request, text, start)
         except Exception:
-            # Transport failures may include links or account details.
             sent = False
         if not sent or self.launches.closed:
             self.launches.drop(start)
             raise EngineError('channel_offline')
-        if isinstance(request, Request):
-            with self.launches.lock:
-                item = self.launches.pending.get(start)
-                if item and item.request is request:
-                    item.notice = link
         return start
 
     def present(self, request, post):
@@ -349,7 +287,7 @@ class MiniApp:
         except EngineError:
             return 'channel_offline'
         try:
-            while request.status in ('waiting', 'processing') and not request.done.wait(0.2):
+            while request.status in ('waiting', 'processing', 'showing') and not request.done.wait(0.2):
                 request.poll_site()
             status = request.status
             return 'channel_offline' if self.launches.closed and status == 'cancelled' else status

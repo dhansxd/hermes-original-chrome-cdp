@@ -1,4 +1,3 @@
-import json
 import sys
 import tempfile
 import threading
@@ -11,7 +10,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from original_engine.harness import EngineError
 from original_engine.task import Identity, Task
 from original_engine.continuity import wait_for
-from original_engine.panel import Panel
+from original_engine.preview import display_origin
 
 
 class Controls(unittest.TestCase):
@@ -35,20 +34,6 @@ class Controls(unittest.TestCase):
         )
         self.task.engine.target = 'tab'
         self.task._tabs.add('tab')
-        self.panel = Panel(self.task, 'owner', ttl=30)
-
-    def action(self, name, n):
-        return self.panel.receive('owner', name, dict(revision=n))
-
-    def test_disconnect_does_not_resume_or_reassign(self):
-        self.assertEqual(self.action('pause', 0), 'paused')
-        self.relay.disconnected = True
-        self.assertEqual(self.action('resume', 1), 'reconcile')
-        self.assertFalse(json.loads(self.panel.receive('owner', 'status'))['connected'])
-        self.panel.close()
-        self.assertEqual(self.task.phase, 'paused')
-        self.assertEqual(self.action('resume', 2), 'inactive')
-        self.task.stop()
 
     def protect(self):
         from original_engine.private_session import _protect
@@ -65,7 +50,7 @@ class Controls(unittest.TestCase):
     def test_private_hold_survives_detachment_and_blocks_general_writers(self):
         self.protect()
         self.relay.private_phase = False
-        self.assertTrue(self.panel.view()['private'])
+        self.assertIsNotNone(self.task._private_binding)
         self.assertFalse(self.task.hold('parked', target='substitute'))
         self.assertTrue(self.task.hold('parked'))
         self.task.engine.resumable = Mock(return_value=True)
@@ -114,123 +99,6 @@ class Controls(unittest.TestCase):
         self.assertFalse(outcome['success'])
         self.assertEqual(self.task.phase, 'unconfirmed')
         self.assertTrue(self.relay.private_residue)
-
-    def test_pause_during_action_cancels_pending_request_not_the_task(self):
-        req = self.task.pending = Mock()
-        with self.task.writer():
-            self.assertEqual(self.action('pause', 0), 'paused')
-            self.assertEqual(self.action('resume', 1), 'reconcile')
-        req.receive.assert_called_once_with('owner', 'cancel')
-        self.assertEqual(self.action('resume', 2), 'resumed')
-        self.assertEqual(self.action('resume', 2), 'stale')
-        self.assertEqual(self.action('stop', 3), 'stopped')
-        self.assertEqual(self.action('resume', 4), 'inactive')
-
-    def test_pause_during_uncertain_result_is_not_overwritten(self):
-        with self.assertRaisesRegex(EngineError, 'outcome_unknown'), self.task.writer():
-            self.assertEqual(self.action('pause', 0), 'paused')
-            raise EngineError('outcome_unknown')
-        self.assertEqual(self.task.phase, 'paused')
-        self.assertEqual(self.action('resume', 1), 'resumed')
-        self.assertEqual(self.task.phase, 'unconfirmed')
-        self.assertEqual(self.panel.view()['attention'], 'unconfirmed')
-        with self.assertRaisesRegex(EngineError, 'task_unconfirmed'), self.task.writer():
-            self.fail('An unresolved write must not enable another action')
-
-    def test_cli_dispatch_and_replacement_decline_before_sending(self):
-        self.assertEqual(self.action('pause', 0), 'paused')
-        client = Mock()
-        for engine in (self.task.engine, self.task.engine.replacement('tab')):
-            with self.assertRaisesRegex(EngineError, 'task_paused'):
-                engine._exchange(client, b'not sent', 1)
-            client.communicate.assert_not_called()
-            self.assertFalse(engine.aborted.is_set())
-
-    def test_already_sent_cli_exchange_can_only_collect_its_reply(self):
-        client = Mock()
-        sent = []
-
-        def command(payload, *, timeout):
-            sent.append(payload)
-            if payload:
-                import subprocess
-
-                self.assertEqual(self.action('pause', 0), 'paused')
-                raise subprocess.TimeoutExpired('one', timeout)
-            return b'ack', None
-
-        client.communicate.side_effect = command
-        self.assertEqual(self.task.engine._exchange(client, b'one', 1), b'ack')
-        self.assertEqual(sent, [b'one', None])
-        self.assertEqual(self.task.phase, 'paused')
-
-    def test_expired_control_cannot_start_task(self):
-        self.assertEqual(self.action('pause', 0), 'paused')
-        self.now = 30
-        self.assertEqual(self.action('resume', 1), 'inactive')
-        self.assertEqual(self.task.phase, 'paused')
-
-    def test_no_redirect_to_another_target_or_action_through_native_modal(self):
-        self.action('pause', 0)
-        self.relay.dialog_sessions.add('dialog')
-        self.assertEqual(self.action('resume', 1), 'reconcile')
-        self.relay.dialog_sessions.clear()
-        self.relay._inventory.return_value = [dict(targetId='substitute', type='page')]
-        self.assertEqual(self.action('resume', 2), 'reconcile')
-        self.assertEqual(self.task.phase, 'paused')
-
-    def test_new_modal_or_popup_while_rechecking_keeps_pause(self):
-        self.assertEqual(self.action('pause', 0), 'paused')
-        for revision, mutation in enumerate(
-            (
-                lambda: self.relay.dialog_sessions.add('late'),
-                lambda: self.relay.owned_pages.add('late'),
-                lambda: self.relay.owned_pages.discard('tab'),
-                lambda: setattr(self.relay, 'disconnected', True),
-                lambda: setattr(self.relay, 'private_phase', True),
-            ),
-            1,
-        ):
-
-            def check():
-                mutation()
-                return [dict(targetId='tab', type='page')]
-
-            self.relay._inventory.side_effect = check
-            self.assertEqual(self.action('resume', revision), 'reconcile')
-            self.assertEqual(self.task.phase, 'paused')
-            self.relay.dialog_sessions.clear()
-            self.relay.owned_pages = {'tab'}
-            self.relay.disconnected = self.relay.private_phase = False
-        self.relay._inventory.side_effect = None
-        self.assertEqual(self.action('resume', 6), 'resumed')
-
-    def test_missing_selected_tab_is_not_replaced_by_a_new_tab(self):
-        self.relay.owned_pages.add('child')
-        before = self.panel.view()
-        self.assertEqual(before['attention'], 'child_pending')
-        slot = next(t['slot'] for t in before['tabs'] if t['child'])
-        self.assertEqual(self.panel.receive('owner', 'select', dict(revision=0, slot=slot)), 'selected')
-        self.relay.owned_pages = {'tab', 'new'}
-        after = self.panel.view()
-        self.assertTrue(after['selection_lost'])
-        self.assertFalse(any(t['view'] or t['slot'] == slot for t in after['tabs']))
-        self.assertEqual(self.task.engine.target, 'tab')
-        self.task.engine.target = 'new'
-        self.assertFalse(self.panel.view()['connected'])
-        self.assertEqual(self.panel.view()['tabs'], [])
-
-    def test_progress_does_not_export_site_content_or_stale_evidence(self):
-        self.task._phase = 'observing'
-        self.relay.private_phase = True
-        self.task.observation_signal = 'private page title'
-        self.assertNotIn('private page title', self.panel.receive('owner', 'status'))
-        self.task.observation_signal = 'verification_pending'
-        self.assertEqual(self.panel.view()['attention'], 'verification_pending')
-        self.assertEqual(self.action('pause', 0), 'paused')
-        self.assertEqual(self.panel.view()['attention'], 'paused')
-        self.assertEqual(self.action('resume', 1), 'resumed')
-        self.assertEqual(self.panel.view()['attention'], 'checking')
 
     def test_wait_success_requires_two_checks_of_same_document(self):
         @contextmanager
@@ -324,8 +192,7 @@ class Controls(unittest.TestCase):
                 attempts.append(True)
                 if len(attempts) == 2:
                     if cause == 'pause':
-                        self.assertEqual(self.action('pause', 0), 'paused')
-                        self.assertEqual(self.action('resume', 1), 'resumed')
+                        self.task.pause_epoch += 1
                     else:
                         self.relay.dialog_sessions.add('sid')
                 if len(attempts) == 3:
@@ -347,8 +214,7 @@ class Controls(unittest.TestCase):
                 def probe(*_):
                     probes.append(self.task.pause_epoch)
                     if len(probes) == 1:
-                        self.assertEqual(self.action('pause', self.panel.seq), 'paused')
-                        self.assertEqual(self.action('resume', self.panel.seq), 'resumed')
+                        self.task.pause_epoch += 1
                         return stale, 'old'
                     return 'verified', 'current'
 
@@ -388,7 +254,7 @@ class Controls(unittest.TestCase):
         self.assertFalse(self.relay.private_phase)
         self.assertEqual(self.task.phase, 'stopped')
 
-    def test_wait_is_capped_separately_and_paused_timeout_is_final(self):
+    def test_wait_is_capped_separately_and_timeout_is_final(self):
         from original_engine.continuity import bound_wait, observe_attached
 
         base = dict(origin='https://example.com', expect='Done')
@@ -401,177 +267,22 @@ class Controls(unittest.TestCase):
                 bound_wait(base, bad)
             with self.assertRaises(EngineError):
                 bound_wait(dict(base, seconds=bad), 33)
-        self.panel.close()
 
         def announced(_):
-            self.panel = Panel(self.task, 'owner')
-            self.assertEqual(self.panel.view()['remaining'], 33)
-            self.assertEqual(self.action('pause', 0), 'paused')
-            self.now = 32
-            self.assertEqual(self.panel.view()['remaining'], 1)
             self.now = 33
 
         with patch('original_engine.continuity.page_status', return_value=('not_ready', None)):
             result = observe_attached(self.task, self.relay, 'sid', bound_wait(base, 33), announce=announced)
         self.assertEqual(result['status'], 'expired')
-        self.assertEqual(self.action('resume', 1), 'inactive')
         self.assertEqual(self.task.phase, 'unconfirmed')
         self.assertIsNone(self.task.observation_end)
 
-    def test_late_heartbeat_or_command_cannot_revive_a_paused_controller(self):
-        first = self.panel.bind(200, 200)
-        self.assertEqual(first.receive('owner', 'pause', dict(revision=0)), 'paused')
-        self.now = 15
-        for op in ('status', 'resume', 'select', 'stop', 'cancel'):
-            self.assertEqual(first.receive('owner', op, dict(revision=1)), 'inactive')
-        self.assertEqual((self.task.phase, self.panel.seq), ('paused', 1))
-        later = self.panel.bind(215, 215)
-        self.assertEqual(later.receive('owner', 'resume', dict(revision=2)), 'resumed')
-        self.assertEqual(self.panel.deadline, 30)
-
-    def test_stale_or_unauthorized_commands_do_not_extend_controller_lifetime(self):
-        first = self.panel.bind(10, 10)
-        self.assertEqual(first.receive('owner', 'pause', dict(revision=0)), 'paused')
-        self.now = 14
-        self.assertEqual(first.receive('owner', 'resume', dict(revision=0)), 'stale')
-        self.assertEqual(first.receive('other', 'status'), 'not_authorized')
-        self.now = 15
-        self.assertEqual(first.receive('owner', 'resume', dict(revision=1)), 'inactive')
-        self.assertEqual(self.task.phase, 'paused')
-
-    def test_slow_resume_cannot_outlive_the_last_heartbeat(self):
-        first = self.panel.bind(10, 10)
-        self.assertEqual(first.receive('owner', 'pause', dict(revision=0)), 'paused')
-
-        def slow():
-            self.now = 16
-            return [dict(targetId='tab', type='page')]
-
-        self.now = 13
-        self.relay._inventory.side_effect = slow
-        self.assertEqual(first.receive('owner', 'resume', dict(revision=1)), 'inactive')
-        self.assertEqual(self.task.phase, 'paused')
-        self.assertEqual(self.panel.seq, 2)
-        second = self.panel.bind(26, 26)
-        self.assertEqual(second.receive('owner', 'resume', dict(revision=3)), 'resumed')
-
-    def test_live_heartbeat_preserves_a_control_but_not_past_the_wait_deadline(self):
-        first = self.panel.bind(100, 100)
-        for now in (13, 26):
-            self.now = now
-            self.assertTrue(json.loads(first.receive('owner', 'status'))['connected'])
-            with self.assertRaises(ValueError):
-                self.panel.bind(100 + now, 100 + now)
-        self.now = 30
-        self.assertEqual(first.receive('owner', 'status'), 'inactive')
-
-    def test_fresh_signed_view_can_recover_after_unannounced_idle_without_resuming(self):
-        first = self.panel.bind(100, 100)
-        self.now = 16
-        self.assertEqual(first.receive('owner', 'status'), 'inactive')
-        second = self.panel.bind(116, 116)
-        self.assertEqual(first.receive('owner', 'pause', dict(revision=1)), 'inactive')
-        self.assertEqual(self.task.phase, 'active')
-        self.assertEqual(second.receive('owner', 'pause', dict(revision=1)), 'paused')
-
-    def test_control_reopen_requires_new_signed_owner_and_revokes_stale_inflight_requests(self):
-        from test_private_identity import PrivateIdentity
-        from original_engine.telegram_private import verify
-
-        self.panel.close()
-        panel = Panel(self.task, '42', ttl=45)
-        auth = PrivateIdentity()
-        auth.setUp()
-        self.addCleanup(auth.doCleanups)
-        tickets = auth.launches
-        auth.start = tickets.add(panel)
-        with patch(
-            'original_engine.telegram_private.verify',
-            side_effect=lambda s, b, n: verify(s, b, n, public_key=auth.public),
-        ):
-            raw = auth.launch()
-            first = tickets.claim(raw)['access']
-            held = tickets.request(first)
-            self.assertEqual(held.receive('42', 'pause', dict(revision=0)), 'paused')
-            auth.now += 1
-            self.now += 1
-            with self.assertRaises(ValueError):
-                tickets.claim(auth.launch())
-            self.assertEqual(held.receive('42', 'cancel'), 'closed')
-            self.assertEqual(held.receive('42', 'resume', dict(revision=1)), 'inactive')
-            for invalid in (raw, auth.launch(99)):
-                with self.assertRaises(ValueError):
-                    tickets.claim(invalid)
-            second = tickets.claim(auth.launch())['access']
-            self.assertIsNone(tickets.request(first))
-            controller = tickets.request(second)
-            self.assertEqual(held.receive('42', 'stop', dict(revision=2)), 'inactive')
-            self.assertEqual(controller.receive('42', 'resume', dict(revision=1)), 'stale')
-            # Simulate loss without pagehide. A link opened in parallel cannot seize control.
-            auth.now += 14
-            self.now += 14
-            with self.assertRaises(ValueError):
-                tickets.claim(auth.launch())
-            auth.now += 1
-            self.now += 1
-            with self.assertRaises(ValueError):
-                tickets.claim(auth.launch(auth_date=str(auth.now - 7)))
-            final = tickets.claim(auth.launch())['access']
-            self.assertIsNone(tickets.request(second))
-            self.assertEqual(controller.receive('42', 'resume', dict(revision=3)), 'inactive')
-            self.assertEqual(self.task.phase, 'paused')
-            live = tickets.request(final)
-            self.assertEqual(json.loads(live.receive('42', 'status'))['remaining'], 29)
-            self.assertEqual(live.receive('42', 'resume', dict(revision=3)), 'resumed')
-            self.assertEqual(self.task.phase, 'active')
-            self.assertEqual(live.receive('42', 'stop', dict(revision=4)), 'stopped')
-            auth.now += 1
-            with self.assertRaises(ValueError):
-                tickets.claim(auth.launch())
-            tickets.drop(auth.start)
-            self.assertIsNone(tickets.request(final))
-
-    def test_delayed_launch_cannot_claim_or_replace_panel_control(self):
-        from test_private_identity import PrivateIdentity
-        from original_engine.telegram_private import verify
-
-        self.panel.close()
-        panel = Panel(self.task, '42', ttl=150)
-        auth = PrivateIdentity()
-        auth.setUp()
-        self.addCleanup(auth.doCleanups)
-        tickets = auth.launches
-        auth.start = tickets.add(panel)
-        details = panel.describe
-        deadline = panel.deadline
-
-        def slow_response():
-            before = details()
-            self.now += elapsed
-            auth.now += elapsed
-            return before
-
-        with patch(
-            'original_engine.telegram_private.verify',
-            side_effect=lambda s, b, n: verify(s, b, n, public_key=auth.public),
-        ):
-            for elapsed in (91, 6):
-                before = panel.controller
-                revision = panel.seq
-                with patch.object(panel, 'describe', slow_response), self.assertRaises(ValueError):
-                    tickets.claim(auth.launch())
-                self.assertIs(panel.controller, before)
-                self.assertEqual(panel.seq, revision)
-                self.assertEqual(panel.deadline, deadline)
-                current = tickets.request(tickets.claim(auth.launch())['access'])
-                if before is None:
-                    self.assertEqual(current.receive('42', 'pause', dict(revision=0)), 'paused')
-                    self.assertEqual(current.receive('42', 'cancel'), 'closed')
-                    auth.now += 1
-                else:
-                    self.assertEqual(self.task.phase, 'paused')
-                    self.assertEqual(json.loads(current.receive('42', 'status'))['remaining'], 53)
-        tickets.drop(auth.start)
+    def test_display_origin_is_not_a_path_or_a_redirect(self):
+        origin = 'https://reports.example.org'
+        self.assertEqual(display_origin(origin + ':443/path?x=test#field'), origin)
+        for url in ('http://example.org', 'https://test@reports.example.org', 'file:///tmp',
+                    'https://example.org:invalid', 'https://[bad', 'about:blank'):
+            self.assertIsNone(display_origin(url))
 
     def test_late_recheck_cannot_release_a_subsequent_wait_on_the_same_tab(self):
         task = self.task

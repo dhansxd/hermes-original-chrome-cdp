@@ -53,35 +53,6 @@ body.desktop{padding:12px}
 .desktop button.cancel:nth-child(odd of :not([hidden])){grid-column:1/-1}
 }
 section{margin-top:16px}
-figure{margin:16px 0;border:1px solid var(--edge);border-radius:14px;overflow:hidden}
-figcaption{padding:9px 12px;font-size:13px;font-weight:600}
-canvas{display:block;width:100%;max-height:45vh;object-fit:contain;background:var(--bg)}
-figure p{padding:8px 12px;font-size:12px;margin:0}
-.watch{padding:16px;align-self:flex-start}
-.watch h1{font-size:21px;margin-top:10px}
-.watch dl{margin:12px 0;padding:9px 12px}
-.watch dl>div+div{margin-top:2px}
-.watch figure,.watch section{margin:12px 0 0}
-.watch section{grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
-.watch button{font-size:14px;padding:7px}
-.watch button:not([data-action=select]){grid-column:1/-1}
-.watch button small{display:block;font-weight:500}
-.reading{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;padding:10px}
-.reading:empty{display:none}
-.watch .reading button[data-action]{grid-column:auto}
-.watch .reading button[data-kind=down]:first-child,
-.watch .reading button[data-kind=up]:not(:has(+[data-kind=down])),
-.watch .reading button[data-kind=expand],.watch .reading button[data-kind=collapse],
-.watch .reading button[data-kind=follow]{grid-column:1/-1}
-.reading button{color:var(--accent);background:var(--light);border-color:transparent}
-.watch figure.manual{border-color:var(--accent)}
-.viewport{position:relative}
-.spots{position:absolute;inset:0;pointer-events:none}
-.watch .spots button{position:absolute;width:max-content;min-width:44px;min-height:44px;
-font-size:13px;line-height:1.15;white-space:nowrap;padding:6px 10px;border-radius:12px;
-border:2px solid var(--card);background:var(--accent);color:var(--fg);pointer-events:auto;
-box-shadow:0 1px 4px #0003}
-.manual figcaption{color:var(--accent);background:var(--light)}
 </style></head>
 <body><main>
 <header><span><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor"
@@ -176,12 +147,12 @@ stroke-width="2" aria-hidden="true"><rect x="4" y="10" width="16" height="12" rx
    line.append(term,info); details.append(line);details.hidden=false;
  }
  async function send(action,value,keepalive=false) {
-   const stop=new AbortController(), timer=setTimeout(()=>stop.abort(),action==='preview'?1400:['status','resync'].includes(action)?3500:12000);
+   const stop=new AbortController(), timer=setTimeout(()=>stop.abort(),action==='status'?3500:12000);
    try{
      const response=await fetch('/input',{method:'POST',cache:'no-store',credentials:'omit',redirect:'error',keepalive,
         signal:stop.signal,headers:{'Content-Type':'application/json','X-Private-Request':key},
         body:JSON.stringify({action,value})});
-     if(response.status===403&&['resume_input','resync','status'].includes(action))return 'inactive';
+     if(response.status===403&&['resume_input','status'].includes(action))return 'inactive';
      if(response.status===403&&action==='describe'&&buttonId)throw Error('inactive');
      if(!response.ok)throw Error();
      return await response.text();
@@ -207,6 +178,23 @@ stroke-width="2" aria-hidden="true"><rect x="4" y="10" width="16" height="12" rx
       'Permintaan tidak tersedia. Periksa koneksi ke Mac.';
    return;
  }
+ if(d.choices&&!departed){
+   scope.textContent='Pilih permintaan privat.';
+   const list=document.createElement('section');
+   details.after(list);
+   for(const item of d.choices){
+     const choice=document.createElement('button');
+     choice.textContent=item.text;
+     choice.onclick=()=>{
+       if(hidden()||departed)return;
+       const grant=key;
+       retire();list.remove();render(grant,item.id);
+     };
+     list.append(choice);
+   }
+   leave=()=>list.remove();
+   return;
+ }
  if(!d.access){clear();scope.textContent='Permintaan tidak tersedia.';return}
  key=d.access;delete d.access;
  if(departed){
@@ -215,7 +203,6 @@ stroke-width="2" aria-hidden="true"><rect x="4" y="10" width="16" height="12" rx
  // Keep the wall clock for sleep, but a clock rollback cannot extend
  // the server's budget. Visibility changes never restart either clock.
  const millis=()=>d.remaining_ms-Math.max(performance.now()-requested,Date.now()-wallStart);
- __PANEL__
  if(!d.remaining_ms){clear();scope.textContent='Waktu habis.';return}
  const names={password:'Kata sandi',passphrase:'Frasa sandi',otp:'Kode sekali pakai',
               pin:'PIN',token:'Token',api_key:'Kunci API'};
@@ -224,6 +211,92 @@ stroke-width="2" aria-hidden="true"><rect x="4" y="10" width="16" height="12" rx
  const headingText=purpose[d.purpose]||'Input privat',scopeText='Periksa tujuan. Nilai tidak dikirim ke chat.';
  const label=document.getElementById('label'),fieldText=names[d.kind]||'Nilai privat';
  const button=name=>form.querySelector('[value='+name+']');
+ if(d.operation){
+   const titles={save:'Simpan',update:'Perbarui',view:'Lihat',delete:'Hapus',copy:'Salin'};
+   const op=d.operation, title=titles[op], input=op==='save'||op==='update';
+   const go=button('use'), cancel=button('cancel');
+   if(!title){clear();return}
+   let active=true, busy=false, showing=false, revision=0, checking=false;
+   const seconds=()=>Math.ceil(millis()/1000);
+   function offer(){
+     if(hidden()||!active||busy||showing)return;
+     heading.textContent=title+' item privat';
+     row('Jenis',d.kind);
+     row('Sumber',d.source_provider);row('Label asal',d.source_label);
+     row(op==='copy'?'Tujuan':'Penyimpanan',d.provider);row('Label',d.label);
+     scope.textContent='Hanya untuk permintaan ini. Nilai tidak dikirim ke chat.';
+     label.textContent=op==='update'?'Nilai pengganti':'Nilai privat';
+     go.textContent=title;go.className=op==='delete'?'danger':'primary';
+     field.disabled=field.closest('label').hidden=!input;
+     form.hidden=false;remaining(seconds());
+   }
+   function end(message,action){
+     if(!active)return;
+     active=false;
+     clearInterval(timer);clearInterval(check);clearTimeout(expiry);
+     if(action)send(action,undefined,true).catch(()=>{});
+     clear();scope.textContent=message;
+   }
+   const expired=()=>end('Waktu habis.','cancel');
+   const expiry=setTimeout(expired,Math.max(0,millis()));
+   const timer=setInterval(()=>{if(seconds()<=0)expired();else if(!hidden())remaining(seconds())},500);
+   const check=setInterval(async()=>{
+     if(!active||busy||checking||hidden())return;
+     const v=revision;
+     checking=true;
+     try{
+       const s=await send('status');
+       if(active&&v===revision&&s!==(showing?'showing':'waiting'))end('Permintaan berakhir.');
+     }catch{if(v===revision)end('Koneksi terputus.')}
+     finally{checking=false}
+   },1500);
+   leave=()=>end('Ditutup.',showing?'done':'cancel');
+   listen('offline',()=>end('Koneksi terputus.','cancel'));
+   visibility=async()=>{
+     if(!active)return;
+     const v=++revision;
+     conceal();
+     if(showing||busy){leave();return}
+     if(hidden())return;
+     try{
+       const s=await send('resume_input');
+       if(v===revision&&active&&!hidden()){
+         if(s==='waiting'&&seconds()>0)offer();else end('Permintaan berakhir.');
+       }
+     }catch{if(v===revision)end('Koneksi terputus.')}
+   };
+   form.onsubmit=async event=>{
+     event.preventDefault();
+     if(!active||hidden()||busy||seconds()<=0)return;
+     if(showing){end('Tampilan ditutup.','done');return}
+     if(event.submitter===cancel){end('Dibatalkan.','cancel');return}
+     if(event.submitter!==go)return;
+     busy=true;revision++;
+     const response=send(op,input?field.value:undefined);
+     conceal();scope.textContent='Memeriksa hasil…';
+     try{
+       let result=await response;
+       if(!active||hidden()||seconds()<=0){leave();return}
+       if(op==='view'){
+         const reply=JSON.parse(result);
+         if(typeof reply.display==='string'){
+           showing=true;busy=false;revision++;
+           row('Item',d.label);row('Nilai privat',reply.display);
+           details.style.whiteSpace='pre-wrap';
+           scope.textContent='Tutup setelah selesai.';
+           go.hidden=go.disabled=true;
+           field.closest('label').hidden=true;cancel.textContent='Tutup';form.hidden=false;
+           return;
+         }
+         result=reply.status;
+       }
+       end(({saved:'Tersimpan.',updated:'Diperbarui.',deleted:'Dihapus.',not_found:'Item tidak ditemukan.',
+             label_exists:'Label sudah ada. Item lama tidak diubah.',locked:'Penyimpanan terkunci.',
+             expired:'Waktu habis.',cancelled:'Dibatalkan.'})[result]||'Hasil belum terkonfirmasi.');
+     }catch{end('Hasil belum terkonfirmasi.','cancel')}
+   };
+   offer();return;
+ }
  const first=['use',...['save','stored','generate','manage'].filter(a=>d[a])];
  if(['google_save','google_update'].includes(d.manager))first.push(d.manager);
  let stage='input',changing=false;
@@ -261,7 +334,7 @@ stroke-width="2" aria-hidden="true"><rect x="4" y="10" width="16" height="12" rx
    row('Situs',d.origin);row('Perangkat',d.device==='local'?'Mac ini':d.device);
    row('Profil Chrome',d.profile);row('Akun',d.account_hint);
    row('Penyimpanan',d.storage_location);
-   row('Proyek',d.project);row('Kolom',d.field);row('Label lokal',d.label);
+   row('Proyek',d.project);row('Kolom',d.field);row('Label',d.label);
    show('input');remaining(left());form.hidden=false;
  }
  function suspend(){
@@ -362,7 +435,7 @@ stroke-width="2" aria-hidden="true"><rect x="4" y="10" width="16" height="12" rx
 </script></body></html>"""
 
 _MINI_LAUNCH = """const pristine=document.querySelector('main').cloneNode(true);
-pristine.querySelector('h1').textContent='Tugas Chrome';
+pristine.querySelector('h1').textContent='Input privat';
 // Native Mini App callbacks carry only visibility here, never actions or identity.
 function hostEvent(type,data){
  if(type!=='visibility_changed'||typeof data?.is_visible!=='boolean')return;
@@ -376,419 +449,23 @@ window.Telegram.WebView.receiveEvent=hostEvent;
 window.TelegramGameProxy=window.TelegramGameProxy||{};
 window.TelegramGameProxy.receiveEvent=hostEvent;
 window.TelegramGameProxy_receiveEvent=hostEvent;
-// Outer launch parameters are not identity. A conflicting destination or
-// ambiguous payload must not claim even an otherwise valid signed request.
-function launchData(fragment,query){
- const data=fragment.getAll('tgWebAppData');
- if(data.length!==1||query.has('tgWebAppData'))return '';
- const signed=new URLSearchParams(data[0]), start=signed.getAll('start_param');
- if(fragment.has('oc_task'))return '';
- if(query.has('oc_task')){
-   const ids=query.getAll('oc_task');
-   if(ids.length!==1||!/^[a-zA-Z0-9_-]{32}$/.test(ids[0])||start.length||
-      !signed.get('query_id')||query.has('tgWebAppStartParam')||fragment.has('tgWebAppStartParam'))return '';
-   return data[0];
- }
- if(start.length!==1||!start[0])return '';
- for(const params of [fragment,query]){
-   const hints=params.getAll('tgWebAppStartParam');
-   if(hints.length&&(hints.length!==1||hints[0]!==start[0]))return '';
- }
- return data[0];
-}
 function openMini(){
- let raw='',buttonId;
+ let raw='';
  try{
-   const fragment=new URLSearchParams(location.hash.slice(1)), query=new URLSearchParams(location.search);
+   const fragment=new URLSearchParams(location.hash.slice(1)), data=fragment.getAll('tgWebAppData');
+   const inline=location.pathname==='/private'&&!location.search&&!fragment.has('oc_task')&&
+      !fragment.has('tgWebAppStartParam')&&data.length===1;
    history.replaceState(null,'','/');
-   raw=launchData(fragment,query);
-   if(query.has('oc_task'))buttonId=query.get('oc_task');
- }catch{} // Even if the host refuses history updates, retire the old view.
+   if(inline)raw=data[0];
+ }catch{}
  retire();
  document.querySelector('main').replaceWith(pristine.cloneNode(true));
- render(raw,buttonId);
+ render(raw,'inline');
 }
 // Retire even on an empty launch. Ignore queued changes superseded by a
 // newer navigation; never retire a fresh grant for an earlier event.
 addEventListener('hashchange',event=>{if(event.newURL===location.href)openMini()});
 openMini();"""
-
-_PANEL = """if(d.panel){
- const box=document.createElement('section');
- details.after(box);
- heading.textContent='Status tugas';
- scope.setAttribute('role','status');
- const deviceNotice=code=>code==='native_dialog_pending'?
-    'Periksa dialog di Chrome pada perangkat asal. Panel tidak menampilkan isi dialog.':
-    code==='native_surface_unverified'?'Jendela Chrome belum dapat dipastikan. Periksa perangkat asal.':'';
- const progress={checking:'Memeriksa hasil',not_ready:'Menunggu hasil situs',
-    form_ready:'Menunggu input privat',form_open:'Formulir privat sudah dibuka',
-    form_processing:'Memproses input privat',
-    native_dialog_pending:'Dialog Chrome',native_surface_unverified:'Jendela belum terverifikasi',
-    verification_pending:'Menunggu verifikasi di situs',child_pending:'Ada jendela popup',
-    dialog_pending:'Ada dialog terbuka',paused:'Dijeda',idle:'Aktif',disconnected:'Sasaran tidak tersedia',
-    unconfirmed:'Hasil belum terverifikasi'};
- const pollDelay=1200;
- let busy=null, stopAfter=0, polling=false, ended=false, notice='', snapshot='', viewEpoch=0;
- const expired='Akses panel berakhir. Jika tugas masih berjalan, tutup tab Mini App ini lalu buka lagi tombol di pesan tugas.';
- const offline='Koneksi terputus. Jika tugas dijeda, tutup tab Mini App ini lalu buka lagi tombol di pesan tugas.';
- let recoverUntil=0, recoveryTimer=0, expiryTimer=0;
- const figure=document.createElement('figure'), caption=document.createElement('figcaption'),
-   canvas=document.createElement('canvas'), note=document.createElement('p');
- const reader=document.createElement('div'), viewport=document.createElement('div'),
-   spots=document.createElement('div');
- viewport.className='viewport';spots.className='spots';
- reader.className='reading';reader.setAttribute('aria-label','Kendali baca');
- let paintVersion=0, clearFrame=0, previewing=false, source='', dimensions=null, offered=null;
- let frameLeft=null;
- const stale='Tampilan tidak tersedia. Menunggu keadaan baru…';
- const fallback='Pilih tautan atau bagian halaman. Agen tetap dijeda.';
- if(d.live){
-   heading.closest('main').classList.add('watch');
-   heading.textContent='Pantau Chrome';
-   canvas.setAttribute('role','img');
-   canvas.setAttribute('aria-label','Tata letak tab, tanpa isi privat');
-   // Preview size and arrival are asynchronous. Keep task controls above
-   // it so that rendering or hiding a frame cannot move Resume or Stop.
-   viewport.append(canvas,spots);
-   figure.append(caption,viewport,reader,note);box.after(figure);
-   // A WebView can resize the actual canvas without a window event.
-   // Rebuild, never move a held button. The original offer and expiry do not change.
-   function resized(){
-     if(!dimensions||!offered||hidden()||inactive()||expireFrame())return;
-     const rect=canvas.getBoundingClientRect();
-     if(dimensions.width!==rect.width||dimensions.height!==rect.height){
-       positionChoices(offered);
-     }
-   }
-   if(typeof ResizeObserver==='function'){
-     const observer=new ResizeObserver(resized);
-     observer.observe(canvas);events.signal.addEventListener('abort',()=>observer.disconnect());
-   }else listen('resize',resized);
- }
- function wipe(message=''){
-   paintVersion++;previewing=false;source='';erase(message);
- }
- function erase(message=''){
-   clearTimeout(clearFrame);offered=dimensions=frameLeft=null;
-   reader.replaceChildren();spots.replaceChildren();
-   canvas.width=0;canvas.height=0;canvas.hidden=true;caption.textContent=message;
-   figure.hidden=!message;note.hidden=true;
- }
- function expireFrame(){
-   if(!frameLeft||frameLeft()>0)return false;
-   // Discard only this display, not a new response already in flight.
-   erase(stale);
-   return true;
- }
- function positionChoices(frame){
-   spots.replaceChildren();
-   offered=Array.isArray(frame.anchors)?frame:null;
-   if(!offered)return;
-   note.textContent=fallback;
-   // Respect object-fit:contain, including letterboxing in landscape.
-   const rect=canvas.getBoundingClientRect();
-   dimensions=rect;
-   const scale=Math.min(rect.width/canvas.width,rect.height/canvas.height);
-   const w=canvas.width*scale,h=canvas.height*scale;
-   if(w<52||h<52)return;
-   const pending=[];
-   frame.anchors.forEach((pos,i)=>{
-      if(pos===null)return;
-      const [,x,y,r,b]=frame.boxes[pos], [op,label]=frame.choices[i];
-      const icon={expand:'＋',collapse:'−',follow:'↗'}[op];
-      if(!icon)return;
-      // Same one-use offer as the list. Never send a pointer location or a box.
-      const el=button(icon+' '+d.labels[label],'read_step',
-          {revision:frame.revision,serial:frame.serial,index:i},'',spots);
-      el.setAttribute('aria-label',reader.children[i].textContent);
-      el.dataset.direct=op;
-      const size=el.getBoundingClientRect();
-      if(size.width+8>w||size.height+8>h){el.remove();return}
-      // Keep headings above and below a wide row readable.
-      const start=(r-x)*w/256>size.width*2+48?r*w/256-size.width-6:(x+r)*w/512-size.width/2;
-      const left=Math.max(4,Math.min(w-size.width-4,start));
-      const top=Math.max(4,Math.min(h-size.height-4,(y+b)*h/512-size.height/2));
-      pending.push({el,left,top,right:left+size.width,bottom:top+size.height,
-                    x:x*w/256,r:r*w/256,cy:(y+b)*h/512});
-   });
-   // Compact links on one line may need more space than their painted
-   // text. Separate the buttons only if each still covers its own center.
-   pending.sort((a,b)=>a.x-b.x);
-   for(const a of pending){
-      for(const b of pending){
-         if(b.r+5>a.x||Math.abs(b.cy-a.cy)>4||b.right+6<=a.left)continue;
-         const shift=b.right+6-a.left;
-         if(a.right+shift>w-4||a.left+shift+8>(a.x+a.r)/2)continue;
-         a.left+=shift;a.right+=shift;
-      }
-   }
-   for(const a of pending){
-      if(pending.some(b=>a!==b&&a.left<b.right+5&&a.right+5>b.left&&a.top<b.bottom+5&&a.bottom+5>b.top)){
-         a.el.remove();continue;
-      }
-      a.el.style.left=((rect.width-w)/2+a.left)+'px';
-      a.el.style.top=((rect.height-h)/2+a.top)+'px';
-   }
-   if(spots.childElementCount)note.textContent='Ketuk tombol pada tampilan atau pilih dari daftar. Agen tetap dijeda.';
- }
- function paint(frame,slot){
-   canvas.width=900;canvas.height=Math.round(90000/frame.aspect);
-   const ctx=canvas.getContext('2d'), sx=canvas.width/256, sy=canvas.height/256;
-   const palette=['#edf3f2','#d3dfe1','#bccdcf','#355a5e','#507fb0','#dce9ef','#087460'];
-   ctx.fillStyle='#fbfdfc';ctx.fillRect(0,0,canvas.width,canvas.height);
-   for(const [role,x,y,r,b,label,state] of frame.boxes){
-      const w=(r-x)*sx,h=(b-y)*sy,text=d.labels[label];
-      const bar=(role===2||role===3||role===4)&&!text;
-      ctx.fillStyle=state===1?'#b9c0bd':state===2?'#9d6423':palette[role];
-      const bh=bar?Math.min(h*.52,role===3?16:8):h;
-      ctx.beginPath();ctx.roundRect(x*sx,y*sy+(h-bh)/2,w,bh,Math.min(7,bh/4));ctx.fill();
-      if(text&&h>=13&&w>=28){
-        ctx.fillStyle='white';ctx.textAlign='center';ctx.textBaseline='middle';
-        ctx.font='bold '+Math.min(32,h*.78)+'px system-ui';
-        ctx.fillText(text,(x+r)*sx/2,(y+b)*sy/2,w-6);
-      }
-   }
-   const manual=Array.isArray(frame.choices);
-   figure.classList.toggle('manual',manual);
-   caption.textContent=(manual?'Kendali Anda · ':'')+'Tab '+slot+' · '+frame.site;
-   note.textContent=manual?fallback:
-       'Tata letak langsung. Teks bebas, gambar dan isian tidak ditampilkan.';
-   reader.replaceChildren();
-   if(manual){
-     const icons={up:'↑ Gulir naik',down:'↓ Gulir turun',expand:'Buka',collapse:'Tutup',follow:'Buka tautan'};
-     frame.choices.forEach(([verb,label],index)=>{
-       const text=icons[verb]+(label?' · '+d.labels[label]:'');
-       const el=button(text,'read_step',{revision:frame.revision,serial:frame.serial,index},'',reader);
-       el.dataset.kind=verb;
-     });
-     if(!frame.choices.length)note.textContent='Tidak ada langkah baca di layar ini. Agen tetap dijeda.';
-   }
-   figure.hidden=canvas.hidden=note.hidden=false;
-   positionChoices(frame);
- }
- async function showLive(r,left){
-    if(!d.live)return;
-    const selected=r.tabs.find(t=>t.view);
-    if(!r.connected||r.private||!selected||selected.child||r.tabs.some(t=>t.child)||
-       !['active','paused'].includes(r.phase)){
-       wipe();return;
-    }
-    // Never relabel an old canvas while waiting for a different tab or mode.
-    const binding=[r.revision,selected.slot,r.phase,r.takeover].join(':');
-    if(binding!==source){wipe();source=binding}
-    if(previewing)return;
-    if(left()<200){wipe(stale);return}
-    previewing=true;
-    const version=paintVersion;
-    const current=()=>!inactive()&&!hidden()&&version===paintVersion;
-    try{
-       const body=await send('preview',{revision:r.revision,notice:true});
-       if(!current())return;
-       if(deviceNotice(body)){wipe(deviceNotice(body));return}
-       if(body==='hidden'){wipe('Tampilan dilindungi atau belum tersedia.');return}
-       const frame=JSON.parse(body);
-       if(frame.revision!==r.revision||left()<200){wipe(stale);return}
-       frameLeft=left;
-       paint(frame,selected.slot);
-       if(expireFrame())return;
-       clearTimeout(clearFrame);clearFrame=setTimeout(()=>erase(stale),left());
-    }catch{if(current())wipe(stale)}
-    finally{if(version===paintVersion)previewing=false}
- }
- wipe();
- function hideView(){
-    disarm();wipe();
-    viewEpoch++;polling=false;snapshot='';notice='';
-    box.replaceChildren(); details.replaceChildren(); details.hidden=true; clock.hidden=true;
-    scope.textContent='Menunggu status terbaru…';
- }
- function finish(message){
-    if(ended)return;
-    ended=true;clearTimeout(expiryTimer);clearTimeout(recoveryTimer);
-    wipe();clear();box.replaceChildren();scope.textContent=message;
- }
- // The panel lifetime is independent of heartbeats and the shorter preview lease.
- // A suspended timer can run after a reply, a visibility event or a queued gesture.
- function inactive(){
-    if(!ended && !(millis()>0))finish('Akses panel berakhir.');
-    return ended;
- }
- function expire(){
-    if(!inactive())expiryTimer=setTimeout(expire,Math.ceil(millis()));
- }
- function disconnected(){
-    if(inactive())return;
-    if(!d.live){finish(offline);return}
-    hideView();
-    // Only the current in-memory operator may request status again. No
-    // describe, re-claim, input or action retry, even on a lost reply.
-    if(!recoverUntil){
-       recoverUntil=Date.now()+9000;
-       recoveryTimer=setTimeout(()=>finish(offline),9000);
-    }
-    scope.textContent='Koneksi terputus. Memeriksa status kembali tanpa mengulang tindakan…';
- }
- function formNotice(r){
-   if(!d.live||!r.private||!r.connected||r.attention!=='form_ready'||
-      !/^https:[/][/]t[.]me[/][a-zA-Z0-9_]{5,32}[?]startapp=[a-zA-Z0-9_-]{32}$/.test(r.form_link))return;
-   // No link in the DOM, prefetch or panel-to-form credential exchange.
-   const el=document.createElement('button');
-   el.type='button';el.className='primary';el.dataset.action='open_form';
-   el.textContent='Buka formulir privat';box.append(el);
-   el.onclick=async event=>{
-     if(!event.isTrusted||el.disabled||busy||inactive()||hidden()||!el.isConnected)return;
-     el.disabled=true;
-     const current=()=>el.isConnected&&!busy&&!inactive()&&!hidden();
-     try{
-       // Claiming the form on another device or retiring the task can race this tap.
-       // Re-read status, never obtain a grant or follow a replacement request.
-       const raw=await send('status');
-       if(!current())return;
-       if(raw==='inactive'||raw==='unavailable'){finish(expired);return}
-       const now=JSON.parse(raw);
-       if(now.connected&&now.private&&now.attention==='form_ready'&&
-          now.revision===r.revision&&now.form_link===r.form_link)location.assign(r.form_link);
-       else{el.remove();snapshot='';refresh()}
-     }catch{if(current())disconnected()}
-     finally{el.disabled=false}
-   };
- }
- function button(label,action,data,style='',group=box){
-   const el=document.createElement('button');
-   el.textContent=label; el.dataset.action=action;el.className=style;el.type='button';group.append(el);
-   if(action==='select'){
-     el.setAttribute('aria-pressed',String(style==='selected'));
-     if(d.live && label.includes(' · ')){
-       const [name,sub]=label.split(' · ');
-       const hint=document.createElement('small');
-       el.textContent=name;hint.textContent=sub;el.append(hint);
-     }
-   }
-   el.onclick=async()=>{
-     if(inactive()||hidden()||!el.isConnected)return;
-     if(busy && !(busy.dataset.action==='read_step' && action==='stop'))return;
-     if(action==='read_step'&&expireFrame())return;
-     if(el.dataset.direct){
-       const rect=canvas.getBoundingClientRect();
-       if(rect.width!==dimensions.width||rect.height!==dimensions.height)return;
-     }
-     viewEpoch++;polling=false;busy=el;wipe();box.replaceChildren();notice='';snapshot='';
-     stopAfter=performance.now()+pollDelay;
-     try{
-       const result=await send(action,data);
-       if(busy!==el)return;
-       if(result==='stopped'){
-          // A Stop already committed by the server may outlast this view's timer.
-          if(!ended)finish('Tugas dihentikan.');
-          else if(!departed&&scope.isConnected)scope.textContent='Tugas dihentikan.';
-       }
-       else if(inactive())return;
-       else if(result==='inactive')finish(expired);
-       else if(result==='reconcile')notice='Masih dijeda. Periksa tab tugas, akun, popup, dan dialog di Chrome.';
-       else if(result==='view_changed')notice=(el.dataset.kind||el.dataset.direct)==='follow'?
-          'Halaman tujuan terbuka. Agen tetap dijeda.':'Tampilan diperbarui. Agen masih dijeda.';
-       else if(result==='resumed')notice='Kendali kembali ke agen.';
-       else if(['unavailable','unknown_tab','stale'].includes(result))
-          notice='Status berubah. Periksa lagi sebelum memilih tindakan.';
-     }catch{if(busy!==el)return;disconnected()}
-     finally{
-       if(busy===el){
-         busy=null;
-         if(action==='read_step'){
-           // Retire both the pending Stop and any status still on the wire.
-           viewEpoch++;polling=false;box.replaceChildren();snapshot='';
-         }
-       }
-     }
-     if(!ended)refresh();
-   };
-   return el;
- }
- async function refresh(){
-   expireFrame();
-   if(inactive()||polling||hidden())return;
-   // A delayed step reply can outlast the reconnect window. Resync may
-   // restore Stop on a fresh revision, never the step or its previous controls.
-   if(busy && (busy.dataset.action!=='read_step'||performance.now()<stopAfter))return;
-   if(recoverUntil&&Date.now()>=recoverUntil){finish(offline);return}
-   if(recoverUntil&&!navigator.onLine)return;
-   polling=true;
-   // A WebView can suspend its monotonic clock and timers during sleep.
-   // Count from the status request, never from receipt or paint.
-   const updating=viewEpoch, started=performance.now(), wall=Date.now();
-   const left=()=>1850-Math.max(performance.now()-started,Date.now()-wall);
-   try{
-     let raw;
-     try{raw=await send(recoverUntil?'resync':'status')}
-     catch{if(updating===viewEpoch)disconnected();return}
-     if(inactive()||hidden()||updating!==viewEpoch)return;
-     if(raw==='inactive'||raw==='unavailable'){finish(expired);return}
-     const r=JSON.parse(raw);
-     if(recoverUntil){
-       if(Date.now()>=recoverUntil){finish(offline);return}
-       clearTimeout(recoveryTimer);recoverUntil=0;
-       notice=r.phase==='paused'?'Koneksi pulih. Agen tetap dijeda. Periksa hasil terakhir.':
-          'Koneksi pulih. Periksa hasil terakhir. Tidak ada tindakan yang diulang.';
-     }
-     remaining(Math.min(r.remaining,Math.ceil(millis()/1000)));
-     if(!busy)showLive(r,left);
-     const next=JSON.stringify({...r,remaining:0});
-     if(snapshot===next)return;
-     snapshot=next;
-     details.replaceChildren();
-     row('Profil Chrome',d.profile);
-     row('Koneksi',r.connected?'Terhubung':'Terputus');
-     row('Tahap',r.takeover&&r.attention==='paused'?'Kendali baca · agen dijeda':progress[r.attention]||'Memeriksa status');
-     row('Tampilan',!r.connected?'Tidak tersedia':r.private?'Privat · disembunyikan':
-         d.live?'Tata letak terlindungi':'Status saja');
-     const selected=r.tabs.find(t=>t.view);
-     if(r.connected&&selected)row(r.takeover?'Tab kendali':'Pilihan',(selected.child?'Popup ':'Tab ')+selected.slot);
-     if(d.live&&r.changed)row('Perubahan terakhir',(r.followed?'Halaman baru di Tab ':'Tampilan Tab ')+r.change_slot);
-     scope.textContent=!r.connected?'Sasaran terputus. Tugas tidak dialihkan ke tab lain.':
-       r.attention==='form_ready'?'Formulir ini juga tersedia lewat tombol di DM. Jangan kirim nilai ke chat.':
-       r.attention==='form_open'?'Lanjutkan di formulir privat yang sudah dibuka.':
-       r.attention==='form_processing'?'Tunggu hasilnya. Tidak perlu mengirim ulang.':
-       r.selection_lost?'Tab pilihan ditutup. Pilih tab lain untuk melihat status.':
-       deviceNotice(r.attention)||notice||(busy?'Menunggu hasil tindakan. Agen tetap dijeda.':
-       r.takeover?'Anda memegang kendali baca. Pilih tab untuk melihat bagian lain.':
-       r.may_take?'Agen dijeda. Ambil alih untuk menggulir, membuka bagian atau mengikuti tautan situs.':
-       r.phase==='paused'?'Dijeda. Lanjutkan hanya setelah selesai di Chrome.':
-       r.phase==='unconfirmed'?'Periksa hasil sebelumnya. Tindakan tidak diulang.':
-       'Memilih tab tidak mengubah sasaran tugas.');
-     box.replaceChildren();
-     // A read step may have committed before its reply. Only offer Stop,
-     // bound to the server's current revision, never a guessed next one.
-     if(!busy){
-       formNotice(r);
-       for(const t of r.tabs)button((t.child?'Popup ':'Tab ')+t.slot+
-         (t.current?' · sasaran tugas':''),'select',{revision:r.revision,slot:t.slot},t.view?'selected':'');
-       if(r.may_take)button('Ambil alih','takeover',{revision:r.revision},'primary');
-       if(r.connected&&r.phase!=='unconfirmed'&&!(r.takeover&&r.selection_lost))button(r.takeover?'Kembalikan ke agen':r.phase==='paused'?(d.live?'Lanjutkan tugas':'Lanjutkan pemeriksaan'):'Jeda untuk memakai Chrome',
-         r.phase==='paused'?'resume':'pause',{revision:r.revision},'primary');
-     }
-     button('Hentikan tugas','stop',{revision:r.revision},'danger');
-   }catch{if(updating===viewEpoch)finish('Koneksi terputus atau tugas selesai. Jika tugas dijeda, tutup tab Mini App ini lalu buka lagi tombol di pesan tugas.')}
-   finally{if(updating===viewEpoch)polling=false}
- }
- visibility=()=>{
-   if(inactive())return;
-   hideView();
-   if(!hidden())refresh();
- };
- listen('offline',disconnected);
- listen('online',()=>{if(recoverUntil)refresh()});
- let pollTimer;
- leave=()=>{
-   clearInterval(pollTimer);
-   if(!inactive())send('cancel',undefined,true).catch(()=>{});
-   finish('Panel ditutup.');
- };
- expire();
- await refresh();
- if(!ended)pollTimer=setInterval(()=>ended?clearInterval(pollTimer):refresh(),pollDelay);
- return;
-}"""
 
 _LOCAL_LAUNCH = """{
  let key=location.hash.slice(1);
@@ -801,5 +478,5 @@ _LOCAL_LAUNCH = """{
  key='';
 }"""
 
-LOCAL_PAGE = _SHELL.replace('__LAUNCH__', _LOCAL_LAUNCH).replace('__PANEL__', '')
-MINI_PAGE = _SHELL.replace('__LAUNCH__', _MINI_LAUNCH).replace('__PANEL__', _PANEL)
+LOCAL_PAGE = _SHELL.replace('__LAUNCH__', _LOCAL_LAUNCH)
+MINI_PAGE = _SHELL.replace('__LAUNCH__', _MINI_LAUNCH)

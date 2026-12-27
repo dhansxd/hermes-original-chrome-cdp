@@ -294,6 +294,37 @@ class Receipts(unittest.TestCase):
             self.assertEqual(self.issue(issuer, store, order)['storage'], 'not_available')
             self.assertEqual((issuer.calls, store.count), (1, 0))
 
+    def test_view_without_storage_or_reissue(self):
+        issuer = Issuer()
+        displayed = []
+
+        def view(value):
+            displayed.append(value == issuer.marker)
+            return True
+
+        def run():
+            return receive_new(self.identity, 'tab', 'doc', self.order, issuer, active=lambda: True, display=view)
+
+        with patch('original_engine.receipt.Vault', side_effect=AssertionError('no storage')):
+            result = run()
+            self.assertEqual((result['creation'], result['display'], result['storage']),
+                             ('verified', 'viewed', 'not_requested'))
+            self.assertNotIn(issuer.marker, str(result))
+            self.assertEqual(run()['display'], 'previously_viewed')
+        self.assertEqual(issuer.calls, 1)
+        self.assertEqual(displayed, [True])
+
+    def test_selected_provider_is_not_retried_after_refusal(self):
+        issuer = Issuer()
+        store = Store('locked')
+        vault = Vault(self.root, store)
+        ref = vault.item(self.order.kind, self.order.label, provider='choice')
+        for _ in range(2):
+            result = receive_new(self.identity, 'tab', 'doc', self.order, issuer, active=lambda: True,
+                                 vault=vault, item=ref)
+            self.assertEqual((result['creation'],result['storage']),('verified','locked'))
+        self.assertEqual((issuer.calls, store.count), (1, 1))
+
     def test_invalid_label_is_rejected_before_calling_a_connector(self):
         with self.assertRaisesRegex(ValueError, 'invalid_receipt'):
             replace(self.order, label='x' * 101)

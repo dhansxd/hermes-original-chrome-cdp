@@ -62,6 +62,11 @@ PROMPT = (
     'atau beralih alat saat gagal. Tangani dialog terlebih dahulu sesuai preferensi pengguna. '
     'Gunakan private_input hanya untuk kolom kosong yang diminta pada halaman HTTPS. '
     'Kolom terisi belum berarti berhasil masuk. Jangan masukkan nilai privat ke dalam argumen alat. '
+    'Tanpa situs gunakan action=credential dengan credential.operation, provider, kind, label. '
+    'Gunakan keychain untuk Keychain lokal bila dipilih. Jika tujuan, sumber atau label ambigu, tanyakan. '
+    'Untuk memakai item tersebut di situs sebutkan provider, kind, label yang sama pada private_input. '
+    'Untuk hasil baru situs yang diminta gunakan private_result dengan akun, proyek, dan event tetap. '
+    'Pilih view untuk tampilan privat saja atau save ke provider dan label yang diminta. Jangan ulang pembuatan. '
     'Untuk memicu tombol "Sign in with a passkey" gunakan action=passkey_prompt dengan target tab asal sekali. '
     'Untuk membuka pilihan passkey dari kolom email login yang kosong, gunakan action=passkey_prompt dengan trigger=empty_email dan target tab asal. '
     'Jika setelah klik itu auth_prompt masih no_prompt, gunakan trigger=focused_email sekali pada kolom kosong yang sama lalu periksa lagi. '
@@ -78,7 +83,6 @@ SCHEMA = {
         'properties': {
             'action': {
                 'type': 'string',
-                'description': 'Use monitor only on request, after open, to send the owner a private Telegram task view.',
                 'enum': [
                     'open',
                     'new_tab',
@@ -88,9 +92,10 @@ SCHEMA = {
                     'capabilities',
                     'act',
                     'catalog',
+                    'credential',
+                    'private_result',
                     'private_input',
                     'wait_for',
-                    'monitor',
                 ],
             },
             'url': {
@@ -120,6 +125,26 @@ SCHEMA = {
                 'required': ['origin', 'expect'],
                 'additionalProperties': False,
             },
+            'result': {
+                'type': 'object',
+                'description': 'For private_result only. Trusted site connector, requested creation only. Public metadata; stable event for reconciliation.',
+                'properties': {
+                    'operation': {'type': 'string', 'enum': ['save', 'view']},
+                    **{k: {'type': 'string'} for k in ('origin', 'account', 'project', 'event', 'field', 'kind', 'provider', 'label')},
+                },
+                'required': ['operation', 'origin', 'account', 'project', 'event', 'field', 'kind'],
+                'additionalProperties': False,
+            },
+            'credential': {
+                'type': 'object',
+                'description': 'Private item without Chrome. Public metadata only. Copy takes source_provider and source_label. Never supply the secret.',
+                'properties': {
+                    'operation': {'type': 'string', 'enum': ['save', 'view', 'update', 'delete', 'copy']},
+                    **{k: {'type': 'string'} for k in ('kind', 'label', 'provider', 'source_provider', 'source_label')},
+                },
+                'required': ['operation', 'kind', 'provider', 'label'],
+                'additionalProperties': False,
+            },
             'private': {
                 'type': 'object',
                 'description': 'Public destination metadata only. Never put a secret value here.',
@@ -132,15 +157,15 @@ SCHEMA = {
                     },
                     **{
                         k: {'type': 'string'}
-                        for k in ('origin', 'field', 'confirmation', 'account', 'label', 'project')
+                        for k in ('origin', 'field', 'confirmation', 'account', 'label', 'project', 'provider')
                     },
                     'kind': {
                         'type': 'string',
-                        'enum': ['password', 'otp', 'pin', 'passphrase', 'api_key', 'token'],
+                        'description': 'Exact type of the requested secret; otp for a single-use code.',
                     },
                     'purpose': {
                         'type': 'string',
-                        'enum': ['login', 'signup', 'verification', 'document', 'settings'],
+                        'description': 'Requested use, e.g. login, signup, verification, document or settings.',
                     },
                 },
                 'required': ['origin', 'field', 'kind', 'purpose'],
@@ -240,6 +265,8 @@ def action_error(args):
         'new_tab': 'url',
         'act': 'intent',
         'catalog': 'catalog',
+        'credential': 'credential',
+        'private_result': 'result',
         'private_input': 'private',
         'wait_for': 'proof',
     }.get(action)
@@ -412,7 +439,10 @@ def register_independent(ctx, provider, *, mode=None):
 
     provider.run_bound_job = run_bound_job
 
-    channels = Channels(lambda: ctx.get_config('private_telegram'), TelegramButtons(ctx))
+    channels = Channels(lambda: ctx.get_config('private_telegram'), TelegramButtons(ctx), workspace=ctx.state.data_dir)
+    provider.credential_stores = channels.stores
+    provider.private_result_sources = {}
+    provider.cancel_exchange = channels.cancel
     ctx.on_unload(channels.close)
 
     def admitted(name, task_id, session_id):
@@ -478,11 +508,61 @@ def register_independent(ctx, provider, *, mode=None):
 
     provider.provision_private = provision_private
 
+    def site_result(spec, task, session_id):
+        from gateway.session_context import get_session_env
+
+        if get_session_env('HERMES_SESSION_ID', '') != session_id or task.phase != 'active':
+            raise EngineError('task_not_admitted')
+        context = channel_context(get_session_env, session_id)
+        owner, config = channels.principal(**context)
+        operation = spec.get('operation')
+        fields = {'operation', 'origin', 'account', 'project', 'event', 'field', 'kind'}
+        if operation == 'save':
+            fields.update(('provider', 'label'))
+        if (operation not in ('view', 'save') or set(spec) != fields or not all(
+                type(v) is str and v.strip() and v.isprintable() for v in spec.values())):
+            raise EngineError('invalid_receipt')
+        source = provider.private_result_sources.get(spec['origin'])
+        if source is None:
+            raise EngineError('site_connector_unavailable')
+        try:
+            order = Creation(owner, spec['origin'], spec['account'], spec['project'], spec['event'],
+                             spec.get('label', spec['field']), spec['field'], spec['kind'])
+        except ValueError:
+            raise EngineError('invalid_receipt') from None
+        destination = {}
+        if operation == 'view':
+            route = get_session_env('HERMES_SESSION_KEY', '') or session_id
+            if config:
+                channels._telegram(config)
+            elif context['platform'] != 'desktop':
+                import sys
+                if not sys.stdin or not sys.stdin.isatty():
+                    raise EngineError('interactive_terminal_required')
+            destination['display'] = lambda value: channels.show_result(order, value, task, route, context)
+        else:
+            store, item = channels.stores.resolve(spec['provider'], order.kind, order.label, operation='save')
+            destination.update(vault=store, item=item)
+        try:
+            return provision(task, order, source, from_tool=True, **destination)
+        except Exception:
+            return dict(success=False, creation='unconfirmed', storage='unconfirmed', current_storage='unverified')
+
     def execute(args, task_id='', session_id='', **kwargs):
         task = None
         try:
             if error := admission_error(args):
                 raise EngineError(error)
+            if args['action'] == 'credential':
+                from gateway.session_context import get_session_env
+
+                if (not task_id or not session_id or provider.unloading
+                        or get_session_env('HERMES_SESSION_ID', '') != session_id):
+                    raise EngineError('task_not_admitted')
+                return json.dumps(channels.exchange(
+                    args['credential'], task_id, get_session_env('HERMES_SESSION_KEY', '') or session_id,
+                    **channel_context(get_session_env, session_id),
+                ))
             name = args.get('session')
             with provider.lock:
                 choice, task = admitted(name, task_id, session_id)
@@ -496,9 +576,7 @@ def register_independent(ctx, provider, *, mode=None):
                         ctx.state.data_dir, session_id, name, choice.device, choice.profile.id
                     )
                     session = provider.allocate_independent(choice)
-                    task = Task(
-                        identity, python, session, on_owner_stop=provider.release_stopped
-                    )
+                    task = Task(identity, python, session)
                     if choice.attachment:
                         record = choice.attachment
                         try:
@@ -533,11 +611,11 @@ def register_independent(ctx, provider, *, mode=None):
             # admitted check can release that hold; do not retry a previous operation.
             if task.phase == 'waiting' and not provider.resume_waiter(task):
                 raise EngineError('task_waiting')
-            if args['action'] in ('monitor', 'private_input', 'wait_for'):
+            if args['action'] == 'private_result':
+                return json.dumps(site_result(args['result'], task, session_id))
+            if args['action'] in ('private_input', 'wait_for'):
                 from gateway.session_context import get_session_env
 
-                if args['action'] == 'monitor':
-                    return json.dumps(channels.monitor(task, **channel_context(get_session_env, session_id)))
                 observe = args['action'] == 'wait_for'
                 field = 'proof' if observe else 'private'
                 if set(args) - {'action', field, 'session', 'proof'} or (
@@ -581,22 +659,6 @@ def register_independent(ctx, provider, *, mode=None):
                                             progress='recovered' if recovered else args['action'] if result.get('success') else 'unconfirmed')
         except EngineError as error:
             result = dict(success=False, executor='independent', error=str(error))
-            if str(error) == 'inspect_after_takeover':
-                result['next_action'] = 'inspect'
-                result['guidance'] = (
-                    'No action was sent. Do not repeat the manual step. '
-                    'Call original_chrome now with action=inspect only. Read the current agent tab before switching. '
-                    'Omit target. Include session only for an existing named session.'
-                )
-            elif str(error) == 'task_paused' and task is not None:
-                panel = task.panel
-                if panel and panel.live and panel.announced and task._prior == 'active':
-                    result['next_action'] = 'monitor'
-                    result['guidance'] = (
-                        'The owner is using the task panel. Do not ask for another message. '
-                        'Call original_chrome now with action=monitor only to wait for handback. '
-                        'Include session only for an existing named session.'
-                    )
         except Exception:
             result = dict(success=False, executor='independent', error='execution_unconfirmed')
         if result.get('error') == 'native_dialog_pending' or (
