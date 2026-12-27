@@ -189,6 +189,11 @@ class ChromeSession:
         self.context = None
         self.initial_target = None
         self.kept_target = None
+        self.main_window = self.window_key = self.ledger = None
+        self.detach_only = self.manual_window = False
+        self.release_on_close = False
+        self.window_request = None
+        self.dispatching = {}
         self.seed_dir = None
         self.seed_url = None
         self.seed_title = None
@@ -288,6 +293,56 @@ class ChromeSession:
         return connect_with_consent(endpoint, self.data,
             lambda *a, **kw: connect(*a, **kw, logger=self.logger, max_size=64 * 1024 * 1024))
 
+    def reconnect(self, record):
+        """Rebind an existing target; never run the seed launcher on this path."""
+        with self.start_lock, consent_guard(self.data):
+            self.check_device()
+            self.detach_only = True
+            self.identity = self._identity()
+            if [self.identity['pid'], self.identity['started']] != record['chrome']:
+                raise RuntimeError('The original Chrome process has ended.')
+            self.wire = Connection(self._connect_mac(self.identity['endpoint']), self._event)
+            pages = self.wire.call('Target.getTargets')['targetInfos']
+            owned = {p['targetId'] for p in pages if p.get('type') == 'page'
+                     and p.get('browserContextId') == record['context'] and p['targetId'] in record['tabs']}
+            target = record['target']
+            if target not in owned:
+                raise RuntimeError('The selected Chrome tab is no longer open.')
+            self.context = record['context']
+            self.owned.update(owned)
+            self.owned_pages.update(owned)
+            self.kept_target = self.initial_target = target
+            self.wire.call('Target.setDiscoverTargets', {'discover': True})
+            self.check_device()
+            self.ready = True
+
+    def verify_manual_profile(self, record):
+        """Check the directory in a disposable tab, never navigate the user's page."""
+        target = record['target']
+        if (self.wire.call('Browser.getWindowForTarget', {'targetId': target})['windowId']
+                != record['window']):
+            raise RuntimeError('The selected tab changed windows.')
+        probe = self._open_owned_tab(target, 'chrome://version/')['targetId']
+        try:
+            sid = self.wire.call('Target.attachToTarget', {'targetId': probe, 'flatten': True})['sessionId']
+            try:
+                deadline = time.monotonic() + 6
+                while time.monotonic() < deadline:
+                    info = self.wire.call('Target.getTargetInfo', {'targetId': probe})['targetInfo']
+                    if info.get('url') == 'chrome://version/' and info.get('browserContextId') == self.context:
+                        path = self.wire.call('Runtime.evaluate', {
+                            'expression': 'document.getElementById("profile_path")?.textContent || ""',
+                            'returnByValue': True}, sid)['result'].get('value')
+                        if path and Path(path).resolve() == self.data / self.profile:
+                            self.check_device()
+                            return
+                    time.sleep(.05)
+                raise RuntimeError('The selected manual window does not match the Chrome profile.')
+            finally:
+                self.wire.call('Target.detachFromTarget', {'sessionId': sid})
+        finally:
+            self.wire.call('Target.closeTarget', {'targetId': probe})
+
     def _start(self):
         with self.start_lock:
             self.check_device()
@@ -349,6 +404,8 @@ class ChromeSession:
                         self._retry_windows_cleanup()
                     self.check_device()
                     self.initial_target = target
+                    if self.window_request is not None:
+                        self.ledger.claim(self, *self.window_request)
                     self.ready = True
             except startup.ChromeProfileNotice:
                 # Nothing was sent. A later call can check Chrome again in this same session.
@@ -368,7 +425,14 @@ class ChromeSession:
     def _inventory(self, wire=None):
         infos = (wire or self.wire).call('Target.getTargets')['targetInfos']
         with self.lock:
-            targets = task_targets(infos, self.owned, self.seed_url, self.context)
+            if self.ledger is None:
+                targets = task_targets(infos, self.owned, self.seed_url, self.context)
+            else:
+                # A manual link from an agent page has the same openerId as a
+                # task popup. Never infer authorship from that field at cleanup.
+                if self.seed_url:
+                    self.owned.update(t['targetId'] for t in infos if t.get('url') == self.seed_url)
+                targets = [p for p in infos if p['targetId'] in self.owned]
             self.owned_pages.update(t['targetId'] for t in targets if t.get('type') == 'page')
             return targets
 
@@ -399,9 +463,13 @@ class ChromeSession:
             self.wire.call('Target.detachFromTarget', {'sessionId': session})
         deadline = time.monotonic() + 5
         while True:
-            target = next((t['targetId'] for t in self._inventory()
-                           if t.get('url') == marker and t.get('openerId') == parent), None)
+            infos = self.wire.call('Target.getTargets')['targetInfos']
+            target = next((t['targetId'] for t in infos if t.get('url') == marker
+                           and t.get('openerId') == parent and t.get('browserContextId') == self.context), None)
             if target:
+                with self.lock:
+                    self.owned.add(target)
+                    self.owned_pages.add(target)
                 break
             if time.monotonic() >= deadline:
                 raise RuntimeError('Chrome did not identify the new task tab.')
@@ -473,6 +541,7 @@ class ChromeSession:
         target = info.get('targetId') or params.get('targetId')
         with self.lock:
             if (method == 'Target.targetCreated' and info.get('type') == 'page'
+                    and (self.ledger is None or info.get('openerId') in self.dispatching.values())
                     and info.get('browserContextId') == self.context and info.get('openerId') in self.owned):
                 self.owned.add(target)
                 self.owned_pages.add(target)
@@ -486,6 +555,8 @@ class ChromeSession:
             clients = list(self.clients.items())
             for ws, sessions in clients:
                 if sid in sessions and method == 'Target.attachedToTarget':
+                    if self.ledger and info.get('type') == 'page' and target not in self.owned:
+                        continue
                     sessions[params['sessionId']] = target
                     self.owned.add(target)
                     if info.get('type') == 'page':
@@ -642,6 +713,8 @@ class ChromeSession:
             if method != 'Browser.getVersion':
                 windows = {self.wire.call('Browser.getWindowForTarget', {'targetId': t['targetId']})['windowId']
                            for t in self._command_targets() if t.get('type') == 'page'}
+                if self.ledger and method == 'Browser.setWindowBounds':
+                    windows.intersection_update({self.main_window})
                 if params.get('windowId') not in windows:
                     raise RuntimeError('Chrome window does not belong to this browser session.')
                 self.check_device()
@@ -658,6 +731,17 @@ class ChromeSession:
             params = {key: value for key, value in params.items() if key != 'nativeVirtualKeyCode'}
         if method == 'Page.bringToFront':
             return {}
+        if self.ledger and (method in ('Input.dispatchMouseEvent', 'Input.dispatchKeyEvent', 'Page.navigate')
+                            or method in ('Runtime.evaluate', 'Runtime.callFunctionOn')
+                            and (params.get('userGesture') or '.click(' in params.get('expression', ''))):
+            token = object()
+            with self.lock:
+                self.dispatching[token] = sessions.get(sid)
+            try:
+                return self.wire.call(method, params, sid, timeout=None)
+            finally:
+                with self.lock:
+                    self.dispatching.pop(token, None)
         # The native client owns the operation deadline. A resource download or
         # awaited script may legitimately exceed the transport's setup budget.
         return self.wire.call(method, params, sid, timeout=None)
@@ -846,7 +930,7 @@ class ChromeSession:
                 self._save_windows_cleanup()
             success = True
             wire = self.wire if self.wire and not self.wire.closed else cleanup_wire
-            if wire:
+            if wire and not self.detach_only:
                 try:
                     with consent_guard(self.data):
                         remaining = close_task_targets(wire, lambda: self._inventory(wire))
@@ -856,12 +940,18 @@ class ChromeSession:
                         success = not self.owned
                 except Exception:
                     success = False
-            if (self.owned or self.seed_url) and (wire is None or not success and wire.closed):
+            if not self.detach_only and (self.owned or self.seed_url) and (wire is None or not success and wire.closed):
                 try:
                     success = self._recover_windows_cleanup() if self.desktop else self._recover_mac_cleanup()
                 except Exception:
                     success = False
             if success:
+                if self.window_key:
+                    if self.release_on_close:
+                        self.ledger.checkpoint(self, target=self.kept_target, keep=True, release=True)
+                    else:
+                        self.ledger.discard(self)
+                    self.window_key = None
                 # The seed is gone even if a later local transport close needs another attempt.
                 self.owned.clear()
                 self.owned_pages.clear()

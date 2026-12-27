@@ -1,0 +1,274 @@
+"""Local Chrome window identity, exclusive writer and per-window deadlines.
+
+Persist process/window/target identities, not page contents, URLs or chat data.
+Window IDs are unique only within one Chrome process lifetime.
+"""
+import hashlib
+import json
+import math
+import os
+from contextlib import contextmanager
+from pathlib import Path
+import sqlite3
+import subprocess
+import sys
+import time
+import uuid
+
+
+def process(identity):
+    return [identity['pid'], identity['started']]
+
+
+def window_id(wire, target):
+    return wire.call('Browser.getWindowForTarget', {'targetId': target})['windowId']
+
+
+def visibility(relay, target, state):
+    relay.check_device()
+    if target not in relay.owned_pages or relay.closed or relay.disconnected:
+        raise RuntimeError('The requested tab is no longer available.')
+    wire = relay.wire
+    info = wire.call('Browser.getWindowForTarget', {'targetId': target})
+    window = info['windowId']
+    if window != relay.main_window:
+        raise RuntimeError('This tab is outside its original window.')
+    old = info['bounds']['windowState']
+    if state == 'normal' and old != 'minimized':
+        return old
+    if old != state:
+        relay.check_device()
+        wire.call('Browser.setWindowBounds', {'windowId': window, 'bounds': {'windowState': state}})
+    deadline = time.monotonic() + 3
+    while True:
+        info = wire.call('Browser.getWindowForTarget', {'targetId': target})
+        if info['windowId'] != window or relay.closed:
+            raise RuntimeError('Chrome window changed during the request.')
+        if info['bounds']['windowState'] == state:
+            return state
+        if time.monotonic() >= deadline:
+            raise RuntimeError('The requested Chrome window state is not confirmed.')
+        time.sleep(.05)
+
+
+def fingerprint(*parts):
+    return hashlib.sha256(json.dumps(parts).encode()).hexdigest()
+
+
+def _active(record):
+    if not record.get('writer'):
+        return False
+    import psutil
+    pid, start = record['host']
+    try:
+        return psutil.Process(pid).create_time() == start
+    except psutil.NoSuchProcess:
+        return False
+    except psutil.AccessDenied:
+        return True
+
+
+class Windows:
+    def __init__(self, root):
+        self.root = Path(root)
+
+    def lookup(self, name=None, *, owner=None, alias=None):
+        with self.transaction() as rows:
+            candidates = [(key, row) for key, row in rows.items()
+                          if row['kept'] and not _active(row)
+                          and (key == name if name else
+                               row['conversation'] == fingerprint(*owner[1:]) and row['alias'] == fingerprint(alias))]
+        if len(candidates) > 1:
+            raise ValueError('Several idle windows match. Use a session ID from list_windows.')
+        return candidates[0] if candidates else (None, None)
+
+    def inventory(self, data, *, manual=False):
+        if '.' in __package__:
+            from ..relay import Connection, connect, startup
+        else:
+            from relay import Connection, connect, startup
+        with self.transaction() as rows:
+            if not rows and not manual:
+                return []
+            identity = startup.endpoint_identity(data)
+            chrome = process(identity)
+            with connect(identity['endpoint'], origin=None, max_size=64 * 1024 * 1024) as ws:
+                wire = Connection(ws, lambda event: None)
+                try:
+                    pages = {p['targetId']: p for p in wire.call('Target.getTargets')['targetInfos']
+                             if p.get('type') == 'page'}
+                    result, claimed, owned = [], set(), set()
+                    for name, row in list(rows.items()):
+                        if row['chrome'] != chrome:
+                            continue
+                        target = row['target']
+                        claimed.add(row['window'])
+                        owned.update(row['tabs'])
+                        if target not in pages or pages[target].get('browserContextId') != row['context']:
+                            continue
+                        if not manual and not row['manual']:
+                            result.append(dict(session=name, target=target, profile=row['profile'],
+                                               state='active' if _active(row) else 'parked' if row['kept'] else 'interrupted',
+                                               progress=row['progress'], deadline=row['deadline'], window=row['window']))
+                    if manual:
+                        for target, page in pages.items():
+                            if target in owned:
+                                continue
+                            window = window_id(wire, target)
+                            if window not in claimed:
+                                result.append(dict(window=window, target=target, context=page.get('browserContextId'),
+                                                   chrome=chrome, tabs=[target]))
+                    return result
+                finally:
+                    wire.close()
+
+    @contextmanager
+    def transaction(self):
+        self.root.mkdir(mode=0o700, parents=True, exist_ok=True)
+        db = sqlite3.connect(self.root / 'windows.db', timeout=15)
+        try:
+            with db:
+                db.execute('BEGIN IMMEDIATE')
+                db.execute('CREATE TABLE IF NOT EXISTS windows (id TEXT PRIMARY KEY, data TEXT NOT NULL)')
+                rows = {key: json.loads(data) for key, data in db.execute('SELECT id, data FROM windows')}
+                before = {key: json.dumps(row) for key, row in rows.items()}
+                yield rows
+                for key in before.keys() - rows.keys():
+                    db.execute('DELETE FROM windows WHERE id=?', (key,))
+                for key, row in rows.items():
+                    data = json.dumps(row)
+                    if before.get(key) != data:
+                        db.execute('INSERT OR REPLACE INTO windows VALUES (?, ?)', (key, data))
+        finally:
+            db.close()
+
+    def claim(self, relay, name, owner, alias, *, expected=None, manual=False):
+        import psutil
+        target = relay.kept_target or relay.initial_target
+        key = process(relay.identity)
+        writer = uuid.uuid4().hex
+        with self.transaction() as rows:
+            window = window_id(relay.wire, target)
+            old = rows.get(name)
+            if old != expected or old and _active(old):
+                raise RuntimeError('Chrome window ownership changed.')
+            if old and (old['chrome'] != key or old['window'] != window or old['context'] != relay.context
+                        or old['profile_id'] != list(relay.profile_identity) or target not in old['tabs']):
+                raise RuntimeError('Chrome window no longer matches its saved identity.')
+            for other, row in rows.items():
+                if other != name and row['chrome'] == key and (
+                        row['window'] == window or target in row['tabs']):
+                    raise RuntimeError('The selected Chrome window or tab belongs to another task.')
+            rows[name] = dict(
+                chrome=key, window=window, context=relay.context, profile=relay.profile,
+                profile_id=list(relay.profile_identity), writer=writer, host=[os.getpid(), psutil.Process().create_time()],
+                task=fingerprint(*owner), conversation=fingerprint(*owner[1:]), alias=fingerprint(alias),
+                origin=old['origin'] if old else fingerprint(*owner), manual=manual,
+                tabs=sorted(relay.owned_pages), target=target,
+                deadline=old.get('deadline') if old else None, kept=bool(old and old['kept']),
+                progress=old['progress'] if old else 'open',
+            )
+        relay.main_window = window
+        relay.window_key = (name, writer)
+
+    def checkpoint(self, relay, *, target=None, progress=None, keep=False, release=False):
+        name, writer = relay.window_key
+        with self.transaction() as rows:
+            row = rows.get(name)
+            if not row or row['writer'] != writer:
+                raise RuntimeError('Chrome window lease changed.')
+            with relay.lock:
+                row['tabs'] = sorted(relay.owned_pages)
+            if target in row['tabs']:
+                row['target'] = target
+            if progress:
+                row['progress'] = progress
+            if keep:
+                row['kept'] = True
+            if release:
+                row['writer'] = None
+
+    def discard(self, relay):
+        name, writer = relay.window_key
+        with self.transaction() as rows:
+            if rows.get(name, {}).get('writer') == writer:
+                del rows[name]
+
+    def change_deadline(self, name, writer, operation, seconds, data):
+        if operation not in ('extend', 'set', 'cancel'):
+            raise ValueError('Use set, extend or cancel.')
+        if operation != 'cancel' and (type(seconds) not in (int, float)
+                                      or not math.isfinite(seconds) or seconds <= 0):
+            raise ValueError('Specify a positive duration in seconds.')
+        with self.transaction() as rows:
+            row = rows.get(name)
+            if not row or row['writer'] != writer or not row['kept']:
+                raise RuntimeError('Select a kept window without another active writer.')
+            old = row['deadline']
+            now = time.time()
+            if old is not None and old <= now:
+                raise RuntimeError('The previous deadline has already been reached.')
+            if operation == 'extend' and old is None:
+                raise ValueError('There is no countdown to extend.')
+            deadline = None if operation == 'cancel' else (old if operation == 'extend' else now) + seconds
+            row['deadline'] = deadline
+            if deadline is not None and old is None:
+                # A timed window can outlive a CLI turn or a gateway restart.
+                # The child rechecks the current deadline under the same lock.
+                subprocess.Popen(
+                    [sys.executable, '-I', '-B', str(Path(__file__).resolve()), str(self.root),
+                     str(data), name, str(row['window']), json.dumps(row['chrome'])],
+                    start_new_session=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL, close_fds=True,
+                )
+        return deadline
+
+    def remaining(self, name, window, chrome, close):
+        with self.transaction() as rows:
+            row = rows.get(name)
+            if (not row or row['window'] != window or row['chrome'] != chrome
+                    or row['deadline'] is None):
+                return None
+            remaining = row['deadline'] - time.time()
+            if remaining > 0:
+                return remaining
+            close(row)
+            del rows[name]
+            return None
+
+
+def close_physical(wire, window):
+    # Recheck the containing window immediately before closing each tab. No
+    # Browser.close, no front-window selection, no following a moved target.
+    def pages():
+        for item in wire.call('Target.getTargets')['targetInfos']:
+            if item['type'] == 'page' and window_id(wire, item['targetId']) == window:
+                yield item['targetId']
+
+    for target in list(pages()):
+        if window_id(wire, target) == window:
+            wire.call('Target.closeTarget', {'targetId': target})
+    end = time.monotonic() + 5
+    while any(pages()):
+        if time.monotonic() >= end:
+            raise RuntimeError('Window closure is not confirmed.')
+        time.sleep(.05)
+
+
+if __name__ == '__main__':
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    from relay import Connection, connect, startup
+
+    def expire(row):
+        identity = startup.endpoint_identity(Path(sys.argv[2]))
+        if process(identity) == row['chrome']:
+            with connect(identity['endpoint'], origin=None, max_size=64 * 1024 * 1024) as ws:
+                wire = Connection(ws, lambda event: None)
+                try:
+                    close_physical(wire, row['window'])
+                finally:
+                    wire.close()
+
+    ledger = Windows(sys.argv[1])
+    while (delay := ledger.remaining(sys.argv[3], int(sys.argv[4]), json.loads(sys.argv[5]), expire)) is not None:
+        time.sleep(min(delay, 2))

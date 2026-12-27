@@ -50,7 +50,7 @@ PROMPT = (
     'Langkah navigasi hanya menyertakan action dan url. Tunggu hasilnya. Tombol, laporan dan pencarian ditangani dalam panggilan berikutnya. '
     'Untuk menunggu bukti di tab aktif, kirim action=wait_for dan objek proof saja '
     '(origin, expect, opsional seconds dan account). Jangan sertakan target atau url. Pertahankan session bila bernama. '
-    'Hanya bila diminta menyimpan jendela agar tetap terbuka, panggil chrome_profiles action=keep_window '
+    'Jendela biasa ditutup otomatis saat tugas selesai. Bila diminta tetap terbuka atau menunggu langkah pengguna, panggil chrome_profiles action=keep_window '
     'pada sesi yang sama sebelum menjawab. Periksa hasilnya. Untuk jendela tersimpan, gunakan chrome_profiles '
     'action=list_windows lalu pakai ID session hasilnya untuk original_chrome action=inspect saat melanjutkan '
     'atau chrome_profiles action=close_window bila diminta menutup. '
@@ -472,16 +472,44 @@ def register_independent(ctx, provider, *, mode=None):
             with provider.lock:
                 choice, task = admitted(name, task_id, session_id)
                 if task is None:
-                    if not can_start_task(args):
+                    if choice.attachment and args['action'] != 'inspect':
+                        raise EngineError('inspect_window_first')
+                    if not can_start_task(args) and not choice.attachment:
                         raise EngineError('open_site_first')
                     python = runtime(ctx).python()
                     identity = Identity(
                         ctx.state.data_dir, session_id, name, choice.device, choice.profile.id
                     )
                     session = provider.allocate_independent(choice)
-                    task = provider.independent[name] = Task(
+                    task = Task(
                         identity, python, session, on_owner_stop=provider.release_stopped
                     )
+                    if choice.attachment:
+                        record = choice.attachment
+                        try:
+                            session.reconnect(record)
+                            task.engine.target = record['target']
+                            if not task.engine.resumable(record['target']):
+                                raise EngineError('window_not_resumable')
+                            manual = record['manual']
+                            session.ledger.claim(session, *session.window_request,
+                                                 expected=record if 'profile_id' in record else None,
+                                                 manual=manual)
+                            if manual and 'profile_id' not in record:
+                                session.verify_manual_profile(record)
+                            session.manual_window = session.detach_only = manual
+                            task._tabs.update(session.owned_pages)
+                            choice.attachment = None
+                        except Exception:
+                            session.detach_only = True
+                            task.stop()
+                            session.close()
+                            for key, candidate in provider._browser_sessions(name):
+                                if candidate is session:
+                                    provider.sessions.pop(key)
+                                    provider.independent_names.pop(key)
+                            raise
+                    provider.independent[name] = task
                 task.router.dialog_preferences = ctx.get_config('dialog_preferences') or {}
                 limit = ctx.get_config('site_wait_seconds')
                 if limit is not None:
@@ -526,6 +554,10 @@ def register_independent(ctx, provider, *, mode=None):
                 intent=args.get('intent'),
                 catalog=args.get('catalog'),
             )
+            relay = task.engine.relay
+            if provider.windows and relay.window_key:
+                provider.windows.checkpoint(relay, target=task.engine.target,
+                                            progress=args['action'] if result.get('success') else 'unconfirmed')
         except EngineError as error:
             result = dict(success=False, executor='independent', error=str(error))
             if str(error) == 'inspect_after_takeover':

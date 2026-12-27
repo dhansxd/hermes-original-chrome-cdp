@@ -57,6 +57,19 @@ class RelayTests(unittest.TestCase):
                          self.info('other-profile', 'owned', 'other-profile')]
         self.assertEqual({t['targetId'] for t in self.command('Target.getTargets')['targetInfos']}, {'owned', 'popup'})
 
+    def test_independent_opener_is_not_proof_of_agent_action(self):
+        self.session.ledger = object()
+        for name in ('manual-link', 'child'):
+            info = self.info(name, 'owned')
+            self.targets.append(info)
+            if name == 'child':
+                self.session.dispatching['action'] = 'owned'
+            self.session._event(dict(method='Target.targetCreated', params=dict(targetInfo=info)))
+        self.session.dispatching.clear()
+        self.assertEqual({t['targetId'] for t in self.session._inventory()}, {'owned', 'child'})
+        self.assertTrue(self.session.close())
+        self.assertEqual({t['targetId'] for t in self.targets}, {'manual', 'manual-link'})
+
     def test_new_tab_remains_owned_if_chrome_opens_it_in_another_window(self):
         upstream = self.wire.call.side_effect
 

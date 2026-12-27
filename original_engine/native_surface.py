@@ -24,8 +24,8 @@ def _frame(relay, target):
         raise ValueError
     info = relay.wire.call('Browser.getWindowForTarget', {'targetId': target}, timeout=1)
     bounds = info['bounds']
-    if bounds.get('windowState') == 'minimized':
-        raise ValueError
+    # Chrome reports the restored rectangle while minimized. Require the
+    # same unique AX match and stable observations as for a visible window.
     frame = tuple(bounds[k] for k in ('left', 'top', 'width', 'height'))
     if type(info['windowId']) is not int or any(type(v) is not int for v in frame) or min(frame[2:]) <= 0:
         raise ValueError
@@ -205,6 +205,15 @@ class NativeSurface:
                 self.status = self._observe(target, dict(identity))
             except Exception:
                 self.status = 'native_surface_unverified'
+            if self.status == 'native_surface_unverified' and getattr(relay, 'main_window', None) is not None:
+                try:
+                    info = relay.wire.call('Browser.getWindowForTarget', {'targetId': target}, timeout=1)
+                    if info['windowId'] == relay.main_window and info['bounds']['windowState'] == 'minimized':
+                        from .windows import visibility
+                        visibility(relay, target, 'normal')
+                        self.status = self._observe(target, dict(identity))
+                except Exception:
+                    self.status = 'native_surface_unverified'
             return self.status
         finally:
             self.lock.release()

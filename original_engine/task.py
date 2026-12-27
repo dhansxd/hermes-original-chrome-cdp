@@ -133,26 +133,23 @@ class Task:
             panel.close()
         return True
 
+    def can_detach(self):
+        with self._state:
+            return (self._phase == 'parked' and not self.lock.locked() and not self._viewer.locked()
+                    and self._private_binding is None and self.pending is None and self._handoff is None
+                    and self._handback is None and self._inspection_target is None and self.observation_end is None
+                    and self.router.outstanding is None and self.router.decisions.pending is None
+                    and not (self.panel and self.panel.live))
+
     def rotate_parked(self, previous, current):
         """Update a retained conversation after host commit. Never resume or transfer a pending action."""
         with self._state:
             if (
-                self._phase != 'parked'
+                not self.can_detach()
                 or self.identity.conversation != previous
                 or not isinstance(current, str)
                 or not current.strip()
                 or current == previous
-                or self.lock.locked()
-                or self._viewer.locked()
-                or self._private_binding is not None
-                or self.pending is not None
-                or self._handoff is not None
-                or self._handback is not None
-                or self._inspection_target is not None
-                or self.observation_end is not None
-                or self.router.outstanding is not None
-                or self.router.decisions.pending is not None
-                or (self.panel and self.panel.live)
             ):
                 return False
             identity = replace(self.identity, conversation=current)
@@ -161,11 +158,11 @@ class Task:
             self.identity = self.router.identity = self.router.decisions.identity = identity
             return True
 
-    def resume(self, conversation, reason, *, still_current=None):
+    def resume(self, conversation, reason, *, still_current=None, handover=False):
         # Never reacquire by tab order, window focus or an alias from a different owner.
         with self._state:
             if (
-                conversation != self.identity.conversation
+                (conversation != self.identity.conversation and not (handover and reason == 'parked'))
                 or reason not in ('parked', 'waiting', 'manual')
                 or self.phase != reason
             ):
@@ -185,6 +182,9 @@ class Task:
                 or (self._handback and self.engine.target != agent_target)
                 or (still_current and not still_current())
             ):
+                return False
+            previous = self.identity.conversation
+            if previous != conversation and not self.rotate_parked(previous, conversation):
                 return False
             self.engine.target = agent_target
             self._phase = 'active'

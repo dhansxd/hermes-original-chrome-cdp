@@ -293,6 +293,7 @@ _SURFACES = r"""((doc,identifyFrame=false)=>{
     const state={ready:doc.readyState,elements:doc.querySelectorAll('button,a,input').length};
     if(blocked)state.interruption='dialog_pending';
     else if(privateControls())state.interruption='private_or_verification';
+    else if(doc.title)state.title=doc.title;
     return state;
   };
   return {nodes,blocked,embedded,modalVeto,decisionFrame,title,referenced,heading,notices,front,center,point,

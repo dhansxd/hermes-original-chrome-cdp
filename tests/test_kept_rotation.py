@@ -1,4 +1,4 @@
-"""Retained independent windows only move on explicit, committed host lineage."""
+"""Automatic host rotation and explicit resumption of an idle window."""
 
 import sys
 import unittest
@@ -41,6 +41,35 @@ class RetainedRotation(unittest.TestCase):
 
     def rotate(self):
         self.provider.compacted(session_id='new', old_session_id='old', kind='summarize', reason='manual')
+
+    def select(self, available):
+        session = Mock(disconnected=False)
+        session.kept_window_exists.return_value = True
+        with patch.object(self.provider, '_browser_sessions', return_value=[('id', session)]), \
+             patch.object(self.provider, 'verify_at', return_value=self.choice.profile), \
+             patch.object(self.task.engine, 'resumable', return_value=available):
+            return self.provider.prepare_call(
+                'chrome_profiles', dict(action='select', profile='Default', session='window'),
+                'next', 'new', 'whatsapp', turn_id='another')
+
+    def test_failed_check_never_transfers_owner(self):
+        self.assertEqual(self.select(False)['action'], 'block')
+        self.unchanged()
+        self.assertTrue(self.choice.parked)
+
+    def test_explicit_idle_id_can_continue_across_channels(self):
+        self.assertEqual(self.select(True)['action'], 'modify')
+        self.assertEqual(self.choice.owner, ('next', 'new', 'whatsapp'))
+        self.assertEqual(self.task.identity.conversation, 'new')
+        self.assertFalse(self.choice.parked)
+        self.assertEqual(self.provider.prepare_call(
+            'chrome_profiles', dict(action='select', profile='Default', session='window'),
+            'other', 'other', 'telegram', turn_id='parallel')['action'], 'block')
+
+    def test_handover_cannot_inherit_pending_action(self):
+        self.task.router.outstanding = object()
+        self.assertEqual(self.select(True)['action'], 'block')
+        self.unchanged()
 
     def unchanged(self):
         self.assertEqual(self.task.identity.conversation, 'old')

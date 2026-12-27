@@ -18,6 +18,7 @@ from weakref import WeakSet
 from agent.browser_provider import BrowserProvider
 
 if __package__:
+    from .original_engine.windows import Windows, visibility, close_physical
     from .independent_tool import TOOL, admission_error, can_start_task, register_independent
     from .native_auth import auth_prompt
     from .relay import ChromeSession, DISCONNECTED
@@ -26,6 +27,7 @@ if __package__:
     from .profile_rules import ProfileRules
     from .windows_chrome import WindowsChrome
 else:
+    from original_engine.windows import Windows, visibility, close_physical
     from independent_tool import TOOL, admission_error, can_start_task, register_independent
     from native_auth import auth_prompt
     from relay import ChromeSession, DISCONNECTED
@@ -37,6 +39,7 @@ else:
 NAME = 'original-chrome-default'
 PROFILE_TOOL = 'chrome_profiles'
 WINDOW_ACTIONS = ('keep_window', 'list_windows', 'close_window', 'auth_prompt')
+INDEPENDENT_WINDOWS = ('minimize_window', 'restore_window', 'window_timer', 'list_manual_windows')
 SESSION_ID = re.compile(r'hc-[0-9a-f]{20}-[0-9a-f]{20}(?:-[0-9a-f]{12})?')
 
 
@@ -56,6 +59,7 @@ class SessionProfile:
     device: str = 'local'
     requested_target: str | None = None
     draft_directory: Path | None = None
+    attachment: dict | None = None
 
     def kept_window_info(self):
         info = {'session': self.browser_name, 'title': self.kept_title}
@@ -74,6 +78,7 @@ class ChromeProvider(BrowserProvider):
         self.get_setting, self.data = get_setting, data
         self.set_setting = set_setting
         self.cleanup_directory = cleanup_directory
+        self.windows = None
         self.sessions = {}
         self.independent = {}
         self.independent_names = {}
@@ -223,6 +228,9 @@ class ChromeProvider(BrowserProvider):
             raise RuntimeError('The task already has a browser writer.')
         identifier = uuid.uuid4().hex
         session = self._allocate(identifier, name, choice.device, choice)
+        if self.windows and choice.device == 'local':
+            session.ledger = self.windows
+            session.window_request = (name, choice.owner, choice.alias)
         session.cache_key = 'independent:' + identifier
         self.sessions[identifier] = session
         self.independent_names[identifier] = name
@@ -433,7 +441,7 @@ class ChromeProvider(BrowserProvider):
             kwargs['config'] = config
             if tool_name == TOOL and (error := admission_error(args)):
                 return {'action': 'block', 'message': error}
-        if tool_name == PROFILE_TOOL and args.get('action') in WINDOW_ACTIONS:
+        if tool_name == PROFILE_TOOL and args.get('action') in WINDOW_ACTIONS + INDEPENDENT_WINDOWS:
             if args['action'] == 'auth_prompt':
                 # Hermes supplies the turn to the pre-tool hook but not the profile handler.
                 return {'action': 'modify', 'args': {'_auth_turn_id': kwargs.get('turn_id', '')}}
@@ -456,19 +464,41 @@ class ChromeProvider(BrowserProvider):
                 browse = tool_name in {'browser_exec', TOOL}
                 selection = args.get('profile') if not browse and args.get('action') == 'select' else None
                 device = chrome_device or self.default_device()
-                base = self._resolve_choice(alias, owner, turn, named=bool(args.get('session')),
-                                            browse=browse, selection=selection, device=device)
+                saved = None
+                if (self.windows and tool_name == TOOL and args.get('session') and device == 'local'
+                        and alias not in self.profile_routes and isinstance(alias, str)
+                        and not any(c.owner == owner and c.turn_id == turn and c.alias == alias
+                                    for c in self.profile_choices.values())):
+                    base, saved = self.windows.lookup(alias if SESSION_ID.fullmatch(alias) else None,
+                                                      owner=owner, alias=alias)
+                if saved:
+                    if args.get('action') != 'inspect':
+                        raise ValueError('Inspect the retained window before taking another action.')
+                    profile = self.profile_at(device, saved['profile'])
+                    if list(profile.identity) != saved['profile_id']:
+                        raise ValueError('The profile of this Chrome window was replaced.')
+                    self.profile_choices[base] = SessionProfile(
+                        owner, profile, base, alias=alias, turn_id=turn, kept_title='Google Chrome',
+                        requested_target=saved['target'], attachment=saved)
+                    self.profile_routes[base] = base
+                else:
+                    base = self._resolve_choice(alias, owner, turn, named=bool(args.get('session')),
+                                                browse=browse, selection=selection, device=device)
                 existing = self.profile_choices.get(base)
                 resume = existing is not None and existing.parked
-                if resume and (existing.owner[1:] != owner[1:] or not session_id or existing.turn_id == turn):
-                    raise ValueError('The kept window requires its original Hermes conversation.')
+                handover = resume and existing.owner[1:] != owner[1:]
+                if resume and (not session_id or not task_id or (not handover and existing.turn_id == turn)
+                               or (handover and (alias != existing.browser_name or self.waiting.get(existing.owner[1])
+                                                or existing.writer != TOOL))
+                               or self.owners.get(existing.browser_name) != existing.owner):
+                    raise ValueError('Use the ID of an idle kept window from list_windows.')
                 if browse and existing and existing.writer not in (None, tool_name):
                     mode = 'independent' if existing.writer == TOOL else 'native'
                     raise ValueError('This Chrome task already has a different browser writer. '
                                      f'Current mode: {mode}. No action sent. Do not replay it.')
                 # No profile, writer, or relay for an operation that needs a page we do not own.
                 if tool_name == TOOL and not can_start_task(args) and (
-                        not existing or existing.browser_name not in self.independent
+                        not existing or (existing.browser_name not in self.independent and not existing.attachment)
                         or (resume and args['action'] == 'monitor')):
                     return {'action': 'block', 'message': 'open_site_first'}
                 if resume:
@@ -485,7 +515,7 @@ class ChromeProvider(BrowserProvider):
                 else:
                     result = prepare_call('browser_exec', args, task_id, session_id=session_id,
                                           provider_id=namespace, **kwargs)
-            except ValueError as error:
+            except (ValueError, OSError, RuntimeError) as error:
                 return {'action': 'block', 'message': str(error)}
             if result and result.get('action') == 'modify':
                 name = result['args']['session']
@@ -495,7 +525,9 @@ class ChromeProvider(BrowserProvider):
                 self.profile_routes[base] = base
                 if choice.finished or choice.switching:
                     return {'action': 'block', 'message': 'This browser session is finishing or changing Chrome profile.'}
-                choice.platform = get_session_env('HERMES_SESSION_PLATFORM', '')
+                platform = get_session_env('HERMES_SESSION_PLATFORM', '')
+                if not resume:
+                    choice.platform = platform
                 if browse:
                     try:
                         self.require_device(choice.device)
@@ -514,16 +546,17 @@ class ChromeProvider(BrowserProvider):
                         self.verify_at(choice.device, choice.profile)
                     except (OSError, ValueError, RuntimeError, KeyError) as error:
                         return {'action': 'block', 'message': str(error)}
-                    self.owners[choice.browser_name] = owner
                 if resume:
                     independent = self.independent.get(choice.browser_name)
                     if independent is not None:
                         try:
-                            resumed = independent.resume(session_id, 'parked')
+                            resumed = independent.resume(session_id, 'parked', handover=handover)
                         except (RuntimeError, OSError, ValueError):
                             resumed = False
                         if not resumed:
                             return {'action': 'block', 'message': 'The original Chrome target could not be resumed.'}
+                    self.owners[choice.browser_name] = owner
+                    choice.platform = platform
                     # A list or an earlier selection in this turn can have reserved
                     # this alias without opening a window. Release only that reservation.
                     for key, item in list(self.profile_choices.items()):
@@ -573,26 +606,61 @@ class ChromeProvider(BrowserProvider):
 
     def window_control(self, action, name, task_id, session_id, *, session_key='', turn_id='', target=None, account=None,
                        password_manager=None, choice_ref=None, focus=False, wait_for_prompt=False, wait_for_verification=False,
-                       verification_secret=None, verification_keychain=None):
+                       verification_secret=None, verification_keychain=None, timer=None, seconds=None):
         from gateway.session_context import get_session_env
         route = session_key or get_session_env('HERMES_SESSION_KEY', '') or session_id
         owner = (task_id, session_id, route)
         with self.lock:
             if self.unloading or not task_id or not session_id:
                 raise RuntimeError('Chrome window controls require the calling Hermes conversation.')
+            if action == 'list_manual_windows':
+                self.require_device('local')
+                if not self.windows:
+                    raise RuntimeError('Manual window selection needs independent mode.')
+                return {'success': True, 'tabs': [dict(window=r['window'], target=r['target'])
+                                                  for r in self.windows.inventory(self.data, manual=True)]}
             if action == 'list_windows':
                 windows = [{**choice.kept_window_info(), 'alias': choice.alias,
                             'state': 'parked' if choice.parked else 'active'}
                            for choice in self.profile_choices.values() if choice.kept_title is not None
-                           and not choice.finished and choice.owner[1:] == owner[1:]
+                           and not choice.finished
                            and any(session.kept_window_exists() for _, session in self._browser_sessions(choice.browser_name))]
+                if self.windows and self.default_device() == 'local':
+                    current = {w['session']: w for w in windows}
+                    for row in self.windows.inventory(self.data):
+                        current.setdefault(row['session'], {}).update(row)
+                    windows = list(current.values())
                 return {'success': True, 'status': 'ok', 'windows': windows}
-            active = action in ('keep_window', 'auth_prompt')
+            active = action in ('keep_window', 'auth_prompt', 'minimize_window', 'restore_window', 'window_timer')
             if active and name is None:
                 name = 'default'
             if not isinstance(name, str) or not name:
                 raise ValueError('Pass the session of the Chrome window.')
             choice = self.profile_choices.get(self.profile_routes.get(name))
+            if (self.windows and choice is None and SESSION_ID.fullmatch(name)
+                    and action in ('window_timer', 'close_window')):
+                self.require_device('local')
+                _, saved = self.windows.lookup(name)
+                if not saved:
+                    raise ValueError('No idle kept window with this ID.')
+                if action == 'window_timer':
+                    deadline = self.windows.change_deadline(name, saved['writer'], timer, seconds, self.data)
+                    return {'success': True, 'session': name, 'deadline': deadline}
+                profile = self.profile_at('local', saved['profile'])
+                session = ChromeSession(self.data, profile.id, profile_identity=profile.identity,
+                                        check_device=live_profile(profile, self.data))
+                try:
+                    session.reconnect(saved)
+                    session.ledger = self.windows
+                    self.windows.claim(session, name, owner, name, expected=saved, manual=saved['manual'])
+                    session.detach_only = False
+                    if saved['manual']:
+                        close_physical(session.wire, session.main_window)
+                finally:
+                    closed = session.close()
+                if not closed:
+                    raise RuntimeError('Chrome window cleanup is not confirmed.')
+                return {'success': True, 'session': name, 'state': 'closed'}
             if choice is None and active:
                 matches = [item for item in self.profile_choices.values()
                            if item.alias == name and item.owner == owner and item.browser_name in self.owners
@@ -651,8 +719,25 @@ class ChromeProvider(BrowserProvider):
                                    focus=focus, wait_for_prompt=wait_for_prompt, wait_for_verification=wait_for_verification,
                                    verification_secret=verification_secret,
                                    verification_keychain=verification_keychain)
+        if action in ('minimize_window', 'restore_window'):
+            tab = target or (task.engine.target if task else None) or session.owned_window()[0]
+            with task.writer(read=True) if task else nullcontext():
+                state = visibility(session, tab, 'minimized' if action == 'minimize_window' else 'normal')
+            return {'success': True, 'session': name, 'state': state, 'target': tab}
+        if action == 'window_timer':
+            if not self.windows or not session.window_key:
+                raise RuntimeError('Open and keep the window before setting a countdown.')
+            deadline = self.windows.change_deadline(*session.window_key, timer, seconds, self.data)
+            return {'success': True, 'session': name, 'deadline': deadline}
         if action == 'close_window':
-            if choice.kept_title is None:
+            sessions = self._browser_sessions(name)
+            if self.windows and len(sessions) == 1 and sessions[0][1].manual_window:
+                session = sessions[0][1]
+                session.check_device()
+                close_physical(session.wire, session.main_window)
+                session.ledger.discard(session)
+                session.window_key = None
+            elif choice.kept_title is None:
                 raise ValueError('Only a kept Chrome window can be closed with this action.')
             self.finish(session_name=name, interrupted=True)
             with self.lock:
@@ -679,7 +764,9 @@ class ChromeProvider(BrowserProvider):
             session.kept_target = target
             choice.kept_title = title
             choice.requested_target = requested_target
-            return {'success': True, 'status': 'ok', 'state': 'kept', **choice.kept_window_info()}
+        if self.windows and session.window_key:
+            self.windows.checkpoint(session, target=target, keep=True)
+        return {'success': True, 'status': 'ok', 'state': 'kept', **choice.kept_window_info()}
 
     def child_started(self, parent_session_id='', child_session_id='', child_role='', **kwargs):
         if parent_session_id and child_session_id:
@@ -695,8 +782,9 @@ class ChromeProvider(BrowserProvider):
         base = args.get('session')
         rule_change = None
         try:
-            if args.get('action') in WINDOW_ACTIONS:
+            if args.get('action') in WINDOW_ACTIONS + INDEPENDENT_WINDOWS:
                 return self.window_control(args['action'], base, task_id, session_id,
+                                           timer=args.get('timer'), seconds=args.get('seconds'),
                                            turn_id=kwargs.get('turn_id', args.get('_auth_turn_id', '')),
                                            session_key=kwargs.get('session_key', ''), target=args.get('target'),
                                            account=args.get('account'), password_manager=args.get('password_manager'),
@@ -731,6 +819,18 @@ class ChromeProvider(BrowserProvider):
                 self.require_device(device)
                 self.require_device(choice.device)
                 namespace = self.rule_namespace(choice)
+                if action == 'attach_window' and self.windows:
+                    self.require_device('local')
+                    if choice.browser_name in self.owners or choice.attachment:
+                        raise RuntimeError('Use a fresh task for the requested manual window.')
+                    matches = [r for r in self.windows.inventory(self.data, manual=True)
+                               if r['target'] == args.get('target')]
+                    if len(matches) != 1:
+                        raise ValueError('Specify the requested tab from list_manual_windows.')
+                    choice.profile = self.profile_at(device, args['profile']) if args.get('profile') else self.choose_profile(choice)
+                    choice.attachment = dict(matches[0], manual=True)
+                    choice.browser_name = base
+                    return {'success': True, 'session': base, 'next_action': 'inspect'}
                 if action == 'list':
                     profiles = self.profile_list(device)
                     rule, source = self.rules.resolve(namespace, choice.owner, choice.alias,
@@ -949,6 +1049,11 @@ class ChromeProvider(BrowserProvider):
                     task = self.independent.get(choice.browser_name)
                     if task is None or task.hold('parked', target=choice.requested_target):
                         choice.parked = True
+                        if self.windows and task and task.engine.relay.window_key and task.can_detach():
+                            relay = task.engine.relay
+                            relay.detach_only = True
+                            relay.release_on_close = True
+                            turns.append((base, choice.turn_id))
                     else:
                         turns.append((base, choice.turn_id))
                 else:
@@ -1070,6 +1175,8 @@ def register(ctx):
     ctx.register_browser_provider(provider)
     root = Path(__file__).parent
     mode = ctx.get_config('execution_mode') or 'native'
+    if mode == 'independent':
+        provider.windows = Windows(ctx.state.data_dir / 'chrome-windows')
     if hasattr(ctx, 'register_skill'):
         if mode == 'independent':
             # Main may defer every browser tool. Its skill gates see only the direct names.
@@ -1221,9 +1328,18 @@ def register(ctx):
             'only on request. Switching a profile closes its active session. Never switch on failure. '
             'Use original_chrome for independent site actions, including private_input for an empty '
             'field on HTTPS. Never send secret values in tool arguments. Keep the same session alias. '
-            'Use keep_window only on request. Resume a session from list_windows in the same conversation '
-            'with original_chrome inspect, or pass its ID to close_window when asked.'
+            'Keep a window on request or when awaiting a user step with keep_window; no implicit timer. '
+            'Use window_timer after keep_window to set, extend or cancel a countdown on just that window. '
+            'Use minimize_window or restore_window as needed. Ordinary windows close at task end. '
+            'For a requested continuation across chats, list_windows then original_chrome inspect '
+            'with the parked session ID. close_window closes that retained session on request. '
+            'Only on explicit request to work in a personal window: list_manual_windows, then attach_window '
+            'with the chosen target and profile, then inspect. Ask if ambiguous. Detach by default.'
         )
+        fields = profile_schema['parameters']['properties']
+        fields['action']['enum'].extend([*INDEPENDENT_WINDOWS, 'attach_window'])
+        fields['timer'] = {'type': 'string', 'enum': ['set', 'extend', 'cancel']}
+        fields['seconds'] = {'type': 'number', 'description': 'Positive duration for set or extend, from now or existing deadline respectively.'}
         profile_schema['parameters']['properties']['session']['description'] = (
             'Use the same alias in chrome_profiles and original_chrome. Default: default.'
         )

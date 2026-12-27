@@ -57,6 +57,11 @@ class Surface(unittest.TestCase):
     def probe(self):
         return self.observer.check('tab')
 
+    def test_minimized_matching_window_remains_usable(self):
+        self.frame['bounds']['windowState'] = 'minimized'
+        self.assertIsNone(self.probe())
+        self.assertTrue(all(c.args[0] == 'Browser.getWindowForTarget' for c in self.relay.wire.call.call_args_list))
+
     def test_only_structural_attributes_of_own_window(self):
         self.assertIsNone(self.probe())
         self.assertEqual({call.args[0] for call in self.ax.children.call_args_list}, {'root', 'group'})
