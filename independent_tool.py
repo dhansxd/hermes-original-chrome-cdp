@@ -46,6 +46,8 @@ PROMPT = (
     'Jika alat terdaftar langsung, gunakan original_chrome. Jika tidak tersedia, berhenti dan laporkan. '
     'Salin URL asli secara persis, jangan gunakan alamat contoh. Gunakan action=new_tab jika diminta tab lain. '
     'Langkah navigasi hanya menyertakan action dan url. Tunggu hasilnya. Tombol, laporan dan pencarian ditangani dalam panggilan berikutnya. '
+    'Untuk menunggu bukti di tab aktif, kirim action=wait_for dan objek proof saja '
+    '(origin, expect, opsional seconds dan account). Jangan sertakan target atau url. Pertahankan session bila bernama. '
     'Hanya bila diminta menyimpan jendela agar tetap terbuka, panggil chrome_profiles action=keep_window '
     'pada sesi yang sama sebelum menjawab. Periksa hasilnya. Untuk jendela tersimpan, gunakan chrome_profiles '
     'action=list_windows lalu pakai ID session hasilnya untuk original_chrome action=inspect saat melanjutkan '
