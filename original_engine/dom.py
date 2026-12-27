@@ -54,7 +54,8 @@ DOM = with_surfaces(r"""(spec => {
     if(layers.privateControls())return status('private_or_verification');
     const email=spec.trigger==='empty_email';
     const controls=email
-      ? layers.across('input[type=email][autocomplete~=username i]').filter(layers.visible)
+      ? layers.across('input').filter(n=>layers.visible(n) && (n.type==='email' ||
+          (n.type==='text' && (n.inputMode==='email' || /\bemail\b/i.test(n.getAttribute('aria-label')||'')))))
       : layers.across('button').filter(n=>layers.visible(n) && n.textContent.trim()==='Sign in with a passkey');
     if(!controls.length)return status('no_control');
     if(controls.length!==1)return status('ambiguous_control');
