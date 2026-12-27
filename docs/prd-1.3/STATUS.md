@@ -1,6 +1,6 @@
 # PRD 1.3 · Development gates
 
-Checked = scope of task delivered, not full live scenario coverage. Gates are separate. G0/G1 development checks passed. G3 V11–V24 passed in isolation. G2 and G4 partial. V35 fails on spent Mini App launch data in regular Chrome, not in the new Desktop sample; see [G4](G4.md). G5 NO-GO · G6 withheld. See [47 cases](VERIFICATION.md) and [release decision](G5.md). No daily activation.
+Checked = scope of task delivered, not full live scenario coverage. Gates are separate. G0/G1 development checks passed. G3 V11–V24 passed in isolation. G2 and G4 partial. V35 fails on launch data in [regular Chrome](G4.md) and on the [Android WebView connection error](G5.md#pengujian-agen--prd-131). G5 NO-GO · G6 withheld. See [47 cases](VERIFICATION.md) and [release decision](G5.md). No daily activation.
 
 - [x] **T01** Rekonsiliasi revisi · [G0](G0.md)
 - [x] **T02** Inventaris data dan jadwal · [G0](G0.md)
@@ -30,7 +30,7 @@ Checked = scope of task delivered, not full live scenario coverage. Gates are se
 - [x] **T26** Penyimpanan lokal · [G4](G4.md)
 - [ ] **T27** Login dan pendaftaran · [akun di formulir](G4.md#identitas-akun-pada-login-dan-pendaftaran), [login ulang Google](G4.md#login-ulang-dengan-isian-google-password-manager), [bukti parsial](G4.md#situs-selesai-lebih-dahulu)
 - [ ] **T28** OTP, dialog macOS dan CAPTCHA · [identitas OTP](G4.md#akun-otp-dan-nama-kolom-saat-menunggu), [akun OTP](G4.md#memastikan-akun-sebelum-isian-otp), [bukti parsial OTP](G4.md#verifikasi-di-halaman-dan-bingkai), [tenggat pengiriman](G4.md#jeda-sebelum-pengiriman-nilai-ke-chrome)
-- [ ] **T29** Telegram Mini App · [akses dari panel](G4.md#formulir-privat-di-panel), [akses terlambat](G4.md#akses-mini-app-saat-respons-terlambat), [panel di HP](G4.md#panel-lima-tab-di-telegram-hp)
+- [ ] **T29** Telegram Mini App · [Batal di Android](G5.md#pengujian-agen--prd-131), [akses dari panel](G4.md#formulir-privat-di-panel), [akses terlambat](G4.md#akses-mini-app-saat-respons-terlambat), [panel di HP](G4.md#panel-lima-tab-di-telegram-hp)
 - [x] **T30** Desktop dan CLI · [G4](G4.md)
 - [x] **T31** Resume tanpa perintah lanjutan · [G4](G4.md)
 - [x] **T32** Secret generik · [G4](G4.md)
@@ -39,7 +39,7 @@ Checked = scope of task delivered, not full live scenario coverage. Gates are se
 - [ ] **T35** Audit integrasi privasi · [bukti parsial](G5.md)
 - [ ] **T42** Popup lintas permukaan dan provider · [jendela bertumpuk dan restart](G4.md#tawaran-google-saat-jendela-bertumpuk-dan-setelah-restart), [Google Save dan Update](G4.md#simpan-dan-perbarui-di-google-password-manager), [interupsi sebelum Perbarui](G4.md#perubahan-saat-chrome-menawarkan-penyimpanan), [dialog di luar pilihan](G4.md#dialog-yang-tetap-terlihat-meski-dikecualikan)
 - [x] **T43** Jeda nonblokir dan kontrol tugas · [G4](G4.md)
-- [ ] **T44** Tampilan langsung dan daftar tab · [fase privat](G4.md#formulir-privat-di-panel), [umur pratinjau](G4.md#umur-pratinjau-saat-layar-berhenti), [pemeriksaan profil dan Stop](G4.md#stop-saat-status-panel-memeriksa-profil), [bukti parsial](G4.md)
+- [ ] **T44** Tampilan langsung dan daftar tab · [status privat di Android](G5.md#pengujian-agen--prd-131), [fase privat](G4.md#formulir-privat-di-panel), [umur pratinjau](G4.md#umur-pratinjau-saat-layar-berhenti), [pemeriksaan profil dan Stop](G4.md#stop-saat-status-panel-memeriksa-profil), [bukti parsial](G4.md)
 - [ ] **T45** Take Over dan pengembalian kendali · [sambung ulang saat menunggu](G4.md#stop-setelah-tersambung-kembali-saat-langkah-belum-selesai), [Stop saat menunggu](G4.md#stop-saat-menunggu-langkah-ambil-alih), [bukti parsial](G4.md#ketuk-langsung-dari-pratinjau), [IANA](G5.md#ketukan-pada-situs-publik), [lintas tab](G4.md#membuktikan-ulang-tab-yang-digulir)
 - [x] **T36** Matriks kompatibilitas · [G5](G5.md)
 - [x] **T37** Latihan migrasi dan rollback · [G5](G5.md)
