@@ -98,11 +98,14 @@ _oc_fields = [('password', label) for label in (
 
 def _oc_summary(state):
     indices = state.pop('private_fields', None)
+    reason = state.pop('private_form', None)
     if state.get('interruption') == 'private_or_verification' and isinstance(indices, list):
         found = {n for n in indices if type(n) is int and 0 <= n < len(_oc_fields)}
         state['private_fields'] = [
             dict(kind=kind, field=label) for i, (kind, label) in enumerate(_oc_fields) if i in found
         ]
+        if not found and reason in ('post_required', 'wrong_origin'):
+            state['private_form'] = reason
     return state
 
 def _oc_step(request):

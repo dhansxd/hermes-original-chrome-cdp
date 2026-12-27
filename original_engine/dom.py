@@ -21,8 +21,14 @@ DOM = with_surfaces(r"""(spec => {
       if(n.matches(':disabled,[readonly]')||layers.inside(n,'[aria-disabled=true]'))return;
       if(kind==='otp'? !otp||!['text','tel','password'].includes(n.type) : otp||n.type!=='password')return;
       const r=n.getBoundingClientRect();
-      if(r.width&&r.height&&document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)===n)
-        state.private_fields.push(index);
+      if(!r.width||!r.height||document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)!==n)return;
+      // Mirror the existing private form contract. A missing HTML method
+      // defaults to GET even if a page normally handles submission in JS.
+      if(n.form&&n.form.method!=='post'){state.private_form='post_required';return;}
+      if(n.form&&URL.parse(n.form.action,location.href)?.origin!==location.origin){
+        state.private_form='wrong_origin';return;
+      }
+      state.private_fields.push(index);
     });
     return state;
   }

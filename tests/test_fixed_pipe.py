@@ -33,6 +33,14 @@ class PublicFieldNames(unittest.TestCase):
         self.assertNotIn('private_fields', self.summary(dict(
             interruption='private_or_verification', private_fields='Password')))
 
+    def test_method_or_origin_failure_is_not_a_field_hint(self):
+        for reason in ('post_required', 'wrong_origin', 'arbitrary text'):
+            state = self.summary(dict(interruption='private_or_verification', private_fields=[], private_form=reason))
+            self.assertEqual(state['private_fields'], [])
+            self.assertEqual(state.get('private_form'), reason if reason != 'arbitrary text' else None)
+        self.assertNotIn('private_form', self.summary(dict(
+            interruption='private_or_verification', private_fields=[0], private_form='post_required')))
+
 
 class FixedPipe(unittest.TestCase):
     def setUp(self):
