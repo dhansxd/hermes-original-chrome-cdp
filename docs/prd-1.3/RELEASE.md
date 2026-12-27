@@ -1,6 +1,8 @@
 # Original Chrome 1.3 · berkas peninjauan G5
 
-## PRD 1.3.1 · kandidat terpasang di profil uji
+## PRD 1.3.1 · pemeriksaan historis kandidat aaf201d di profil uji
+
+Untuk revisi sesudah aaf201d, termasuk tombol Telegram, Jeda dan Stop, lihat [hasil per revisi](G5.md#pengujian-agen--prd-131). Pemeriksaan berkas di bawah tidak berlaku otomatis pada revisi berikutnya.
 
 **TAHAN.** H3 Main `d790f951`, plugin `aaf201deb71d1b25f117cbe758ee674139533115`, pohon `e0f8f288c556ae0ff4502e449e952345da87ebd3`. Dibanding GitHub `b445451`: +254, 23 berubah, 0 dihapus. Dibanding instalasi beku `f923cc99`: +250, 20 berubah, 0 dihapus. Sejak `0132a8a`, satu-satunya perubahan Python adalah petunjuk pemakaian jendela, katalog dan bukti tunggu pada alat mandiri. Tidak mengubah atau menguji ulang dialog macOS.
 

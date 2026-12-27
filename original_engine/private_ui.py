@@ -422,8 +422,8 @@ _PANEL = """if(d.panel){
     unconfirmed:'Hasil belum terverifikasi'};
  const pollDelay=1200;
  let busy=null, stopAfter=0, polling=false, ended=false, notice='', snapshot='', viewEpoch=0;
- const expired='Akses panel berakhir. Buka lagi tautan status jika tugas masih berjalan.';
- const offline='Koneksi terputus. Buka kembali tautan status jika tugas dijeda.';
+ const expired='Akses panel berakhir. Jika tugas masih berjalan, buka lagi panel dari pesan tugas.';
+ const offline='Koneksi terputus. Jika tugas dijeda, buka lagi panel dari pesan tugas.';
  let recoverUntil=0, recoveryTimer=0, expiryTimer=0;
  const figure=document.createElement('figure'), caption=document.createElement('figcaption'),
    canvas=document.createElement('canvas'), note=document.createElement('p');
@@ -738,7 +738,7 @@ _PANEL = """if(d.panel){
      if(r.connected&&selected)row(r.takeover?'Tab kendali':'Pilihan',(selected.child?'Popup ':'Tab ')+selected.slot);
      if(d.live&&r.changed)row('Perubahan terakhir',(r.followed?'Halaman baru di Tab ':'Tampilan Tab ')+r.change_slot);
      scope.textContent=!r.connected?'Sasaran terputus. Tugas tidak dialihkan ke tab lain.':
-       r.attention==='form_ready'?'Gunakan formulir yang sama dengan tautan di DM. Jangan kirim nilai ke chat.':
+       r.attention==='form_ready'?'Formulir ini juga tersedia lewat tombol di DM. Jangan kirim nilai ke chat.':
        r.attention==='form_open'?'Lanjutkan di formulir privat yang sudah dibuka.':
        r.attention==='form_processing'?'Tunggu hasilnya. Tidak perlu mengirim ulang.':
        r.selection_lost?'Tab pilihan ditutup. Pilih tab lain untuk melihat status.':
@@ -760,7 +760,7 @@ _PANEL = """if(d.panel){
          r.phase==='paused'?'resume':'pause',{revision:r.revision},'primary');
      }
      button('Hentikan tugas','stop',{revision:r.revision},'danger');
-   }catch{if(updating===viewEpoch)finish('Koneksi terputus atau tugas selesai. Buka lagi tautan status jika tugas dijeda.')}
+   }catch{if(updating===viewEpoch)finish('Koneksi terputus atau tugas selesai. Jika tugas dijeda, buka lagi panel dari pesan tugas.')}
    finally{if(updating===viewEpoch)polling=false}
  }
  visibility=()=>{
