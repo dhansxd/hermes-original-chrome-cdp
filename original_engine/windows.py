@@ -147,9 +147,20 @@ class Windows:
                     pages = {p['targetId']: p for p in wire.call('Target.getTargets')['targetInfos']
                              if p.get('type') == 'page'}
                     result, claimed, owned = [], set(), set()
+                    live_windows = None
                     for name, row in list(rows.items()):
                         if row['chrome'] != chrome:
                             continue
+                        # A kept window can be closed between turns. Never retire
+                        # interrupted work or a timer on a window with manual tabs.
+                        if (row['kept'] and not row['writer'] and not row.get('interrupted')
+                                and not row['manual'] and row.get('operation') != 'private'
+                                and pages.keys().isdisjoint(row['tabs'])):
+                            if live_windows is None:
+                                live_windows = {window_id(wire, page) for page in pages}
+                            if row['window'] not in live_windows:
+                                del rows[name]
+                                continue
                         target = row['target']
                         claimed.add(row['window'])
                         owned.update(row['tabs'])
@@ -325,16 +336,25 @@ class Windows:
 def close_physical(wire, window):
     # Recheck the containing window immediately before closing each tab. No
     # Browser.close, no front-window selection, no following a moved target.
-    def pages():
-        for item in wire.call('Target.getTargets')['targetInfos']:
-            if item['type'] == 'page' and window_id(wire, item['targetId']) == window:
-                yield item['targetId']
+    def targets():
+        return [p['targetId'] for p in wire.call('Target.getTargets')['targetInfos'] if p['type'] == 'page']
 
-    for target in list(pages()):
-        if window_id(wire, target) == window:
+    def belongs(target):
+        try:
+            return window_id(wire, target) == window
+        except RuntimeError:
+            # Chrome may destroy a listed page before the window lookup.
+            # Confirm disappearance by ID; never repeat the close command.
+            if target in targets():
+                raise
+            return False
+
+    selected = [target for target in targets() if belongs(target)]
+    for target in selected:
+        if belongs(target):
             wire.call('Target.closeTarget', {'targetId': target})
     end = time.monotonic() + 5
-    while any(pages()):
+    while any(belongs(target) for target in targets()):
         if time.monotonic() >= end:
             raise RuntimeError('Window closure is not confirmed.')
         time.sleep(.05)

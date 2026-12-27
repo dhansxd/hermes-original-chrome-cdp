@@ -156,6 +156,28 @@ class WindowState(unittest.TestCase):
         self.assertEqual([row['state'] for row in result], ['parked'])
         self.wire.close.assert_called_once()
 
+    def test_inventory_retires_only_an_absent_idle_window(self):
+        self.book.checkpoint(self.relay, keep=True, release=True)
+        with self.book.transaction() as rows:
+            rows['first']['deadline'] = 1
+            rows['working'] = dict(rows['first'], writer='busy', window=10)
+            rows['pending'] = dict(rows['first'], interrupted=True, window=11)
+        def inventory(method, params=None):
+            if method == 'Target.getTargets':
+                return dict(targetInfos=[dict(type='page', targetId=live)])
+            self.assertEqual(method, 'Browser.getWindowForTarget')
+            return dict(windowId=7 if params['targetId'] == 'human' else 8)
+
+        self.wire.call.side_effect = inventory
+        with patch('relay.startup.endpoint_identity', return_value=self.relay.identity), patch('relay.consent_guard'):
+            live = 'human'
+            self.assertEqual(self.book.inventory(self.book.root, current=self.relay), [])
+            self.assertIsNotNone(self.book.lookup('first')[1])
+            live = 'other'
+            self.assertEqual(self.book.inventory(self.book.root, current=self.relay), [])
+        with self.book.transaction() as rows:
+            self.assertEqual(set(rows), {'working', 'pending'})
+
     @patch('original_engine.windows.subprocess.Popen')
     @patch('original_engine.windows.time.time', return_value=50)
     def test_optional_deadlines_are_per_window_and_rechecked(self, now, spawn):
@@ -197,6 +219,21 @@ class WindowState(unittest.TestCase):
         self.wire.call.side_effect = command
         close_physical(self.wire, 7)
         self.assertEqual(tabs, {'other': 8, 'moved': 9})
+
+    def test_countdown_confirms_destroyed_target_without_closing_twice(self):
+        listed = dict(targetInfos=[dict(type='page', targetId='agent')])
+        window = dict(windowId=7)
+        self.wire.call.side_effect = [listed, window, window, {}, listed,
+                                     RuntimeError('No window for target'), dict(targetInfos=[])]
+        close_physical(self.wire, 7)
+        self.assertEqual([a.args[0] for a in self.wire.call.call_args_list].count('Target.closeTarget'), 1)
+
+    def test_window_read_error_is_not_evidence_of_closure(self):
+        listed = dict(targetInfos=[dict(type='page', targetId='agent')])
+        self.wire.call.side_effect = [listed, RuntimeError('window lookup failed'), listed]
+        with self.assertRaisesRegex(RuntimeError, 'window lookup failed'):
+            close_physical(self.wire, 7)
+        self.assertNotIn('Target.closeTarget', [a.args[0] for a in self.wire.call.call_args_list])
 
     def test_visibility_requires_original_window_and_observed_result(self):
         self.wire.reset_mock()
