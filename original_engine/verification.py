@@ -1,5 +1,7 @@
 """Read-only evidence for the independent Harness. No challenge contents or field values."""
 
+import time
+
 if '.' in __package__:
     from ..chrome_captcha import captcha_status
 else:
@@ -11,15 +13,25 @@ else:
 _WIDGETS = r"""(() => {
   const forms = [...document.forms], rows = [];
   const wrapper = '.g-recaptcha,.h-captcha,.cf-turnstile,[data-captcha]';
-  for (const n of document.querySelectorAll(wrapper+',iframe')) {
+  const control='input[type=checkbox],[role=checkbox],button,[role=button]';
+  const challenge='input:is([type=text],[type=number],:not([type]))[name*="captcha" i],img[alt*="captcha" i]';
+  const visible=n=>{
     if (n.closest('[hidden],[aria-hidden="true"]') ||
-        !n.checkVisibility({opacityProperty:true,visibilityProperty:true})) continue;
+        !n.checkVisibility({opacityProperty:true,visibilityProperty:true,contentVisibilityAuto:true})) return false;
     const r = n.getBoundingClientRect();
-    if (!r.width || !r.height || r.bottom<=0 || r.right<=0 ||
-        r.top>=innerHeight || r.left>=innerWidth) continue;
+    return r.width>0 && r.height>0 && r.bottom>0 && r.right>0 &&
+        r.top<innerHeight && r.left<innerWidth;
+  };
+  const parts='iframe,'+control+','+challenge;
+  for (const n of document.querySelectorAll(wrapper+','+parts)) {
+    if (!visible(n)) continue;
     const box = n.closest(wrapper);
     const frame = n.localName==='iframe';
-    if (!frame && n.querySelector('iframe')) continue;
+    if (box===n && [...n.querySelectorAll(parts+','+wrapper)].some(visible)) continue;
+    if (!box && n.matches(control)) {
+      const label=n.getAttribute('aria-label') || n.labels?.[0]?.textContent || n.textContent;
+      if (!/captcha|not a robot|bukan robot|verify you are human|saya manusia/i.test(label)) continue;
+    }
     const url = frame && URL.parse(n.src, document.baseURI);
     const host = url && url.hostname;
     let provider = 'unknown';
@@ -28,36 +40,86 @@ _WIDGETS = r"""(() => {
     else if (box?.matches('.h-captcha') || (host && /(^|\.)hcaptcha\.com$/.test(host))) provider='hcaptcha';
     else if (box?.matches('.cf-turnstile') || (host==='challenges.cloudflare.com'
         && url.pathname.includes('/turnstile/'))) provider='turnstile';
-    else if (!box && !/captcha|turnstile/i.test(n.title)) continue;
-    const hint = (box || n).getAttribute('data-captcha-state');
-    const checked = !frame && n.querySelector('input[type=checkbox]:checked,[role=checkbox][aria-checked=true]');
-    const state = ['expired','error'].includes(hint) ? hint : checked ? 'checked' : 'visible';
-    rows.push([forms.indexOf(n.closest('form'))+1,provider,state]);
+    else if (frame && !box && !/captcha|turnstile/i.test(n.title)) continue;
+    const hint = n.getAttribute('data-captcha-state') || box?.getAttribute('data-captcha-state');
+    const interactive = n.matches(challenge) || (frame && (
+      (provider==='recaptcha' && url?.pathname.endsWith('/bframe')) ||
+      (provider==='hcaptcha' && /[?#&]frame=challenge\b/.test(url?.href)) ||
+      (/challenge|tantangan/i.test(n.title) && /captcha/i.test(n.title) &&
+       !/checkbox|kotak centang/i.test(n.title))));
+    const checked = n.matches('input[type=checkbox]:checked,[role=checkbox][aria-checked=true]');
+    const state = ['expired','error','closed'].includes(hint) ? hint :
+        interactive ? 'user_action_required' : checked ? 'checked' : 'visible';
+    const owner = 'form' in n ? n.form : n.closest('form');
+    rows.push([forms.indexOf(owner)+1,provider,state]);
   }
-  return [performance.timeOrigin, rows];
+  return rows;
 })()"""
 
 
-def observe_captcha(js, current_tab, target, *, wait_for_change):
-    if current_tab()['targetId'] != target:
-        raise ValueError('target_lost')
-    document = js('performance.timeOrigin')
-    result = captcha_status(js, current_tab, target, wait_for_change=wait_for_change)
-    if result['state'] == 'document_changed':
-        return result
-    after, rows = js(_WIDGETS)
-    if current_tab()['targetId'] != target:
-        raise ValueError('target_lost')
-    if after != document:
-        return dict(result, state='document_changed')
+def _widgets(rows):
+    if not isinstance(rows, list):
+        raise ValueError('invalid_widget_observation')
     widgets = []
     for form, provider, state in rows:
         if (
             type(form) is not int
             or form < 0
             or provider not in ('recaptcha', 'hcaptcha', 'turnstile', 'unknown')
-            or state not in ('visible', 'checked', 'expired', 'error')
+            or state not in ('visible', 'checked', 'expired', 'error', 'closed', 'user_action_required')
         ):
             raise ValueError('invalid_widget_observation')
         widgets.append(dict(form=form or None, provider=provider, state=state))
-    return dict(result, widgets=widgets)
+    return widgets
+
+
+def _transition(history, target, document, result):
+    # A disappearance is not a site verdict. Remember only tab-level presence,
+    # never a widget, ordinal, response, field value or permission to submit.
+    previous = history.get(target)
+    present = result['state'] != 'no_prompt' or bool(result['widgets'])
+    if present:
+        history[target] = (document, True)
+        if previous == (document, False):
+            return 'reappeared'
+    elif previous == (document, True):
+        history[target] = (document, False)
+        return 'disappeared'
+    elif previous != (document, False):
+        history.pop(target, None)
+
+
+def observe_captcha(js, current_tab, target, *, wait_for_change, history=None):
+    """Watch all forms even when the native tab-wide status stays the same."""
+    if current_tab()['targetId'] != target:
+        raise ValueError('target_lost')
+    document = js('performance.timeOrigin')
+    deadline = time.monotonic() + 10
+    first = rows = stamp = None
+
+    def snapshot(script):
+        # Run the original tab check and outer widget observation in one JS turn.
+        nonlocal rows, stamp
+        sample, rows = js('[' + script + ',' + _WIDGETS + ']')
+        stamp, _ = sample
+        return sample
+
+    while True:
+        result = captcha_status(snapshot, current_tab, target)
+        if stamp != document:
+            if history is not None:
+                history.pop(target, None)
+            return dict(result, state='document_changed')
+        result['widgets'] = _widgets(rows)
+        transition = _transition(history, target, document, result) if history is not None else None
+        if first is None:
+            first = result
+        changed = transition is not None or result != first
+        if not wait_for_change or changed or time.monotonic() + .5 >= deadline:
+            break
+        time.sleep(.5)
+    if wait_for_change:
+        result['changed'] = changed
+    if transition:
+        result['transition'] = transition
+    return result

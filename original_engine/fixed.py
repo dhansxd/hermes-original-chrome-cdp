@@ -88,6 +88,8 @@ ACTIONS = (
     + repr(DOM)
     + '\n'
     + """
+_oc_captcha_presence = {}
+
 def _oc_step(request):
     operation = request['operation']
     if operation == 'captcha_status':
@@ -100,8 +102,10 @@ def _oc_step(request):
             sys.path.pop(0)
         target = request['target']
         try:
-            state = observe_captcha(js, current_tab, target, wait_for_change=request['wait_for_change'])
+            state = observe_captcha(js, current_tab, target, wait_for_change=request['wait_for_change'],
+                                    history=_oc_captcha_presence)
         except (ValueError, RuntimeError, TypeError, KeyError):
+            _oc_captcha_presence.pop(target, None)
             # A stale read must not terminate the sole writer or imply a clear page.
             state = {'error': 'captcha_observation_incomplete'}
         return dict(target=target, state=state)
