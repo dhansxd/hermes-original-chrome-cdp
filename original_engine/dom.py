@@ -28,7 +28,10 @@ DOM = with_surfaces(r"""(spec => {
       if(n.form&&URL.parse(n.form.action,location.href)?.origin!==location.origin){
         state.private_form='wrong_origin';return;
       }
-      state.private_fields.push(index);
+      const current=n.matches('[autocomplete~=current-password i]');
+      const fresh=n.matches('[autocomplete~=new-password i]');
+      if(current&&fresh)return;
+      state.private_fields.push([index,otp?'verification':fresh?'signup':current?'login':null]);
     });
     return state;
   }

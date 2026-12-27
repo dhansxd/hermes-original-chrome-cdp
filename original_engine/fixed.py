@@ -100,10 +100,21 @@ def _oc_summary(state):
     indices = state.pop('private_fields', None)
     reason = state.pop('private_form', None)
     if state.get('interruption') == 'private_or_verification' and isinstance(indices, list):
-        found = {n for n in indices if type(n) is int and 0 <= n < len(_oc_fields)}
-        state['private_fields'] = [
-            dict(kind=kind, field=label) for i, (kind, label) in enumerate(_oc_fields) if i in found
-        ]
+        found = {}
+        for entry in indices:
+            if not isinstance(entry, list) or len(entry) != 2:
+                continue
+            index, purpose = entry
+            if type(index) is not int or not 0 <= index < len(_oc_fields):
+                continue
+            kind, label = _oc_fields[index]
+            if purpose not in (('verification',) if kind == 'otp' else (None, 'login', 'signup')):
+                continue
+            hint = dict(kind=kind, field=label)
+            if purpose:
+                hint['purpose'] = purpose
+            found[index] = hint
+        state['private_fields'] = [found[i] for i in sorted(found)]
         if not found and reason in ('post_required', 'wrong_origin'):
             state['private_form'] = reason
     return state

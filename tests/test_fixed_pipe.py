@@ -20,15 +20,25 @@ class PublicFieldNames(unittest.TestCase):
         password = self.labels.index(('password', 'Password'))
         otp = self.labels.index(('otp', 'Kode verifikasi'))
         state = self.summary(dict(interruption='private_or_verification', private_fields=[
-            otp, -1, 'Page label', {'value': 'ignored'}, True, 2.0, None, len(self.labels), password, otp,
+            [otp, 'verification'], [-1, None], 'Page label', {'value': 'ignored'}, [True, None], [2.0, None],
+            None, [len(self.labels), None], [password, 'login'], [otp, 'verification'], [0, 'arbitrary text'],
         ]))
         self.assertEqual(state['private_fields'], [
-            dict(kind='password', field='Password'), dict(kind='otp', field='Kode verifikasi'),
+            dict(kind='password', field='Password', purpose='login'),
+            dict(kind='otp', field='Kode verifikasi', purpose='verification'),
+        ])
+
+    def test_signup_and_unspecified_password_do_not_imply_login(self):
+        state = self.summary(dict(interruption='private_or_verification',
+                                  private_fields=[[0, None], [2, 'signup'], [3, 'verification']]))
+        self.assertEqual(state['private_fields'], [
+            dict(kind='password', field='Password'),
+            dict(kind='password', field='New password', purpose='signup'),
         ])
 
     def test_no_names_for_other_interruptions_or_invalid_data(self):
-        self.assertEqual(self.summary(dict(private_fields=[0])), {})
-        self.assertEqual(self.summary(dict(interruption='dialog_pending', private_fields=[0])),
+        self.assertEqual(self.summary(dict(private_fields=[[0, None]])), {})
+        self.assertEqual(self.summary(dict(interruption='dialog_pending', private_fields=[[0, None]])),
                          dict(interruption='dialog_pending'))
         self.assertNotIn('private_fields', self.summary(dict(
             interruption='private_or_verification', private_fields='Password')))
@@ -39,7 +49,7 @@ class PublicFieldNames(unittest.TestCase):
             self.assertEqual(state['private_fields'], [])
             self.assertEqual(state.get('private_form'), reason if reason != 'arbitrary text' else None)
         self.assertNotIn('private_form', self.summary(dict(
-            interruption='private_or_verification', private_fields=[0], private_form='post_required')))
+            interruption='private_or_verification', private_fields=[[0, None]], private_form='post_required')))
 
 
 class FixedPipe(unittest.TestCase):
