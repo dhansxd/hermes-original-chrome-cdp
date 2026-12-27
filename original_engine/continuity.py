@@ -5,6 +5,7 @@ import time
 from urllib.parse import urlsplit
 
 from .harness import EngineError
+from .dialog_events import dialog_events
 from .private_session import private_page, same_destination, clear_protection
 from .surfaces import with_surfaces
 
@@ -97,11 +98,11 @@ def wait_for(task, spec, *, announce=None, interval=0.35):
     validate_proof(spec)
     held = task._private_binding is not None
     scope = private_page(task, destination=spec, recheck=True) if held else private_page(task)
-    with scope as (relay, sid, target):
-        return observe_attached(task, relay, sid, spec, announce=announce, interval=interval)
+    with scope as (relay, sid, target), dialog_events(relay) as wake:
+        return observe_attached(task, relay, sid, spec, announce=announce, interval=interval, wake=wake)
 
 
-def observe_attached(task, relay, sid, spec, *, announce=None, interval=0.35, rejected=None):
+def observe_attached(task, relay, sid, spec, *, announce=None, interval=0.35, rejected=None, wake=None):
     """Continue on the original private attachment; never reopen the general relay between phases."""
     with task._state:
         if task.phase != 'active' and not (task.phase == 'unconfirmed' and task._private_binding):
@@ -177,7 +178,12 @@ def observe_attached(task, relay, sid, spec, *, announce=None, interval=0.35, re
                     if not notified and announce:
                         notified = True
                         announce(state)
-            time.sleep(min(interval, max(0, deadline - task.clock())))
+            # A Chrome event can wake a pending check, never shorten the two proof samples.
+            delay = min(interval, max(0, deadline - task.clock()))
+            if wake and phase == 'observing' and state in ('dialog_pending', 'verification_pending', 'not_ready'):
+                wake(delay)
+            else:
+                time.sleep(delay)
     finally:
         with task._state, relay.lock:
             task.observation_end = None

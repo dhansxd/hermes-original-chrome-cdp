@@ -90,6 +90,21 @@ ACTIONS = (
     + """
 def _oc_step(request):
     operation = request['operation']
+    if operation == 'captcha_status':
+        # Inspect the initiating tab in place, never switch to a supplied ID.
+        import sys
+        sys.path.insert(0, request['module_root'])
+        try:
+            from original_engine.verification import observe_captcha
+        finally:
+            sys.path.pop(0)
+        target = request['target']
+        try:
+            state = observe_captcha(js, current_tab, target, wait_for_change=request['wait_for_change'])
+        except (ValueError, RuntimeError, TypeError, KeyError):
+            # A stale read must not terminate the sole writer or imply a clear page.
+            state = {'error': 'captcha_observation_incomplete'}
+        return dict(target=target, state=state)
     if operation not in ('open','new','inspect','ui'):
         raise ValueError('invalid operation')
     target = request['target']

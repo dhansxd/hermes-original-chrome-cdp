@@ -22,3 +22,16 @@ This is the independent mode guide, not permission to start a task. Check that O
 - Use `chrome_profiles` for device, profile and window management. Keep the session alias consistent across both tools. Change selection and defaults only as requested. Retain with `keep_window` only on request. Use the session ID from `list_windows` in the same conversation to resume with `inspect` or to close with `close_window`.
 - For a requested, empty field on HTTPS use `private_input` with destination metadata only. Never put credentials, codes or private values into chat, tool arguments, URLs or saved controls. Use only the requested manager or supported private surface. Filling a field does not prove login.
 - Respect a pause for personal verification or handoff. Use `wait_for` with `proof` on the original site and account to check an expected heading or status. Do not resubmit. Use `monitor` only on explicit request after opening the site and only in the supported owner's private Telegram conversation.
+
+## Chrome sign-in and macOS dialogs
+
+- Keep the session alias and the initiating `target` from the site result. `chrome_profiles` is the same provider's native UI, not another browser writer. A prompt alone does not end the task.
+- For a sign-in sheet use `chrome_profiles` with `action=auth_prompt`, the same session and target. For a Chrome-wide macOS prompt use the same session without a target. Never infer ownership from foreground focus. Use `wait_for_prompt=true` for a late prompt (inspection only), not as an action.
+- Honor the requested password manager on each tab-specific check. Match the site and requested account before selecting a current choice. For a separate confirmation read fresh choices and match the same `account_ref`. A passkey confirmation, a vault unlock and an actual fill are different outcomes.
+- Keep the existing provider's verification rules. For a pending device check, `wait_for_verification=true` observes that scope. Reassess a changed method, a second sheet or a timeout instead of replaying the previous action. Neither `verification_submitted` nor `no_prompt` proves login.
+
+## CAPTCHA and continuation
+
+- For CAPTCHA use `original_chrome` with `action=captcha_status`, the same session and the original active `target`. This is an observation, not a submit. `wait_for_change=true` watches that tab for up to ten seconds. Do not navigate, reload or switch tabs to wait.
+- The overall state is tab-wide. Widget form numbers are one-based for this observation only; null means no enclosing form. Do not transfer evidence between forms. Reinspect after a document change, expiry or repeated challenge. A check mark or disappearing widget is not a verdict.
+- After either kind of verification, check whether the site already advanced. Use `wait_for` with the expected HTTPS origin, unique result heading or status and intended account when applicable. Continue the same task on verified site evidence without another user message or a second submission.

@@ -18,6 +18,7 @@ class EnvelopeTests(unittest.TestCase):
             'open': dict(url='https://example.com'),
             'new_tab': dict(url='https://example.com'),
             'inspect': dict(target='owned'),
+            'captcha_status': dict(target='owned', wait_for_change=True),
             'act': dict(intent={'origin': 'https://example.com'}),
             'catalog': dict(catalog={'operation': 'pause'}),
             'capabilities': {},
@@ -34,6 +35,19 @@ class EnvelopeTests(unittest.TestCase):
                     self.assertEqual(can_start_task(payload), action in ('open', 'new_tab'))
         self.assertTrue(can_start_task(dict(action='inspect')))
         self.assertTrue(can_start_task(dict(action='inspect', session='work')))
+
+    def test_captcha_observation_requires_the_original_target_and_never_allocates(self):
+        valid = dict(action='captcha_status', target='owned')
+        self.assertIsNone(action_error(valid))
+        self.assertFalse(can_start_task(valid))
+        for args in (
+            {'action': 'captcha_status'},
+            dict(valid, target=' '),
+            dict(valid, wait_for_change='true'),
+            dict(valid, url='https://example.com'),
+            {'action': 'inspect', 'wait_for_change': True},
+        ):
+            self.assertEqual(action_error(args), 'invalid_browser_arguments')
 
     def test_invalid_requests_never_allocate_or_echo(self):
         ctx = Mock()

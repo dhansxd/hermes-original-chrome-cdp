@@ -38,7 +38,7 @@ NATIVE_GUIDE = (
     'Jangan sertakan kredensial dalam kode atau keluaran.'
 )
 PROMPT = (
-    'Jelajahi situs dengan Original Chrome. Gunakan satu alat saja untuk seluruh sesi. '
+    'Jelajahi situs dengan Original Chrome. Gunakan satu mesin browser untuk seluruh sesi. '
     'Jika daftar fungsi memuat tool_search, langkah pertama adalah mencari alat ini: '
     '{"name":"tool_search","arguments":{"queries":["original_chrome"]}}. '
     'Lihat skema lewat tool_describe dengan names=["original_chrome"]. '
@@ -51,7 +51,10 @@ PROMPT = (
     'atau beralih alat saat gagal. Tangani dialog terlebih dahulu sesuai preferensi pengguna. '
     'Gunakan private_input hanya untuk kolom kosong yang diminta pada halaman HTTPS. '
     'Kolom terisi belum berarti berhasil masuk. Jangan masukkan nilai privat ke dalam argumen alat. '
-    'Gunakan wait_for dengan proof untuk menunggu hasil verifikasi, tanpa mengirim ulang.'
+    'Dialog masuk Chrome/macOS: gunakan chrome_profiles action=auth_prompt pada sesi yang sama. '
+    'Untuk status CAPTCHA gunakan original_chrome action=captcha_status dengan target tab asal. '
+    'Prompt hilang atau centang bukan bukti masuk. Gunakan wait_for dengan proof untuk '
+    'melanjutkan dari hasil situs tanpa mengirim ulang.'
 )
 SCHEMA = {
     'name': TOOL,
@@ -66,6 +69,7 @@ SCHEMA = {
                     'open',
                     'new_tab',
                     'inspect',
+                    'captcha_status',
                     'capabilities',
                     'act',
                     'catalog',
@@ -78,7 +82,14 @@ SCHEMA = {
                 'type': 'string',
                 'description': 'Public HTTP(S) address, required for open and new_tab.',
             },
-            'target': {'type': 'string', 'description': 'Owned tab ID for inspect.'},
+            'target': {
+                'type': 'string',
+                'description': 'Owned tab ID for inspect. Required original active tab ID for captcha_status.',
+            },
+            'wait_for_change': {
+                'type': 'boolean',
+                'description': 'For captcha_status only. Observe a UI change on the same tab for up to ten seconds.',
+            },
             'proof': {
                 'type': 'object',
                 'description': 'For wait_for or automatic verification after private_input. Same HTTPS site and account; match an expected heading or status.',
@@ -207,6 +218,10 @@ def action_error(args):
             return 'invalid_browser_arguments'
     if action == 'inspect':
         allowed.add('target')
+    if action == 'captcha_status':
+        allowed.update(('target', 'wait_for_change'))
+        if 'target' not in args or type(args.get('wait_for_change', False)) is not bool:
+            return 'invalid_browser_arguments'
     if action == 'private_input':
         allowed.add('proof')
         if 'proof' in args and not isinstance(args['proof'], dict):
@@ -476,6 +491,10 @@ def register_independent(ctx, provider, *, mode=None):
                         **channel_context(get_session_env, session_id),
                     )
                 )
+            if args['action'] == 'captcha_status':
+                return json.dumps(
+                    task.captcha_status(args['target'], wait_for_change=args.get('wait_for_change', False))
+                )
             result = task.perform(
                 args.get('action'),
                 url=args.get('url'),
@@ -503,6 +522,14 @@ def register_independent(ctx, provider, *, mode=None):
                     )
         except Exception:
             result = dict(success=False, executor='independent', error='execution_unconfirmed')
+        if result.get('error') == 'native_dialog_pending' or (
+            isinstance(result.get('state'), dict) and result['state'].get('interruption') == 'native_dialog_pending'
+        ):
+            result['guidance'] = (
+                'Inspect the pending Chrome dialog before any page action. For sign-in, use chrome_profiles '
+                'action=auth_prompt in this session with the initiating tab target. A Chrome-wide macOS '
+                'prompt is inspected without target. Recheck the site; do not repeat the preceding action.'
+            )
         return json.dumps(result)
 
     ctx.register_tool(
