@@ -256,6 +256,23 @@ class Cases(unittest.TestCase):
         engine.read_page.assert_called_once_with(self.page, '')
         engine.upstream.assert_not_called()
 
+    def test_capabilities_separate_declared_scheduled_and_interactive_without_execution(self):
+        from original_engine import jobs
+        self.install()
+        engine = Mock()
+        engine.ui.return_value = dict(status='page', page=self.page)
+        router = Router(Identity(self.home, 'chat', 'read', 'local', 'Default'), engine)
+        args = self.home, self.origin, '/report', 'app', 'report'
+        for effect, expected in [(None, {}), ('scheduled', {}), ('draft', {'report':['draft']}),
+                                 ('scheduled', {'report':['draft']}), ('revoke', {})]:
+            if effect:
+                jobs.review(*args, effect)
+            package = router.capabilities()['packages'][0]
+            self.assertEqual(package['automations'], ['report'])
+            self.assertEqual(package['interactive_effects'], expected)
+            self.assertFalse(self.marker.exists())
+        engine.upstream.assert_not_called()
+
     def test_general_cli_uses_same_document_not_a_replacement_for_failed_action(self):
         engine = Mock(target='tab')
         engine.ui.return_value = dict(status='page', page=self.page)

@@ -1,5 +1,11 @@
 # Original Chrome 1.3.1 · berkas peninjauan G5
 
+**TAHAN · da552fe · pohon e98ba80.** Pembaruan lokal H3 lewat pengelola resmi. 383/383 berkas Git cocok, 5.043.650 byte, semua blob biasa tanpa NUL. Lima kecocokan pola pada dokumentasi dan penguji: satu contoh host, tiga rujukan ke akhiran domain dan satu jalur pengguna fiktif. Tidak menemukan nilai akun pada kelimanya. Ini bukan audit V35. Dibanding B-Git: 259 tambahan dan 23 perubahan; B-Local: 255 tambahan dan 20 perubahan. Pohon contoh sama pada ketiganya.
+
+H3 memuat satu handler mandiri dari instalasi kandidat dan memilih runtime yang benar. Validasi resmi OK, 15 pemeriksaan, 3 catatan. Pemeriksa instalasi host juga memperingatkan perbedaan ffmpeg, node, npm, pnpm dan ripgrep; tidak mengubah host. CPython 3.14.10, 60/60 versi paket cocok, pip terpisah. SHA-256 wheels.json: `e03ab7bd00910efec3551ae181c2af4d0121d25339940ed1c2a479f06757ef9a`. Metadata tiktoken memuat teks penuh, bukan hanya judul MIT License seperti di lock. fetch-use menyebut MIT tanpa nama berkas berisi “license”. Tidak mengubah artefak.
+
+Uji komponen da552fe: 332/332 per pin H1–H4 dan 84/84 pemeriksaan tambahan pada H3 untuk inventaris, data paket, tindakan, pemantauan dan otomasi. Peringatan cleanup berasal dari kasus kegagalan di dalam suite, bukan bukti pembersihan Chrome nyata. [Latihan pemulihan, inventaris dan batas bukti](G5.md#v19v37--da552fe).
+
 **TAHAN.** H3 Main `d790f951`, kandidat `cb68511`: 383/383 berkas cocok setelah pembaruan Git lokal melalui pengelola plugin. Validasi Hermes OK dengan catatan tentang mode kondisional, hook dan impor host lama. Runtime Browser Use CLI 1.0.12, Harness upstream 0.1.16. Pada H1 `08a4f6f0`, H2 `5c38149c`, H3 `d790f951` dan H4 `4f198968`, masing-masing 325 uji komponen terpilih lulus. Bukan seluruh suite atau pengujian browser empat host.
 
 Bukti sebenarnya per revisi: [rute agen dan CLI](G1.md), [lima tab dan hambatan izin debugging](G2.md), [Keychain dari CLI](G5.md). V35 tetap gagal. Tidak ada pengujian ulang R08 atau Windows. Tidak ada izin aktivasi harian.

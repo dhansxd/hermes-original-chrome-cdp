@@ -9,7 +9,7 @@ from .catalog import Catalog, safe_action, scope
 from .decisions import Decisions
 from .effects import confirm_existing, effect, key
 from .harness import EngineError
-from .jobs import workflow
+from .jobs import reviewed, workflow
 
 if '.' in __package__:
     from ..site_packages import PackageView
@@ -113,6 +113,26 @@ class Router:
     def capabilities(self):
         page = self.page()
         entries = self.view.packages(page['origin'], page['path'])
+
+        def interactive_effects(package):
+            # A declaration (or a scheduled grant) is not an interactive contract.
+            effects = {}
+            for job in package.get('automations', ()):
+                pin = (package['id'], package['version'], job)
+                scopes = {effect for name, version, action, effect in self.automations
+                          if (name, version, action) == pin}
+                try:
+                    rule = reviewed(self.view, page['origin'], page['path'], *pin)
+                except EngineError as error:
+                    if str(error) != 'automation_needs_review':
+                        raise
+                    rule = None
+                if rule:
+                    scopes.add(rule['effect'])
+                if scopes:
+                    effects[job] = sorted(scopes)
+            return effects
+
         return dict(
             status='available',
             packages=[
@@ -122,6 +142,7 @@ class Router:
                     format=p['format'],
                     controls=list(p.get('controls', {})),
                     automations=p.get('automations', []),
+                    interactive_effects=interactive_effects(p),
                 )
                 for p in entries
             ],
