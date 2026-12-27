@@ -233,6 +233,7 @@ def _inspect(ax, dialog, account, host, password_manager, target, choice):
     credential_types = {}
     choices = {}
     from_rows = set()
+    sheet_labels = {}
     named = set()
     protected = False
     is_list = ax.text(dialog, 'AXRole') == 'AXList'
@@ -259,6 +260,13 @@ def _inspect(ax, dialog, account, host, password_manager, target, choice):
             if source := _manager(lower):
                 sources.setdefault(None, set()).add(source)
         if role == 'AXStaticText' and not is_list:
+            # Chrome can expose the source as two static texts without AXRow.
+            # Keep their order within one sheet, not the account or other text.
+            if sheets and row is None:
+                text = ' '.join(lower.split())
+                marker = text in ('passkey from', 'kunci sandi dari')
+                short = text in ('passwords', 'kata sandi')
+                sheet_labels.setdefault(sheets[-1], []).append('from' if marker else 'apple' if short else None)
             if len(sheets) >= 2 and _TOUCH_ID.search(label):
                 touch_parents.add(sheets[-2])
             message = _passkey_message(label)
@@ -398,6 +406,11 @@ def _inspect(ax, dialog, account, host, password_manager, target, choice):
                            and (account is None or account == user))
         for row in from_rows:
             sources.setdefault(None, set()).update(sources.get(row, ()))
+        if sign_in_matches and not from_rows and not sources.get(None):
+            parts = sheet_labels.get(sheet, ())
+            if (parts.count('from') == parts.count('apple') == 1
+                    and parts.index('apple') == parts.index('from') + 1):
+                sources[None] = {'apple_passwords'}
         if sign_in_matches and (sheet in verification_parents or sheet in touch_parents):
             labels = sources.get(None, ())
             if password_manager is not None and (len(labels) != 1 or not matches_manager(next(iter(labels)))):
