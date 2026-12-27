@@ -3,7 +3,7 @@
 import sys
 import unittest
 from pathlib import Path
-from unittest.mock import Mock
+from unittest.mock import Mock, MagicMock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from original_engine.task import Task, Identity
@@ -11,6 +11,59 @@ from original_engine.harness import EngineError
 
 
 class TabSelection(unittest.TestCase):
+    def recovery(self, disconnected=False):
+        engine = self.engine
+        relay = engine.relay
+        relay.private_phase = relay.private_residue = False
+        relay.disconnected = disconnected
+        relay.owned_pages = set()
+        relay.main_window = 2
+        relay.wire.call.return_value = {'windowId': 2}
+        relay.initial_target = 'replacement'
+        relay._open_owned_tab.return_value = {'targetId': 'new'}
+        relay.reconnect_active.return_value = []
+        engine.replacement = Mock(return_value=MagicMock())
+        fresh = engine.replacement.return_value
+        fresh.navigate.return_value = {'target': 'replacement', 'state': {}}
+        fresh.inspect.return_value = {'target': 'active', 'state': {}}
+        engine.close = Mock()
+        self.task._tabs = {'active', 'own'}
+        self.task._navigation['active'] = 'https://example.org/'
+        return relay, fresh
+
+    def test_only_lost_needed_tab_is_recovered_from_same_window(self):
+        relay, fresh = self.recovery()
+        relay.reconnect_active.return_value = [self.other]
+        self.assertFalse(self.task.recover_page()['window_replaced'])
+        relay._open_owned_tab.assert_called_once_with('own', 'about:blank')
+        fresh.navigate.assert_called_once_with('https://example.org/')
+        relay.replace_missing_window.assert_not_called()
+
+    def test_connection_loss_reads_existing_page_without_replaying_navigation(self):
+        relay, fresh = self.recovery(True)
+        relay.reconnect_active.return_value = [self.current]
+        self.assertTrue(self.task.recover_page()['recovered'])
+        fresh.inspect.assert_called_once()
+        fresh.navigate.assert_not_called()
+        relay.replace_missing_window.assert_not_called()
+
+    def test_idle_or_cancelled_task_never_opens_another_window(self):
+        relay, fresh = self.recovery()
+        for phase in ('parked', 'stopped', 'waiting', 'unconfirmed'):
+            self.task._phase = phase
+            self.assertIsNone(self.task.recover_page())
+        relay.reconnect_active.assert_not_called()
+        fresh.navigate.assert_not_called()
+
+    def test_active_task_replaces_closed_window_without_reusing_id(self):
+        relay, fresh = self.recovery()
+        result = self.task.recover_page()
+        self.assertTrue(result['window_replaced'])
+        relay.replace_missing_window.assert_called_once()
+        fresh.navigate.assert_called_once_with('https://example.org/')
+        self.assertNotIn('active', self.task._tabs)
+        self.assertIn('replacement', self.task._tabs)
+
     def setUp(self):
         relay = Mock(closed=False, disconnected=False, dialog_sessions=set())
         self.current = dict(type='page', targetId='active')

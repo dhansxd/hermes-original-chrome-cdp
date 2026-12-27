@@ -317,7 +317,7 @@ class BrowserUse:
             request = json.dumps(dict(operation=operation, target=target, **params), allow_nan=False)
             if len(request) > 65536:
                 raise EngineError('request_too_large')
-            if operation != 'installed':
+            if operation not in ('installed', 'cli'):
                 return self._fixed_call(request, target, operation == 'new')
             # Installed programs run in a short-lived CLI on the same verified socket.
             source = 'import json\nrequest = json.loads(' + repr(request) + ')\n' + _CLIENT
@@ -394,6 +394,12 @@ class BrowserUse:
     def inspect(self, target=None):
         return self._call('inspect', target=target)
 
+    def read_page(self, page, area):
+        return dict(self.ui(dict(mode='read', page=page, frame='', area=area)), route='dom')
+
+    def upstream(self, page, program):
+        return self._call('cli', page=page, program=program)['state']
+
     def captcha_status(self, target, *, wait_for_change):
         return self._call(
             'captcha_status',
@@ -438,7 +444,22 @@ Harness = BrowserUse
 _CLIENT = (
     ACTIONS
     + """
-if request['operation']=='installed':
+if request['operation']=='cli':
+    # A Hermes-reviewed CLI program, not a site package or a stored recipe.
+    import contextlib, io
+    target=request['target']
+    switch_tab(target)
+    if current_tab()['targetId'] != target:
+        raise RuntimeError('wrong task')
+    check=js(_OC_QUERY + "({mode:'page'})")
+    if check.get('status') != 'page' or check['page'] != request['page']:
+        reply=dict(target=target,state={'status':'document_changed'})
+    else:
+        output=io.StringIO()
+        with contextlib.redirect_stdout(output):
+            exec(compile(request['program'], '<browser-use>', 'exec'), globals().copy())
+        reply=dict(target=target,state={'status':'dispatched','output':output.getvalue()})
+elif request['operation']=='installed':
     import sys
     target=request['target']
     switch_tab(target)

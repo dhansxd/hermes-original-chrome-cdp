@@ -59,6 +59,7 @@ class Task:
         self._handback = None
         self._tabs = set()
         self._origins = {}
+        self._navigation = {}
         self._passkey_launches = set()
         self._email_click = None
         self._view_epoch = 0
@@ -317,6 +318,62 @@ class Task:
     def _active(self):
         return self.phase == 'active' and not self.engine.relay.dialog_sessions and not self.popup()
 
+    def recover_page(self, target=None):
+        """Reacquire a needed page. Do not resubmit a pending site action."""
+        old = self.engine
+        relay = old.relay
+        requested = target or old.target
+        if (not relay.window_key or not requested or self._private_binding or self.pending
+                or relay.private_phase or relay.private_residue or self.phase != 'active'):
+            return
+        if not relay.disconnected and requested in relay.owned_pages:
+            return
+        if requested not in self._tabs:
+            return
+        with self.writer(read=True):
+            lost_connection = relay.disconnected
+            if lost_connection:
+                old.close()
+            pages = relay.reconnect_active()
+            live = {p['targetId'] for p in pages}
+            replaced = False
+            if requested not in live:
+                if requested not in self._navigation or self.router.outstanding or self.router.decisions.pending:
+                    raise EngineError('target_lost')
+                old.close()
+                with self._state:
+                    if self.phase != 'active' or relay.closed:
+                        raise EngineError('task_cancelled')
+                    if not live:
+                        relay.replace_missing_window()
+                        new = relay.initial_target
+                        replaced = True
+                    else:
+                        from .windows import window_id
+                        anchor = next((t for t in live if window_id(relay.wire, t) == relay.main_window), None)
+                        if not anchor:
+                            raise EngineError('target_lost')
+                        new = relay._open_owned_tab(anchor, 'about:blank')['targetId']
+                    if relay.kept_target == requested:
+                        relay.kept_target = new
+                    self._tabs.discard(requested)
+                    self._tabs.add(new)
+                    self._navigation[new] = self._navigation.pop(requested)
+                    self._origins[new] = self._origins.pop(requested, '')
+            else:
+                if not lost_connection:
+                    return
+                new = requested
+            fresh = old.replacement(new)
+            if replaced:
+                fresh.surface = type(old.surface)(relay)
+            self.engine = self.router.engine = fresh
+            fresh.__enter__()
+            result = fresh.inspect() if new == requested else fresh.navigate(self._navigation[new])
+            return dict(success=True, executor='independent', recovered=True, window_replaced=replaced,
+                        guidance='Check this current page and account before continuing. No site action replayed.',
+                        **result)
+
     def passkey_prompt(self, target, *, trigger='button'):
         """Open a site's native sign-in chooser once. No learning or credential selection."""
         with self.writer():
@@ -513,6 +570,7 @@ class Task:
                 from .preview import display_origin
 
                 self._origins[result['target']] = display_origin(url)
+                self._navigation[result['target']] = url
                 interruption = self.engine.surface.check(result['target'])
                 if interruption:
                     result['state']['interruption'] = interruption
@@ -560,6 +618,7 @@ class Task:
             self._handoff = None
             self._handback = None
             self._origins.clear()
+            self._navigation.clear()
             request = self.pending
             panel = self.panel
         if panel and panel.live:

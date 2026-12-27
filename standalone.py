@@ -4,12 +4,14 @@ from contextlib import contextmanager
 if __package__:
     from .original_engine.task import Task
     from .original_engine.distribution import Distribution
+    from .original_engine.windows import Windows
     from .original_engine.harness import EngineError
     from .profiles import get_profile, verify_profile
     from .relay import ChromeSession
 else:
     from original_engine.task import Task
     from original_engine.distribution import Distribution
+    from original_engine.windows import Windows
     from original_engine.harness import EngineError
     from profiles import get_profile, verify_profile
     from relay import ChromeSession
@@ -37,6 +39,9 @@ def open_task(identity, runtime, data, *, desktop=None, selected_device, session
 
     session = session_factory(data, profile.id, desktop=desktop, check_device=check,
                               profile_identity=profile.identity)
+    if desktop is None and isinstance(session, ChromeSession):
+        session.ledger = Windows(identity.workspace / 'chrome-windows')
+        session.window_request = (identity.task, (identity.task, identity.conversation, identity.conversation), identity.task)
     task = None
     try:
         task = Task(identity, python, session)

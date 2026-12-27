@@ -36,9 +36,11 @@ def review(workspace, origin, path, package, job, effect, *, fields=()):
     view = PackageView(workspace)
     identity, _ = view.step(origin, path, package, job)
     file = _contract(view, origin, path, package, job)
-    if file.parent.is_symlink() or file.is_symlink():
+    scheduled_file = file.with_suffix('.scheduled.json')
+    if file.parent.is_symlink() or file.is_symlink() or scheduled_file.is_symlink():
         raise EngineError('invalid_policy_path')
     if effect == 'revoke':
+        scheduled_file.unlink(missing_ok=True)
         file.unlink(missing_ok=True)
         return
     if (
@@ -51,18 +53,28 @@ def review(workspace, origin, path, package, job, effect, *, fields=()):
     file.parent.mkdir(mode=0o700, exist_ok=True)
     rule = dict(pin=pin(view, package, identity['version']), effect=effect, fields=sorted(set(fields)))
     if effect != 'scheduled':
+        if file.exists() and not scheduled_file.exists():
+            legacy = json.loads(file.read_text())
+            if legacy['effect'] == 'scheduled':
+                _publish(scheduled_file, legacy)
         # An intervening revoke and re-approval can otherwise recreate identical bytes.
         rule['grant'] = uuid.uuid4().hex
-    _publish(file, rule)
+    _publish(scheduled_file if effect == 'scheduled' else file, rule)
 
 
-def reviewed(view, origin, path, package, version, job):
+def reviewed(view, origin, path, package, version, job, *, scheduled=False):
     file = _contract(view, origin, path, package, job)
+    if scheduled:
+        separate = file.with_suffix('.scheduled.json')
+        if separate.exists() or separate.is_symlink():
+            file = separate
     if file.parent.is_symlink() or file.is_symlink():
         raise EngineError('invalid_policy_path')
     if not file.exists():
         return None
     item = json.loads(file.read_text())
+    if (item['effect'] == 'scheduled') != scheduled:
+        return None
     if item['pin'] != pin(view, package, version):
         raise EngineError('automation_needs_review')
     return item
@@ -104,7 +116,7 @@ def workflow(router, page, package, intent):
             area=intent.area,
             expect=intent.expect,
             attempt=key(router.identity.task),
-            inputs=dict(account=intent.account, target=intent.object),
+            inputs=dict(intent.parameters or {}, account=intent.account, target=intent.object),
         )
         if intent.profile_target:
             data['inputs'].update(name=intent.name, profile_target=intent.profile_target)
@@ -154,7 +166,7 @@ def scheduled(task, mode, name, binding_id, binding, *, home=None, complete=None
     with task.writer():
         if not active():
             return {'status': 'inactive'}
-        policy = reviewed(view, binding['origin'], binding['route'], name, version, job)
+        policy = reviewed(view, binding['origin'], binding['route'], name, version, job, scheduled=True)
         attempt = uuid.uuid4().hex
         port = None
         if policy and policy['effect'] == 'scheduled' and policy['fields'] and complete:
@@ -162,7 +174,7 @@ def scheduled(task, mode, name, binding_id, binding, *, home=None, complete=None
             def allowed():
                 return (
                     active()
-                    and reviewed(view, binding['origin'], binding['route'], name, version, job) == policy
+                    and reviewed(view, binding['origin'], binding['route'], name, version, job, scheduled=True) == policy
                 )
 
             port = ModelPort(key(attempt, name, binding_id), policy['fields'], complete, allowed)

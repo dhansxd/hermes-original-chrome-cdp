@@ -5,6 +5,7 @@ Window IDs are unique only within one Chrome process lifetime.
 """
 import hashlib
 import json
+import logging
 import math
 import os
 from contextlib import contextmanager
@@ -22,6 +23,22 @@ def process(identity):
 
 def window_id(wire, target):
     return wire.call('Browser.getWindowForTarget', {'targetId': target})['windowId']
+
+
+@contextmanager
+def _connection(data, identity):
+    if __package__ and '.' in __package__:
+        from ..relay import Connection, connect, connect_with_consent
+    else:
+        from relay import Connection, connect, connect_with_consent
+    logger = logging.Logger('original-chrome-inventory', logging.CRITICAL + 1)
+    ws = connect_with_consent(identity['endpoint'], data, lambda *a, **kw: connect(
+        *a, **kw, logger=logger, max_size=64 * 1024 * 1024))
+    wire = Connection(ws, lambda event: None)
+    try:
+        yield wire
+    finally:
+        wire.close()
 
 
 def visibility(relay, target, state):
@@ -82,19 +99,22 @@ class Windows:
             raise ValueError('Several idle windows match. Use a session ID from list_windows.')
         return candidates[0] if candidates else (None, None)
 
-    def inventory(self, data, *, manual=False):
+    def inventory(self, data, *, manual=False, current=None):
         if '.' in __package__:
-            from ..relay import Connection, connect, startup
+            from ..relay import consent_guard, startup
         else:
-            from relay import Connection, connect, startup
+            from relay import consent_guard, startup
+        from contextlib import nullcontext
+
         with self.transaction() as rows:
             if not rows and not manual:
                 return []
+        with consent_guard(data):
             identity = startup.endpoint_identity(data)
             chrome = process(identity)
-            with connect(identity['endpoint'], origin=None, max_size=64 * 1024 * 1024) as ws:
-                wire = Connection(ws, lambda event: None)
-                try:
+            known = current and current.identity == identity and not current.disconnected and not current.closed
+            with nullcontext(current.wire) if known else _connection(data, identity) as wire:
+                with self.transaction() as rows:
                     pages = {p['targetId']: p for p in wire.call('Target.getTargets')['targetInfos']
                              if p.get('type') == 'page'}
                     result, claimed, owned = [], set(), set()
@@ -119,8 +139,6 @@ class Windows:
                                 result.append(dict(window=window, target=target, context=page.get('browserContextId'),
                                                    chrome=chrome, tabs=[target]))
                     return result
-                finally:
-                    wire.close()
 
     @contextmanager
     def transaction(self):
@@ -173,6 +191,11 @@ class Windows:
 
     def checkpoint(self, relay, *, target=None, progress=None, keep=False, release=False):
         name, writer = relay.window_key
+        display = None
+        if target and not relay.closed and not relay.disconnected:
+            info = relay.wire.call('Browser.getWindowForTarget', {'targetId': target})
+            if info['windowId'] == relay.main_window:
+                display = info['bounds']['windowState']
         with self.transaction() as rows:
             row = rows.get(name)
             if not row or row['writer'] != writer:
@@ -181,6 +204,8 @@ class Windows:
                 row['tabs'] = sorted(relay.owned_pages)
             if target in row['tabs']:
                 row['target'] = target
+            if display:
+                row['display'] = display
             if progress:
                 row['progress'] = progress
             if keep:
@@ -257,18 +282,18 @@ def close_physical(wire, window):
 
 if __name__ == '__main__':
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-    from relay import Connection, connect, startup
+    from relay import consent_guard, startup
 
     def expire(row):
         identity = startup.endpoint_identity(Path(sys.argv[2]))
         if process(identity) == row['chrome']:
-            with connect(identity['endpoint'], origin=None, max_size=64 * 1024 * 1024) as ws:
-                wire = Connection(ws, lambda event: None)
-                try:
-                    close_physical(wire, row['window'])
-                finally:
-                    wire.close()
+            with _connection(Path(sys.argv[2]), identity) as wire:
+                close_physical(wire, row['window'])
 
     ledger = Windows(sys.argv[1])
-    while (delay := ledger.remaining(sys.argv[3], int(sys.argv[4]), json.loads(sys.argv[5]), expire)) is not None:
+    while True:
+        with consent_guard(Path(sys.argv[2])):
+            delay = ledger.remaining(sys.argv[3], int(sys.argv[4]), json.loads(sys.argv[5]), expire)
+        if delay is None:
+            break
         time.sleep(min(delay, 2))

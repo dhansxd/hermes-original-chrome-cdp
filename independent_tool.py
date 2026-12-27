@@ -56,7 +56,9 @@ PROMPT = (
     'atau chrome_profiles action=close_window bila diminta menutup. '
     'Untuk halaman yang sudah terbuka gunakan inspect, lalu capabilities. Katalog tab aktif cukup '
     '{"action":"capabilities"}; jika sesi bernama, tambahkan session yang sama. Gunakan act dengan origin, '
-    'label dan bukti hasil yang tepat. Jangan menebak kontrol, mengulangi aksi yang belum pasti '
+    'label dan bukti hasil yang tepat. Untuk membaca isi publik: act dengan intent.effect=read, '
+    'expect=ready, action=read_page. Untuk kemampuan umum yang belum tercakup, gunakan intent.cli '
+    'dengan helper Browser Use pada tab tugas, tanpa rahasia. Jangan menebak kontrol, mengulangi aksi yang belum pasti '
     'atau beralih alat saat gagal. Tangani dialog terlebih dahulu sesuai preferensi pengguna. '
     'Gunakan private_input hanya untuk kolom kosong yang diminta pada halaman HTTPS. '
     'Kolom terisi belum berarti berhasil masuk. Jangan masukkan nilai privat ke dalam argumen alat. '
@@ -167,11 +169,15 @@ SCHEMA = {
                         'type': 'string',
                         'description': 'For a reviewed two-tab read, the separate same-site profile tab of this task. Include account and name.',
                     },
-                    'role': {'type': 'string', 'enum': ['button', 'link']},
+                    'role': {'type': 'string', 'description': 'button or link for a control; upstream element role for a CLI operation.'},
+                    'cli': {'type': 'string', 'description': 'Public Browser Use CLI Python step on the current task tab for a site capability miss. Use upstream helpers directly. Never include or print credentials or private data. For read, print the requested public result. Classify uploads as transfer, submissions as submit. Never replay uncertain actions.'},
+                    'parameters': {'type': 'object', 'description': 'Requested public arguments of an installed workflow, such as file paths. Never include credentials. Do not attach files for readiness checks.'},
+                    'recipe': {'type': 'string', 'description': 'Reusable recipe ID from capabilities matching the requested sequence.'},
+                    'steps': {'type': 'array', 'items': {'type': 'object'}, 'description': 'For a matching recipe, fresh complete intent arguments per step in order. No CLI code or nested recipes.'},
                     'effect': {
                         'type': 'string',
-                        'enum': ['navigate', 'draft', 'submit', 'read'],
-                        'description': 'For a reviewed package check use read; expect ready or verified.',
+                        'enum': ['navigate', 'draft', 'submit', 'read', 'interact', 'transfer'],
+                        'description': 'For content or a reviewed package check use read; expect ready or verified. Draft, submit and transfer require account, object and original event ID.',
                     },
                 },
                 'required': ['origin', 'action', 'label', 'expect'],
@@ -547,7 +553,13 @@ def register_independent(ctx, provider, *, mode=None):
                 return json.dumps(
                     task.captcha_status(args['target'], wait_for_change=args.get('wait_for_change', False))
                 )
-            result = task.perform(
+            recovered = task.recover_page(args.get('target')) if provider.windows and choice.device == 'local' else None
+            if recovered and recovered['window_replaced']:
+                with provider.lock:
+                    choice.requested_target = choice.kept_title = None
+            elif recovered and choice.requested_target and choice.requested_target not in task.engine.relay.owned_pages:
+                choice.requested_target = task.engine.target
+            result = recovered or task.perform(
                 args.get('action'),
                 url=args.get('url'),
                 target=args.get('target'),
@@ -557,7 +569,7 @@ def register_independent(ctx, provider, *, mode=None):
             relay = task.engine.relay
             if provider.windows and relay.window_key:
                 provider.windows.checkpoint(relay, target=task.engine.target,
-                                            progress=args['action'] if result.get('success') else 'unconfirmed')
+                                            progress='recovered' if recovered else args['action'] if result.get('success') else 'unconfirmed')
         except EngineError as error:
             result = dict(success=False, executor='independent', error=str(error))
             if str(error) == 'inspect_after_takeover':

@@ -218,7 +218,9 @@ def _execute(request, helpers, view):
             # Reconsult the editor after the profile and the grant after both browser reads.
             if not active() or js(query) != expected or not authorized():
                 raise jobs._Inactive()
-        context = SimpleNamespace(js=profile or js, active=active, identity=identity, session=request['attempt'])
+        capabilities = {k: v for k, v in helpers.items() if not k.startswith('_') and callable(v)}
+        capabilities.update(js=profile or js, active=active, identity=identity, session=request['attempt'])
+        context = SimpleNamespace(**capabilities)
         result = jobs._invoke(source, name, version, job, context, inputs)
         if not active():
             raise jobs._Inactive()

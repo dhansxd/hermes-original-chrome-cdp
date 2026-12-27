@@ -32,6 +32,10 @@ class Intent:
     frame: str = ''
     name: str = ''
     profile_target: str = ''
+    parameters: dict | None = None
+    cli: str = ''
+    recipe: str = ''
+    steps: list | None = None
 
     @classmethod
     def parse(cls, values):
@@ -42,8 +46,15 @@ class Intent:
         if (
             not all(
                 isinstance(v, str) and len(v) <= 512 and (not v or v.isprintable())
-                for v in vars(item).values()
+                for k, v in vars(item).items() if k not in ('parameters', 'cli', 'steps')
             )
+            or (bool(item.recipe) != (item.steps is not None))
+            or (item.recipe and (not isinstance(item.steps, list) or not item.steps or item.cli))
+            or not isinstance(item.cli, str)
+            or (item.parameters is not None and (
+                not isinstance(item.parameters, dict) or
+                any(not isinstance(k, str) or k in ('cdp', 'account', 'target', 'profile_target')
+                    for k in item.parameters)))
             or not safe_action(item.action)
             or not all(v.strip() for v in (item.origin, item.label, item.expect))
             or (
@@ -57,12 +68,13 @@ class Intent:
                     or not all(v.strip() for v in (item.profile_target, item.name, item.account))
                 )
             )
-            or item.role not in ('button', 'link')
-            or item.effect not in ('navigate', 'draft', 'submit', 'read')
+            or (not item.cli and item.role not in ('button', 'link'))
+            or item.effect not in ('navigate', 'draft', 'submit', 'read', 'interact', 'transfer')
+            or (item.effect in ('interact', 'transfer') and not item.cli)
             or (item.effect == 'read' and item.expect not in ('ready', 'verified'))
         ):
             raise EngineError('invalid_intent')
-        if item.effect in ('draft', 'submit') and not all(
+        if item.effect in ('draft', 'submit', 'transfer') and not all(
             v.strip() for v in (item.account, item.object, item.event)
         ):
             raise EngineError('missing_effect_scope')
@@ -110,6 +122,8 @@ class Router:
             ],
             learned=self.catalog.list(page['origin']),
             drafts=self.catalog.drafts(page['origin']),
+            recipes=[dict(id=code, steps=[s['action'] for s in steps])
+                     for code, steps in self.catalog.recipes(page['origin']).items()],
         )
 
     def manage(self, operation, origin, identifier=None, suggestions=None):
@@ -205,6 +219,8 @@ class Router:
     def run(self, intent, *, active=lambda: True):
         if not active():
             return {'status': 'inactive'}
+        if intent.recipe:
+            return self._recipe(intent, active)
         if intent.action == 'dialog.choose':
             return self.dialog(intent, active)
         if not self.decisions.reconcile(self.engine, active):
@@ -231,7 +247,28 @@ class Router:
             result['decisions'] = result.get('decisions', 0) + count
         return result
 
-    def _run_site(self, intent, active, page):
+    def _recipe(self, intent, active):
+        site = intent.origin
+        plan = self.catalog.recipes(site).get(intent.recipe)
+        if not plan or len(plan) != len(intent.steps):
+            return {'status': 'inactive'}
+        steps = [Intent.parse(values) for values in intent.steps]
+        if any(step.origin != site or step.action != saved['action'] or step.recipe or step.cli
+               or step.profile_target for step, saved in zip(steps, plan)):
+            return {'status': 'recipe_mismatch'}
+        done = 0
+        for step, saved in zip(steps, plan):
+            if not active() or self.catalog.recipes(site).get(intent.recipe) != plan:
+                return dict(status='inactive', completed=done)
+            if not self.decisions.reconcile(self.engine, active):
+                return dict(status='dialog_outcome_pending', completed=done)
+            result = self._run_site(step, active, self.page(step.frame), expected=saved['variant'])
+            if result['status'] != 'verified':
+                return dict(result, completed=done)
+            done += 1
+        return dict(status='verified', completed=done, route='recipe')
+
+    def _run_site(self, intent, active, page, *, expected=None):
         if intent.origin != page['origin']:
             return {'status': 'origin_changed'}
         packages = self._packages(page)
@@ -259,20 +296,36 @@ class Router:
         if len(flows) > 1 or (flows and package and flows[0][0] != package):
             return {'status': 'conflict'}
         reading = intent.effect == 'read'
+        if expected and (reading or flows):
+            return {'status': 'recipe_mismatch'}
+        if intent.cli and not flows and not control:
+            if self.catalog.lookup(page['origin'], scope(page, intent.action, intent.role, intent.label, intent.area)) is None:
+                return self._cli(intent, page, active)
         if reading and not flows:
-            # A request to inspect readiness is never permission to press a button.
-            return {'status': 'read_contract_required'}
-        if intent.effect in ('draft', 'submit') and not ('account' in control and 'target' in control):
+            # A public content read must never turn a missing inspector into
+            # a click, an account assertion or a claim of editor readiness.
+            if (intent.account or intent.object or intent.parameters
+                    or any(intent.action in p.get('automations', ()) for p in packages)):
+                return {'status': 'read_contract_required'}
+            return self.engine.read_page(page, intent.area) if active() else {'status': 'inactive'}
+        if intent.parameters and not flows:
+            return {'status': 'automation_parameters_unmatched'}
+        if not flows and intent.effect in ('draft', 'submit') and not ('account' in control and 'target' in control):
             return {'status': 'unverified_scope'}
-        if control or not reading:
+        if control or not flows:
             for field, value in (('account', intent.account), ('target', intent.object)):
                 if bool(value) != (field in control):
                     return {'status': field + '_scope_mismatch'}
         site = page['origin']
         variant = scope(page, intent.action, intent.role, intent.label, intent.area)
-        learn = not package and not flows and not intent.account and intent.effect == 'navigate'
+        learn = not flows
+        if control or intent.effect != 'navigate':
+            variant = key(variant, intent.effect, bool(intent.account), bool(intent.object),
+                          package['id'] if package else None, package['version'] if package else None)
+        if expected and variant != expected:
+            return {'status': 'recipe_mismatch'}
         paused, generation = self.catalog.policy(site)
-        candidate = self.catalog.lookup(site, variant) if learn else None
+        candidate = self.catalog.lookup(site, variant) if learn and not control else None
         if candidate is None and learn and self.catalog.blocked(site, variant):
             learn = False
         spec = dict(
@@ -310,12 +363,17 @@ class Router:
             match = self.engine.ui(dict(spec, mode='resolve'))
             if match['status'] in ('no_control', 'stale') and control:
                 spec['discover'] = True
-                result['route'] = 'dom_repair'
+                prior = self.catalog.lookup(site, variant) if learn else None
+                if prior:
+                    spec['locator'] = prior['locator']
+                    match = self.engine.ui(dict(spec, mode='resolve'))
+                    if match['status'] in ('no_control', 'stale'):
+                        del spec['locator']
+                result['route'] = 'learned' if 'locator' in spec else 'dom_repair'
+            if match['status'] in ('no_control', 'stale') and spec.get('discover') and 'locator' not in spec:
                 match = self.engine.ui(dict(spec, mode='resolve'))
             if match['status'] == 'matched':
                 spec['resolved'] = match['locator']
-            elif candidate and match['status'] in ('ambiguous_control', 'semantic_conflict'):
-                self.catalog.mark(site, candidate['id'], 'quarantined', generation=generation)
             return match['status']
 
         if reading:
@@ -454,9 +512,7 @@ class Router:
             # Only these two synchronous locator misses occur before click.
             # Never repair a failed receipt, a conflict or an uncertain dispatch.
             if candidate and last in ('no_control', 'stale'):
-                if not valid() or not self.catalog.mark(
-                    site, candidate['id'], 'stale', generation=generation
-                ):
+                if not valid():
                     return dict(result, status='inactive')
                 del spec['locator'], spec['resolved']
                 spec['discover'] = True
@@ -466,8 +522,6 @@ class Router:
                     return dict(result, status=state)
                 act()
             status = inspect() if dispatched else last
-            if candidate and status == 'ambiguous_control':
-                self.catalog.mark(site, candidate['id'], 'quarantined', generation=generation)
             if status == 'ready':
                 status = 'unconfirmed'
         if dispatched and status == 'verified' and valid() and learn and not paused:
@@ -476,7 +530,38 @@ class Router:
             )
             if learned:
                 result['learning'] = learned
-                names = self._sequence.setdefault(site, [])
-                names.append(intent.action)
-                self.catalog.sequence(site, self.identity.task, names)
+                sequence = self._sequence.setdefault(site, [])
+                sequence.append((intent.action, variant))
+                self.catalog.sequence(site, self.identity.task, [n for n, v in sequence],
+                                      variants=[v for n, v in sequence])
         return dict(result, status=status)
+
+    def _cli(self, intent, page, active):
+        """General upstream capability on a real miss, never after a failed site action."""
+        target = self.engine.target
+
+        def valid():
+            return active() and self.engine.target == target
+
+        def proof():
+            return self.engine.ui(dict(mode='proof', page=page, area=intent.area, expect=intent.expect))['status']
+
+        reply = {}
+
+        def dispatch():
+            if not valid() or self.page() != page:
+                raise EngineError('document_changed')
+            reply.update(self.engine.upstream(page, intent.cli))
+
+        if intent.effect in ('draft', 'submit', 'transfer'):
+            status = effect(self.identity.workspace, intent.origin, intent.account, intent.effect,
+                            intent.object, intent.event, active=valid, inspect=proof, act=dispatch)['status']
+        else:
+            dispatch()
+            status = reply['status']
+            if status == 'dispatched' and valid():
+                if intent.effect == 'read':
+                    status = 'verified' if reply.get('output') and self.page() == page else 'unconfirmed'
+                else:
+                    status = 'verified' if proof() == 'verified' else 'unconfirmed'
+        return dict(route='browser_use', status=status, output=reply.get('output', ''))

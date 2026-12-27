@@ -12,7 +12,6 @@ _LOCATOR = re.compile(
     r'(?:[a-z]{1,18}:nth-of-type\([1-9][0-9]{0,3}\)>){0,16}[a-z]{1,18}:nth-of-type\([1-9][0-9]{0,3}\)'
 )
 _ACTION = re.compile(r'[a-z][a-z_.-]{1,47}')
-_AGE = 90 * 86400
 
 
 def safe_action(name):
@@ -90,11 +89,6 @@ class Catalog:
 
     def lookup(self, site, variant):
         with self.db() as db:
-            db.execute(
-                "UPDATE controls SET state='stale' WHERE site=? AND variant=? "
-                "AND state IN ('active','candidate') AND last_seen<?",
-                (site, variant, self.clock() - _AGE),
-            )
             row = db.execute(
                 'SELECT * FROM controls WHERE site=? AND variant=? '
                 "AND state IN ('active','candidate') ORDER BY id DESC LIMIT 1",
@@ -238,26 +232,50 @@ class Catalog:
                     ),
                 )
 
-    def sequence(self, site, task, names):
-        """Two independent successful tasks propose a draft; never an active job."""
-        if not 2 <= len(names) <= 16 or not all(safe_action(n) for n in names):
+    def sequence(self, site, task, names, *, variants=None):
+        """Store only action names and structural hashes, never prior call parameters."""
+        if len(names) < 2 or not all(safe_action(n) for n in names):
             return
-        fingerprint = key(names)
+        steps = names
+        if variants is not None:
+            if len(variants) != len(names) or not all(re.fullmatch('[a-f0-9]{64}', v) for v in variants):
+                raise ValueError('Invalid recipe variant')
+            steps = [dict(action=n, variant=v) for n, v in zip(names, variants)]
+        fingerprint = key(steps)
         with self.db() as db:
             if self._policy(db, site)[0]:
                 return
             db.execute(
                 'INSERT OR IGNORE INTO recipes VALUES(?,?,?,?,?)',
-                (site, fingerprint, json.dumps(names), key(task), 'observed'),
+                (site, fingerprint, json.dumps(steps), key(task), 'observed'),
             )
             db.execute(
-                "UPDATE recipes SET state='draft' WHERE site=? AND fingerprint=? AND first_task<>?",
+                "UPDATE recipes SET state='draft' WHERE site=? AND fingerprint=? AND first_task<>? AND state='observed'",
                 (site, fingerprint, key(task)),
             )
+            if variants and self._usable(db, site, steps):
+                db.execute("UPDATE recipes SET state='ready' WHERE site=? AND fingerprint=? AND state='draft'",
+                           (site, fingerprint))
+
+    @staticmethod
+    def _usable(db, site, steps):
+        return all(db.execute(
+            "SELECT 1 FROM controls WHERE site=? AND action=? AND variant=? AND state='active'",
+            (site, step['action'], step['variant'])).fetchone() for step in steps)
+
+    def recipes(self, site):
+        with self.db() as db:
+            result = {}
+            for row in db.execute("SELECT fingerprint,steps FROM recipes WHERE site=? AND state='ready'", (site,)):
+                steps = json.loads(row['steps'])
+                if self._usable(db, site, steps):
+                    result[row['fingerprint']] = steps
+            return result
 
     def drafts(self, site):
         with self.db() as db:
             return [
-                [dict(action=name, parameter='step_' + str(i)) for i, name in enumerate(json.loads(r[0]))]
+                [dict(action=name if isinstance(name, str) else name['action'], parameter='step_' + str(i))
+                 for i, name in enumerate(json.loads(r[0]))]
                 for r in db.execute("SELECT steps FROM recipes WHERE site=? AND state='draft'", (site,))
             ]

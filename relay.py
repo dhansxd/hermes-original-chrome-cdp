@@ -316,6 +316,47 @@ class ChromeSession:
             self.check_device()
             self.ready = True
 
+    def reconnect_active(self):
+        """A transport failure alone never authorizes a replacement page."""
+        with self.start_lock, consent_guard(self.data):
+            self.check_device()
+            if self.closed or not self.window_key:
+                raise RuntimeError('The task is no longer active.')
+            if self.disconnected:
+                if not startup.process_alive(self.identity):
+                    return []
+                current = self._identity()
+                if current != self.identity:
+                    raise RuntimeError('The original Chrome endpoint changed.')
+                self.wire = Connection(self._connect_mac(current['endpoint']), self._event)
+                self.wire.call('Target.setDiscoverTargets', {'discover': True})
+            pages = [t for t in self._inventory() if t.get('type') == 'page']
+            with self.lock:
+                self.owned_pages.intersection_update(p['targetId'] for p in pages)
+            return pages
+
+    def replace_missing_window(self):
+        """Only an active owner can retire a lost window. Never carry over its deadline."""
+        with self.start_lock:
+            if self.closed or not self.window_key:
+                raise RuntimeError('No active window to recover.')
+            self.check_device()
+            if self.wire and not self.wire.closed:
+                if any(p['type'] == 'page' for p in self._inventory()):
+                    raise RuntimeError('A task page still exists.')
+                self.wire.close()
+            self.ledger.discard(self)
+            self.window_key = self.wire = self.initial_target = self.kept_target = None
+            self.main_window = self.identity = self.context = None
+            self.ready = self.manual_window = self.detach_only = False
+            self.owned.clear()
+            self.owned_pages.clear()
+            if self.seed_dir:
+                self.seed_dir.cleanup()
+                self.seed_dir = None
+            self.seed_url = self.seed_title = None
+        self._start()
+
     def verify_manual_profile(self, record):
         """Check the directory in a disposable tab, never navigate the user's page."""
         target = record['target']

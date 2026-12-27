@@ -246,6 +246,89 @@ class Cases(unittest.TestCase):
         self.assertEqual(len(self.catalog.drafts(self.origin)), 1)
         self.assertFalse((self.home / 'scripts').exists())
 
+    def test_read_content_without_package_is_not_an_editor_assertion(self):
+        engine = Mock()
+        engine.ui.return_value = dict(status='page', page=self.page)
+        engine.read_page.return_value = dict(status='verified', content='Public report')
+        router = Router(Identity(self.home, 'chat', 'read', 'local', 'Default'), engine)
+        intent = Intent(self.origin, 'read_page', 'Content', 'ready', effect='read')
+        self.assertEqual(router.run(intent)['content'], 'Public report')
+        engine.read_page.assert_called_once_with(self.page, '')
+        engine.upstream.assert_not_called()
+
+    def test_general_cli_uses_same_document_not_a_replacement_for_failed_action(self):
+        engine = Mock(target='tab')
+        engine.ui.return_value = dict(status='page', page=self.page)
+        engine.upstream.return_value = dict(status='dispatched', output='Public report')
+        router = Router(Identity(self.home, 'chat', 'read', 'local', 'Default'), engine)
+        intent = Intent(self.origin, 'article', 'Content', 'ready', effect='read', cli='print(page_info())')
+        self.assertEqual(router.run(intent), dict(route='browser_use', status='verified', output='Public report'))
+        engine.upstream.assert_called_once_with(self.page, intent.cli)
+
+    def test_age_and_uncertain_match_do_not_disable_control(self):
+        self.catalog.clock = lambda: 1
+        self.catalog.record(self.origin, self.variant, 'report', self.locator, '0', 0)
+        self.catalog.record(self.origin, self.variant, 'report', self.locator, '1', 0)
+        self.catalog.clock = lambda: 99999999
+        engine = Mock()
+        router = Router(Identity(self.home, 'chat', 'revisit', 'local', 'Default'), engine)
+        engine.ui.side_effect = [dict(status='page', page=self.page), dict(status='ambiguous_control')]
+        self.assertEqual(router.run(self.intent)['status'], 'ambiguous_control')
+        self.assertEqual(self.catalog.lookup(self.origin, self.variant)['state'], 'active')
+
+    def test_parameterized_recipe_uses_current_proofs_without_caching_parameters(self):
+        engine = Mock()
+        router = Router(Identity(self.home, 'chat', 'run', 'local', 'Default'), engine)
+        next_step = Intent(self.origin, 'expand', 'Show details', 'Current public marker')
+        names = ['report', 'expand']
+        variants = [self.variant, scope(self.page, 'expand', 'button', 'Show details', '')]
+        for doc in ('first', 'second'):
+            for name, variant in zip(names, variants):
+                self.catalog.record(self.origin, variant, name, self.locator, doc, 0)
+            self.catalog.sequence(self.origin, doc, names, variants=variants)
+        code, = self.catalog.recipes(self.origin)
+        intent = Intent(self.origin, 'summary', 'Show summary', 'Done', recipe=code,
+                        steps=[vars(self.intent), vars(next_step)])
+        engine.ui.side_effect = lambda spec: (dict(status='page', page=self.page) if spec['mode'] == 'page'
+                                               else dict(status='verified'))
+        self.assertEqual(router.run(intent), dict(status='verified', completed=2, route='recipe'))
+        self.assertNotIn(b'Current public marker', self.catalog.path.read_bytes())
+        self.page['language'] = 'en'
+        self.assertEqual(router.run(intent)['status'], 'recipe_mismatch')
+        self.catalog.mark(self.origin, self.catalog.lookup(self.origin, variants[0])['id'], 'disabled')
+        self.assertFalse(self.catalog.recipes(self.origin))
+
+    def test_scheduled_and_interactive_reviews_do_not_replace_one_another(self):
+        from original_engine import jobs
+        self.install()
+        args = (self.home, self.origin, '/report', 'app', 'report')
+        lookup = (self.view, self.origin, '/report', 'app', '1', 'report')
+        jobs.review(*args, 'read')
+        before = jobs.reviewed(*lookup)
+        jobs.review(*args, 'scheduled', fields=['topic'])
+        self.assertEqual(jobs.reviewed(*lookup), before)
+        jobs.review(*args, 'draft')
+        self.assertEqual(jobs.reviewed(*lookup, scheduled=True)['fields'], ['topic'])
+        self.assertEqual(jobs.reviewed(*lookup)['effect'], 'draft')
+        jobs.review(*args, 'revoke')
+        self.assertIsNone(jobs.reviewed(*lookup))
+        self.assertIsNone(jobs.reviewed(*lookup, scheduled=True))
+
+    def test_package_parameters_reach_worker_without_replacing_cdp_or_account(self):
+        from original_engine import jobs
+        self.install(controls={})
+        jobs.review(self.home, self.origin, '/report', 'app', 'report', 'draft')
+        router = Router(Identity(self.home, 'chat', 'job', 'local', 'Default'), Mock())
+        package, = self.view.packages(self.origin, self.page['path'])
+        intent = Intent(self.origin, 'report', 'Report', 'Draft ready', effect='draft',
+                        account='team', object='file', event='edit', parameters={'files':['a','b']})
+        workflow = jobs.workflow(router, self.page, package, intent)
+        with patch.object(jobs, '_worker', return_value={'status':'completed'}) as worker:
+            self.assertEqual(workflow(None, None, intent, lambda: True), 'dispatched')
+            self.assertEqual(worker.call_args.args[1]['inputs'], dict(files=['a','b'], account='team', target='file'))
+        with self.assertRaises(RuntimeError):
+            Intent.parse(dict(vars(intent), parameters={'account':'other'}))
+
     def test_workflow_preference_and_conflict(self):
         self.install()
         engine = Mock()

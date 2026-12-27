@@ -577,6 +577,10 @@ class ChromeProvider(BrowserProvider):
                         self.observation_context(name, choice)
                     return result
                 if tool_name == TOOL:
+                    if (self.windows and name in self.independent and choice.device == 'local'
+                            and args['action'] in ('inspect', 'open', 'new_tab', 'act', 'capabilities', 'catalog')):
+                        result['args']['session'] = name
+                        return result
                     return {'action': 'block', 'message': 'Independent Chrome lost connection. No action replayed.'}
                 choice.switching = True
             else:
@@ -627,7 +631,9 @@ class ChromeProvider(BrowserProvider):
                            and any(session.kept_window_exists() for _, session in self._browser_sessions(choice.browser_name))]
                 if self.windows and self.default_device() == 'local':
                     current = {w['session']: w for w in windows}
-                    for row in self.windows.inventory(self.data):
+                    live = next((s for s in self.sessions.values() if not s.desktop and s.ready
+                                 and not s.closed and not s.disconnected), None)
+                    for row in self.windows.inventory(self.data, current=live):
                         current.setdefault(row['session'], {}).update(row)
                     windows = list(current.values())
                 return {'success': True, 'status': 'ok', 'windows': windows}
@@ -1141,6 +1147,21 @@ def prepare_call(tool_name, args, task_id, *, session_id='', turn_id='', provide
     return {'action': 'modify', 'args': {'session': name}}
 
 
+def approve_browser_step(tool_name, args, **kwargs):
+    if tool_name != TOOL or not isinstance(args, dict):
+        return
+    catalog = args.get('catalog')
+    intent = args.get('intent')
+    if isinstance(catalog, dict) and catalog.get('operation') in ('disable', 'forget'):
+        message = 'Original Chrome: ' + json.dumps(catalog, ensure_ascii=False)
+    elif isinstance(intent, dict) and intent.get('cli'):
+        message = 'Browser Use CLI · ' + str(intent.get('origin')) + '\n' + str(intent['cli'])
+    else:
+        return
+    return dict(action='approve', message=message,
+                rule_key='original_chrome:' + hashlib.sha256(message.encode()).hexdigest())
+
+
 def register(ctx):
     provider = ChromeProvider(ctx.get_config, set_setting=ctx.set_config,
                               cleanup_directory=lambda: ctx.state.data_dir / 'windows-cleanup')
@@ -1347,6 +1368,8 @@ def register(ctx):
                       check_fn=provider.is_available, schema=profile_schema)
     register_independent(ctx, provider, mode=mode)
     ctx.register_hook('pre_tool_call', provider.prepare_call)
+    if mode == 'independent':
+        ctx.register_hook('pre_tool_call', approve_browser_step)
     ctx.register_hook('agent_loop_stopped', provider.stopped)
     ctx.register_hook('on_session_finalize', provider.finalize)
     ctx.register_hook('on_session_end', provider.ended)

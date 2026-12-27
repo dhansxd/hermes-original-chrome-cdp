@@ -55,6 +55,26 @@ class WindowState(unittest.TestCase):
             self.book.claim(self.relay, 'first', self.owner, 'reading', expected=saved)
         self.assertEqual(self.book.lookup('first')[1], saved)
 
+    def test_inventory_uses_live_wire_without_second_handshake(self):
+        self.relay.closed = self.relay.disconnected = False
+        self.wire.call.return_value = dict(targetInfos=[dict(type='page', targetId='agent', browserContextId='ctx')])
+        with patch('relay.startup.endpoint_identity', return_value=self.relay.identity), \
+             patch('relay.consent_guard'), patch('relay.connect_with_consent') as connect:
+            result = self.book.inventory(self.book.root, current=self.relay)
+            connect.assert_not_called()
+        self.assertEqual([row['state'] for row in result], ['active'])
+
+    def test_detached_window_uses_the_original_consent_path(self):
+        self.book.checkpoint(self.relay, keep=True, release=True)
+        with patch('relay.startup.endpoint_identity', return_value=dict(self.relay.identity, endpoint='ws://unit')), \
+             patch('relay.consent_guard'), patch('relay.connect_with_consent') as connect, \
+             patch('relay.Connection', return_value=self.wire):
+            self.wire.call.return_value = dict(targetInfos=[dict(type='page', targetId='agent', browserContextId='ctx')])
+            result = self.book.inventory(self.book.root)
+            connect.assert_called_once()
+        self.assertEqual([row['state'] for row in result], ['parked'])
+        self.wire.close.assert_called_once()
+
     @patch('original_engine.windows.subprocess.Popen')
     @patch('original_engine.windows.time.time', return_value=50)
     def test_optional_deadlines_are_per_window_and_rechecked(self, now, spawn):

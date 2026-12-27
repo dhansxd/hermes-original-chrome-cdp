@@ -195,6 +195,20 @@ DOM = with_surfaces(r"""(spec => {
     if (areas.length!==1) return status(areas.length?'ambiguous_area':'missing_area');
     root=areas[0];
   }
+  if(spec.mode==='read'){
+    // Rendered public text only. Do not read form values, editable content,
+    // resource URLs, scripts, attributes or browser storage.
+    const tree=document.createTreeWalker(root,NodeFilter.SHOW_TEXT);
+    const parts=[];
+    while(tree.nextNode()){
+      const node=tree.currentNode, el=node.parentElement;
+      if(!el || !visible(el) || el.closest('script,style,noscript,template,input,textarea,select,option,[contenteditable],[role=textbox]'))continue;
+      const text=node.textContent.trim().replace(/\s+/g,' ');
+      if(text)parts.push(text);
+    }
+    const content=parts.join('\n');
+    return {status:content?'verified':'empty',content};
+  }
   // A local navigation already has a structural locator. Check for an existing
   // result before resolving it, in the same synchronous turn as the final guards.
   if (spec.mode==='proof' || (spec.mode==='act' && spec.locator)) {
