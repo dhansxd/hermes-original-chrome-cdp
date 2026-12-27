@@ -46,8 +46,12 @@ class EnvelopeTests(unittest.TestCase):
         self.assertIsNone(action_error(request))
         self.assertFalse(can_start_task(request))
         self.assertIsNone(action_error(dict(request, trigger='button')))
+        focused = dict(request, trigger='focused_email')
+        self.assertIsNone(action_error(focused))
+        self.assertFalse(can_start_task(focused))
         for args in (
             dict(request, target=''), dict(request, action='inspect'), dict(request, trigger=True),
+            dict(focused, target=''), dict(focused, choice='row'), dict(focused, value='x'),
             dict(request, trigger='input'), dict(request, value='x'), dict(request, choice='row'),
         ):
             self.assertEqual(action_error(args), 'invalid_browser_arguments')

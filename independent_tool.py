@@ -53,6 +53,7 @@ PROMPT = (
     'Kolom terisi belum berarti berhasil masuk. Jangan masukkan nilai privat ke dalam argumen alat. '
     'Untuk memicu tombol "Sign in with a passkey" gunakan action=passkey_prompt dengan target tab asal sekali. '
     'Untuk membuka pilihan passkey dari kolom email login yang kosong, gunakan action=passkey_prompt dengan trigger=empty_email dan target tab asal. '
+    'Jika setelah klik itu auth_prompt masih no_prompt, gunakan trigger=focused_email sekali pada kolom kosong yang sama lalu periksa lagi. '
     'Dialog masuk Chrome/macOS: gunakan chrome_profiles action=auth_prompt pada sesi yang sama. '
     'Untuk status CAPTCHA gunakan original_chrome action=captcha_status dengan target tab asal. '
     'Prompt hilang atau centang bukan bukti masuk. Gunakan wait_for dengan proof untuk '
@@ -91,8 +92,8 @@ SCHEMA = {
             },
             'trigger': {
                 'type': 'string',
-                'enum': ['button', 'empty_email'],
-                'description': 'For passkey_prompt only. Click the sign-in button (default) or the empty sign-in email field once.',
+                'enum': ['button', 'empty_email', 'focused_email'],
+                'description': 'For passkey_prompt only. Click the sign-in button (default) or empty email field. Use focused_email only after empty_email and no_prompt on the same tab.',
             },
             'wait_for_change': {
                 'type': 'boolean',
@@ -228,7 +229,7 @@ def action_error(args):
         allowed.add('target')
     if action == 'passkey_prompt':
         allowed.update(('target', 'trigger'))
-        if 'target' not in args or args.get('trigger', 'button') not in ('button', 'empty_email'):
+        if 'target' not in args or args.get('trigger', 'button') not in SCHEMA['parameters']['properties']['trigger']['enum']:
             return 'invalid_browser_arguments'
     if action == 'captcha_status':
         allowed.update(('target', 'wait_for_change'))

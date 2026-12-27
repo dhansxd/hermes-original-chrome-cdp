@@ -60,6 +60,7 @@ class Task:
         self._tabs = set()
         self._origins = {}
         self._passkey_launches = set()
+        self._email_click = None
         self._view_epoch = 0
         self._viewer = Lock()
         self.panel = None
@@ -341,6 +342,13 @@ class Task:
             if status != 'ready':
                 raise EngineError(status)
             receipt = (target, sample['document'])
+            # Site Extensions distinguishes gaining focus from opening the picker.
+            # A second field click is never a replay of the sign-in button.
+            point = (receipt, sample['x'], sample['y'])
+            if trigger == 'focused_email':
+                if self._email_click != point:
+                    raise EngineError('email_focus_changed')
+                receipt = (*receipt, 'focused_email')
             if receipt in self._passkey_launches:
                 return dict(success=False, executor='independent', target=target, status='already_dispatched')
             with self._native_lease():
@@ -352,6 +360,7 @@ class Task:
                 if outcome['status'] != 'dispatched':
                     self._passkey_launches.remove(receipt)
                     raise EngineError(outcome['status'])
+                self._email_click = point if trigger == 'empty_email' else None
             return dict(success=True, executor='independent', target=target, status='dispatched')
 
     def captcha_status(self, target, *, wait_for_change=False):

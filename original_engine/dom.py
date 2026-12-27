@@ -52,7 +52,7 @@ DOM = with_surfaces(r"""(spec => {
     if(spec.document && spec.document!==page.document)return status('document_changed');
     if(layers.blocked)return status('dialog_pending');
     if(layers.privateControls())return status('private_or_verification');
-    const email=spec.trigger==='empty_email';
+    const email=spec.trigger==='empty_email'||spec.trigger==='focused_email';
     const controls=email
       ? layers.across('input').filter(n=>layers.visible(n) && (n.type==='email' ||
           (n.type==='text' && (n.inputMode==='email' || /\bemail\b/i.test(n.getAttribute('aria-label')||'')))))
@@ -61,6 +61,8 @@ DOM = with_surfaces(r"""(spec => {
     if(controls.length!==1)return status('ambiguous_control');
     const n=controls[0];
     if(email && (n.readOnly || n.value!==''))return status('effect_conflict');
+    if(spec.trigger==='focused_email' && (!document.hasFocus() || !n.matches(':focus')))
+      return status('email_focus_changed');
     if(layers.inside(n,':disabled,[aria-disabled=true],[contenteditable=true]'))return status('disabled');
     // The dedicated passkey button can be a form's default submitter. Never
     // dispatch the form itself or carry a filled account into a different flow.
