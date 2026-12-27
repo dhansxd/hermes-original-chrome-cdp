@@ -503,7 +503,9 @@ class Panel:
                 return 'unavailable'
             relay = task.engine.relay
             if (
-                (self.live and task.lock.locked())
+                # wait_for owns the writer until observation ends, including while paused.
+                # Resume only that observation; never release its lock or grant manual input.
+                (self.live and task.lock.locked() and task._prior != 'observing')
                 or task.engine.target != self.target
                 or relay.disconnected
                 or relay.closed
@@ -569,6 +571,10 @@ class Panel:
                     )
                     or relay.owned_pages - (task._tabs or {self.target})
                     or task._prior not in ('active', 'unconfirmed', 'observing')
+                    or (
+                        self.live and task._prior == 'observing'
+                        and (task.observation_end is None or task.clock() >= task.observation_end)
+                    )
                     or (task._prior != 'observing' and (task.lock.locked() or relay.private_phase))
                 ):
                     return 'reconcile'
