@@ -184,6 +184,11 @@ def observe_attached(task, relay, sid, spec, *, announce=None, interval=0.35, re
                 wake(delay)
             else:
                 time.sleep(delay)
+    except EngineError as error:
+        # Stop commits the terminal phase before closing the relay. A poll already
+        # in flight can see that close before the next iteration sees the phase.
+        if str(error) != 'relay_lost' or task.phase != 'stopped':
+            raise
     finally:
         with task._state, relay.lock:
             task.observation_end = None
