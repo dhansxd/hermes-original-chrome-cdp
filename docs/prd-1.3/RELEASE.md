@@ -1,5 +1,11 @@
 # Original Chrome 1.3 · berkas peninjauan G5
 
+## PRD 1.3.1 · kandidat terpasang di profil uji
+
+**TAHAN.** H3 Main `d790f951`, plugin `aaf201deb71d1b25f117cbe758ee674139533115`, pohon `e0f8f288c556ae0ff4502e449e952345da87ebd3`. Dibanding GitHub `b445451`: +254, 23 berubah, 0 dihapus. Dibanding instalasi beku `f923cc99`: +250, 20 berubah, 0 dihapus. Sejak `0132a8a`, satu-satunya perubahan Python adalah petunjuk pemakaian jendela, katalog dan bukti tunggu pada alat mandiri. Tidak mengubah atau menguji ulang dialog macOS.
+
+Pengelola plugin resmi: 378/378 berkas cocok, 4.907.790 byte. Validasi CLI OK, 15 pemeriksaan, 2 catatan. Runtime `ready`, digest wheels.json tetap. Pemeriksaan terbatas berkas terpasang: tanpa symlink, byte NUL atau nama data runtime yang diperiksa; satu URL berkredensial adalah kasus penolakan di `tests/test_independent.py:35`. Ini bukan hasil V35. [Uji agen dan batas bukti per revisi](G5.md#pengujian-agen--prd-131). V35 gagal; V28, V39 dan panel Telegram belum lengkap. Belum ada keputusan aktivasi harian.
+
 **TAHAN.** Ini bukti awal T40, bukan paket rilis, izin aktivasi atau bukti lulus V40. Identitas di bawah menunjuk pohon kode yang diperiksa, bukan HEAD yang terus bergerak. [Keputusan](G5.md) · [45 tugas](STATUS.md) · [47 skenario](VERIFICATION.md) · [batas harian](G6.md).
 
 [Pemeriksaan 5e47a2b](#pemeriksaan-lanjutan-5e47a2b), [bf5d326](#pemeriksaan-lanjutan-bf5d326) dan [063c615](#pemeriksaan-lanjutan-063c615) mencatat pengujian ulang setelah perubahan produk. Bagian awal berikut tetap merujuk e9bf09c.
