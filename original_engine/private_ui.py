@@ -142,7 +142,7 @@ stroke-width="2" aria-hidden="true"><rect x="4" y="10" width="16" height="12" rx
 
  // Each launch owns a separate DOM, grant, timer set and response handlers.
  // Only the visibility holds live as long as the containing document.
- async function render(key){
+ async function render(key,buttonId){
  const form=document.querySelector('form');
  let field=document.querySelector('input');
  const blank=field.cloneNode(false);
@@ -198,7 +198,7 @@ stroke-width="2" aria-hidden="true"><rect x="4" y="10" width="16" height="12" rx
  if(!key){clear();scope.textContent='Permintaan tidak tersedia.';return}
  // A delayed reply must not give the form a new lifetime on arrival.
  const requested=performance.now(), wallStart=Date.now();
- try{d=JSON.parse(await send('describe'))}
+ try{d=JSON.parse(await send('describe',buttonId))}
  catch{clear();scope.textContent='Permintaan tidak tersedia. Periksa koneksi ke Mac atau minta formulir baru.';return}
  if(!d.access){clear();scope.textContent='Permintaan tidak tersedia.';return}
  key=d.access;delete d.access;
@@ -373,7 +373,14 @@ window.TelegramGameProxy_receiveEvent=hostEvent;
 function launchData(fragment,query){
  const data=fragment.getAll('tgWebAppData');
  if(data.length!==1||query.has('tgWebAppData'))return '';
- const start=new URLSearchParams(data[0]).getAll('start_param');
+ const signed=new URLSearchParams(data[0]), start=signed.getAll('start_param');
+ if(fragment.has('oc_task'))return '';
+ if(query.has('oc_task')){
+   const ids=query.getAll('oc_task');
+   if(ids.length!==1||!/^[a-zA-Z0-9_-]{32}$/.test(ids[0])||start.length||
+      !signed.get('query_id')||query.has('tgWebAppStartParam')||fragment.has('tgWebAppStartParam'))return '';
+   return data[0];
+ }
  if(start.length!==1||!start[0])return '';
  for(const params of [fragment,query]){
    const hints=params.getAll('tgWebAppStartParam');
@@ -382,15 +389,16 @@ function launchData(fragment,query){
  return data[0];
 }
 function openMini(){
- let raw='';
+ let raw='',buttonId;
  try{
    const fragment=new URLSearchParams(location.hash.slice(1)), query=new URLSearchParams(location.search);
    history.replaceState(null,'','/');
    raw=launchData(fragment,query);
+   if(query.has('oc_task'))buttonId=query.get('oc_task');
  }catch{} // Even if the host refuses history updates, retire the old view.
  retire();
  document.querySelector('main').replaceWith(pristine.cloneNode(true));
- render(raw);
+ render(raw,buttonId);
 }
 // Retire even on an empty launch. Ignore queued changes superseded by a
 // newer navigation; never retire a fresh grant for an earlier event.

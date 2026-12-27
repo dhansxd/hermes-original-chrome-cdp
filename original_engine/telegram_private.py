@@ -1,5 +1,6 @@
 """Optional first-party HTTPS surface. Bot tokens and credentials never go through Telegram chat."""
 
+import asyncio
 import base64
 import ipaddress
 import json
@@ -25,7 +26,7 @@ def _fresh(issued, now):
     return -5 <= now - issued <= 90
 
 
-def verify(raw, bot_id, now, *, public_key=_PRODUCTION):
+def verify(raw, bot_id, now, *, public_key=_PRODUCTION, inline=False):
     """Verify Telegram's signed, short-lived launch data. No custom signature implementation."""
     from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
     from cryptography.exceptions import InvalidSignature
@@ -49,12 +50,14 @@ def verify(raw, bot_id, now, *, public_key=_PRODUCTION):
         )
         issued = int(fields['auth_date'])
         user = json.loads(fields['user'])['id']
-        start = fields['start_param']
+        # Telegram signs a query_id for inline Web Apps, not a start_param.
+        start = fields['query_id' if inline else 'start_param']
         if (
             not _fresh(issued, now)
             or type(user) is not int
             or user <= 0
-            or not re.fullmatch('[A-Za-z0-9_-]{32}', start)
+            or (inline and (not start or 'start_param' in fields))
+            or (not inline and not re.fullmatch('[A-Za-z0-9_-]{32}', start))
         ):
             raise ValueError('invalid_identity')
     except (InvalidSignature, TypeError, KeyError, ValueError, RecursionError):
@@ -76,6 +79,7 @@ class Launches:
         self.bot_id = str(bot_id)
         self.lock = threading.Lock()
         self.pending = {}
+        self.used_queries = {}
         self.closed = False
         self.clock = clock
 
@@ -94,8 +98,14 @@ class Launches:
                 if item.request is panel:
                     del self.pending[key]
 
-    def claim(self, raw):
-        user, start, issued = verify(raw, self.bot_id, self.clock())
+    def claim(self, raw, *, button=None):
+        if button is None:
+            user, start, issued = verify(raw, self.bot_id, self.clock())
+        else:
+            if not isinstance(button, str) or not re.fullmatch('[A-Za-z0-9_-]{32}', button):
+                raise ValueError('invalid_button')
+            user, query, issued = verify(raw, self.bot_id, self.clock(), inline=True)
+            start = button
         with self.lock:
             item = self.pending.get(start)
             if (
@@ -121,6 +131,12 @@ class Launches:
             now = self.clock()
             if not _fresh(issued, now):
                 raise ValueError('unavailable')
+            if button is not None:
+                # A signed query may claim only one request across all concurrent tasks.
+                self.used_queries = {q: t for q, t in self.used_queries.items() if t >= now - 90}
+                if query in self.used_queries:
+                    raise ValueError('unavailable')
+                self.used_queries[query] = issued
             if isinstance(item.request, Panel):
                 item.controller = item.request.bind(issued, now)
             item.session = session
@@ -181,6 +197,7 @@ class Launches:
         with self.lock:
             self.closed = True
             pending, self.pending = self.pending, {}
+            self.used_queries.clear()
         for item in pending.values():
             item.request.receive(item.request.destination.owner, 'cancel')
 
@@ -202,6 +219,8 @@ class MiniHandler(_Handler):
             body = self._input()
             if body == {'action': 'describe'}:
                 return self._reply(200, json.dumps(form.launches.claim(access)))
+            if body['action'] == 'describe' and isinstance(body.get('value'), str):
+                return self._reply(200, json.dumps(form.launches.claim(access, button=body['value'])))
             request = form.launches.request(access)
             if request is None:
                 return self._reply(403)
@@ -218,6 +237,42 @@ class _Server(_PrivateHTTPServer):
         conn, peer = super().get_request()
         conn.settimeout(4)
         return self.tls.wrap_socket(conn, server_side=True, do_handshake_on_connect=False), peer
+
+
+class TelegramButtons:
+    """Keep delivery in the bound Hermes DM. Attach a Web App to its exact receipt."""
+
+    def __init__(self, ctx):
+        self.post = ctx.post_message
+        self.binding = None
+        ctx.register_telegram_handler(self.connect)
+
+    def connect(self, application, adapter):
+        self.binding = (application, asyncio.get_running_loop())
+
+    def deliver(self, app, request, text, start):
+        from telegram import InlineKeyboardButton, InlineKeyboardMarkup, WebAppInfo
+
+        if not self.binding:
+            return False
+        application, loop = self.binding
+        bot = application.bot
+        if (
+            not application.running or not loop.is_running()
+            or str(bot.id) != app.launches.bot_id or bot.username.lower() != app.bot.lower()
+        ):
+            return False
+        label = 'Pantau tab tugas' if isinstance(request, Panel) else 'Buka input privat'
+        button = InlineKeyboardButton(label, web_app=WebAppInfo(app.origin + '/?oc_task=' + start))
+        receipt = self.post(text)
+        if not receipt.ok or not receipt.message_id:
+            return False
+        edit = bot.edit_message_reply_markup(
+            chat_id=int(request.destination.owner), message_id=int(receipt.message_id),
+            reply_markup=InlineKeyboardMarkup([[button]]),
+        )
+        result = asyncio.run_coroutine_threadsafe(edit, loop).result(timeout=30)
+        return bool(result)
 
 
 class MiniApp:
@@ -270,7 +325,11 @@ class MiniApp:
         if isinstance(request, Panel) and request.live:
             message = 'Pantau tab tugas, jeda, atau hentikan:'
         try:
-            sent = not self.launches.closed and post('Original Chrome · ' + message + '\n' + link).ok
+            text = 'Original Chrome · ' + message
+            if isinstance(post, TelegramButtons):
+                sent = not self.launches.closed and post.deliver(self, request, text, start)
+            else:
+                sent = not self.launches.closed and post(text + '\n' + link).ok
         except Exception:
             # Transport failures may include links or account details.
             sent = False

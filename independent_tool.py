@@ -8,6 +8,7 @@ if __package__:
     from .original_engine.task import Identity, Task
     from .original_engine.cards import Cards
     from .original_engine.channels import Channels
+    from .original_engine.telegram_private import TelegramButtons
     from .original_engine.receipt import Creation, provision
     from .original_engine.continuity import MAX_WAIT, bound_wait
     from .original_engine.distribution import Distribution
@@ -18,6 +19,7 @@ else:
     from original_engine.task import Identity, Task
     from original_engine.cards import Cards
     from original_engine.channels import Channels
+    from original_engine.telegram_private import TelegramButtons
     from original_engine.receipt import Creation, provision
     from original_engine.continuity import MAX_WAIT, bound_wait
     from original_engine.distribution import Distribution
@@ -395,7 +397,7 @@ def register_independent(ctx, provider, *, mode=None):
 
     provider.run_bound_job = run_bound_job
 
-    channels = Channels(lambda: ctx.get_config('private_telegram'), ctx.post_message)
+    channels = Channels(lambda: ctx.get_config('private_telegram'), TelegramButtons(ctx))
     ctx.on_unload(channels.close)
 
     def admitted(name, task_id, session_id):
