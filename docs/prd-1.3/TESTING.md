@@ -1,5 +1,7 @@
 # Uji pengembangan terisolasi
 
+**Aturan uji nyata terbaru:** ikuti [kontrak](CONTRACT.md). Hanya agen Hermes Main asli yang bertindak di situs. Profil Hermes uji terpisah; gunakan profil Chrome asli yang sudah login dan berjalan. Skrip hanya untuk prasyarat, pengamatan dan pemulihan. Instruksi lama yang meluncurkan Chrome, membuat profil browser, memakai simulasi atau menjalankan aksi langsung melalui dispatcher adalah arsip, bukan prosedur penerimaan. Jangan mengulang uji dialog macOS.
+
 **Kebijakan aktif pengujian model:** gunakan hanya **Flagship**, provider **9router** sesuai konfigurasi Hermes pemilik, dari HOME uji. Jika gagal akses, hentikan pengujian model dan laporkan; tanpa penggantian. Seluruh instruksi MLX, Qwen, jalur model lokal dan --offline di dokumen ini adalah arsip protokol lama, bukan langkah yang dijalankan lagi. Lihat [protokol Flagship](#flagship). Kontrol transport yang tidak memakai model tetap terpisah.
 
 Jalankan dari root salinan pengembangan. Alat di bawah ini hanya untuk pengujian, bukan instruksi mengganti instalasi harian. Pin [G5](G5.md), kedua arsip [G0](G0.md), mesin [G2](G2.md). Host uji macOS arm64, Chrome di /Applications, Python 3.14, uv. Semua perintah berikut dipakai dalam shell Bash dengan direktori uji privat. Buat lingkungan baru; jangan arahkan HOME, Chrome atau HERMES_HOME ke instalasi aktif.
