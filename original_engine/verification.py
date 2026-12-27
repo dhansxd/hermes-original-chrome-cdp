@@ -73,20 +73,26 @@ def _widgets(rows):
     return widgets
 
 
-def _transition(history, target, document, result):
-    # A disappearance is not a site verdict. Remember only tab-level presence,
-    # never a widget, ordinal, response, field value or permission to submit.
+def _transition(history, target, document, result, waiting):
+    # Compare the public states across calls without retaining widget locators.
+    # A change on one form is not a tab-wide disappearance or a site verdict.
     previous = history.get(target)
-    present = result['state'] != 'no_prompt' or bool(result['widgets'])
-    if present:
-        history[target] = (document, True)
-        if previous == (document, False):
-            return 'reappeared'
-    elif previous == (document, True):
-        history[target] = (document, False)
-        return 'disappeared'
-    elif previous != (document, False):
+    if previous is not None and previous[0] != document:
+        previous = None
+    widgets = result['widgets']
+    present = result['state'] != 'no_prompt' or bool(widgets)
+    if not present and previous is None:
         history.pop(target, None)
+        return None, False
+    signature = hash((result['state'], tuple((w['form'], w['provider'], w['state']) for w in widgets)))
+    # A status read seeds the next wait. Consecutive waits still start with
+    # their own first sample, except for the existing tab-level transitions.
+    history[target] = document, present, None if waiting else signature
+    if previous is None:
+        return None, False
+    if previous[1] != present:
+        return ('reappeared' if present else 'disappeared'), True
+    return None, previous[2] is not None and previous[2] != signature
 
 
 def observe_captcha(js, current_tab, target, *, wait_for_change, history=None):
@@ -111,10 +117,12 @@ def observe_captcha(js, current_tab, target, *, wait_for_change, history=None):
                 history.pop(target, None)
             return dict(result, state='document_changed')
         result['widgets'] = _widgets(rows)
-        transition = _transition(history, target, document, result) if history is not None else None
+        transition, changed = None, False
+        if history is not None:
+            transition, changed = _transition(history, target, document, result, wait_for_change)
         if first is None:
             first = result
-        changed = transition is not None or result != first
+        changed = changed or result != first
         if not wait_for_change or changed or time.monotonic() + .5 >= deadline:
             break
         time.sleep(.5)

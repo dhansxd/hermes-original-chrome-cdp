@@ -2,7 +2,7 @@
 
 This is the development contract, not a claim of release readiness. It replaces the conflicting parts of AGENTS, PLAN, README, HANDOFF, the tutorial, credential guide and skill on this branch. Historical releases and their tests remain distinct.
 
-**Live acceptance, 27 December 2026.** Only a real Hermes Main agent turn (9router → Flagship) may drive the installed candidate on real sites. Isolate the Hermes profile, not the user's already running, signed-in Chrome. Never launch another Chrome, copy browser data or replace the native CDP endpoint. Preserve the [confirmed macOS flow](G5.md#hermes-main-dan-chrome-asli) at 1443d01 without changing or re-running it. Keep the CAPTCHA implementation at 0132a8a. Skip Windows. Stop before any daily installation or activation.
+**Live acceptance, 27 December 2026.** Only a real Hermes Main agent turn (9router → Flagship) may drive the installed candidate on real sites. Isolate the Hermes profile, not the user's already running, signed-in Chrome. Never launch another Chrome, copy browser data or replace the native CDP endpoint. Preserve the [confirmed macOS flow](G5.md#hermes-main-dan-chrome-asli) at 1443d01 without changing or re-running it. CAPTCHA: preserve Site Extensions and the automation through 0132a8a; implement the research findings and run code tests only, not live challenges. Do not infer a production result from these tests. Skip Windows. Stop before any daily installation or activation.
 
 | Subject | Native compatibility (default during development) | Explicit independent mode |
 |---|---|---|

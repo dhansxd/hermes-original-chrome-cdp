@@ -61,6 +61,40 @@ class IndependentCaptcha(unittest.TestCase):
         self.assertTrue(result['changed'])
         self.assertEqual(result['transition'], 'reappeared')
 
+    def test_wait_notices_changes_between_calls_with_another_form_still_visible(self):
+        def sample(state):
+            rows = [[1, 'turnstile', 'visible']]
+            if state:
+                rows.append([2, 'hcaptcha', state])
+            return [[1, 'visible'], rows]
+
+        self.read(sample('visible'))
+        for state in ('expired', 'visible', 'error', 'closed', None, 'visible', 'checked'):
+            with self.subTest(state=state), patch('original_engine.verification.time.sleep') as sleep:
+                result = self.read(sample(state), wait=True)
+                sleep.assert_not_called()
+                self.assertTrue(result['changed'])
+                self.assertEqual(result['state'], 'visible')
+                self.assertNotIn('transition', result)  # the tab never cleared
+                self.assertEqual(len(result['widgets']), 2 if state else 1)
+                self.assertNotIn('transition', self.read(sample(state)))
+
+    def test_same_sample_does_not_wake_twice_or_cross_documents(self):
+        def sample(doc, state):
+            return [[doc, 'visible'], [[1, 'turnstile', state]]]
+
+        self.read(sample(1, 'visible'))
+        with patch('original_engine.verification.time.sleep') as sleep:
+            self.assertEqual(self.read(sample(1, 'expired'), wait=True)['widgets'][0]['state'], 'expired')
+            sleep.assert_not_called()
+            self.assertEqual(self.read(sample(1, 'expired'), sample(1, 'visible'), wait=True)
+                             ['widgets'][0]['state'], 'visible')
+            sleep.assert_called_once_with(.5)
+            sleep.reset_mock()
+            self.read(sample(1, 'visible'))
+            self.read(sample(2, 'error'), sample(2, 'visible'), document=2, wait=True)
+            sleep.assert_called_once_with(.5)
+
     def test_no_history_across_document_or_tab(self):
         self.read([[1, 'visible'], []])
         self.read([[1, 'no_prompt'], []])
