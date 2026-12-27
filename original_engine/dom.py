@@ -58,7 +58,11 @@ DOM = with_surfaces(r"""(spec => {
     if(buttons.length!==1)return status('ambiguous_control');
     const n=buttons[0];
     if(layers.inside(n,':disabled,[aria-disabled=true],[contenteditable=true]'))return status('disabled');
-    if(n.form && n.type==='submit')return status('effect_conflict');
+    // The dedicated passkey button can be a form's default submitter. Never
+    // dispatch the form itself or carry a filled account into a different flow.
+    if(n.form && n.type==='submit' && [...n.form.elements].some(field=>
+        field.matches('input:not([type=hidden]),textarea') && field.value.length))
+      return status('effect_conflict');
     if(!spec.press)n.scrollIntoView({block:'center',inline:'nearest',behavior:'instant'});
     if(!n.contains(layers.center(n)))return status('obstructed');
     const b=n.getBoundingClientRect();
