@@ -170,7 +170,16 @@ SCHEMA = {
                         'description': 'For a reviewed two-tab read, the separate same-site profile tab of this task. Include account and name.',
                     },
                     'role': {'type': 'string', 'description': 'button or link for a control; upstream element role for a CLI operation.'},
-                    'cli': {'type': 'string', 'description': 'Public Browser Use CLI Python step on the current task tab for a site capability miss. Use upstream helpers directly. Never include or print credentials or private data. For read, print the requested public result. Classify uploads as transfer, submissions as submit. Never replay uncertain actions.'},
+                    'cli': {
+                        'type': 'object',
+                        'description': 'Browser Use CLI helper for a missing site capability on the task tab. Supply only non-private arguments. Upload is transfer, submission is submit. Never replay uncertain actions.',
+                        'properties': {
+                            'helper': {'type': 'string', 'description': 'Upstream helper name, e.g. scroll, fill_input, press_key, js, upload_file.'},
+                            'args': {'type': 'array', 'items': {}},
+                            'kwargs': {'type': 'object'},
+                        },
+                        'required': ['helper'], 'additionalProperties': False,
+                    },
                     'parameters': {'type': 'object', 'description': 'Requested public arguments of an installed workflow, such as file paths. Never include credentials. Do not attach files for readiness checks.'},
                     'recipe': {'type': 'string', 'description': 'Reusable recipe ID from capabilities matching the requested sequence.'},
                     'steps': {'type': 'array', 'items': {'type': 'object'}, 'description': 'For a matching recipe, fresh complete intent arguments per step in order. No CLI code or nested recipes.'},

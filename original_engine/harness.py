@@ -397,8 +397,8 @@ class BrowserUse:
     def read_page(self, page, area):
         return dict(self.ui(dict(mode='read', page=page, frame='', area=area)), route='dom')
 
-    def upstream(self, page, program):
-        return self._call('cli', page=page, program=program)['state']
+    def upstream(self, page, call):
+        return self._call('cli', page=page, call=call)['state']
 
     def captcha_status(self, target, *, wait_for_change):
         return self._call(
@@ -445,8 +445,8 @@ _CLIENT = (
     ACTIONS
     + """
 if request['operation']=='cli':
-    # A Hermes-reviewed CLI program, not a site package or a stored recipe.
-    import contextlib, io
+    # Use the public functions provided by this CLI version. The request is
+    # JSON data, never Python source, an import path or a model-built script.
     target=request['target']
     switch_tab(target)
     if current_tab()['targetId'] != target:
@@ -455,10 +455,14 @@ if request['operation']=='cli':
     if check.get('status') != 'page' or check['page'] != request['page']:
         reply=dict(target=target,state={'status':'document_changed'})
     else:
-        output=io.StringIO()
-        with contextlib.redirect_stdout(output):
-            exec(compile(request['program'], '<browser-use>', 'exec'), globals().copy())
-        reply=dict(target=target,state={'status':'dispatched','output':output.getvalue()})
+        call=request['call']
+        helper=globals().get(call['helper'])
+        if (call['helper'].startswith('_') or not callable(helper) or isinstance(helper,type)
+                or getattr(helper,'__module__',None)!=js.__module__):
+            reply=dict(target=target,state={'status':'helper_unavailable'})
+        else:
+            value=helper(*call.get('args',[]), **call.get('kwargs',{}))
+            reply=dict(target=target,state={'status':'dispatched','output':value})
 elif request['operation']=='installed':
     import sys
     target=request['target']

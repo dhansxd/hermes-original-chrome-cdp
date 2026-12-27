@@ -261,7 +261,7 @@ class Cases(unittest.TestCase):
         engine.ui.return_value = dict(status='page', page=self.page)
         engine.upstream.return_value = dict(status='dispatched', output='Public report')
         router = Router(Identity(self.home, 'chat', 'read', 'local', 'Default'), engine)
-        intent = Intent(self.origin, 'article', 'Content', 'ready', effect='read', cli='print(page_info())')
+        intent = Intent(self.origin, 'article', 'Content', 'ready', effect='read', cli={'helper':'page_info'})
         self.assertEqual(router.run(intent), dict(route='browser_use', status='verified', output='Public report'))
         engine.upstream.assert_called_once_with(self.page, intent.cli)
 
@@ -589,6 +589,8 @@ class Cases(unittest.TestCase):
             None,
             {},
             dict(vars(self.intent), code='print(1)'),
+            dict(vars(self.intent), cli='print(1)'),
+            dict(vars(self.intent), cli={'helper': '__import__'}),
             dict(vars(self.intent), effect='submit'),
         ):
             with self.assertRaises(RuntimeError):

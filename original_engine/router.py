@@ -33,7 +33,7 @@ class Intent:
     name: str = ''
     profile_target: str = ''
     parameters: dict | None = None
-    cli: str = ''
+    cli: dict | None = None
     recipe: str = ''
     steps: list | None = None
 
@@ -50,7 +50,12 @@ class Intent:
             )
             or (bool(item.recipe) != (item.steps is not None))
             or (item.recipe and (not isinstance(item.steps, list) or not item.steps or item.cli))
-            or not isinstance(item.cli, str)
+            or (item.cli is not None and (
+                not isinstance(item.cli, dict) or set(item.cli) - {'helper', 'args', 'kwargs'}
+                or not isinstance(item.cli.get('helper'), str)
+                or not re.fullmatch('[a-zA-Z][a-zA-Z0-9_]*', item.cli['helper'])
+                or not isinstance(item.cli.get('args', []), list)
+                or not isinstance(item.cli.get('kwargs', {}), dict)))
             or (item.parameters is not None and (
                 not isinstance(item.parameters, dict) or
                 any(not isinstance(k, str) or k in ('cdp', 'account', 'target', 'profile_target')
@@ -561,7 +566,7 @@ class Router:
             status = reply['status']
             if status == 'dispatched' and valid():
                 if intent.effect == 'read':
-                    status = 'verified' if reply.get('output') and self.page() == page else 'unconfirmed'
+                    status = 'verified' if reply.get('output') is not None and self.page() == page else 'unconfirmed'
                 else:
                     status = 'verified' if proof() == 'verified' else 'unconfirmed'
         return dict(route='browser_use', status=status, output=reply.get('output', ''))
