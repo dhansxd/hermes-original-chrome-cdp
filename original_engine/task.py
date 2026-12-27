@@ -59,6 +59,7 @@ class Task:
         self._handback = None
         self._tabs = set()
         self._origins = {}
+        self._passkey_launches = set()
         self._view_epoch = 0
         self._viewer = Lock()
         self.panel = None
@@ -314,6 +315,44 @@ class Task:
 
     def _active(self):
         return self.phase == 'active' and not self.engine.relay.dialog_sessions and not self.popup()
+
+    def passkey_prompt(self, target):
+        """Open a site's native sign-in chooser once. No learning or credential selection."""
+        with self.writer():
+            if not target or target != self.engine.target:
+                raise SelectionRejected('target_lost')
+            origin = self._origins.get(target)
+            if not origin:
+                raise EngineError('origin_changed')
+            self.guard()
+            if self.router.decisions.pending:
+                raise EngineError('dialog_outcome_pending')
+            if self.engine.proc is None:
+                self.engine.__enter__()
+            spec = dict(mode='passkey_prompt', origin=origin)
+            deadline = self.clock() + 15
+            while True:
+                sample = self.engine.ui(spec)
+                status = sample['status']
+                if status not in ('no_control', 'disabled') or self.clock() >= deadline:
+                    break
+                time.sleep(0.25)
+                self.guard()
+            if status != 'ready':
+                raise EngineError(status)
+            receipt = (target, sample['document'])
+            if receipt in self._passkey_launches:
+                return dict(success=False, executor='independent', target=target, status='already_dispatched')
+            with self._native_lease():
+                self.guard()
+                self._passkey_launches.add(receipt)
+                outcome = self.engine.ui(
+                    dict(spec, press=True, document=sample['document'], x=sample['x'], y=sample['y'])
+                )
+                if outcome['status'] != 'dispatched':
+                    self._passkey_launches.remove(receipt)
+                    raise EngineError(outcome['status'])
+            return dict(success=True, executor='independent', target=target, status='dispatched')
 
     def captcha_status(self, target, *, wait_for_change=False):
         """A status read cannot select a tab or acknowledge a handback."""

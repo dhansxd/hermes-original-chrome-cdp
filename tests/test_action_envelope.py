@@ -18,6 +18,7 @@ class EnvelopeTests(unittest.TestCase):
             'open': dict(url='https://example.com'),
             'new_tab': dict(url='https://example.com'),
             'inspect': dict(target='owned'),
+            'passkey_prompt': dict(target='owned'),
             'captcha_status': dict(target='owned', wait_for_change=True),
             'act': dict(intent={'origin': 'https://example.com'}),
             'catalog': dict(catalog={'operation': 'pause'}),
@@ -35,6 +36,10 @@ class EnvelopeTests(unittest.TestCase):
                     self.assertEqual(can_start_task(payload), action in ('open', 'new_tab'))
         self.assertTrue(can_start_task(dict(action='inspect')))
         self.assertTrue(can_start_task(dict(action='inspect', session='work')))
+
+    def test_passkey_trigger_needs_an_owned_target_and_accepts_no_inputs(self):
+        for args in ({}, {'target': ''}, {'target': 'tab', 'choice': 'row'}, {'target': 'tab', 'intent': {}}):
+            self.assertEqual(action_error(dict(action='passkey_prompt', **args)), 'invalid_browser_arguments')
 
     def test_captcha_observation_requires_the_original_target_and_never_allocates(self):
         valid = dict(action='captcha_status', target='owned')

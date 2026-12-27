@@ -122,6 +122,13 @@ def _oc_step(request):
         raise RuntimeError('target changed')
     if operation == 'ui':
         state = js(_OC_QUERY + '(' + json.dumps(request['spec']) + ')')
+        spec = request['spec']
+        if spec.get('mode') == 'passkey_prompt' and spec.get('press') and state.get('status') == 'ready':
+            if (current_tab()['targetId'] != target or
+                    any(state[k] != spec[k] for k in ('document', 'x', 'y'))):
+                return dict(target=target, state={'status': 'state_changed'})
+            click_at_xy(state['x'], state['y'])
+            state = {'status': 'dispatched'}
     else:
         state = js(_OC_QUERY + "({mode:'summary'})")
     return dict(target=target, state=state)

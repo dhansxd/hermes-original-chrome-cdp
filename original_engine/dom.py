@@ -46,6 +46,24 @@ DOM = with_surfaces(r"""(spec => {
     page.section=selected.map(n=>items.indexOf(n)).join(',');
   }
   const layers=surfaces(document);
+  if(spec.mode==='passkey_prompt'){
+    // Only the site's sign-in launcher, not a credential, picker or confirmation.
+    if(location.protocol!=='https:' || location.origin!==spec.origin)return status('origin_changed');
+    if(spec.document && spec.document!==page.document)return status('document_changed');
+    if(layers.blocked)return status('dialog_pending');
+    if(layers.privateControls())return status('private_or_verification');
+    const buttons=layers.across('button').filter(n=>layers.visible(n) &&
+      n.textContent.trim()==='Sign in with a passkey');
+    if(!buttons.length)return status('no_control');
+    if(buttons.length!==1)return status('ambiguous_control');
+    const n=buttons[0];
+    if(layers.inside(n,':disabled,[aria-disabled=true],[contenteditable=true]'))return status('disabled');
+    if(n.form && n.type==='submit')return status('effect_conflict');
+    if(!spec.press)n.scrollIntoView({block:'center',inline:'nearest',behavior:'instant'});
+    if(!n.contains(layers.center(n)))return status('obstructed');
+    const b=n.getBoundingClientRect();
+    return {status:'ready',document:page.document,x:b.x+b.width/2,y:b.y+b.height/2};
+  }
   const area=n=>layers.title(n)||layers.heading(n)?.innerText.trim()||layers.notices.get(n)?.data.trim();
   if(spec.mode==='preference'){
     if(location.protocol!=='https:' || location.origin!==spec.origin || String(top.performance.timeOrigin)!==spec.document)

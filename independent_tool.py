@@ -51,6 +51,7 @@ PROMPT = (
     'atau beralih alat saat gagal. Tangani dialog terlebih dahulu sesuai preferensi pengguna. '
     'Gunakan private_input hanya untuk kolom kosong yang diminta pada halaman HTTPS. '
     'Kolom terisi belum berarti berhasil masuk. Jangan masukkan nilai privat ke dalam argumen alat. '
+    'Untuk memicu tombol "Sign in with a passkey" gunakan action=passkey_prompt dengan target tab asal sekali. '
     'Dialog masuk Chrome/macOS: gunakan chrome_profiles action=auth_prompt pada sesi yang sama. '
     'Untuk status CAPTCHA gunakan original_chrome action=captcha_status dengan target tab asal. '
     'Prompt hilang atau centang bukan bukti masuk. Gunakan wait_for dengan proof untuk '
@@ -69,6 +70,7 @@ SCHEMA = {
                     'open',
                     'new_tab',
                     'inspect',
+                    'passkey_prompt',
                     'captcha_status',
                     'capabilities',
                     'act',
@@ -84,7 +86,7 @@ SCHEMA = {
             },
             'target': {
                 'type': 'string',
-                'description': 'Owned tab ID for inspect. Required original active tab ID for captcha_status.',
+                'description': 'Owned tab ID for inspect. Required original active tab ID for passkey_prompt and captcha_status.',
             },
             'wait_for_change': {
                 'type': 'boolean',
@@ -218,6 +220,10 @@ def action_error(args):
             return 'invalid_browser_arguments'
     if action == 'inspect':
         allowed.add('target')
+    if action == 'passkey_prompt':
+        allowed.add('target')
+        if 'target' not in args:
+            return 'invalid_browser_arguments'
     if action == 'captcha_status':
         allowed.update(('target', 'wait_for_change'))
         if 'target' not in args or type(args.get('wait_for_change', False)) is not bool:
@@ -491,6 +497,8 @@ def register_independent(ctx, provider, *, mode=None):
                         **channel_context(get_session_env, session_id),
                     )
                 )
+            if args['action'] == 'passkey_prompt':
+                return json.dumps(task.passkey_prompt(args['target']))
             if args['action'] == 'captcha_status':
                 return json.dumps(
                     task.captcha_status(args['target'], wait_for_change=args.get('wait_for_change', False))
