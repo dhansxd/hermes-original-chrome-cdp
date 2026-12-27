@@ -52,6 +52,7 @@ PROMPT = (
     'Gunakan private_input hanya untuk kolom kosong yang diminta pada halaman HTTPS. '
     'Kolom terisi belum berarti berhasil masuk. Jangan masukkan nilai privat ke dalam argumen alat. '
     'Untuk memicu tombol "Sign in with a passkey" gunakan action=passkey_prompt dengan target tab asal sekali. '
+    'Untuk membuka pilihan passkey dari kolom email login yang kosong, gunakan action=passkey_prompt dengan trigger=empty_email dan target tab asal. '
     'Dialog masuk Chrome/macOS: gunakan chrome_profiles action=auth_prompt pada sesi yang sama. '
     'Untuk status CAPTCHA gunakan original_chrome action=captcha_status dengan target tab asal. '
     'Prompt hilang atau centang bukan bukti masuk. Gunakan wait_for dengan proof untuk '
@@ -87,6 +88,11 @@ SCHEMA = {
             'target': {
                 'type': 'string',
                 'description': 'Owned tab ID for inspect. Required original active tab ID for passkey_prompt and captcha_status.',
+            },
+            'trigger': {
+                'type': 'string',
+                'enum': ['button', 'empty_email'],
+                'description': 'For passkey_prompt only. Click the sign-in button (default) or the empty sign-in email field once.',
             },
             'wait_for_change': {
                 'type': 'boolean',
@@ -221,8 +227,8 @@ def action_error(args):
     if action == 'inspect':
         allowed.add('target')
     if action == 'passkey_prompt':
-        allowed.add('target')
-        if 'target' not in args:
+        allowed.update(('target', 'trigger'))
+        if 'target' not in args or args.get('trigger', 'button') not in ('button', 'empty_email'):
             return 'invalid_browser_arguments'
     if action == 'captcha_status':
         allowed.update(('target', 'wait_for_change'))
@@ -498,7 +504,7 @@ def register_independent(ctx, provider, *, mode=None):
                     )
                 )
             if args['action'] == 'passkey_prompt':
-                return json.dumps(task.passkey_prompt(args['target']))
+                return json.dumps(task.passkey_prompt(args['target'], trigger=args.get('trigger', 'button')))
             if args['action'] == 'captcha_status':
                 return json.dumps(
                     task.captcha_status(args['target'], wait_for_change=args.get('wait_for_change', False))

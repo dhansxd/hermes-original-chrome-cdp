@@ -316,7 +316,7 @@ class Task:
     def _active(self):
         return self.phase == 'active' and not self.engine.relay.dialog_sessions and not self.popup()
 
-    def passkey_prompt(self, target):
+    def passkey_prompt(self, target, *, trigger='button'):
         """Open a site's native sign-in chooser once. No learning or credential selection."""
         with self.writer():
             if not target or target != self.engine.target:
@@ -329,7 +329,7 @@ class Task:
                 raise EngineError('dialog_outcome_pending')
             if self.engine.proc is None:
                 self.engine.__enter__()
-            spec = dict(mode='passkey_prompt', origin=origin)
+            spec = dict(mode='passkey_prompt', origin=origin, trigger=trigger)
             deadline = self.clock() + 15
             while True:
                 sample = self.engine.ui(spec)

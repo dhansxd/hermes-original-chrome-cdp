@@ -41,6 +41,17 @@ class EnvelopeTests(unittest.TestCase):
         for args in ({}, {'target': ''}, {'target': 'tab', 'choice': 'row'}, {'target': 'tab', 'intent': {}}):
             self.assertEqual(action_error(dict(action='passkey_prompt', **args)), 'invalid_browser_arguments')
 
+    def test_empty_email_trigger_only_on_an_open_passkey_target(self):
+        request = dict(action='passkey_prompt', target='owned', trigger='empty_email')
+        self.assertIsNone(action_error(request))
+        self.assertFalse(can_start_task(request))
+        self.assertIsNone(action_error(dict(request, trigger='button')))
+        for args in (
+            dict(request, target=''), dict(request, action='inspect'), dict(request, trigger=True),
+            dict(request, trigger='input'), dict(request, value='x'), dict(request, choice='row'),
+        ):
+            self.assertEqual(action_error(args), 'invalid_browser_arguments')
+
     def test_captcha_observation_requires_the_original_target_and_never_allocates(self):
         valid = dict(action='captcha_status', target='owned')
         self.assertIsNone(action_error(valid))

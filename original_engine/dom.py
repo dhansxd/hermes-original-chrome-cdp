@@ -52,11 +52,14 @@ DOM = with_surfaces(r"""(spec => {
     if(spec.document && spec.document!==page.document)return status('document_changed');
     if(layers.blocked)return status('dialog_pending');
     if(layers.privateControls())return status('private_or_verification');
-    const buttons=layers.across('button').filter(n=>layers.visible(n) &&
-      n.textContent.trim()==='Sign in with a passkey');
-    if(!buttons.length)return status('no_control');
-    if(buttons.length!==1)return status('ambiguous_control');
-    const n=buttons[0];
+    const email=spec.trigger==='empty_email';
+    const controls=email
+      ? layers.across('input[type=email][autocomplete~=username i]').filter(layers.visible)
+      : layers.across('button').filter(n=>layers.visible(n) && n.textContent.trim()==='Sign in with a passkey');
+    if(!controls.length)return status('no_control');
+    if(controls.length!==1)return status('ambiguous_control');
+    const n=controls[0];
+    if(email && (n.readOnly || n.value!==''))return status('effect_conflict');
     if(layers.inside(n,':disabled,[aria-disabled=true],[contenteditable=true]'))return status('disabled');
     // The dedicated passkey button can be a form's default submitter. Never
     // dispatch the form itself or carry a filled account into a different flow.
