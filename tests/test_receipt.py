@@ -314,6 +314,26 @@ class Receipts(unittest.TestCase):
         self.assertEqual(issuer.calls, 1)
         self.assertEqual(displayed, [True])
 
+    def test_site_result_saved_to_write_only_item_never_requests_its_contents(self):
+        from original_engine.exchange import Stores
+
+        stores = Stores(self.root)
+        issuer, backend, item = Issuer(), Store(), Store()
+        backend.capabilities = {'save', 'view'}
+        item.capabilities = {'save'}
+        item.perform = Mock(wraps=item.perform)
+        backend.for_item = Mock(return_value=item)
+        stores.register('choice', backend)
+        vault, ref = stores.resolve('choice', self.order.kind, self.order.label, operation='save')
+        for _ in range(2):
+            result = receive_new(self.identity, 'tab', 'doc', self.order, issuer, active=lambda: True,
+                                 vault=vault, item=ref)
+            self.assertEqual((result['creation'], result['storage']), ('verified', 'saved_unverified'))
+            self.assertEqual(result['current_storage'], 'unverified')
+            self.assertNotIn(issuer.marker, str(result))
+        self.assertEqual(issuer.calls, 1)
+        self.assertEqual([c.args[0] for c in item.perform.call_args_list], ['add'])
+
     def test_selected_provider_is_not_retried_after_refusal(self):
         issuer = Issuer()
         store = Store('locked')

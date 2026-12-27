@@ -40,9 +40,10 @@ class Reference:
 
 
 class Vault:
-    def __init__(self, workspace, backend=None):
+    def __init__(self, workspace, backend=None, *, can_read_back=True):
         self.workspace = workspace.resolve()
         self.backend = backend
+        self.can_read_back = can_read_back
         if backend is None:
             try:
                 self.backend = Keychain()

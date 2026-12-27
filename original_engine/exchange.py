@@ -59,7 +59,10 @@ class Stores:
                     raise ValueError()
             except Exception:
                 raise EngineError('provider_operation_unavailable') from None
-            store = Vault(self.workspace, backend)
+            # The selected item can be a write-only destination. An add receipt
+            # does not imply the backend can supply the saved value for comparison.
+            readable = allowed is None or not allowed.isdisjoint({'use', 'view', 'copy'})
+            store = Vault(self.workspace, backend, can_read_back=readable)
         return store, store.item(kind, label, provider=name), allowed
 
 

@@ -165,7 +165,7 @@ def receive_new(identity, target, document, order, source, *, active, vault=None
                     if result == 'saved':
                         result = (
                             'verified'
-                            if vault.apply(ref, lambda local: local == value) == 'used'
+                            if vault.can_read_back and vault.apply(ref, lambda local: local == value) == 'used'
                             else 'saved_unverified'
                         )
                     record(
