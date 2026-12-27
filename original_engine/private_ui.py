@@ -182,6 +182,7 @@ stroke-width="2" aria-hidden="true"><rect x="4" y="10" width="16" height="12" rx
         signal:stop.signal,headers:{'Content-Type':'application/json','X-Private-Request':key},
         body:JSON.stringify({action,value})});
      if(response.status===403&&['resume_input','resync','status'].includes(action))return 'inactive';
+     if(response.status===403&&action==='describe'&&buttonId)throw Error('inactive');
      if(!response.ok)throw Error();
      return await response.text();
    }finally{clearTimeout(timer)}
@@ -199,7 +200,13 @@ stroke-width="2" aria-hidden="true"><rect x="4" y="10" width="16" height="12" rx
  // A delayed reply must not give the form a new lifetime on arrival.
  const requested=performance.now(), wallStart=Date.now();
  try{d=JSON.parse(await send('describe',buttonId))}
- catch{clear();scope.textContent='Permintaan tidak tersedia. Periksa koneksi ke Mac atau minta formulir baru.';return}
+ catch(error){
+   clear();
+   scope.textContent=!buttonId?'Permintaan tidak tersedia. Periksa koneksi ke Mac atau minta formulir baru.':
+      error.message==='inactive'?'Permintaan tidak tersedia. Tombol ini tidak aktif untuk sesi ini.':
+      'Permintaan tidak tersedia. Periksa koneksi ke Mac.';
+   return;
+ }
  if(!d.access){clear();scope.textContent='Permintaan tidak tersedia.';return}
  key=d.access;delete d.access;
  if(departed){
@@ -355,6 +362,7 @@ stroke-width="2" aria-hidden="true"><rect x="4" y="10" width="16" height="12" rx
 </script></body></html>"""
 
 _MINI_LAUNCH = """const pristine=document.querySelector('main').cloneNode(true);
+pristine.querySelector('h1').textContent='Tugas Chrome';
 // Native Mini App callbacks carry only visibility here, never actions or identity.
 function hostEvent(type,data){
  if(type!=='visibility_changed'||typeof data?.is_visible!=='boolean')return;
@@ -422,8 +430,8 @@ _PANEL = """if(d.panel){
     unconfirmed:'Hasil belum terverifikasi'};
  const pollDelay=1200;
  let busy=null, stopAfter=0, polling=false, ended=false, notice='', snapshot='', viewEpoch=0;
- const expired='Akses panel berakhir. Jika tugas masih berjalan, buka lagi panel dari pesan tugas.';
- const offline='Koneksi terputus. Jika tugas dijeda, buka lagi panel dari pesan tugas.';
+ const expired='Akses panel berakhir. Jika tugas masih berjalan, tutup tab Mini App ini lalu buka lagi tombol di pesan tugas.';
+ const offline='Koneksi terputus. Jika tugas dijeda, tutup tab Mini App ini lalu buka lagi tombol di pesan tugas.';
  let recoverUntil=0, recoveryTimer=0, expiryTimer=0;
  const figure=document.createElement('figure'), caption=document.createElement('figcaption'),
    canvas=document.createElement('canvas'), note=document.createElement('p');
@@ -760,7 +768,7 @@ _PANEL = """if(d.panel){
          r.phase==='paused'?'resume':'pause',{revision:r.revision},'primary');
      }
      button('Hentikan tugas','stop',{revision:r.revision},'danger');
-   }catch{if(updating===viewEpoch)finish('Koneksi terputus atau tugas selesai. Jika tugas dijeda, buka lagi panel dari pesan tugas.')}
+   }catch{if(updating===viewEpoch)finish('Koneksi terputus atau tugas selesai. Jika tugas dijeda, tutup tab Mini App ini lalu buka lagi tombol di pesan tugas.')}
    finally{if(updating===viewEpoch)polling=false}
  }
  visibility=()=>{

@@ -1,5 +1,7 @@
 # Original Chrome 1.3 · berkas peninjauan G5
 
+**TAHAN · PRD 1.3.1 · H3 Main `d790f951`, revisi `6759cec`, pohon `4bde5a39`.** Plugin terpasang di profil uji: 378/378 berkas cocok, 4.917.858 byte. Validasi Hermes: OK, 15 pemeriksaan dan 2 catatan. GitHub `b445451`: +254, 23 berubah; acuan terpasang `f923cc99`: +250, 20 berubah. Tidak ada berkas hilang. Empat pin host mendeklarasikan `register_telegram_handler` dan `post_message`; pengujian tombol langsung hanya di H3. [Bukti per kasus](G5.md#pengujian-agen--prd-131). Gerbang: 32/45 tugas, 35/47 lulus menurut cakupan masing-masing, 9 parsial, 2 terhalang, 1 gagal (V35). Bukan 35 uji nyata pada revisi ini.
+
 ## PRD 1.3.1 · pemeriksaan historis kandidat aaf201d di profil uji
 
 Untuk revisi sesudah aaf201d, termasuk tombol Telegram, Jeda dan Stop, lihat [hasil per revisi](G5.md#pengujian-agen--prd-131). Pemeriksaan berkas di bawah tidak berlaku otomatis pada revisi berikutnya.
