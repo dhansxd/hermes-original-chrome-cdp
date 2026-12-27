@@ -1,4 +1,10 @@
-# Original Chrome 1.3 · berkas peninjauan G5
+# Original Chrome 1.3.1 · berkas peninjauan G5
+
+**TAHAN.** H3 Main `d790f951`, kandidat `cb68511`: 383/383 berkas cocok setelah pembaruan Git lokal melalui pengelola plugin. Validasi Hermes OK dengan catatan tentang mode kondisional, hook dan impor host lama. Runtime Browser Use CLI 1.0.12, Harness upstream 0.1.16. Pada H1 `08a4f6f0`, H2 `5c38149c`, H3 `d790f951` dan H4 `4f198968`, masing-masing 325 uji komponen terpilih lulus. Bukan seluruh suite atau pengujian browser empat host.
+
+Bukti sebenarnya per revisi: [rute agen dan CLI](G1.md), [lima tab dan hambatan izin debugging](G2.md), [Keychain dari CLI](G5.md). V35 tetap gagal. Tidak ada pengujian ulang R08 atau Windows. Tidak ada izin aktivasi harian.
+
+## Arsip kandidat sebelumnya
 
 **TAHAN · H3 Main `d790f951`, kandidat `1f7937e`, pohon `e12293f4`.** 378/378 berkas cocok, 4.933.073 byte. Dibanding GitHub `b445451`: 254 tambahan, 23 berubah. Dibanding instalasi beku `f923cc99`: 250 tambahan, 20 berubah. Nol berkas dihapus. Validasi resmi 15/15, dua catatan lama (registrasi bersyarat dan impor peluncur). Di instalasi uji, 44/44 tes kode terarah:
 

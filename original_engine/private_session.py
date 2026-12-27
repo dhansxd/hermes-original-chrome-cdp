@@ -374,11 +374,12 @@ def prompt(task, owner, spec, present, *, vault=None, stores=None, proof=None, a
             return dict(success=False, executor='independent', error='private_field_unavailable',
                         input_status='already_filled', site_result='not_verified', storage=storage, submits=0)
         label = spec.get('label')
+        allow_stored = allow_save = bool(label)
         if label:
             if 'provider' in spec:
                 if stores is None:
                     raise EngineError('provider_unavailable')
-                vault, ref = stores.resolve(spec['provider'], d.kind, label)
+                vault, ref, allow_stored, allow_save = stores.for_site(spec['provider'], d.kind, label)
             else:
                 vault = vault or Vault(task.identity.workspace)
                 ref = vault.reference(d, task.identity.device, label)
@@ -471,7 +472,8 @@ def prompt(task, owner, spec, present, *, vault=None, stores=None, proof=None, a
             current,
             consume,
             ttl=90 if spec['kind'] == 'otp' else 300,
-            allow_save=bool(label),
+            allow_save=allow_save,
+            allow_stored=allow_stored,
             manager=manager,
             choose=choose if label else None,
             manage=manage if label and not spec.get('provider') else None,

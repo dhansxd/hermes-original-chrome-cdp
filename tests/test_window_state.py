@@ -89,6 +89,45 @@ class WindowState(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             self.book.claim(self.relay, 'first', self.owner, 'reading', expected=saved)
 
+    def test_reconnect_reserves_before_probe_and_restores_owner_on_failure(self):
+        self.book.checkpoint(self.relay, keep=True, release=True, progress='inspect')
+        _, saved = self.book.lookup('first')
+        self.relay.window_request = ('first', ('new','other','chat'), 'other')
+        self.relay.window_key = None
+        with self.assertRaisesRegex(RuntimeError, 'probe_failed'):
+            with self.book.reattach(self.relay, saved):
+                self.assertTrue(self.relay.window_key)
+                self.assertIsNone(self.book.lookup('first')[0])
+                raise RuntimeError('probe_failed')
+        self.assertIsNone(self.relay.window_key)
+        self.assertEqual(self.book.lookup('first')[1], saved)
+        with self.book.reattach(self.relay, saved):
+            self.assertIsNone(self.book.lookup('first')[0])
+        with self.assertRaises(RuntimeError):
+            with self.book.reattach(self.relay, saved):
+                self.fail('another agent probed a claimed window')
+
+    def test_manual_reconnect_validates_window_and_profile_before_probe(self):
+        self.book.discard(self.relay)
+        self.relay.window_request = ('manual', self.owner, 'requested')
+        self.relay.verify_manual_profile = Mock(side_effect=RuntimeError('wrong_profile'))
+        for window, message in [(9, 'changed windows'), (7, 'wrong_profile')]:
+            with self.assertRaisesRegex(RuntimeError, message):
+                with self.book.reattach(self.relay, dict(window=window, manual=True)):
+                    self.fail('probe on wrong window')
+            with self.book.transaction() as rows:
+                self.assertFalse(rows)
+        self.relay.verify_manual_profile.assert_called_once()
+
+    def test_expired_window_is_not_lent_out_before_timer_cleanup(self):
+        self.book.checkpoint(self.relay, keep=True, release=True)
+        with self.book.transaction() as rows:
+            rows['first']['deadline'] = 1
+        _, saved = self.book.lookup('first')
+        with self.assertRaisesRegex(RuntimeError, 'expired'):
+            self.book.claim(self.relay, 'first', self.owner, 'reading', expected=saved)
+        self.assertEqual(self.book.lookup('first')[1], saved)
+
     def test_changed_window_never_receives_lease(self):
         self.book.checkpoint(self.relay, keep=True, release=True)
         _, saved = self.book.lookup('first')

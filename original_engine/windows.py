@@ -199,6 +199,8 @@ class Windows:
             old = rows.get(name)
             if old != expected or old and _active(old):
                 raise RuntimeError('Chrome window ownership changed.')
+            if old and old['deadline'] is not None and old['deadline'] <= time.time():
+                raise RuntimeError('The countdown for this window has already expired.')
             if old and (old['chrome'] != key or old['window'] != window or old['context'] != relay.context
                         or old['profile_id'] != list(relay.profile_identity) or target not in old['tabs']):
                 raise RuntimeError('Chrome window no longer matches its saved identity.')
@@ -218,6 +220,29 @@ class Windows:
             )
         relay.main_window = window
         relay.window_key = (name, writer)
+
+    @contextmanager
+    def reattach(self, relay, record):
+        """Reserve before any page probe; a failed check is not a handover."""
+        previous = record if 'profile_id' in record else None
+        self.claim(relay, *relay.window_request, expected=previous, manual=record['manual'])
+        name, writer = relay.window_key
+        try:
+            if relay.main_window != record['window']:
+                raise RuntimeError('The selected tab changed windows.')
+            if record['manual'] and previous is None:
+                relay.verify_manual_profile(record)
+            yield
+        except BaseException:
+            with self.transaction() as rows:
+                row = rows.get(name)
+                if row and row['writer'] == writer:
+                    if previous is None:
+                        del rows[name]
+                    else:
+                        rows[name] = dict(previous, deadline=row['deadline'])
+            relay.window_key = None
+            raise
 
     def checkpoint(self, relay, *, target=None, progress=None, keep=False, release=False, interrupted=False):
         name, writer = relay.window_key

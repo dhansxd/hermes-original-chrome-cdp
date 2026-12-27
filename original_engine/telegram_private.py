@@ -222,12 +222,19 @@ class TelegramButtons:
         receipt = self.post(text)
         if not receipt.ok or not receipt.message_id:
             return False
-        edit = bot.edit_message_reply_markup(
-            chat_id=int(request.destination.owner), message_id=int(receipt.message_id),
-            reply_markup=InlineKeyboardMarkup([[button]]),
-        )
-        result = asyncio.run_coroutine_threadsafe(edit, loop).result(timeout=30)
-        return bool(result)
+        chat, message = int(request.destination.owner), int(receipt.message_id)
+
+        def replace(markup):
+            if not application.running or not loop.is_running():
+                return False
+            edit = bot.edit_message_reply_markup(chat_id=chat, message_id=message, reply_markup=markup)
+            return bool(asyncio.run_coroutine_threadsafe(edit, loop).result(timeout=30))
+
+        if not replace(InlineKeyboardMarkup([[button]])):
+            return False
+        # All requests use the same unmarked URL. Do not leave this button
+        # pointing at a future request once its own form has been retired.
+        return lambda: replace(None)
 
 
 class MiniApp:
@@ -276,14 +283,14 @@ class MiniApp:
             sent = not self.launches.closed and post.deliver(self, request, text, start)
         except Exception:
             sent = False
-        if not sent or self.launches.closed:
+        if not sent:
             self.launches.drop(start)
             raise EngineError('channel_offline')
-        return start
+        return start, sent
 
     def present(self, request, post):
         try:
-            start = self.announce(request, post)
+            start, retire = self.announce(request, post)
         except EngineError:
             return 'channel_offline'
         try:
@@ -293,6 +300,11 @@ class MiniApp:
             return 'channel_offline' if self.launches.closed and status == 'cancelled' else status
         finally:
             self.launches.drop(start)
+            # Revocation is local and final even if Telegram is unreachable.
+            try:
+                retire()
+            except Exception:
+                pass
 
     def close(self):
         self.launches.close()

@@ -581,18 +581,13 @@ def register_independent(ctx, provider, *, mode=None):
                         record = choice.attachment
                         try:
                             session.reconnect(record)
-                            task.engine.target = record['target']
-                            if not task.engine.resumable(record['target']):
-                                raise EngineError('window_not_resumable')
-                            manual = record['manual']
-                            session.ledger.claim(session, *session.window_request,
-                                                 expected=record if 'profile_id' in record else None,
-                                                 manual=manual)
-                            if manual and 'profile_id' not in record:
-                                session.verify_manual_profile(record)
-                            session.manual_window = session.detach_only = manual
-                            task._tabs.update(session.owned_pages)
-                            choice.attachment = None
+                            with session.ledger.reattach(session, record):
+                                task.engine.target = record['target']
+                                if not task.engine.resumable(record['target']):
+                                    raise EngineError('window_not_resumable')
+                                session.manual_window = session.detach_only = record['manual']
+                                task._tabs.update(session.owned_pages)
+                                choice.attachment = None
                         except Exception:
                             session.detach_only = True
                             task.stop()

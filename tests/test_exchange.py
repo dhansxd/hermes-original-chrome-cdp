@@ -19,9 +19,9 @@ from plugin import ChromeProvider, NAME
 from original_engine.channels import Channels
 from original_engine.exchange import ItemRequest, Stores
 from original_engine.harness import EngineError
-from original_engine.private import Destination, LocalForm, terminal
+from original_engine.private import Destination, LocalForm, Request, terminal
 from original_engine.private_ui import MINI_PAGE
-from original_engine.telegram_private import Launches
+from original_engine.telegram_private import Launches, MiniApp, TelegramButtons
 
 
 class Backend:
@@ -95,6 +95,32 @@ class Exchange(unittest.TestCase):
             self.request('view', provider='other')
         with self.assertRaisesRegex(EngineError, 'invalid_credential_request'):
             self.request('save', value=self.marker)
+
+    def test_site_options_follow_provider_and_selected_item(self):
+        d = Destination('42', 'task', 'profile', 'tab', 'doc', 'https://example.org', 'signup', 'password')
+        self.source.capabilities = {'use', 'save'}
+        self.source.for_item = Mock(return_value=self.other)
+        for operation, refused in [('use', 'generate'), ('save', 'stored')]:
+            self.other.capabilities = {operation, 'view'}
+            _, ref, use, save = self.stores.for_site('source', d.kind, 'catatan')
+            self.assertEqual((use, save), (operation == 'use', operation == 'save'))
+            self.assertEqual(ref, self.stores.resolve('source', d.kind, 'catatan', operation=operation)[1])
+            with self.assertRaisesRegex(EngineError, 'provider_operation_unavailable'):
+                self.request('view', kind=d.kind)
+            choose = Mock(return_value=True)
+            request = Request(d, lambda: d, self.fail, allow_save=save, allow_stored=use,
+                              label='catatan', provider='source', choose=choose)
+            meta = request.describe()
+            self.assertEqual((meta['stored'], meta['save'], meta['generate']), (use, save, save))
+            self.assertEqual(request.receive('42', refused), 'invalid_action')
+            if not save:
+                self.assertEqual(request.receive('42', 'save', self.marker), 'invalid_action')
+            accepted = 'stored' if use else 'generate'
+            self.assertEqual(request.receive('42', accepted), 'used')
+            choose.assert_called_once_with(d, accepted)
+        self.other.capabilities = {'view'}
+        with self.assertRaisesRegex(EngineError, 'provider_operation_unavailable'):
+            self.stores.for_site('source', d.kind, 'catatan')
 
     def test_timeout_stop_and_failure_return_only_status(self):
         a = self.request('save')
@@ -188,6 +214,36 @@ class Exchange(unittest.TestCase):
         self.assertNotIn('Pantau tab',MINI_PAGE)
         tickets.drop(a)
         self.assertIsNone(tickets.request(token))
+
+    def test_dm_button_retires_only_its_message_after_session_revocation(self):
+        app = object.__new__(MiniApp)
+        app.launches = Launches('123456', clock=lambda:self.now)
+        app.bot, app.origin = 'test_bot', 'https://example.org'
+        ctx, application, loop = Mock(), Mock(), Mock()
+        ctx.post_message.return_value = Mock(ok=True, message_id=77)
+        bot = application.bot
+        bot.id, bot.username = 123456, app.bot
+        buttons = TelegramButtons(ctx)
+        buttons.binding = application, loop
+        other = app.launches.add(self.request('view'))
+        owner = self.request('save')
+        observed = []
+
+        def edit(**kw):
+            observed.append((kw, set(app.launches.pending)))
+            if kw['reply_markup'] is not None:
+                owner.receive('42','cancel')
+            else:
+                raise ConnectionError('offline')
+
+        bot.edit_message_reply_markup.side_effect = edit
+        with patch('original_engine.telegram_private.asyncio.run_coroutine_threadsafe'):
+            self.assertEqual(app.present(owner, buttons), 'cancelled')
+        self.assertEqual(len(observed), 2)
+        self.assertEqual(len(observed[0][1]), 2)
+        self.assertEqual(observed[0][0]['reply_markup'].inline_keyboard[0][0].web_app.url, app.origin + '/private')
+        self.assertEqual(observed[1], (dict(chat_id=42, message_id=77, reply_markup=None), {other}))
+        ctx.post_message.assert_called_once()
 
     def test_hidden_terminal_only_exposes_view_on_the_tty(self):
         master, slave = pty.openpty()

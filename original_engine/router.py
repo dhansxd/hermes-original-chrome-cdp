@@ -303,9 +303,13 @@ class Router:
         reading = intent.effect == 'read'
         if expected and (reading or flows):
             return {'status': 'recipe_mismatch'}
+        if intent.parameters and not flows:
+            return {'status': 'read_contract_required' if reading else 'automation_parameters_unmatched'}
         if intent.cli and not flows and not control:
-            if self.catalog.lookup(page['origin'], scope(page, intent.action, intent.role, intent.label, intent.area)) is None:
-                return self._cli(intent, page, active)
+            # A learned navigation cannot substitute a read, editor operation or transfer.
+            if intent.effect != 'navigate' or self.catalog.lookup(
+                    page['origin'], scope(page, intent.action, intent.role, intent.label, intent.area)) is None:
+                return self._cli(intent, page, packages, active)
         if reading and not flows:
             # A public content read must never turn a missing inspector into
             # a click, an account assertion or a claim of editor readiness.
@@ -313,8 +317,6 @@ class Router:
                     or any(intent.action in p.get('automations', ()) for p in packages)):
                 return {'status': 'read_contract_required'}
             return self.engine.read_page(page, intent.area) if active() else {'status': 'inactive'}
-        if intent.parameters and not flows:
-            return {'status': 'automation_parameters_unmatched'}
         if not flows and intent.effect in ('draft', 'submit') and not ('account' in control and 'target' in control):
             return {'status': 'unverified_scope'}
         if control or not flows:
@@ -541,26 +543,36 @@ class Router:
                                       variants=[v for n, v in sequence])
         return dict(result, status=status)
 
-    def _cli(self, intent, page, active):
+    def _cli(self, intent, page, packages, active):
         """General upstream capability on a real miss, never after a failed site action."""
         target = self.engine.target
+        spec = dict(mode='proof', page=page, area=intent.area, expect=intent.expect)
+        external = intent.effect in ('draft', 'submit', 'transfer')
 
         def valid():
-            return active() and self.engine.target == target
+            return active() and self.engine.target == target and self._packages(page) == packages
 
         def proof():
-            return self.engine.ui(dict(mode='proof', page=page, area=intent.area, expect=intent.expect))['status']
+            return self.engine.ui(spec)['status'] if valid() else 'inactive'
 
         reply = {}
 
         def dispatch():
             if not valid() or self.page() != page:
                 raise EngineError('document_changed')
+            if external:
+                self.outstanding = key(target, vars(intent)), page, packages, spec
             reply.update(self.engine.upstream(page, intent.cli))
 
-        if intent.effect in ('draft', 'submit', 'transfer'):
-            status = effect(self.identity.workspace, intent.origin, intent.account, intent.effect,
-                            intent.object, intent.event, active=valid, inspect=proof, act=dispatch)['status']
+        if external:
+            try:
+                status = effect(self.identity.workspace, intent.origin, intent.account, intent.effect,
+                                intent.object, intent.event, active=valid, inspect=proof, act=dispatch)['status']
+            except Exception:
+                if self.outstanding is not None:
+                    raise EngineError('outcome_unknown') from None
+                raise
+            self.outstanding = None
         else:
             dispatch()
             status = reply['status']

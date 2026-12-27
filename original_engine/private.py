@@ -52,6 +52,7 @@ class Request:
         ttl=300,
         clock=time.monotonic,
         allow_save=False,
+        allow_stored=True,
         choose=None,
         manage=None,
         device='local',
@@ -84,6 +85,9 @@ class Request:
         self.manager = manager
         self.provider = provider
         self._choose = choose
+        self._stored = choose is not None and allow_stored
+        self._generate = (choose is not None and allow_save and destination.purpose == 'signup'
+                          and destination.kind == 'password')
         if manage is not None and (
             not label or not allow_save or destination.kind in ('otp', 'device', 'captcha', 'passkey')
         ):
@@ -143,8 +147,8 @@ class Request:
             manage=self._manage is not None,
             save=self.allow_save,
             label=self.label,
-            stored=self._choose is not None,
-            generate=self._choose is not None and d.purpose == 'signup' and d.kind == 'password',
+            stored=self._stored,
+            generate=self._generate,
             seconds=remaining // 1000,
             remaining_ms=remaining,
         )
@@ -278,7 +282,7 @@ class Request:
             elif self._approval:
                 return 'invalid_action'
             elif action in ('stored', 'generate'):
-                if self._choose is None or (action == 'generate' and self.destination.purpose != 'signup'):
+                if not (self._stored if action == 'stored' else self._generate):
                     return 'invalid_action'
                 value = None
             elif action not in ('use', 'save') and not (self.manager and action == self.manager):
@@ -389,8 +393,9 @@ def _terminal(request, *, fd=None, save=False):
         from .exchange import ItemRequest
         if isinstance(request, ItemRequest):
             return _terminal_item(request, fd)
-        if request.manager or (request.label and request.allow_save):
-            choices = '1 use once; 2 use and save; 0 cancel'
+        can_save = request.manager or request.allow_save
+        if request.manager or (request.label and (can_save or request.describe()['stored'])):
+            choices = '1 use once; 2 use and save; 0 cancel' if can_save else '1 use once; 0 cancel'
             if request.manager == 'google_update':
                 choices = '1 use once; 2 use and UPDATE the existing Google Password Manager entry; 0 cancel'
             if request.describe()['stored']:
@@ -430,7 +435,7 @@ def _terminal(request, *, fd=None, save=False):
                     return request.receive(request.destination.owner, 'cancel')
                 if action == 'delete':
                     return request.receive(request.destination.owner, 'delete', approval)
-            elif reply not in (b'1', b'2'):
+            elif reply not in (b'1', b'2') or (reply == b'2' and not can_save):
                 return request.receive(request.destination.owner, 'cancel')
             save = reply == b'2'
         hint = ' · new value for local update' if approval else ''

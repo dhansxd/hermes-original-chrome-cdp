@@ -265,6 +265,39 @@ class Cases(unittest.TestCase):
         self.assertEqual(router.run(intent), dict(route='browser_use', status='verified', output='Public report'))
         engine.upstream.assert_called_once_with(self.page, intent.cli)
 
+    def test_cli_read_not_replaced_by_learned_navigation_with_same_name(self):
+        self.catalog.record(self.origin, self.variant, 'report', self.locator, '0', 0)
+        engine = Mock(target='tab')
+        engine.ui.return_value = dict(status='page', page=self.page)
+        engine.upstream.return_value = dict(status='dispatched', output='Report text')
+        router = Router(Identity(self.home, 'chat', 'read', 'local', 'Default'), engine)
+        intent = Intent(self.origin, 'report', 'Report', 'ready', effect='read', cli={'helper':'page_info'})
+        self.assertEqual(router.run(intent)['output'], 'Report text')
+        self.assertEqual(router.run(Intent(**dict(vars(intent), parameters={'period':'March'})))['status'],
+                         'read_contract_required')
+        engine.upstream.assert_called_once_with(self.page, intent.cli)
+
+    def test_lost_cli_transfer_receipt_reconciles_without_dispatching_again(self):
+        from original_engine.harness import EngineError
+        engine = Mock(target='tab')
+        state = 'ready'
+        engine.ui.side_effect = lambda spec: (dict(status='page', page=self.page)
+                                             if spec['mode'] == 'page' else dict(status=state))
+        engine.upstream.side_effect = TimeoutError
+        router = Router(Identity(self.home, 'chat', 'move', 'local', 'Default'), engine)
+        intent = Intent(self.origin, 'send_file', 'Attach', 'Attached', effect='transfer',
+                        account='acct', object='file', event='original', cli={'helper':'upload'})
+        with self.assertRaisesRegex(EngineError, 'outcome_unknown'):
+            router.run(intent)
+        self.assertTrue(router.can_reconcile(intent))
+        self.assertEqual(router.reconcile(intent, lambda:True), 'held')
+        state = 'verified'
+        self.assertEqual(router.reconcile(intent, lambda:True), 'verified')
+        self.assertFalse(router.can_reconcile(intent))
+        state = 'ready'
+        self.assertEqual(router.run(intent)['status'], 'verified')
+        engine.upstream.assert_called_once()
+
     def test_age_and_uncertain_match_do_not_disable_control(self):
         self.catalog.clock = lambda: 1
         self.catalog.record(self.origin, self.variant, 'report', self.locator, '0', 0)

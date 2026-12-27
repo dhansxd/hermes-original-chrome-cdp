@@ -26,6 +26,20 @@ class Stores:
             self.backends[name] = backend
 
     def resolve(self, name, kind, label, *, operation=None):
+        store, ref, allowed = self._item(name, kind, label)
+        if operation and allowed is not None and operation not in allowed:
+            raise EngineError('provider_operation_unavailable')
+        return store, ref
+
+    def for_site(self, name, kind, label):
+        store, ref, allowed = self._item(name, kind, label)
+        use, save = (allowed is None or op in allowed for op in ('use', 'save'))
+        if not use and not save:
+            raise EngineError('provider_operation_unavailable')
+        return store, ref, use, save
+
+    def _item(self, name, kind, label):
+        allowed = None
         if name == 'keychain':
             store = Vault(self.workspace)
         else:
@@ -34,17 +48,19 @@ class Stores:
             if backend is None:
                 raise EngineError('provider_unavailable')
             try:
-                supported = getattr(backend, 'capabilities', (operation,))
-                if operation and operation not in supported:
-                    raise ValueError()
+                if hasattr(backend, 'capabilities'):
+                    allowed = frozenset(backend.capabilities)
                 if callable(getattr(backend, 'for_item', None)):
                     backend = backend.for_item(kind=kind, label=label)
+                    if hasattr(backend, 'capabilities'):
+                        item_ops = frozenset(backend.capabilities)
+                        allowed = item_ops if allowed is None else allowed & item_ops
                 if not callable(getattr(backend, 'perform', None)):
                     raise ValueError()
             except Exception:
                 raise EngineError('provider_operation_unavailable') from None
             store = Vault(self.workspace, backend)
-        return store, store.item(kind, label, provider=name)
+        return store, store.item(kind, label, provider=name), allowed
 
 
 @dataclass(frozen=True)
