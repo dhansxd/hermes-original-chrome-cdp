@@ -117,6 +117,18 @@ class Windows:
                 raise RuntimeError('Chrome window lease changed.')
             row['operation'] = operation
 
+    def retained(self, relay):
+        # The timer holds the same transaction through physical closure. CDP
+        # destruction events can still be queued on the owner's connection.
+        name, writer = relay.window_key
+        with self.transaction() as rows:
+            row = rows.get(name)
+            if row is None:
+                return False
+            if row['writer'] != writer:
+                raise RuntimeError('Chrome window lease changed.')
+            return True
+
     def lookup(self, name=None, *, owner=None, alias=None):
         with self.transaction() as rows:
             candidates = [(key, row) for key, row in rows.items()

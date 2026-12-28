@@ -320,9 +320,10 @@ class Task:
         if (not relay.window_key or not requested or self._private_binding or self.pending
                 or relay.private_phase or relay.private_residue or self.phase != 'active'):
             return
-        if not relay.disconnected and requested in relay.owned_pages:
-            return
         if requested not in self._tabs:
+            return
+        retired = relay.kept_target and not relay.ledger.retained(relay)
+        if not retired and not relay.disconnected and requested in relay.owned_pages:
             return
         with self.writer(read=True):
             lost_connection = relay.disconnected
@@ -330,6 +331,9 @@ class Task:
                 old.close()
             pages = relay.reconnect_active()
             live = {p['targetId'] for p in pages}
+            # An expired lease alone does not prove the page was closed.
+            if retired and live:
+                raise EngineError('window_lease_changed')
             replaced = False
             if requested not in live:
                 if requested not in self._navigation or self.router.outstanding or self.router.decisions.pending:

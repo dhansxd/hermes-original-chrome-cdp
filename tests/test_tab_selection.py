@@ -47,6 +47,26 @@ class TabSelection(unittest.TestCase):
         fresh.navigate.assert_not_called()
         relay.replace_missing_window.assert_not_called()
 
+    def test_timer_removed_window_before_target_destroyed_arrives(self):
+        relay, fresh = self.recovery()
+        relay.kept_target = 'active'
+        relay.owned_pages.add('active')
+        relay.ledger.retained.return_value = False
+        self.assertTrue(self.task.recover_page()['window_replaced'])
+        relay.replace_missing_window.assert_called_once()
+        fresh.navigate.assert_called_once_with('https://example.org/')
+
+    def test_absent_lease_does_not_replace_a_live_page(self):
+        relay, fresh = self.recovery()
+        relay.kept_target = 'active'
+        relay.owned_pages.add('active')
+        relay.ledger.retained.return_value = False
+        relay.reconnect_active.return_value = [self.current]
+        with self.assertRaisesRegex(EngineError, 'window_lease_changed'):
+            self.task.recover_page()
+        relay.replace_missing_window.assert_not_called()
+        fresh.navigate.assert_not_called()
+
     def test_idle_or_cancelled_task_never_opens_another_window(self):
         relay, fresh = self.recovery()
         for phase in ('parked', 'stopped', 'waiting', 'unconfirmed'):

@@ -128,6 +128,17 @@ class WindowState(unittest.TestCase):
             self.book.claim(self.relay, 'first', self.owner, 'reading', expected=saved)
         self.assertEqual(self.book.lookup('first')[1], saved)
 
+    def test_retained_writer_can_distinguish_timer_exit_from_handover(self):
+        self.book.checkpoint(self.relay, keep=True)
+        self.assertTrue(self.book.retained(self.relay))
+        with self.book.transaction() as rows:
+            rows['first']['writer'] = 'other'
+        with self.assertRaisesRegex(RuntimeError, 'lease changed'):
+            self.book.retained(self.relay)
+        with self.book.transaction() as rows:
+            del rows['first']
+        self.assertFalse(self.book.retained(self.relay))
+
     def test_changed_window_never_receives_lease(self):
         self.book.checkpoint(self.relay, keep=True, release=True)
         _, saved = self.book.lookup('first')
