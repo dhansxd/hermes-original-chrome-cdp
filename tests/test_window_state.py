@@ -304,6 +304,54 @@ class WindowState(unittest.TestCase):
         self.assertEqual([row['state'] for row in result], ['parked'])
         self.wire.close.assert_called_once()
 
+    def test_windowless_inventory_retires_only_idle_public_windows_without_connecting(self):
+        self.book.checkpoint(self.relay, keep=True, progress='inspect', release=True)
+        with self.book.transaction() as rows:
+            rows['working'] = dict(rows['first'], writer='busy', window=8)
+            rows['interrupted'] = dict(rows['first'], interrupted=True, window=9)
+            rows['pending'] = dict(rows['first'], operation='pending', window=10)
+            rows['other'] = dict(rows['first'], chrome=[23, 11])
+        with patch('original_engine.windows.sys.platform', 'darwin'), patch('relay.consent_guard'), \
+             patch('relay.startup.endpoint_identity', return_value=self.relay.identity), \
+             patch('relay.startup.process_alive', return_value=True), \
+             patch('original_engine.windows._windowless', return_value=True), \
+             patch('relay.connect_with_consent') as connect:
+            self.assertEqual(self.book.inventory(self.book.root), [])
+            self.assertEqual(self.book.inventory(self.book.root, manual=True), [])
+            connect.assert_not_called()
+        with self.book.transaction() as rows:
+            self.assertEqual(set(rows), {'working', 'interrupted', 'pending', 'other'})
+
+    def test_changed_or_unreadable_window_inventory_never_retires_on_http_error(self):
+        self.book.checkpoint(self.relay, keep=True, progress='inspect', release=True)
+        with patch('original_engine.windows.sys.platform', 'darwin'), patch('relay.consent_guard'), \
+             patch('relay.startup.endpoint_identity', return_value=dict(self.relay.identity, endpoint='ws://unit')), \
+             patch('relay.startup.process_alive', return_value=True), \
+             patch('original_engine.windows._windowless', side_effect=[True, False]), \
+             patch('relay.connect_with_consent', side_effect=RuntimeError('HTTP 403')) as connect:
+            with self.assertRaisesRegex(RuntimeError, 'HTTP 403'):
+                self.book.inventory(self.book.root)
+            connect.assert_called_once()
+        self.assertIsNotNone(self.book.lookup('first')[1])
+
+    def test_missing_ax_or_minimized_window_is_not_an_empty_inventory(self):
+        from original_engine.windows import _windowless
+        from consent import ConsentError
+
+        with patch('consent.AX') as factory:
+            ax = factory.return_value
+            ax.attr.return_value = None
+            self.assertFalse(_windowless(22))
+            ax.attr.return_value = 1
+            ax.cf.CFArrayGetCount.return_value = 1
+            for role in ('AXStandardWindow', '', 'AXUnknown'):
+                ax.text.return_value = role
+                self.assertFalse(_windowless(22))
+            ax.text.return_value = 'AXDialog'
+            self.assertTrue(_windowless(22))
+            ax.attr.side_effect = ConsentError('consent_ax_read:-25204')
+            self.assertFalse(_windowless(22))
+
     def test_idle_inventory_reports_survivors_without_selecting_another_tab(self):
         self.relay.owned_pages.update(('remaining', 'moved', 'different-profile'))
         self.book.checkpoint(self.relay, keep=True, release=True, progress='inspect')

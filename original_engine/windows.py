@@ -25,6 +25,31 @@ def window_id(wire, target):
     return wire.call('Browser.getWindowForTarget', {'targetId': target})['windowId']
 
 
+def _windowless(pid):
+    """Only a readable Chrome AX window list can establish that no browser window exists."""
+    if __package__ and '.' in __package__:
+        from ..consent import AX, ConsentError
+    else:
+        from consent import AX, ConsentError
+    ax = AX()
+    try:
+        if not ax.trusted():
+            return False
+        app = ax.ax.AXUIElementCreateApplication(pid)
+        ax.refs.append(app)
+        windows = ax.attr(app, 'AXWindows')
+        if not windows:
+            return False
+        # Chrome can retain a dialog even after its last browser window closes.
+        # Minimized windows are still standard windows. Unknown roles are not empty.
+        return all(ax.text(ax.cf.CFArrayGetValueAtIndex(windows, i), 'AXSubrole') == 'AXDialog'
+                   for i in range(ax.cf.CFArrayGetCount(windows)))
+    except ConsentError:
+        return False
+    finally:
+        ax.clear()
+
+
 @contextmanager
 def _connection(data, identity):
     if __package__ and '.' in __package__:
@@ -203,6 +228,18 @@ class Windows:
             identity = startup.endpoint_identity(data)
             chrome = process(identity)
             known = current and current.identity == identity and not current.disconnected and not current.closed
+            # Without a window Chrome cannot present a debugging consent sheet.
+            # Never infer closure from a failed handshake or start Chrome to list windows.
+            if (not known and sys.platform == 'darwin' and startup.process_alive(identity)
+                    and _windowless(identity['pid'])):
+                with self.transaction() as rows:
+                    if startup.endpoint_identity(data) != identity:
+                        raise RuntimeError('Chrome changed during window inspection.')
+                    if _windowless(identity['pid']):
+                        for name, row in list(rows.items()):
+                            if row['chrome'] == chrome and self.can_select_tab(row):
+                                del rows[name]
+                        return []
             with nullcontext(current.wire) if known else _connection(data, identity) as wire:
                 with self.transaction() as rows:
                     pages = {p['targetId']: p for p in wire.call('Target.getTargets')['targetInfos']
