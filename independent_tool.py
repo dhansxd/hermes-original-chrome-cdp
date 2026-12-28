@@ -6,6 +6,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 if __package__:
+    from .relay import RetainedTargetLost
     from .original_engine.harness import EngineError
     from .original_engine.task import Identity, Task
     from .original_engine.cards import Cards
@@ -17,6 +18,7 @@ if __package__:
     from .original_engine.jobs import review, scheduled
     from .standalone import open_task
 else:
+    from relay import RetainedTargetLost
     from original_engine.harness import EngineError
     from original_engine.task import Identity, Task
     from original_engine.cards import Cards
@@ -621,7 +623,7 @@ def register_independent(ctx, provider, *, mode=None):
                             session.reconnect(record, selected=args.get('target'))
                             with session.ledger.reattach(session, record):
                                 task.engine.target = session.kept_target
-                                if not task.engine.resumable(session.kept_target):
+                                if not task.engine.resumable(session.kept_target, reconnect=record):
                                     raise EngineError('window_not_resumable')
                                 session.manual_window = session.detach_only = record['manual']
                                 task.resume_pages(record)
@@ -727,6 +729,9 @@ def register_independent(ctx, provider, *, mode=None):
                     relay, target=task.engine.target, progress=progress,
                     navigation=task.recovery_addresses() if progress != 'unconfirmed' else None,
                 )
+        except RetainedTargetLost:
+            result = dict(success=False, executor='independent', error='window_not_resumable',
+                          status='not_dispatched')
         except EngineError as error:
             result = dict(success=False, executor='independent', error=str(error))
         except Exception:

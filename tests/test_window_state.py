@@ -532,7 +532,7 @@ class WindowState(unittest.TestCase):
             dict(targetInfos=pages) if method=='Target.getTargets' else dict(windowId=7))
         with patch('relay.consent_guard'), patch('relay.Connection', return_value=self.wire):
             for choice in (None, 'personal', 'agent'):
-                with self.assertRaisesRegex(RuntimeError, 'no longer open'):
+                with self.assertRaisesRegex(relay.RetainedTargetLost, 'no longer open'):
                     relay.ChromeSession.reconnect(session, saved, selected=choice)
             relay.ChromeSession.reconnect(session, saved, selected='remaining')
             self.assertEqual(session.owned_pages, {'remaining'})
@@ -779,6 +779,72 @@ class WindowState(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             visibility(self.relay, 'agent', 'minimized')
         self.assertEqual(self.wire.call.call_count, 7)
+
+    def test_thaw_and_recheck_only_the_claimed_public_document(self):
+        from original_engine.harness import BrowserUse
+
+        engine = BrowserUse(sys.executable, self.relay)
+        engine._check = Mock()
+        engine.surface.check = Mock(return_value=None)
+        self.relay.dialog_sessions = set()
+        self.relay.private_phase = self.relay.private_residue = False
+        self.relay.ledger = self.book
+        self.relay.kept_target = 'agent'
+        url = 'https://example.org/'
+        self.book.checkpoint(self.relay, progress='inspect', keep=True, navigation={'agent': url})
+        page = dict(frameTree={'frame':dict(url=url, id='f', loaderId='d')})
+        changed = dict(frameTree={'frame':dict(url=url, id='f', loaderId='next')})
+        window = dict(windowId=7, bounds={'windowState':'normal'})
+        ready = dict(result={'value':True})
+        start = [dict(sessionId='attached'), page, dict(executionContextId=9)]
+        for operation, steps, thaw, success in [
+            ('public', [window, page, {}, ready, page], 1, True),
+            ('public', [window, page, {}, ready, changed], 1, False),
+            ('public', [window, changed], 0, False),
+            ('public', [window, page, {}, TimeoutError()], 1, False),
+            ('private', [window], 0, False),
+            ('pending', [window], 0, False),
+        ]:
+            with self.subTest(operation=operation, success=success):
+                self.book.mark(self.relay, operation)
+                self.wire.reset_mock()
+                self.wire.call.side_effect = start + [TimeoutError()] + steps + [{}]
+                self.assertEqual(engine.resumable('agent'), success)
+                calls = self.wire.call.call_args_list
+                self.assertEqual([c.args[1:] for c in calls if c.args[0]=='Page.setWebLifecycleState'],
+                                 [({'state':'active'}, 'attached')] * thaw)
+                self.assertEqual(calls[-1].args[0], 'Target.detachFromTarget')
+                self.assertFalse({'Target.activateTarget','Page.navigate','Page.reload','Browser.setWindowBounds'}
+                                 .intersection(c.args[0] for c in calls))
+
+    def test_discarded_document_needs_fresh_inspection_and_original_public_address(self):
+        from original_engine.harness import BrowserUse
+        from original_engine.windows import fingerprint
+
+        engine = BrowserUse(sys.executable, self.relay)
+        engine._check = Mock()
+        engine.surface.check = Mock(return_value=None)
+        self.relay.dialog_sessions = set()
+        self.relay.private_phase = self.relay.private_residue = False
+        self.relay.ledger = self.book
+        self.relay.kept_target = 'agent'
+        url = 'https://example.org/'
+        self.book.checkpoint(self.relay, progress='inspect', keep=True, navigation={'agent': url})
+        page = dict(frameTree={'frame':dict(url=url, id='f', loaderId='reloaded')})
+        binding = {'navigation':{'agent':fingerprint('agent', url)}}
+        for record, operation, expected in [
+            (binding, 'public', True), (binding, 'pending', False), (binding, 'private', False),
+            (None, 'public', False), ({'navigation':{}}, 'public', False),
+            ({'navigation':{'agent':fingerprint('other', url)}}, 'public', False),
+            ({'navigation':{'agent':fingerprint('agent', url+'changed')}}, 'public', False),
+        ]:
+            self.book.mark(self.relay, operation)
+            self.wire.reset_mock()
+            self.wire.call.side_effect = [dict(sessionId='s'), page, dict(executionContextId=9),
+                                         dict(result={'value':'discarded'}), page, {}]
+            self.assertEqual(engine.resumable('agent', reconnect=record), expected)
+            self.assertEqual(self.wire.call.call_args_list[-1].args[0], 'Target.detachFromTarget')
+            self.assertEqual(self.wire.call.call_count, 6)
 
     def test_only_a_stalled_background_callback_restores_its_own_minimized_window(self):
         from original_engine.harness import BrowserUse

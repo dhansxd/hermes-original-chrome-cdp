@@ -167,7 +167,7 @@ class BrowserUse:
                 raise SelectionRejected('target_lost')
             raise EngineError('target_lost')
 
-    def resumable(self, target):
+    def resumable(self, target, *, reconnect=None):
         """Require a live browser task queue, not just a matching ID in the inventory."""
         self._check(target)
         relay = self.relay
@@ -197,14 +197,22 @@ class BrowserUse:
                     sid,
                     timeout=2,
                 )
-                # A direct synchronous evaluation can succeed on a frozen page. Require a
+
+                def retained_public():
+                    return (getattr(relay, 'window_key', None) and target == relay.kept_target
+                            and target in relay.owned_pages and not relay.private_residue
+                            and not self.aborted.is_set() and not relay.closed and not relay.disconnected
+                            and not relay.dialog_sessions and not relay.private_phase
+                            and relay.ledger.retained(relay, public_checkpoint=True))
+
+                # A synchronous evaluation can succeed on a frozen page. Require a
                 # browser-scheduled callback in the same document. Never replay a site action.
                 def tick():
                     return wire.call(
                         'Runtime.evaluate',
                         dict(expression="""new Promise(done=>setTimeout(()=>done(
                         document.readyState==='complete' && !document.prerendering &&
-                        !document.wasDiscarded && self===top && location.origin!=='null'
+                        self===top && location.origin!=='null' && (document.wasDiscarded?'discarded':true)
                     ),0))""",
                              contextId=world['executionContextId'], returnByValue=True, awaitPromise=True),
                         sid, timeout=1.8)
@@ -215,17 +223,31 @@ class BrowserUse:
                     if not getattr(relay, 'window_key', None) or relay.dialog_sessions or relay.private_phase:
                         return False
                     state = wire.call('Browser.getWindowForTarget', {'targetId': target}, timeout=1)
-                    if state['windowId'] != relay.main_window or state['bounds']['windowState'] != 'minimized':
+                    if state['windowId'] != relay.main_window:
                         return False
-                    from .windows import visibility
-                    visibility(relay, target, 'normal')
-                    if frame() != before or self.aborted.is_set() or relay.closed or relay.disconnected:
-                        return False
+                    if state['bounds']['windowState'] == 'minimized':
+                        from .windows import visibility
+                        visibility(relay, target, 'normal')
+                        if frame() != before or self.aborted.is_set() or relay.closed or relay.disconnected:
+                            return False
+                    else:
+                        # Wake the same retained page without switching the user's active tab.
+                        if not retained_public() or self.surface.check(target):
+                            return False
+                        self._check(target)
+                        if frame() != before or not retained_public():
+                            return False
+                        wire.call('Page.setWebLifecycleState', {'state': 'active'}, sid, timeout=2)
                     probe = tick()
                 after = frame()
-                if probe['result'].get('value') is not True or any(
-                    before[k] != after[k] for k in ('id', 'loaderId', 'url')
-                ):
+                if any(before[k] != after[k] for k in ('id', 'loaderId', 'url')):
+                    return False
+                ready = probe['result'].get('value')
+                if ready == 'discarded' and reconnect and retained_public():
+                    # Only a fresh inspection, never an outstanding action or an old document handle.
+                    from .windows import fingerprint
+                    ready = reconnect.get('navigation', {}).get(target) == fingerprint(target, after['url'])
+                if ready is not True:
                     return False
             finally:
                 wire.call('Target.detachFromTarget', dict(sessionId=sid), timeout=2)

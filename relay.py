@@ -69,6 +69,10 @@ def close_task_targets(wire, inventory):
     return set(remaining)
 
 
+class RetainedTargetLost(RuntimeError):
+    """No page for the selected retained target was attached."""
+
+
 class CDPError(RuntimeError):
     def __init__(self, error):
         self.error = error
@@ -323,7 +327,7 @@ class ChromeSession:
                 # original ledger record is still required by reattach.
                 target = selected
             if target not in owned:
-                raise RuntimeError('The selected Chrome tab is no longer open.')
+                raise RetainedTargetLost('The selected Chrome tab is no longer open.')
             self.context = record['context']
             self.owned.update(owned)
             self.owned_pages.update(owned)
