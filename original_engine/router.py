@@ -566,10 +566,14 @@ class Router:
             )
             if learned:
                 result['learning'] = learned
-                sequence = self._sequence.setdefault(site, [])
+                # Another task may have forgotten the site since our last step.
+                previous, sequence = self._sequence.get(site, (None, None))
+                if previous != generation:
+                    sequence = []
+                    self._sequence[site] = (generation, sequence)
                 sequence.append((intent.action, variant))
                 self.catalog.sequence(site, self.identity.task, [n for n, v in sequence],
-                                      variants=[v for n, v in sequence])
+                                      variants=[v for n, v in sequence], generation=generation)
         return dict(result, status=status)
 
     def _cli(self, intent, page, packages, active):

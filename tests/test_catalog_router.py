@@ -132,6 +132,46 @@ class Cases(unittest.TestCase):
         )
         action.assert_called_once()
 
+    def test_recipes_cannot_span_forget_in_another_task(self):
+        engine = Mock()
+        router = Router(Identity(self.home, 'chat', 'run', 'local', 'Default'), engine)
+
+        def step(intent):
+            engine.ui.side_effect = [
+                dict(status='page', page=self.page), dict(status='ready'),
+                dict(status='matched', locator=self.locator), dict(status='dispatched'), dict(status='verified'),
+            ]
+            self.assertEqual(router.run(intent)['learning'], 'candidate')
+
+        def forget():
+            self.catalog.configure(self.origin, 'forget')
+            self.catalog.configure(self.origin, 'resume')
+
+        def sequences():
+            with self.catalog.db() as db:
+                return [[s['action'] for s in json.loads(row[0])] for row in db.execute(
+                    'SELECT steps FROM recipes WHERE site=?', (self.origin,)
+                )]
+
+        step(self.intent)
+        forget()
+        step(Intent(self.origin, 'expand', 'Show details', 'Details'))
+        self.assertEqual(sequences(), [])
+        step(Intent(self.origin, 'summary', 'Show summary', 'Summary'))
+        self.assertEqual(sequences(), [['expand', 'summary']])
+
+        # A different writer can forget even between recording a verified
+        # control and publishing the corresponding sequence.
+        publish = router.catalog.sequence
+
+        def interrupt(*args, **kwargs):
+            forget()
+            publish(*args, **kwargs)
+
+        with patch.object(router.catalog, 'sequence', side_effect=interrupt):
+            step(Intent(self.origin, 'chart', 'Show chart', 'Chart'))
+        self.assertEqual(sequences(), [])
+
     def test_disable_during_stale_check_never_overwrites_revocation_or_repairs(self):
         self.catalog.record(self.origin, self.variant, 'report', self.locator, '0', 0)
         item = self.catalog.lookup(self.origin, self.variant)

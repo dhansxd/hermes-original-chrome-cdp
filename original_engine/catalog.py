@@ -255,7 +255,7 @@ class Catalog:
                     ),
                 )
 
-    def sequence(self, site, task, names, *, variants=None):
+    def sequence(self, site, task, names, *, variants=None, generation=None):
         """Store only action names and structural hashes, never prior call parameters."""
         if len(names) < 2 or not all(safe_action(n) for n in names):
             return
@@ -266,7 +266,8 @@ class Catalog:
             steps = [dict(action=n, variant=v) for n, v in zip(names, variants)]
         fingerprint = key(steps)
         with self.db() as db:
-            if self._policy(db, site)[0]:
+            paused, current = self._policy(db, site)
+            if paused or (generation is not None and current != generation):
                 return
             db.execute(
                 'INSERT OR IGNORE INTO recipes VALUES(?,?,?,?,?)',
