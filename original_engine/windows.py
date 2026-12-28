@@ -169,7 +169,8 @@ class Windows:
             candidates = [(key, row) for key, row in rows.items()
                           if (self._parked(row) or (name and owner and self._interrupted(row, conversation)))
                           and (key == name if name else
-                               row['conversation'] == conversation and row['alias'] == fingerprint(alias))]
+                               not row['manual'] and row['conversation'] == conversation
+                               and row['alias'] == fingerprint(alias))]
         if len(candidates) > 1:
             raise ValueError('Several idle windows match. Use a session ID from list_windows.')
         return candidates[0] if candidates else (None, None)
@@ -312,6 +313,11 @@ class Windows:
                 db.execute('CREATE TABLE IF NOT EXISTS windows (id TEXT PRIMARY KEY, data TEXT NOT NULL)')
                 rows = {key: json.loads(data) for key, data in db.execute('SELECT id, data FROM windows')}
                 before = {key: json.dumps(row) for key, row in rows.items()}
+                # A borrowed window has no idle agent owner. Release a stale
+                # reservation after a crash or a detach by an earlier build.
+                for key, row in list(rows.items()):
+                    if row['manual'] and row['deadline'] is None and not _active(row):
+                        del rows[key]
                 yield rows
                 for key in before.keys() - rows.keys():
                     db.execute('DELETE FROM windows WHERE id=?', (key,))
@@ -418,6 +424,10 @@ class Windows:
             if keep:
                 row['kept'] = True
             if release:
+                if row['manual'] and row['deadline'] is None:
+                    # Keeping Dani's window open is a detach, not a transfer.
+                    del rows[name]
+                    return
                 row.pop('borrowed', None)
                 row['writer'] = None
                 row['interrupted'] = interrupted

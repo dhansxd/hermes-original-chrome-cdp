@@ -176,6 +176,41 @@ class WindowState(unittest.TestCase):
             task.resume_pages(row)
             self.assertEqual(task.recovery_addresses(), {'agent': urls['agent']} if row == saved else {})
 
+    def test_keep_manual_window_releases_grant_without_closing_or_implicit_resume(self):
+        self.book.discard(self.relay)
+        self.book.claim(self.relay, 'manual', self.owner, 'reading', manual=True)
+        self.book.checkpoint(self.relay, progress='inspect', keep=True)
+        with self.book.transaction() as rows:
+            self.assertEqual(rows['manual']['writer'], self.relay.window_key[1])
+        self.wire.reset_mock()
+        self.book.checkpoint(self.relay, release=True, keep=True)
+        self.wire.call.assert_not_called()
+        self.assertIsNone(self.book.lookup('manual')[0])
+        self.assertIsNone(self.book.lookup(owner=self.owner, alias='reading')[0])
+        self.book.claim(self.relay, 'explicit', ('new', 'other', 'chat'), 'reading', manual=True)
+
+    def test_dead_manual_grant_and_former_kept_grant_do_not_block_explicit_selection(self):
+        self.book.discard(self.relay)
+        self.book.claim(self.relay, 'manual', self.owner, 'reading', manual=True)
+        with self.book.transaction() as rows:
+            rows['manual']['host'][1] -= 1
+            rows['old'] = dict(rows['manual'], kept=True, writer=None)
+        self.book.claim(self.relay, 'again', self.owner, 'selected', manual=True)
+        with self.book.transaction() as rows:
+            self.assertEqual(set(rows), {'again'})
+
+    @patch('original_engine.windows.subprocess.Popen')
+    def test_detach_keeps_explicit_manual_countdown_but_not_automatic_alias(self, spawn):
+        self.book.discard(self.relay)
+        self.book.claim(self.relay, 'manual', self.owner, 'reading', manual=True)
+        self.book.checkpoint(self.relay, keep=True, progress='inspect')
+        end = self.book.change_deadline(*self.relay.window_key, 'set', 90, self.book.root)
+        self.book.checkpoint(self.relay, release=True, keep=True)
+        self.assertIsNone(self.book.lookup(owner=self.owner, alias='reading')[0])
+        self.assertEqual(self.book.lookup('manual')[1]['deadline'], end)
+        self.book.change_deadline('manual', None, 'cancel', None, self.book.root)
+        self.assertIsNone(self.book.lookup('manual')[0])
+
     def test_manual_reconnect_validates_window_and_profile_before_probe(self):
         self.book.discard(self.relay)
         self.relay.window_request = ('manual', self.owner, 'requested')
