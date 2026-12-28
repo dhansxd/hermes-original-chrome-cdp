@@ -119,6 +119,44 @@ class Controls(unittest.TestCase):
         self.assertTrue(out['success'])
         self.assertEqual(out['submits'], 0)
 
+    def lost_during_wait(self, error, proof=None):
+        self.task._navigation['tab'] = 'https://example.com/'
+        self.relay.clients = set()
+        self.relay.manual_window = False
+        self.relay.private_residue = bool(self.task._private_binding)
+        self.relay.wire.call.return_value = {'sessionId': 'observer'}
+        with patch('original_engine.continuity.page_status', side_effect=EngineError(error)) as check:
+            try:
+                return wait_for(self.task, proof or dict(origin='https://example.com', expect='Ready'))
+            finally:
+                check.assert_called_once()
+                self.assertFalse(self.relay.private_phase)
+                self.assertFalse(self.task.lock.locked())
+
+    def test_lost_public_wait_releases_observer_for_recovery_but_never_confirms(self):
+        for reason in ('target_lost', 'relay_lost'):
+            with self.subTest(reason=reason):
+                result = self.lost_during_wait(reason)
+                self.assertEqual(result['interrupted_target'], 'tab')
+                self.assertFalse(result['success'])
+                self.assertEqual(result['site_result'], 'unconfirmed')
+                self.assertEqual(result['submits'], 0)
+                self.assertEqual(self.task.phase, 'active')
+
+    def test_lost_private_wait_never_permits_page_replacement(self):
+        proof = self.protect()
+        self.relay.private_phase = False
+        with self.assertRaisesRegex(EngineError, 'target_lost'):
+            self.lost_during_wait('target_lost', proof)
+        self.assertEqual(self.task.phase, 'unconfirmed')
+        self.assertIsNotNone(self.task._private_binding)
+
+    def test_lost_wait_with_pending_effect_stays_unconfirmed(self):
+        self.task.router.outstanding = Mock()
+        with self.assertRaisesRegex(EngineError, 'relay_lost'):
+            self.lost_during_wait('relay_lost')
+        self.assertEqual(self.task.phase, 'unconfirmed')
+
     def test_wait_expiry_never_replays(self):
         @contextmanager
         def scope(task):

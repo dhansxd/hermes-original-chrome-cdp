@@ -99,7 +99,23 @@ def wait_for(task, spec, *, announce=None, interval=0.35):
     held = task._private_binding is not None
     scope = private_page(task, destination=spec, recheck=True) if held else private_page(task)
     with scope as (relay, sid, target), dialog_events(relay) as wake:
-        result = observe_attached(task, relay, sid, spec, announce=announce, interval=interval, wake=wake)
+        epoch = task.pause_epoch
+        try:
+            result = observe_attached(task, relay, sid, spec, announce=announce, interval=interval, wake=wake)
+        except EngineError as error:
+            # Losing a public read is not an uncertain write. Release the observer
+            # before recovering the page; the requested site proof still failed.
+            with task._state:
+                if (str(error) not in ('target_lost', 'relay_lost') or held or task._private_binding
+                        or task._phase != 'unconfirmed' or epoch != task.pause_epoch or task.pending
+                        or task.identity.device != 'local' or relay.closed or relay.private_residue
+                        or not relay.window_key or relay.manual_window or relay.dialog_sessions
+                        or task.engine.target != target or target not in task._navigation
+                        or task.router.outstanding or task.router.decisions.pending):
+                    raise
+                task._phase = 'active'
+            return dict(success=False, executor='independent', status='unconfirmed', site_result='unconfirmed',
+                        error=str(error), interrupted_target=target, submits=0)
         if not held and result['status'] == 'expired':
             with task._state:
                 if task._phase == 'unconfirmed' and not task._private_binding:

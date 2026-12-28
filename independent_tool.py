@@ -647,7 +647,8 @@ def register_independent(ctx, provider, *, mode=None):
                 finally:
                     if provider.windows and relay.window_key and not relay.private_residue and not relay.private_phase:
                         provider.windows.mark(relay, 'public')
-                return json.dumps(result)
+                if not observe or not task.engine.target or result.pop('interrupted_target', None) != task.engine.target:
+                    return json.dumps(result)
             if args['action'] == 'passkey_prompt':
                 return json.dumps(task.passkey_prompt(args['target'], trigger=args.get('trigger', 'button')))
             if args['action'] == 'captcha_status':
@@ -667,7 +668,13 @@ def register_independent(ctx, provider, *, mode=None):
             reading = action == 'capabilities' or (
                 action == 'act' and intent.get('effect') == 'read' and not intent.get('recipe')
             )
-            if recovered and (not reading or recovered['state'].get('interruption')):
+            if action == 'wait_for':
+                if not recovered:
+                    return json.dumps(result)
+                result.update(recovered=True, window_replaced=recovered['window_replaced'],
+                              target=recovered['target'], guidance=recovered['guidance'])
+                progress = 'recovered'
+            elif recovered and (not reading or recovered['state'].get('interruption')):
                 result = recovered
                 if action != 'inspect':
                     result = dict(recovered, success=False, status='not_dispatched')

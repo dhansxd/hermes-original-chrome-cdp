@@ -240,6 +240,19 @@ class EnvelopeTests(unittest.TestCase):
             self.assertFalse(dispatch(action='act', intent=dict(intent, effect='submit'))['success'])
             task.recover_page.return_value['state'] = dict(interruption='dialog_pending')
             self.assertFalse(dispatch(action='act', intent=intent)['success'])
+            task.recover_page.return_value.update(state={}, guidance='Inspect the recovered target.')
+            ctx.get_config.return_value = None
+            interrupted = dict(success=False, site_result='unconfirmed', status='unconfirmed',
+                               error='target_lost', interrupted_target='replacement', submits=0)
+            with patch('independent_tool.Channels.run', return_value=interrupted) as wait:
+                result = dispatch(action='wait_for', proof=dict(origin='https://example.org', expect='Ready'))
+            wait.assert_called_once()
+            self.assertTrue(result['recovered'])
+            self.assertFalse(result['success'])
+            self.assertEqual(result['target'], 'replacement')
+            self.assertEqual(result['site_result'], 'unconfirmed')
+            self.assertNotIn('interrupted_target', result)
+            self.assertEqual(provider.windows.checkpoint.call_args.kwargs['progress'], 'recovered')
             task.perform.assert_not_called()
         finally:
             provider.owners.clear()
