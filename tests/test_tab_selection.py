@@ -156,6 +156,29 @@ class TabSelection(unittest.TestCase):
         self.refused('not-owned')
         self.assertEqual(self.task.phase, 'unconfirmed')
 
+    def test_stop_during_final_check_withholds_completed_read(self):
+        self.check_stopped_read('dom', 'content', None)
+
+    def test_stop_during_final_check_withholds_cli_output(self):
+        self.check_stopped_read('browser_use', 'output', {'helper': 'page_info'})
+
+    def check_stopped_read(self, route, field, cli):
+        self.task._tabs = {'active', 'own'}
+
+        def stop_after_read(target):
+            if self.task.router.run.called:
+                self.task.stop()
+
+        self.engine.surface.check = Mock(side_effect=stop_after_read)
+        self.engine.close = Mock()
+        self.task.router.run = Mock(return_value={'status': 'verified', 'route': route, field: 'late result'})
+        reply = self.task.perform('act', intent=dict(origin='https://example.org', action='read_page',
+                                                     label='Page', effect='read', expect='ready', cli=cli))
+        self.assertEqual(self.task.phase, 'stopped')
+        self.assertFalse(reply['success'])
+        self.assertNotIn('late result', str(reply))
+        self.task.router.run.assert_called_once()
+
     def test_target_loss_during_operation_is_not_a_rejected_selection(self):
         self.engine._fixed_call.side_effect = EngineError('target_lost')
         with self.assertRaisesRegex(EngineError, '^target_lost$'):

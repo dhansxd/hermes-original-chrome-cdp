@@ -522,6 +522,9 @@ class Task:
                         result['interruption'] = interruption
                     if result.get('status') == 'verified' and not self._active():
                         result['status'] = 'unconfirmed'
+                        if request.effect == 'read':
+                            result.pop('content', None)
+                            result.pop('output', None)
                     if result.get('status') == 'verified' and not interruption and self.router.last_landing:
                         from .preview import display_origin
 
