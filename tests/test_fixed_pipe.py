@@ -7,6 +7,43 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from original_engine.fixed import ACTIONS, FixedClient
+from original_engine.harness import _CLIENT
+
+
+class UpstreamArguments(unittest.TestCase):
+    def dispatch(self, helper, args, kwargs):
+        request = dict(operation='cli', target='task', page={'document': 'a'},
+                       call=dict(helper='measure', args=args, kwargs=kwargs))
+        worker = dict(request=request, json=json, print=lambda _: None, measure=helper,
+                      switch_tab=lambda target: None, current_tab=lambda: {'targetId': 'task'},
+                      js=lambda _: dict(status='page', page=request['page']))
+        exec(_CLIENT, worker)
+        return worker['reply']['state']
+
+    def test_invalid_arguments_never_enter_the_helper_or_echo_values(self):
+        calls = []
+
+        def measure(x, y, *, offset=0):
+            calls.append((x, y, offset))
+            return 12
+
+        for args, kwargs in [(['marker'], {}), ([1, 2], {'x': 'marker'}), ([1, 2], {'wrong': 'marker'})]:
+            self.assertEqual(self.dispatch(measure, args, kwargs),
+                             dict(status='helper_arguments_mismatch', output='measure(x, y, *, offset=0)'))
+        self.assertEqual(calls, [])
+        self.assertEqual(self.dispatch(measure, [1, 2], {'offset': 3}), dict(status='dispatched', output=12))
+        self.assertEqual(calls, [(1, 2, 3)])
+
+    def test_type_error_inside_a_running_helper_is_not_a_binding_error(self):
+        calls = []
+
+        def measure():
+            calls.append(1)
+            raise TypeError('after dispatch')
+
+        with self.assertRaisesRegex(TypeError, 'after dispatch'):
+            self.dispatch(measure, [], {})
+        self.assertEqual(calls, [1])
 
 
 class PublicFieldNames(unittest.TestCase):

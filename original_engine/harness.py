@@ -470,8 +470,22 @@ if request['operation']=='cli':
                 or getattr(helper,'__module__',None)!=js.__module__):
             reply=dict(target=target,state={'status':'helper_unavailable'})
         else:
-            value=helper(*call.get('args',[]), **call.get('kwargs',{}))
-            reply=dict(target=target,state={'status':'dispatched','output':value})
+            # Only a binding failure proves the CLI helper never started.
+            import inspect as _oc_inspect
+            args,kwargs=call.get('args',[]),call.get('kwargs',{})
+            try:
+                signature=_oc_inspect.signature(helper)
+            except (TypeError, ValueError):
+                signature=None
+            try:
+                if signature is not None:
+                    signature.bind(*args,**kwargs)
+            except TypeError:
+                reply=dict(target=target,state={'status':'helper_arguments_mismatch',
+                                                'output':call['helper']+str(signature)})
+            else:
+                value=helper(*args,**kwargs)
+                reply=dict(target=target,state={'status':'dispatched','output':value})
 elif request['operation']=='installed':
     import sys
     target=request['target']
