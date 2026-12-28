@@ -186,6 +186,7 @@ class ChromeSession:
         self.owned = set()
         # The relay also owns attached workers. Only pages can anchor a kept window.
         self.owned_pages = set()
+        self.borrowed_pages = set()
         self.context = None
         self.initial_target = None
         self.kept_target = None
@@ -294,7 +295,7 @@ class ChromeSession:
         return connect_with_consent(endpoint, self.data,
             lambda *a, **kw: connect(*a, **kw, logger=self.logger, max_size=64 * 1024 * 1024))
 
-    def reconnect(self, record, *, selected=None):
+    def reconnect(self, record, *, selected=None, closing=False):
         """Rebind an existing target; never run the seed launcher on this path."""
         with self.start_lock, consent_guard(self.data):
             self.check_device()
@@ -307,7 +308,14 @@ class ChromeSession:
             owned = {p['targetId'] for p in pages if p.get('type') == 'page'
                      and p.get('browserContextId') == record['context'] and p['targetId'] in record['tabs']}
             target = record['target']
-            if (selected in owned and self.ledger and self.ledger.can_select_tab(record)
+            if closing and not record['manual']:
+                # A close by retained session ID concerns this original window.
+                # The surviving tab only anchors its ownership check, not a page action.
+                owned = {t for t in owned if self.wire.call(
+                    'Browser.getWindowForTarget', {'targetId': t})['windowId'] == record['window']}
+                if target not in owned and self.ledger.can_select_tab(record):
+                    target = next(iter(owned), None)
+            elif (selected in owned and self.ledger and self.ledger.can_select_tab(record)
                     and not any(p['targetId'] == target for p in pages)):
                 # Only an explicit inspect of a surviving owned tab. The
                 # original ledger record is still required by reattach.
@@ -622,6 +630,7 @@ class ChromeSession:
             if method == 'Target.targetDestroyed':
                 self.owned.discard(target)
                 self.owned_pages.discard(target)
+                self.borrowed_pages.discard(target)
             elif method == 'Target.detachedFromTarget':
                 self.dialog_sessions.discard(params.get('sessionId'))
 
@@ -974,6 +983,10 @@ class ChromeSession:
             with self.lock:
                 self.closed = True
                 self.dialog_changed.notify_all()
+                # A manually opened tab was lent to this turn, not created by it.
+                self.owned.difference_update(self.borrowed_pages)
+                self.owned_pages.difference_update(self.borrowed_pages)
+                self.borrowed_pages.clear()
                 self._save_windows_cleanup()
             success = True
             wire = self.wire if self.wire and not self.wire.closed else cleanup_wire

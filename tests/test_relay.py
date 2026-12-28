@@ -70,6 +70,17 @@ class RelayTests(unittest.TestCase):
         self.assertTrue(self.session.close())
         self.assertEqual({t['targetId'] for t in self.targets}, {'manual', 'manual-link'})
 
+    def test_independent_cleanup_detaches_a_requested_personal_tab(self):
+        self.session.ledger = object()
+        self.session.borrowed_pages.add('manual')
+        self.session.owned.add('manual')
+        self.session.owned_pages.update(('owned', 'manual'))
+        self.assertEqual({t['targetId'] for t in self.session._inventory()}, {'owned', 'manual'})
+        self.assertTrue(self.session.close())
+        self.assertEqual([t['targetId'] for t in self.targets], ['manual'])
+        closes = [c.args[1]['targetId'] for c in self.wire.call.call_args_list if c.args[0] == 'Target.closeTarget']
+        self.assertEqual(closes, ['owned'])
+
     def test_new_tab_remains_owned_if_chrome_opens_it_in_another_window(self):
         upstream = self.wire.call.side_effect
 

@@ -226,6 +226,125 @@ class WindowState(unittest.TestCase):
             self.book.checkpoint(session, release=True, progress='inspect')
             self.assertEqual(self.book.lookup('first')[1]['target'], 'remaining')
 
+    def test_close_of_idle_session_uses_only_survivors_in_the_saved_window(self):
+        import relay
+
+        session = self.relay
+        session.owned_pages.update(('survivor', 'moved', 'foreign'))
+        self.book.checkpoint(session, keep=True, release=True, progress='inspect')
+        _, saved = self.book.lookup('first')
+        session.window_key = None
+        session.owned_pages.clear()
+        session.owned = set()
+        session.ledger = self.book
+        session.start_lock = threading.Lock()
+        session.data = self.book.root
+        session._identity = Mock(return_value=dict(session.identity, endpoint='ws://unit'))
+        session._connect_mac = Mock()
+        session._event = Mock()
+        locations = {'survivor': 7, 'personal': 7, 'moved': 8, 'foreign': 7}
+
+        def live(method, params=None):
+            if method == 'Target.getTargets':
+                return dict(targetInfos=[dict(type='page', targetId=t,
+                            browserContextId='peer' if t == 'foreign' else 'ctx') for t in locations])
+            if method == 'Browser.getWindowForTarget':
+                return dict(windowId=locations[params['targetId']])
+            self.assertEqual(method, 'Target.setDiscoverTargets')
+
+        self.wire.call.side_effect = live
+        with patch('relay.consent_guard'), patch('relay.Connection', return_value=self.wire):
+            for fields in (dict(manual=True), dict(operation='pending'), dict(interrupted=True)):
+                with self.assertRaisesRegex(RuntimeError, 'no longer open'):
+                    relay.ChromeSession.reconnect(session, dict(saved, **fields), closing=True)
+            relay.ChromeSession.reconnect(session, saved, closing=True)
+            self.assertEqual(session.owned_pages, {'survivor'})
+            self.assertEqual(session.kept_target, 'survivor')
+            self.assertTrue(session.detach_only)
+            self.book.claim(session, 'first', ('next', 'new', 'chat'), 'reading', expected=saved)
+            self.assertEqual(session.main_window, 7)
+
+    def test_manual_tab_in_agent_window_needs_an_explicit_grant_from_its_writer(self):
+        import plugin
+        from contextlib import contextmanager, nullcontext
+        from original_engine.task import Identity, Task
+
+        session = self.relay
+        session.owned = {'agent'}
+        session.borrowed_pages = set()
+        session.private_phase = session.private_residue = False
+        session.main_window = 7
+        session.manual_window = False
+        session.ledger = self.book
+        p = plugin.ChromeProvider(data=self.book.root)
+        p.windows = self.book
+        p.owners['first'] = self.owner
+        p.profile_choices['first'] = plugin.SessionProfile(
+            self.owner, profile=plugin.ChromeProfile('Default', 'Lab', (1, 2, 3)),
+            browser_name='first', writer='original_chrome')
+        task = Task(Identity(self.book.root, 'session', 'first', 'local', 'Default'), sys.executable, session)
+        task.engine.target = 'agent'
+        task._tabs.add('agent')
+        p.independent['first'] = task
+        for d in (p.independent, p.owners, p.profile_choices):
+            self.addCleanup(d.clear)
+        locations = {'agent': 7, 'requested': 7, 'personal': 7, 'peer': 8, 'other': 9}
+
+        def live(method, params=None):
+            if method == 'Target.getTargets':
+                return dict(targetInfos=[dict(type='page', targetId=t, browserContextId='ctx') for t in locations])
+            self.assertEqual(method, 'Browser.getWindowForTarget')
+            return dict(windowId=locations[params['targetId']], bounds={'windowState': 'normal'})
+
+        self.wire.call.side_effect = live
+        self.book.checkpoint(session, progress='inspect')
+        with self.book.transaction() as rows:
+            rows['second'] = dict(rows['first'], window=8, target='peer', tabs=['peer'], writer='different')
+
+        def attach(target, **kw):
+            return p.profiles(dict(action='attach_window', session='first', target=target, **kw),
+                              task_id='owner', session_id='session', session_key='chat')
+
+        with patch('relay.startup.endpoint_identity', return_value=session.identity), patch('relay.consent_guard'), \
+             patch('original_engine.windows._connection', return_value=nullcontext(self.wire)):
+            tabs = p.window_control('list_manual_windows', None, 'owner', 'session', session_key='chat')['tabs']
+            self.assertEqual({t['target'] for t in tabs}, {'requested', 'personal', 'other'})
+            self.assertEqual(session.owned, {'agent'})
+            self.assertEqual([r['target'] for r in self.book.inventory(self.book.root, manual=True)], ['other'])
+            for target in ('agent', 'peer', 'other', 'missing'):
+                self.assertFalse(attach(target)['success'])
+            self.assertFalse(attach('requested', profile='Wrong')['success'])
+            with patch.object(session, 'private_phase', True):
+                self.assertFalse(attach('requested')['success'])
+            transaction = self.book.transaction
+
+            @contextmanager
+            def failed_commit():
+                with transaction() as rows:
+                    yield rows
+                    raise RuntimeError('commit failed')
+
+            with patch.object(self.book, 'transaction', failed_commit):
+                with self.assertRaisesRegex(RuntimeError, 'commit failed'):
+                    self.book.borrow_tab(session, 'requested')
+            self.assertEqual(session.owned, {'agent'})
+            self.assertFalse(session.borrowed_pages)
+            self.assertEqual(attach('requested')['next_action'], 'inspect')
+            self.assertEqual(session.owned, {'agent', 'requested'})
+            self.assertEqual(session.borrowed_pages, {'requested'})
+            self.assertEqual(task._tabs, {'agent', 'requested'})
+            self.assertEqual(task.engine.target, 'agent')
+            locations['requested'] = 10
+            other = SimpleNamespace(**vars(session))
+            other.initial_target = 'requested'
+            with self.assertRaisesRegex(RuntimeError, 'another task'):
+                self.book.claim(other, 'third', ('third', 'new', 'chat'), 'manual', manual=True)
+            self.book.checkpoint(session, target='requested', progress='inspect', keep=True, release=True)
+            _, saved = self.book.lookup('first')
+            self.assertEqual(saved['tabs'], ['agent'])
+            self.assertEqual(saved['target'], 'agent')
+            self.assertNotIn('requested', str(saved))
+
     def test_inventory_retires_only_an_absent_idle_window(self):
         self.book.checkpoint(self.relay, keep=True, release=True)
         with self.book.transaction() as rows:
@@ -289,6 +408,27 @@ class WindowState(unittest.TestCase):
         self.wire.call.side_effect = command
         close_physical(self.wire, 7)
         self.assertEqual(tabs, {'other': 8, 'moved': 9})
+
+    def test_session_close_rechecks_location_without_closing_personal_tabs(self):
+        places = {'survivor': 7, 'moved': 7, 'personal': 7, 'peer': 8}
+        closed = []
+
+        def live(method, params=None):
+            if method == 'Target.getTargets':
+                return dict(targetInfos=[dict(type='page', targetId=t) for t in places])
+            target = params['targetId']
+            self.assertIn(target, ('survivor', 'moved'))
+            if method == 'Browser.getWindowForTarget':
+                return dict(windowId=places[target])
+            self.assertEqual(method, 'Target.closeTarget')
+            closed.append(target)
+            del places[target]
+            places['moved'] = 8
+
+        self.wire.call.side_effect = live
+        close_physical(self.wire, 7, only={'survivor', 'moved'})
+        self.assertEqual(closed, ['survivor'])
+        self.assertEqual(places, {'moved': 8, 'personal': 7, 'peer': 8})
 
     def test_countdown_confirms_destroyed_target_without_closing_twice(self):
         listed = dict(targetInfos=[dict(type='page', targetId='agent')])

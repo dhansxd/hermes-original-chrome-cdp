@@ -617,8 +617,14 @@ class ChromeProvider(BrowserProvider):
                 self.require_device('local')
                 if not self.windows:
                     raise RuntimeError('Manual window selection needs independent mode.')
+                matches = [self.independent[c.browser_name].engine.relay for c in self.profile_choices.values()
+                           if c.owner == owner and not c.parked and not c.finished and c.device == 'local'
+                           and c.browser_name in self.independent and (c.alias == (name or 'default')
+                                                                       or c.browser_name == name)]
+                current = matches[0] if len(matches) == 1 else None
                 return {'success': True, 'tabs': [dict(window=r['window'], target=r['target'])
-                                                  for r in self.windows.inventory(self.data, manual=True)]}
+                                                  for r in self.windows.inventory(self.data, manual=True,
+                                                                                  current=current)]}
             if action == 'list_windows':
                 windows = [{**choice.kept_window_info(), 'alias': choice.alias,
                             'state': 'parked' if choice.parked else 'active'}
@@ -652,12 +658,16 @@ class ChromeProvider(BrowserProvider):
                 session = ChromeSession(self.data, profile.id, profile_identity=profile.identity,
                                         check_device=live_profile(profile, self.data))
                 try:
-                    session.reconnect(saved)
                     session.ledger = self.windows
+                    session.reconnect(saved, closing=True)
                     self.windows.claim(session, name, owner, name, expected=saved, manual=saved['manual'])
-                    session.detach_only = False
-                    if saved['manual']:
-                        close_physical(session.wire, session.main_window)
+                    # Do not let ordinary relay teardown send another close or
+                    # follow a tab that has moved since the ownership check.
+                    session.release_on_close = True
+                    session.check_device()
+                    close_physical(session.wire, session.main_window,
+                                   only=None if saved['manual'] else frozenset(session.owned_pages))
+                    session.release_on_close = False
                 finally:
                     closed = session.close()
                 if not closed:
@@ -823,6 +833,16 @@ class ChromeProvider(BrowserProvider):
                 namespace = self.rule_namespace(choice)
                 if action == 'attach_window' and self.windows:
                     self.require_device('local')
+                    task = self.independent.get(choice.browser_name)
+                    if task is not None and self.owners.get(choice.browser_name) == choice.owner:
+                        if (choice.parked or choice.device != 'local' or device != choice.device
+                                or args.get('profile', choice.profile.id) != choice.profile.id):
+                            raise RuntimeError('The tab must be in the current task profile.')
+                        with task.writer():
+                            self.windows.borrow_tab(task.engine.relay, args.get('target'))
+                            task._tabs.add(args['target'])
+                        return {'success': True, 'session': choice.browser_name, 'target': args['target'],
+                                'next_action': 'inspect'}
                     if choice.browser_name in self.owners or choice.attachment:
                         raise RuntimeError('Use a fresh task for the requested manual window.')
                     matches = [r for r in self.windows.inventory(self.data, manual=True)
@@ -1376,7 +1396,9 @@ def register(ctx):
             'If the saved tab closed (target null), inspect only the requested surviving ID from targets. '
             'Ask which tab if ambiguous. '
             'Only on explicit request to work in a personal window: list_manual_windows, then attach_window '
-            'with the chosen target and profile, then inspect. Ask if ambiguous. Detach by default.'
+            'with the chosen target and profile, then inspect. Ask if ambiguous. Detach by default. '
+            'For a personal tab in your current task window, use the same session for this sequence '
+            'and inspect that exact target. That tab remains personal.'
         )
         fields = profile_schema['parameters']['properties']
         fields['action']['enum'].extend([*INDEPENDENT_WINDOWS, 'attach_window'])

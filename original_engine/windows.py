@@ -166,6 +166,7 @@ class Windows:
                     pages = {p['targetId']: p for p in wire.call('Target.getTargets')['targetInfos']
                              if p.get('type') == 'page'}
                     result, claimed, owned = [], set(), set()
+                    current_window = None
                     live_windows = None
                     for name, row in list(rows.items()):
                         if row['chrome'] != chrome:
@@ -183,6 +184,13 @@ class Windows:
                         target = row['target']
                         claimed.add(row['window'])
                         owned.update(row['tabs'])
+                        if row.get('borrowed') and _active(row):
+                            owned.update(row['borrowed'])
+                        if (manual and known and row['writer'] and current.window_key == (name, row['writer'])
+                                and not row['manual'] and row['operation'] == 'public'):
+                            current_window = row['window']
+                            with current.lock:
+                                owned.update(current.owned_pages)
                         if manual or row['manual']:
                             continue
                         item = dict(session=name, target=target, profile=row['profile'],
@@ -205,10 +213,47 @@ class Windows:
                             if target in owned:
                                 continue
                             window = window_id(wire, target)
-                            if window not in claimed:
+                            if window not in claimed or (window == current_window
+                                    and page.get('browserContextId') == current.context):
                                 result.append(dict(window=window, target=target, context=page.get('browserContextId'),
                                                    chrome=chrome, tabs=[target]))
                     return result
+
+    def borrow_tab(self, relay, target):
+        """An explicit user-selected tab in this writer's window, not a cleanup target."""
+        if not relay.window_key or not isinstance(target, str) or not target:
+            raise ValueError('Specify the requested tab in this task window.')
+        name, writer = relay.window_key
+        relay.check_device()
+        with self.transaction() as rows:
+            row = rows.get(name)
+            if (not row or row['writer'] != writer or row['chrome'] != process(relay.identity)
+                    or row['manual'] or row['operation'] != 'public' or row['window'] != relay.main_window
+                    or row['context'] != relay.context or row['profile_id'] != list(relay.profile_identity)
+                    or (row['deadline'] is not None and row['deadline'] <= time.time())):
+                raise RuntimeError('Chrome window ownership changed.')
+            if any(other['chrome'] == row['chrome'] and (
+                    target in other['tabs'] or (target in other.get('borrowed', ()) and _active(other)))
+                    for other in rows.values()):
+                raise RuntimeError('The requested tab already belongs to a task.')
+            pages = relay.wire.call('Target.getTargets')['targetInfos']
+            if (not any(p.get('type') == 'page' and p['targetId'] == target
+                        and p.get('browserContextId') == relay.context for p in pages)
+                    or window_id(relay.wire, target) != row['window']):
+                raise ValueError('Specify the requested tab in this task window.')
+            relay.check_device()
+            with relay.lock:
+                if (relay.closed or relay.disconnected or relay.private_phase or relay.private_residue
+                        or relay.window_key != (name, writer) or target in relay.owned):
+                    raise RuntimeError('This task cannot attach the requested tab.')
+                row.setdefault('borrowed', []).append(target)
+        # Publish to the relay only after SQLite committed the reservation.
+        with relay.lock:
+            if relay.closed or relay.disconnected or relay.window_key != (name, writer):
+                raise RuntimeError('Chrome window ownership changed.')
+            relay.borrowed_pages.add(target)
+            relay.owned.add(target)
+            relay.owned_pages.add(target)
 
     @contextmanager
     def transaction(self):
@@ -247,7 +292,8 @@ class Windows:
                 raise RuntimeError('Chrome window no longer matches its saved identity.')
             for other, row in rows.items():
                 if other != name and row['chrome'] == key and (
-                        row['window'] == window or target in row['tabs']):
+                        row['window'] == window or target in row['tabs']
+                        or (target in row.get('borrowed', ()) and _active(row))):
                     raise RuntimeError('The selected Chrome window or tab belongs to another task.')
             rows[name] = dict(
                 chrome=key, window=window, context=relay.context, profile=relay.profile,
@@ -297,7 +343,7 @@ class Windows:
             if not row or row['writer'] != writer:
                 raise RuntimeError('Chrome window lease changed.')
             with relay.lock:
-                row['tabs'] = sorted(relay.owned_pages)
+                row['tabs'] = sorted(relay.owned_pages.difference(row.get('borrowed', ())))
             if target in row['tabs']:
                 row['target'] = target
             if display:
@@ -311,6 +357,7 @@ class Windows:
             if keep:
                 row['kept'] = True
             if release:
+                row.pop('borrowed', None)
                 row['writer'] = None
                 row['interrupted'] = interrupted
 
@@ -363,11 +410,12 @@ class Windows:
             return None
 
 
-def close_physical(wire, window):
+def close_physical(wire, window, *, only=None):
     # Recheck the containing window immediately before closing each tab. No
     # Browser.close, no front-window selection, no following a moved target.
     def targets():
-        return [p['targetId'] for p in wire.call('Target.getTargets')['targetInfos'] if p['type'] == 'page']
+        return [p['targetId'] for p in wire.call('Target.getTargets')['targetInfos']
+                if p['type'] == 'page' and (only is None or p['targetId'] in only)]
 
     def belongs(target):
         try:
