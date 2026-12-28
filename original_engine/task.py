@@ -39,7 +39,7 @@ class Identity:
 
 
 class Task:
-    def __init__(self, identity, python, session, *, clock=time.monotonic):
+    def __init__(self, identity, python, session, *, clock=time.monotonic, admit_navigation=None):
         self.identity = identity
         self.engine = BrowserUse(python, session)
         self.router = Router(identity, self.engine, clock=clock)
@@ -59,6 +59,8 @@ class Task:
         self._tabs = set()
         self._origins = {}
         self._navigation = {}
+        self._link_proofs = {}
+        self._admit_navigation = admit_navigation
         self._passkey_launches = set()
         self._email_click = None
         self._view_epoch = 0
@@ -338,6 +340,10 @@ class Task:
             if requested not in live:
                 if requested not in self._navigation or self.router.outstanding or self.router.decisions.pending:
                     raise EngineError('target_lost')
+                if self._admit_navigation:
+                    error = self._admit_navigation(dict(action='open', url=self._navigation[requested]))
+                    if error:
+                        raise EngineError(error)
                 old.close()
                 with self._state:
                     if self.phase != 'active' or relay.closed:
@@ -357,6 +363,8 @@ class Task:
                     self._tabs.discard(requested)
                     self._tabs.add(new)
                     self._navigation[new] = self._navigation.pop(requested)
+                    if requested in self._link_proofs:
+                        self._link_proofs[new] = self._link_proofs.pop(requested)
                     self._origins[new] = self._origins.pop(requested, '')
             else:
                 if not lost_connection:
@@ -370,6 +378,12 @@ class Task:
             if replaced:
                 fresh.surface.dismiss_restore_offer(new)
             result = fresh.inspect() if new == requested else fresh.navigate(self._navigation[new])
+            if new != requested and new in self._link_proofs and not result['state'].get('interruption'):
+                expect, area = self._link_proofs[new]
+                proof = fresh.ui(dict(mode='proof', effect='navigate', role='link', expect=expect,
+                                      area=area, page=dict(origin=self._origins[new], frame='main')))
+                if proof.get('status') != 'verified' or proof.get('landing') != self._navigation[new]:
+                    result['state']['interruption'] = 'destination_unconfirmed'
             return dict(success=True, executor='independent', recovered=True, window_replaced=replaced,
                         guidance='Check this current page and account before continuing. No site action replayed.',
                         **result)
@@ -492,6 +506,15 @@ class Task:
                         result['interruption'] = interruption
                     if result.get('status') == 'verified' and not self._active():
                         result['status'] = 'unconfirmed'
+                    if result.get('status') == 'verified' and not interruption and self.router.last_landing:
+                        from .preview import display_origin
+
+                        address, expect, area = self.router.last_landing
+                        current = self.engine.target
+                        if (current in self._tabs and display_origin(address) == request.origin
+                                and request.origin == self._origins.get(current)):
+                            self._navigation[current] = address
+                            self._link_proofs[current] = (expect, area)
                 elif action == 'capabilities':
                     result = self.router.capabilities()
                 elif isinstance(catalog, dict):
@@ -571,6 +594,7 @@ class Task:
 
                 self._origins[result['target']] = display_origin(url)
                 self._navigation[result['target']] = url
+                self._link_proofs.pop(result['target'], None)
                 interruption = self.engine.surface.check(result['target'])
                 if interruption:
                     result['state']['interruption'] = interruption
@@ -616,6 +640,8 @@ class Task:
             self._handback = None
             self._origins.clear()
             self._navigation.clear()
+            self._link_proofs.clear()
+            self.router.last_landing = None
             request = self.pending
         if request:
             request.receive(request.destination.owner, 'cancel')

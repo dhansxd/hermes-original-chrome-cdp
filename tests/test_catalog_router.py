@@ -326,6 +326,24 @@ class Cases(unittest.TestCase):
         self.assertEqual(router.run(self.intent)['status'], 'ambiguous_control')
         self.assertEqual(self.catalog.lookup(self.origin, self.variant)['state'], 'active')
 
+    def test_link_receipt_is_task_local_and_does_not_enter_catalog_or_next_action(self):
+        engine = Mock(target='tab')
+        router = Router(Identity(self.home, 'chat', 'reader', 'local', 'Default'), engine)
+        address = self.origin + '/public-report'
+        engine.ui.side_effect = [
+            dict(status='page', page=self.page), dict(status='ready'),
+            dict(status='matched', locator=self.locator), dict(status='dispatched'),
+            dict(status='verified', landing=address), dict(status='page', page=self.page),
+        ]
+        result = router.run(Intent(self.origin, 'reports', 'Reports', 'Latest report', role='link'))
+        self.assertEqual(result['status'], 'verified')
+        self.assertEqual(router.last_landing, (address, 'Latest report', ''))
+        self.assertNotIn(address, str(result))
+        self.assertNotIn(address.encode(), self.catalog.path.read_bytes())
+        engine.read_page.return_value = dict(status='verified')
+        router.run(Intent(self.origin, 'read_page', 'Read', 'ready', effect='read'))
+        self.assertIsNone(router.last_landing)
+
     def test_parameterized_recipe_uses_current_proofs_without_caching_parameters(self):
         engine = Mock()
         router = Router(Identity(self.home, 'chat', 'run', 'local', 'Default'), engine)

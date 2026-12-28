@@ -56,6 +56,43 @@ class TabSelection(unittest.TestCase):
         relay.replace_missing_window.assert_called_once()
         fresh.navigate.assert_called_once_with('https://example.org/')
 
+    def test_lost_tab_restores_verified_link_not_start_or_a_second_click(self):
+        relay, fresh = self.recovery()
+        self.task._origins['active'] = 'https://example.org'
+        address = 'https://example.org/report'
+        self.task._admit_navigation = Mock(return_value=None)
+        self.engine.surface.check = Mock(return_value=None)
+        self.task.router.last_landing = (address, 'Report', '')
+        self.task.router.run = Mock(return_value=dict(status='verified', route='learned'))
+        reply = self.task.perform('act', intent=dict(origin='https://example.org', action='report',
+                                                       label='Reports', role='link', expect='Report'))
+        self.assertNotIn(address, str(reply))
+        fresh.ui.return_value = dict(status='verified', landing=address)
+        result = self.task.recover_page()
+        self.task._admit_navigation.assert_called_once_with(dict(action='open', url=address))
+        fresh.navigate.assert_called_once_with(address)
+        self.assertEqual(fresh.ui.call_args.args[0]['mode'], 'proof')
+        self.assertEqual(fresh.ui.call_args.args[0]['expect'], 'Report')
+        self.assertNotIn('interruption', result['state'])
+        self.task.router.run.assert_called_once()
+
+    def test_redirect_does_not_verify_another_page_with_same_heading(self):
+        relay, fresh = self.recovery()
+        self.task._origins['active'] = 'https://example.org'
+        self.task._link_proofs['active'] = ('Report', '')
+        fresh.ui.return_value = dict(status='verified', landing='https://example.org/other')
+        result = self.task.recover_page()
+        self.assertEqual(result['state']['interruption'], 'destination_unconfirmed')
+        fresh.navigate.assert_called_once()
+
+    def test_recovery_rechecks_host_before_opening_the_window(self):
+        relay, fresh = self.recovery()
+        self.task._admit_navigation = Mock(return_value='host_url_refused')
+        with self.assertRaisesRegex(EngineError, 'host_url_refused'):
+            self.task.recover_page()
+        relay.replace_missing_window.assert_not_called()
+        fresh.navigate.assert_not_called()
+
     def test_absent_lease_does_not_replace_a_live_page(self):
         relay, fresh = self.recovery()
         relay.kept_target = 'active'

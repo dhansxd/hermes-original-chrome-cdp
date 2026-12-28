@@ -577,7 +577,7 @@ def register_independent(ctx, provider, *, mode=None):
                         ctx.state.data_dir, session_id, name, choice.device, choice.profile.id
                     )
                     session = provider.allocate_independent(choice)
-                    task = Task(identity, python, session)
+                    task = Task(identity, python, session, admit_navigation=admission_error)
                     if choice.attachment:
                         record = choice.attachment
                         try:

@@ -213,6 +213,12 @@ DOM = with_surfaces(r"""(spec => {
   // result before resolving it, in the same synchronous turn as the final guards.
   if (spec.mode==='proof' || (spec.mode==='act' && spec.locator)) {
     const found=find(root,'h1,h2,h3,h4,h5,h6,[role=heading],[role=status]').filter(n=>name(n)===spec.expect);
+    // Bind a public link destination to the very document that proved the result.
+    // Never reconstruct an address by dropping parameters or a fragment.
+    if(found.length===1 && spec.mode==='proof' && spec.effect==='navigate' && spec.role==='link'
+       && !title && !spec.account && !spec.object && location.protocol==='https:'
+       && location.href===page.origin+page.path)
+      return {status:'verified',landing:location.href};
     if(found.length)return status(found.length>1?'ambiguous_result':'verified');
     if(spec.mode==='proof')return status('ready');
   }

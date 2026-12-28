@@ -98,6 +98,7 @@ class Router:
         self.decisions = Decisions(identity)
         self._sequence = {}
         self.outstanding = None
+        self.last_landing = None
 
     def page(self, frame=''):
         state = self.engine.ui({'mode': 'page', 'frame': frame} if frame else {'mode': 'page'})
@@ -243,6 +244,7 @@ class Router:
         return 'verified'
 
     def run(self, intent, *, active=lambda: True):
+        self.last_landing = None
         if not active():
             return {'status': 'inactive'}
         if intent.recipe:
@@ -295,6 +297,7 @@ class Router:
         return dict(status='verified', completed=done, route='recipe')
 
     def _run_site(self, intent, active, page, *, expected=None):
+        self.last_landing = None
         if intent.origin != page['origin']:
             return {'status': 'origin_changed'}
         packages = self._packages(page)
@@ -385,7 +388,10 @@ class Router:
             return True
 
         def proof():
-            return self.engine.ui(dict(spec, mode='proof'))['status']
+            receipt = self.engine.ui(dict(spec, mode='proof'))
+            if receipt['status'] == 'verified' and receipt.get('landing') and not flows:
+                self.last_landing = (receipt['landing'], intent.expect, intent.area)
+            return receipt['status']
 
         def resolve():
             match = self.engine.ui(dict(spec, mode='resolve'))
