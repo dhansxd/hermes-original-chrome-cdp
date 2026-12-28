@@ -1008,7 +1008,9 @@ class ChromeSession:
             if success:
                 if self.window_key:
                     if self.release_on_close or self.interrupted_on_close:
-                        self.ledger.checkpoint(self, target=self.kept_target, keep=self.release_on_close,
+                        # Unload must not move interrupted work back to a previously parked tab.
+                        target = None if self.interrupted_on_close else self.kept_target
+                        self.ledger.checkpoint(self, target=target, keep=self.release_on_close,
                                                release=True, interrupted=self.interrupted_on_close)
                     else:
                         self.ledger.discard(self)

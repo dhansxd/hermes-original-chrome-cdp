@@ -46,6 +46,41 @@ class WindowState(unittest.TestCase):
         self.book.discard(self.relay)
         self.assertFalse(self.book.interrupted('session', 'chat'))
 
+    def _detach_after_switching_tabs(self, interrupted):
+        import relay
+
+        session = relay.ChromeSession(self.book.root, 'Default')
+        self.addCleanup(session.close)
+        session.detach_only = True
+        session.interrupted_on_close = interrupted
+        session.release_on_close = not interrupted
+        session.window_key = self.relay.window_key
+        session.ledger = self.book
+        session.kept_target = 'agent'
+        session.owned_pages.update(('agent', 'latest'))
+        session.owned.update(session.owned_pages)
+        self.relay.owned_pages.update(session.owned_pages)
+        self.wire.call.return_value = dict(windowId=7, bounds={'windowState': 'normal'})
+        self.book.checkpoint(self.relay, target='agent', keep=True)
+        self.book.checkpoint(self.relay, target='latest', progress='inspect')
+        if interrupted:
+            self.book.mark(self.relay, 'pending')
+        self.assertTrue(session.close())
+        _, saved = self.book.lookup('first', owner=self.owner)
+        return saved
+
+    def test_unload_preserves_latest_checkpoint_not_old_keep_target(self):
+        saved = self._detach_after_switching_tabs(True)
+        self.assertEqual(saved['target'], 'latest')
+        self.assertEqual(saved['tabs'], ['agent', 'latest'])
+        self.assertEqual(self.book.interrupted('session', 'chat'), [('first', 'inspect', True)])
+
+    def test_ordinary_park_respects_explicit_keep_target(self):
+        saved = self._detach_after_switching_tabs(False)
+        self.assertEqual(saved['target'], 'agent')
+        self.assertEqual(saved['tabs'], ['agent', 'latest'])
+        self.assertFalse(self.book.interrupted('session', 'chat'))
+
     def test_restart_hook_only_offers_matching_session_and_known_progress(self):
         from plugin import ChromeProvider
 
