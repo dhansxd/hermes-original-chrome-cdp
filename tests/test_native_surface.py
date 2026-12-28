@@ -57,6 +57,50 @@ class Surface(unittest.TestCase):
     def probe(self):
         return self.observer.check('tab')
 
+    def test_restore_offer_requires_the_specific_chrome_alert_and_both_buttons(self):
+        self.tree['group'] = ['notice']
+        self.tree['notice'] = ['dismiss', 'message', 'restore']
+        self.roles.update(notice='AXGroup', dismiss='AXButton', message='AXStaticText', restore='AXButton')
+        labels = {'notice': 'Pulihkan halaman?', 'dismiss': 'Tutup',
+                  'message': 'Chrome tidak dinonaktifkan dengan benar.', 'restore': 'Pulihkan'}
+        self.ax.nodes.return_value = ['notice', *self.tree['notice']]
+        self.ax.text.side_effect = lambda node, key: (
+            self.roles[node] if key == 'AXRole' else
+            ('AXApplicationAlertDialog' if node == 'notice' else '') if key == 'AXSubrole' else labels[node])
+        self.assertEqual(native._restore_close(self.ax, 'root', 8), 'dismiss')
+        for key in labels:
+            with patch.dict(labels, {key: 'unrelated'}):
+                self.assertIsNone(native._restore_close(self.ax, 'root', 8))
+        self.tree['root'].append('dialog')
+        self.assertIsNone(native._restore_close(self.ax, 'root', 8))
+
+    def test_only_blank_replacement_can_dismiss_and_never_press_twice(self):
+        self.relay.main_window = 2
+        self.relay.manual_window = False
+        self.relay.initial_target = 'tab'
+        self.relay.context = 'ctx'
+        self.relay.owned_pages = {'tab'}
+        self.relay.check_device = Mock()
+        self.observer.held = (8, 42, 'tab', 2)
+        info = dict(url='about:blank', browserContextId='ctx')
+        self.relay.wire.call.side_effect = lambda method, *args, **kw: (
+            {'targetInfo': info} if method == 'Target.getTargetInfo' else self.frame)
+        with patch.object(self.observer, 'check', return_value='native_dialog_pending') as check, \
+             patch.object(native, '_restore_close', return_value='dismiss') as close:
+            for change in (dict(url='https://example.org'), dict(browserContextId='other')):
+                with patch.dict(info, change):
+                    self.observer.dismiss_restore_offer('tab')
+            self.relay.manual_window = True
+            self.observer.dismiss_restore_offer('tab')
+            self.relay.manual_window = False
+            close.side_effect = ['dismiss', 'changed']
+            self.observer.dismiss_restore_offer('tab')
+            self.ax.press_button.assert_not_called()
+            close.side_effect = None
+            check.side_effect = ['native_dialog_pending', None]
+            self.observer.dismiss_restore_offer('tab')
+            self.ax.press_button.assert_called_once_with('dismiss', 8)
+
     def test_minimized_matching_window_remains_usable(self):
         self.frame['bounds']['windowState'] = 'minimized'
         self.assertIsNone(self.probe())

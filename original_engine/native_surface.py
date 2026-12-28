@@ -1,4 +1,4 @@
-"""Read-only Mac interlock. No focus, accessibility prompts, dialog actions or page content."""
+"""Mac interlock and dismissal of Chrome's restore offer on a new recovery window."""
 
 import sys
 import threading
@@ -88,6 +88,29 @@ def _alert_pending(ax, pid, frame, windows, bubbles):
 def _focus(ax, root):
     # These attributes are flags, not references to the focused control.
     return tuple(ax.attr(root, name) for name in ('AXMain', 'AXFocused'))
+
+
+def _restore_close(ax, root, pid):
+    # A Chrome-owned alert under this window, never an infobar, a page
+    # control, a system sheet or the similarly named window close button.
+    alerts = [child for group in ax.children(root) if ax.text(group, 'AXRole') == 'AXGroup'
+              for child in ax.children(group) if ax.text(child, 'AXSubrole') == 'AXApplicationAlertDialog']
+    if len(alerts) != 1 or ax.text(alerts[0], 'AXTitle') != 'Pulihkan halaman?':
+        return None
+    if not _blocked(ax, root, pid, match_alert=alerts[0]):
+        return None
+    buttons, message = [], False
+    for node in ax.nodes(alerts[0]):
+        role = ax.text(node, 'AXRole')
+        if ax.control_pid(node) != pid or role not in (
+                'AXGroup', 'AXHeading', 'AXStaticText', 'AXButton', 'AXCheckBox', 'AXLink'):
+            return None
+        if role == 'AXButton':
+            buttons.append((ax.text(node, 'AXTitle'), node))
+        elif role == 'AXStaticText' and ax.text(node, 'AXValue') == 'Chrome tidak dinonaktifkan dengan benar.':
+            message = True
+    if message and [label for label, _ in buttons] == ['Tutup', 'Pulihkan']:
+        return buttons[0][1]
 
 
 def _same_focus(ax, before, after):
@@ -187,6 +210,45 @@ class NativeSurface:
         self.lock = threading.Lock()
         self.held = None
         self.status = None
+
+    def dismiss_restore_offer(self, target):
+        """Never restore unrelated tabs into the replacement window."""
+        relay = self.relay
+        if self.check(target) != 'native_dialog_pending':
+            return
+        with self.lock:
+            ax = _reader()
+            try:
+                ax.deadline = time.monotonic() + 1
+                pid = relay.identity['pid']
+                window, frame = _frame(relay, target)
+                if (self.held != (pid, relay.identity['started'], target, window)
+                        or window != relay.main_window or target != relay.initial_target
+                        or relay.manual_window or relay.owned_pages != {target}):
+                    return
+                root, _ = _owned_root(ax, pid, frame)
+                button = _restore_close(ax, root, pid)
+                if not button:
+                    return
+                relay.check_device()
+                info = relay.wire.call('Target.getTargetInfo', {'targetId': target})['targetInfo']
+                if (info.get('url') != 'about:blank' or info.get('browserContextId') != relay.context
+                        or _frame(relay, target) != (window, frame) or not _same_process(relay.identity)):
+                    return
+                current, _ = _owned_root(ax, pid, frame)
+                again = _restore_close(ax, current, pid)
+                if not again or not ax.cf.CFEqual(button, again):
+                    return
+                ax.press_button(again, pid)
+            except Exception:
+                # Never retry an uncertain press. Navigation has its own
+                # mandatory surface check before it can reach Chrome.
+                return
+            finally:
+                ax.clear()
+        until = time.monotonic() + 1
+        while self.check(target) and time.monotonic() < until:
+            time.sleep(.05)
 
     def check(self, target):
         relay = self.relay

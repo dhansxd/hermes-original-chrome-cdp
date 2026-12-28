@@ -367,6 +367,8 @@ class Task:
                 fresh.surface = type(old.surface)(relay)
             self.engine = self.router.engine = fresh
             fresh.__enter__()
+            if replaced:
+                fresh.surface.dismiss_restore_offer(new)
             result = fresh.inspect() if new == requested else fresh.navigate(self._navigation[new])
             return dict(success=True, executor='independent', recovered=True, window_replaced=replaced,
                         guidance='Check this current page and account before continuing. No site action replayed.',
