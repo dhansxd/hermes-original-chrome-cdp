@@ -451,6 +451,39 @@ class WindowState(unittest.TestCase):
             ax.attr.side_effect = ConsentError('consent_ax_read:-25204')
             self.assertFalse(_windowless(22))
 
+    def test_only_dedicated_profile_picker_is_windowless(self):
+        from original_engine.windows import _windowless
+
+        with patch('consent.AX') as factory:
+            ax = factory.return_value
+            roots = ['picker']
+            roles = {'picker': 'AXWindow', 'content': 'AXGroup', 'scroll': 'AXScrollArea',
+                     'page': 'AXWebArea', 'tabs': 'AXTabGroup', 'browser': 'AXWindow'}
+            tree = {'picker': ['content'], 'content': ['scroll'], 'scroll': ['page']}
+            ax.cf.CFArrayGetCount.side_effect = len
+            ax.cf.CFArrayGetValueAtIndex.side_effect = lambda items, index: items[index]
+            ax.text.side_effect = lambda node, key: 'AXStandardWindow' if key == 'AXSubrole' else roles[node]
+            ax.children.side_effect = tree.__getitem__
+            docs = {'picker': '', 'browser': 'https://example.org/'}
+            ax.attr.side_effect = lambda node, key: {'AXWindows': roots, 'AXDocument': docs.get(node),
+                                                     'AXURL': 8}.get(key)
+            ax.string.side_effect = str
+            ax.cf.CFEqual.side_effect = lambda a, b: a == b
+            ax.cf.CFGetTypeID.return_value = ax.cf.CFURLGetTypeID.return_value = 3
+            ax.cf.CFURLGetString.return_value = 'chrome://profile-picker/'
+            self.assertTrue(_windowless(22))
+            roots.append('browser')
+            self.assertFalse(_windowless(22))
+            roots.pop()
+            tree['content'].append('tabs')
+            self.assertFalse(_windowless(22))
+            tree['content'].pop()
+            ax.cf.CFURLGetString.return_value = 'chrome://profile-picker.invalid/'
+            self.assertFalse(_windowless(22))
+            ax.cf.CFURLGetString.return_value = 'chrome://profile-picker/'
+            ax.cf.CFGetTypeID.return_value = 4
+            self.assertFalse(_windowless(22))
+
     def test_idle_inventory_reports_survivors_without_selecting_another_tab(self):
         self.relay.owned_pages.update(('remaining', 'moved', 'different-profile'))
         self.book.checkpoint(self.relay, keep=True, release=True, progress='inspect')

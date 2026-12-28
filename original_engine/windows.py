@@ -25,6 +25,39 @@ def window_id(wire, target):
     return wire.call('Browser.getWindowForTarget', {'targetId': target})['windowId']
 
 
+def _profile_picker(ax, window):
+    """Chrome's standalone profile chooser is a standard window, but has no tabs."""
+    doc = ax.attr(window, 'AXDocument')
+    if doc is None or not ax.cf.CFEqual(doc, ax.string('')):
+        return False
+    # Check only the native shell. Never descend into a web document or read a title.
+    pending = list(ax.children(window))
+    page = None
+    for _ in range(32):
+        if not pending:
+            break
+        node = pending.pop()
+        role = ax.text(node, 'AXRole')
+        if role in ('AXGroup', 'AXScrollArea'):
+            pending.extend(ax.children(node))
+        elif role == 'AXWebArea' and page is None:
+            page = node
+        elif role not in ('AXStaticText', 'AXMenuButton'):
+            return False
+    if pending or page is None:
+        return False
+    url = ax.attr(page, 'AXURL')
+    cf, c = ax.cf, ax.c
+    cf.CFGetTypeID.argtypes = [c.c_void_p]
+    cf.CFGetTypeID.restype = cf.CFURLGetTypeID.restype = c.c_ulong
+    cf.CFURLGetString.argtypes = [c.c_void_p]
+    cf.CFURLGetString.restype = c.c_void_p
+    if not url or cf.CFGetTypeID(url) != cf.CFURLGetTypeID():
+        return False
+    value = cf.CFURLGetString(url)
+    return bool(value and cf.CFEqual(value, ax.string('chrome://profile-picker/')))
+
+
 def _windowless(pid):
     """Only a readable Chrome AX window list can establish that no browser window exists."""
     if __package__ and '.' in __package__:
@@ -42,8 +75,12 @@ def _windowless(pid):
             return False
         # Chrome can retain a dialog even after its last browser window closes.
         # Minimized windows are still standard windows. Unknown roles are not empty.
-        return all(ax.text(ax.cf.CFArrayGetValueAtIndex(windows, i), 'AXSubrole') == 'AXDialog'
-                   for i in range(ax.cf.CFArrayGetCount(windows)))
+        for i in range(ax.cf.CFArrayGetCount(windows)):
+            window = ax.cf.CFArrayGetValueAtIndex(windows, i)
+            role = ax.text(window, 'AXSubrole')
+            if role != 'AXDialog' and not (role == 'AXStandardWindow' and _profile_picker(ax, window)):
+                return False
+        return True
     except ConsentError:
         return False
     finally:
