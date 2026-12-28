@@ -129,6 +129,37 @@ class Windows:
                 raise RuntimeError('Chrome window lease changed.')
             return True
 
+    def return_displaced(self, relay, targets, focus, active):
+        """Only a live peer's window triggers a move. Personal windows stay personal."""
+        from .tab_window import return_tab
+
+        name, writer = relay.window_key
+        with self.transaction() as rows:
+            row = rows.get(name)
+            if not row or row['writer'] != writer or row['manual'] or row['operation'] == 'private':
+                return
+            peers = {r['window']: r for other, r in rows.items()
+                     if other != name and r['chrome'] == row['chrome'] and r['context'] == row['context']
+                     and r['profile_id'] == row['profile_id'] and _active(r)}
+            if not peers:
+                return
+            owned = targets.intersection(row['tabs'], relay.owned_pages)
+            positions = {t: window_id(relay.wire, t) for t in owned}
+            for target, window in positions.items():
+                peer = peers.get(window)
+                if not peer:
+                    continue
+                anchor = next((t for t, w in positions.items() if w == row['window']), None)
+                if not anchor or peer['operation'] == 'private':
+                    raise RuntimeError('The original Chrome window is not available for tab return.')
+
+                def still_active():
+                    return (active() and relay.window_key == (name, writer) and _active(peer)
+                            and all(r['deadline'] is None or r['deadline'] > time.time() for r in (row, peer)))
+
+                with focus():
+                    return_tab(relay, target, window, anchor, still_active)
+
     def lookup(self, name=None, *, owner=None, alias=None):
         conversation = fingerprint(*owner[1:]) if owner else None
         with self.transaction() as rows:
@@ -215,6 +246,13 @@ class Windows:
                             continue
                         result.append(item)
                     if manual:
+                        # A writer may still be working on its own tab after
+                        # Dani dragged it to a personal window. Do not offer
+                        # that window to a second writer via a different tab.
+                        for row in rows.values():
+                            if row['chrome'] == chrome and _active(row):
+                                claimed.update(window_id(wire, t) for t in row['tabs'] + row.get('borrowed', [])
+                                               if t in pages)
                         for target, page in pages.items():
                             if target in owned:
                                 continue
@@ -301,6 +339,13 @@ class Windows:
                         row['window'] == window or target in row['tabs']
                         or (target in row.get('borrowed', ()) and _active(row))):
                     raise RuntimeError('The selected Chrome window or tab belongs to another task.')
+            if manual:
+                # Recheck under the claim lock: a drag may follow inventory.
+                busy = {t for row in rows.values() if row['chrome'] == key and _active(row)
+                        for t in row['tabs'] + row.get('borrowed', [])}
+                if busy and any(p['targetId'] in busy and window_id(relay.wire, p['targetId']) == window
+                                for p in relay.wire.call('Target.getTargets')['targetInfos']):
+                    raise RuntimeError('The selected Chrome window contains a tab in use by another task.')
             rows[name] = dict(
                 chrome=key, window=window, context=relay.context, profile=relay.profile,
                 profile_id=list(relay.profile_identity), writer=writer, host=[os.getpid(), psutil.Process().create_time()],
@@ -310,6 +355,7 @@ class Windows:
                 deadline=old.get('deadline') if old else None, kept=bool(old and old['kept']),
                 operation=old.get('operation') if old else 'pending',
                 progress=old['progress'] if old else 'open',
+                navigation=old.get('navigation', {}) if old else {},
             )
         relay.main_window = window
         relay.window_key = (name, writer)
@@ -337,7 +383,8 @@ class Windows:
             relay.window_key = None
             raise
 
-    def checkpoint(self, relay, *, target=None, progress=None, keep=False, release=False, interrupted=False):
+    def checkpoint(self, relay, *, target=None, progress=None, keep=False, release=False, interrupted=False,
+                   navigation=None):
         name, writer = relay.window_key
         display = None
         if target and not relay.closed and not relay.disconnected:
@@ -354,6 +401,11 @@ class Windows:
                 row['target'] = target
             if display:
                 row['display'] = display
+            if navigation is not None and not row['manual']:
+                # Bind a public navigation to this exact target. Never store
+                # an address or restore a destination from a model guess.
+                row['navigation'] = {t: fingerprint(t, navigation[t]) for t in row['tabs']
+                                     if t in navigation and '?' not in navigation[t] and '#' not in navigation[t]}
             if progress:
                 if progress == 'unconfirmed':
                     row['operation'] = 'pending'

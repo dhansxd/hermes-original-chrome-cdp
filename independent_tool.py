@@ -587,7 +587,7 @@ def register_independent(ctx, provider, *, mode=None):
                                 if not task.engine.resumable(session.kept_target):
                                     raise EngineError('window_not_resumable')
                                 session.manual_window = session.detach_only = record['manual']
-                                task._tabs.update(session.owned_pages)
+                                task.resume_pages(record)
                                 if session.kept_target != record['target']:
                                     choice.requested_target = session.kept_target
                                 choice.attachment = None
@@ -679,7 +679,10 @@ def register_independent(ctx, provider, *, mode=None):
                 progress = action if result.get('success') else 'unconfirmed'
             relay = task.engine.relay
             if provider.windows and relay.window_key and not relay.private_residue:
-                provider.windows.checkpoint(relay, target=task.engine.target, progress=progress)
+                provider.windows.checkpoint(
+                    relay, target=task.engine.target, progress=progress,
+                    navigation=task.recovery_addresses() if progress != 'unconfirmed' else None,
+                )
         except EngineError as error:
             result = dict(success=False, executor='independent', error=str(error))
         except Exception:

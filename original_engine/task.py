@@ -330,6 +330,24 @@ class Task:
     def _active(self):
         return self.phase == 'active' and not self.engine.relay.dialog_sessions and not self.popup()
 
+    def recovery_addresses(self):
+        # A verified link has its own postcondition, not just an address.
+        return {t: url for t, url in self._navigation.items() if t not in self._link_proofs}
+
+    def resume_pages(self, record):
+        """Rebuild recovery addresses only from still-open, previously admitted task pages."""
+        from .windows import fingerprint
+
+        relay = self.engine.relay
+        self._tabs.update(relay.owned_pages)
+        if record['manual'] or record.get('operation') != 'public' or not record.get('navigation'):
+            return
+        for page in relay._inventory():
+            target, url = page['targetId'], page.get('url')
+            if (target in self._tabs and url and page.get('browserContextId') == relay.context
+                    and record['navigation'].get(target) == fingerprint(target, url)):
+                self._navigation[target] = url
+
     def recover_page(self, target=None):
         """Reacquire a needed page. Do not resubmit a pending site action."""
         old = self.engine
@@ -342,6 +360,9 @@ class Task:
             return
         retired = relay.kept_target and not relay.ledger.retained(relay)
         if not retired and not relay.disconnected and requested in relay.owned_pages:
+            if not relay.manual_window and not relay.dialog_sessions:
+                with self.writer(read=True):
+                    relay.ledger.return_displaced(relay, self._tabs, self._native_lease, self._active)
             return
         with self.writer(read=True):
             lost_connection = relay.disconnected

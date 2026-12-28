@@ -157,6 +157,25 @@ class WindowState(unittest.TestCase):
             with self.book.reattach(self.relay, saved):
                 self.fail('another agent probed a claimed window')
 
+    def test_resume_only_remembers_matching_public_navigation_without_saving_url(self):
+        from original_engine.task import Identity, Task
+
+        urls = {'agent': 'https://example.org/', 'changed': 'https://example.net/',
+                'query': 'https://example.com/?a=1', 'fragment': 'https://example.com/#a'}
+        self.relay.owned_pages.update(urls)
+        self.book.checkpoint(self.relay, keep=True, release=True, progress='open', navigation=urls)
+        _, saved = self.book.lookup('first')
+        self.assertEqual(set(saved['navigation']), {'agent', 'changed'})
+        self.assertNotIn('example.', str(saved))
+        self.relay._inventory = Mock(return_value=[
+            dict(targetId=t, browserContextId='ctx', url=u) for t, u in dict(urls, changed=urls['agent']).items()
+        ])
+        identity = Identity(self.book.root, 'new', 'first', 'local', 'Default')
+        for row in (dict(saved, operation='pending'), dict(saved, manual=True), saved):
+            task = Task(identity, sys.executable, self.relay)
+            task.resume_pages(row)
+            self.assertEqual(task.recovery_addresses(), {'agent': urls['agent']} if row == saved else {})
+
     def test_manual_reconnect_validates_window_and_profile_before_probe(self):
         self.book.discard(self.relay)
         self.relay.window_request = ('manual', self.owner, 'requested')
@@ -196,6 +215,31 @@ class WindowState(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             self.book.claim(self.relay, 'first', self.owner, 'reading', expected=saved)
         self.assertEqual(self.book.lookup('first')[1], saved)
+
+    def test_move_only_a_task_tab_displaced_into_an_active_peer(self):
+        from contextlib import nullcontext
+
+        self.relay.owned_pages.add('second')
+        self.book.checkpoint(self.relay, progress='inspect')
+        with self.book.transaction() as rows:
+            rows['other'] = dict(rows['first'], window=8, tabs=['peer'], target='peer', writer='other')
+        positions = {'agent': 7, 'second': 9, 'personal': 8}
+        self.wire.call.side_effect = lambda method, args: dict(windowId=positions[args['targetId']])
+        with patch('original_engine.tab_window.return_tab') as move:
+            def check():
+                self.book.return_displaced(self.relay, set(positions), nullcontext, lambda: True)
+
+            check()
+            move.assert_not_called()
+            positions['second'] = 8
+            check()
+            move.assert_called_once()
+            self.assertEqual(move.call_args.args[:4], (self.relay, 'second', 8, 'agent'))
+            self.assertTrue(move.call_args.args[4]())
+            with self.book.transaction() as rows:
+                rows['other'].update(kept=True, writer=None)
+            check()
+            move.assert_called_once()
 
     def test_inventory_uses_live_wire_without_second_handshake(self):
         self.relay.closed = self.relay.disconnected = False
@@ -361,6 +405,13 @@ class WindowState(unittest.TestCase):
             self.assertEqual({t['target'] for t in tabs}, {'requested', 'personal', 'other'})
             self.assertEqual(session.owned, {'agent'})
             self.assertEqual([r['target'] for r in self.book.inventory(self.book.root, manual=True)], ['other'])
+            locations['peer'] = 9
+            self.assertEqual(self.book.inventory(self.book.root, manual=True), [])
+            attempted = SimpleNamespace(**vars(session))
+            attempted.initial_target = 'other'
+            with self.assertRaisesRegex(RuntimeError, 'in use by another task'):
+                self.book.claim(attempted, 'third', ('third', 'new', 'chat'), 'manual', manual=True)
+            locations['peer'] = 8
             for target in ('agent', 'peer', 'other', 'missing'):
                 self.assertFalse(attach(target)['success'])
             self.assertFalse(attach('requested', profile='Wrong')['success'])
