@@ -42,6 +42,42 @@ class RetainedRotation(unittest.TestCase):
     def rotate(self):
         self.provider.compacted(session_id='new', old_session_id='old', kind='summarize', reason='manual')
 
+    def test_iteration_budget_does_not_cancel_an_independent_keep(self):
+        self.provider.windows = Mock()
+        relay = self.task.engine.relay
+        for interrupted in (True, False):
+            self.task._phase = 'active'
+            self.choice.parked = False
+            relay.detach_only = relay.release_on_close = False
+            with patch.object(self.provider, 'finish') as finish:
+                self.provider.ended(session_id='old', turn_exit_reason='max_iterations_reached(12/12)',
+                                    interrupted=interrupted)
+                finish.assert_called_once()
+                self.assertEqual(self.choice.parked, not interrupted)
+                self.assertEqual(relay.detach_only, not interrupted)
+                self.assertEqual(relay.release_on_close, not interrupted)
+
+    def test_failed_observation_detaches_only_a_clean_public_keep(self):
+        self.provider.windows = Mock()
+        relay = self.task.engine.relay
+        self.task._phase = 'unconfirmed'
+        self.choice.parked = False
+        relay.kept_target, relay.owned_pages = 'owned', {'owned'}
+        relay.private_residue = relay.private_phase = False
+        relay.dialog_sessions = set()
+        for public in (False, True):
+            relay.detach_only = relay.release_on_close = False
+            relay.ledger.retained.return_value = public
+            with patch.object(self.provider, 'finish') as finish:
+                self.provider.ended(session_id='old', completed=True)
+                finish.assert_called_once()
+                self.assertEqual(relay.release_on_close, public)
+                self.assertEqual(self.task.phase, 'unconfirmed')
+        for obj, field in ((self.task, 'pending'), (self.task.router, 'outstanding'),
+                           (relay, 'private_phase'), (relay, 'private_residue')):
+            with patch.object(obj, field, True):
+                self.assertFalse(self.task.release_public_keep())
+
     def select(self, available):
         session = Mock(disconnected=False)
         session.kept_window_exists.return_value = True

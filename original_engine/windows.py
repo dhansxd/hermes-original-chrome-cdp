@@ -117,7 +117,7 @@ class Windows:
                 raise RuntimeError('Chrome window lease changed.')
             row['operation'] = operation
 
-    def retained(self, relay):
+    def retained(self, relay, *, public_checkpoint=False):
         # The timer holds the same transaction through physical closure. CDP
         # destruction events can still be queued on the owner's connection.
         name, writer = relay.window_key
@@ -127,6 +127,9 @@ class Windows:
                 return False
             if row['writer'] != writer:
                 raise RuntimeError('Chrome window lease changed.')
+            if public_checkpoint:
+                return (row['kept'] and row['operation'] == 'public' and not row['manual']
+                        and row['target'] == relay.kept_target and row['target'] in row['tabs'])
             return True
 
     def return_displaced(self, relay, targets, focus, active):

@@ -208,6 +208,14 @@ class WindowState(unittest.TestCase):
             del rows['first']
         self.assertFalse(self.book.retained(self.relay))
 
+    def test_keep_does_not_release_an_unconfirmed_site_action(self):
+        self.relay.kept_target = 'agent'
+        self.book.checkpoint(self.relay, keep=True, progress='inspect')
+        self.assertTrue(self.book.retained(self.relay, public_checkpoint=True))
+        for state in ('pending', 'private'):
+            self.book.mark(self.relay, state)
+            self.assertFalse(self.book.retained(self.relay, public_checkpoint=True))
+
     def test_changed_window_never_receives_lease(self):
         self.book.checkpoint(self.relay, keep=True, release=True)
         _, saved = self.book.lookup('first')

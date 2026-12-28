@@ -154,6 +154,16 @@ class Task:
         with self._state:
             return self._phase == 'parked' and self._idle_for_detach()
 
+    def release_public_keep(self):
+        """A failed observation does not revoke an explicit keep or confirm the observation."""
+        relay = self.engine.relay
+        with self._state:
+            if (self._phase != 'unconfirmed' or not self._idle_for_detach() or not relay.window_key
+                    or relay.private_phase or relay.private_residue or relay.dialog_sessions
+                    or relay.kept_target != self.engine.target or relay.kept_target not in relay.owned_pages):
+                return False
+        return relay.ledger.retained(relay, public_checkpoint=True)
+
     def rotate_parked(self, previous, current):
         """Update a retained conversation after host commit. Never resume or transfer a pending action."""
         with self._state:

@@ -1061,13 +1061,18 @@ class ChromeProvider(BrowserProvider):
         if not session_id:
             return
         park = completed and not (failed or interrupted or turn_exit_reason == 'guardrail_halt')
+        # The host's iteration budget is not a Stop or a request to cancel
+        # an already confirmed keep/countdown on an independent window.
+        limited = (not interrupted and not failed and isinstance(turn_exit_reason, str)
+                   and turn_exit_reason.startswith('max_iterations_reached('))
         with self.lock:
             turns = []
             for base, choice in self.profile_choices.items():
                 if (choice.owner[1] != session_id or (task_id is not None and choice.owner[0] != task_id)
                         or (turn_id is not None and choice.turn_id != turn_id) or choice.parked):
                     continue
-                if park and choice.kept_title is not None and not choice.finished:
+                if (choice.kept_title is not None and not choice.finished
+                        and (park or (limited and self.windows and choice.browser_name in self.independent))):
                     task = self.independent.get(choice.browser_name)
                     if task is None or task.hold('parked', target=choice.requested_target):
                         choice.parked = True
@@ -1077,6 +1082,9 @@ class ChromeProvider(BrowserProvider):
                             relay.release_on_close = True
                             turns.append((base, choice.turn_id))
                     else:
+                        if self.windows and task.release_public_keep():
+                            relay = task.engine.relay
+                            relay.detach_only = relay.release_on_close = True
                         turns.append((base, choice.turn_id))
                 else:
                     turns.append((base, choice.turn_id))
