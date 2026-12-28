@@ -98,19 +98,29 @@ class Task:
                 self._phase = 'expired'
             return self._phase
 
-    def popup(self):
+    def popup(self, *, selected_child=False):
         relay = self.engine.relay
-        owned = {p['targetId'] for p in relay._inventory() if p['type'] == 'page'}
-        if self.engine.target not in owned:
+        owned = {p['targetId']: p for p in relay._inventory() if p['type'] == 'page'}
+        target = self.engine.target
+        if target not in owned:
             raise EngineError('target_lost')
-        return bool(owned - (self._tabs or {self.engine.target}))
+        pending = owned.keys() - (self._tabs or {target})
+        # Public actions can work inside the one child selected by inspect.
+        # Never promote it to a normal tab: its opener stays blocked.
+        if selected_child and pending == {target}:
+            child = owned[target]
+            opener = child.get('openerId')
+            if (opener in self._tabs and opener in owned and {opener, target} <= relay.owned_pages
+                    and relay.context and child.get('browserContextId') == relay.context):
+                return False
+        return bool(pending)
 
-    def guard(self):
+    def guard(self, *, selected_child=False):
         if self.engine.target is None:
             raise EngineError('open_site_first')
         if self.engine.relay.dialog_sessions:
             raise EngineError('dialog_pending')
-        if self.popup():
+        if self.popup(selected_child=selected_child):
             raise EngineError('child_pending')
         interruption = self.engine.surface.check(self.engine.target)
         if interruption:
@@ -337,8 +347,9 @@ class Task:
                 submits=0,
             )
 
-    def _active(self):
-        return self.phase == 'active' and not self.engine.relay.dialog_sessions and not self.popup()
+    def _active(self, *, selected_child=False):
+        return (self.phase == 'active' and not self.engine.relay.dialog_sessions
+                and not self.popup(selected_child=selected_child))
 
     def recovery_addresses(self):
         # A verified link has its own postcondition, not just an address.
@@ -530,7 +541,7 @@ class Task:
             with self.writer(read=listing, inspect_target=None if listing else ...):
                 if self.engine.target is None or url is not None or target is not None:
                     raise EngineError('open_site_first')
-                self.guard()
+                self.guard(selected_child=action in ('act', 'capabilities'))
                 if self.engine.proc is None:
                     self.engine.__enter__()
                 if action == 'act':
@@ -545,7 +556,7 @@ class Task:
                             or peer not in self.engine.relay.owned_pages
                         ):
                             raise EngineError('profile_target_unavailable')
-                        return self._active()
+                        return self._active(selected_child=True)
 
                     result = self.router.run(request, active=active)
                     interruption = self.engine.surface.check(self.engine.target)
@@ -561,7 +572,7 @@ class Task:
                         result['status'] = 'child_pending'
                         if len(children) == 1:
                             result['child_target'] = children[0]
-                    if result.get('status') == 'verified' and not self._active():
+                    if result.get('status') == 'verified' and not self._active(selected_child=True):
                         result['status'] = 'unconfirmed'
                         if request.effect == 'read':
                             result.pop('content', None)

@@ -511,6 +511,20 @@ class Cases(unittest.TestCase):
         self.catalog.configure(self.origin, 'resume')
         self.assertEqual(self.catalog.record(self.origin, self.variant, 'report', moved, '6', 4), 'candidate')
 
+    def test_missing_form_after_navigation_distinguishes_a_click_from_no_dispatch(self):
+        engine = Mock(target='tab')
+        router = Router(Identity(self.home, 'chat', 'reader', 'local', 'Default'), engine)
+        request = Intent(self.origin, 'choose', 'Choose another', 'Sign in', role='link', area='Welcome')
+        initial = dict(status='page', page=self.page)
+        missing = dict(status='missing_area')
+        engine.ui.side_effect = [initial, missing]
+        self.assertEqual(router.run(request), dict(route='dom', status='missing_area'))
+        engine.ui.side_effect = [initial, dict(status='ready'), dict(status='matched', locator=self.locator),
+                                 dict(status='dispatched'), missing]
+        self.assertEqual(router.run(request), dict(route='dom', status='missing_area', dispatched=True))
+        self.assertEqual(sum(c.args[0]['mode'] == 'act' for c in engine.ui.call_args_list), 1)
+        self.assertEqual(self.catalog.list(self.origin), [])
+
     def test_link_receipt_is_task_local_and_does_not_enter_catalog_or_next_action(self):
         engine = Mock(target='tab')
         router = Router(Identity(self.home, 'chat', 'reader', 'local', 'Default'), engine)

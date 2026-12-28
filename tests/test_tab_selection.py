@@ -221,6 +221,50 @@ class TabSelection(unittest.TestCase):
         pages.pop()
         self.task.guard()
 
+    def test_owned_popup_is_actionable_in_the_opening_turn_not_behind_it(self):
+        self.task._tabs = {'active', 'own'}
+        relay = self.engine.relay
+        relay.context = 'profile'
+        relay.owned_pages = {'active', 'own', 'child'}
+        child = dict(type='page', targetId='child', openerId='active', browserContextId='profile')
+        pages = [self.current, self.other, child]
+        relay._inventory.return_value = pages
+        self.engine.surface.check = Mock(return_value=None)
+
+        def select(request, target, new):
+            self.engine.target = target
+            return dict(target=target, state={})
+
+        def perform(request, *, active):
+            self.assertTrue(active())
+            return dict(status='verified')
+
+        self.engine._fixed_call.side_effect = select
+        self.task.router.run = Mock(side_effect=perform)
+        intent = dict(origin='https://example.org', action='continue', label='Continue', expect='Next')
+        with unittest.mock.patch('original_engine.harness.NativeSurface') as surface:
+            surface.return_value.check.return_value = None
+            self.task.perform('inspect', target='child')
+            self.assertTrue(self.task.popup())
+            self.assertTrue(self.task.perform('act', intent=intent)['success'])
+            self.assertEqual(self.task._tabs, {'active', 'own'})
+            pages.append(dict(type='page', targetId='second', openerId='active'))
+            with self.assertRaisesRegex(EngineError, 'child_pending'):
+                self.task.perform('act', intent=intent)
+            pages.pop()
+            child['browserContextId'] = 'other'
+            with self.assertRaisesRegex(EngineError, 'child_pending'):
+                self.task.perform('act', intent=intent)
+            child['browserContextId'] = 'profile'
+            child['openerId'] = 'unrelated'
+            with self.assertRaisesRegex(EngineError, 'child_pending'):
+                self.task.perform('act', intent=intent)
+            child['openerId'] = 'active'
+            self.task.perform('inspect', target='active')
+            with self.assertRaisesRegex(EngineError, 'child_pending'):
+                self.task.perform('act', intent=intent)
+            self.task.router.run.assert_called_once()
+
     def check_stopped_read(self, route, field, cli):
         self.task._tabs = {'active', 'own'}
 

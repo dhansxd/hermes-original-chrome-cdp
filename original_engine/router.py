@@ -575,6 +575,10 @@ class Router:
                     return dict(result, status=state)
                 act()
             status = inspect() if dispatched else last
+            if dispatched and status == 'missing_area':
+                # A popup may replace the originating form. The click happened,
+                # but a missing form is not a receipt or permission to click again.
+                result['dispatched'] = True
             if status == 'ready':
                 status = 'unconfirmed'
         if dispatched and status == 'verified' and valid() and learn and not paused:
