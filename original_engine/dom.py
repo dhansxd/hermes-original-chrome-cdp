@@ -311,6 +311,30 @@ DOM = with_surfaces(r"""(spec => {
           frame.y+f.clientTop+b.y+b.height/2)!==f)return status('obstructed');
     }
     n.click();
+    if(!title && spec.role==='button' && spec.effect==='navigate'){
+      // The expected dialog can precede its child by a network round trip.
+      // Keep this dispatch open only while its activation is unspent.
+      return Promise.resolve().then(()=>{
+        if(!navigator.userActivation.isActive)return status('dispatched');
+        const overlay=surfaces(document), modal=overlay.front();
+        if(!modal || (overlay.title(modal)||overlay.heading(modal)?.innerText.trim())!==spec.expect)
+          return status('dispatched');
+        return new Promise(done=>{
+          const stop=new AbortController();
+          function finish(){
+            clearInterval(timer);
+            clearTimeout(deadline);
+            stop.abort();
+            done(status('dispatched'));
+          }
+          const timer=setInterval(()=>{if(!navigator.userActivation.isActive)finish()},40);
+          const deadline=setTimeout(finish,1500);
+          // End attribution before a manual click or shortcut can open a tab.
+          for(const type of ['pointerdown','keydown','click','pagehide'])
+            window.addEventListener(type,finish,{capture:true,signal:stop.signal});
+        });
+      });
+    }
     return status('dispatched');
   }
   return {status:'matched',locator};

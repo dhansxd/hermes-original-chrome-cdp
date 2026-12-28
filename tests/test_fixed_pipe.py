@@ -4,6 +4,7 @@ import subprocess
 import sys
 import unittest
 from pathlib import Path
+from unittest.mock import Mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from original_engine.fixed import ACTIONS, FixedClient
@@ -44,6 +45,37 @@ class UpstreamArguments(unittest.TestCase):
         with self.assertRaisesRegex(TypeError, 'after dispatch'):
             self.dispatch(measure, [], {})
         self.assertEqual(calls, [1])
+
+
+class NavigationActivation(unittest.TestCase):
+    def setUp(self):
+        self.cdp = Mock(return_value={'result': {'value': {'status': 'dispatched'}}})
+        self.js = Mock(return_value={'status': 'ready'})
+        worker = dict(json=json, switch_tab=lambda _: None, current_tab=lambda: {'targetId': 'task'},
+                      cdp=self.cdp, js=self.js)
+        exec(ACTIONS, worker)
+        self.step = worker['_oc_step']
+        self.spec = dict(mode='act', role='button', effect='navigate', label='Add')
+
+    def test_only_the_navigation_press_has_activation(self):
+        for override in (dict(mode='resolve'), dict(mode='proof'), dict(frame='Login'),
+                         dict(effect='submit'), dict(role='link')):
+            self.step(dict(operation='ui', target='task', spec={**self.spec, **override}))
+        self.cdp.assert_not_called()
+        result = self.step(dict(operation='ui', target='task', spec=self.spec))
+        self.assertEqual(result, dict(target='task', state={'status': 'dispatched'}))
+        self.cdp.assert_called_once()
+        args, options = self.cdp.call_args
+        self.assertEqual(args, ('Runtime.evaluate',))
+        self.assertTrue(options['userGesture'] and options['awaitPromise'])
+        self.assertEqual(self.js.call_count, 5)
+
+    def test_uncertain_click_is_not_replayed(self):
+        self.cdp.return_value = {'exceptionDetails': {'text': 'page changed'}}
+        with self.assertRaisesRegex(RuntimeError, 'navigation outcome unknown'):
+            self.step(dict(operation='ui', target='task', spec=self.spec))
+        self.cdp.assert_called_once()
+        self.js.assert_not_called()
 
 
 class PublicFieldNames(unittest.TestCase):

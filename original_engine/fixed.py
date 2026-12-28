@@ -153,6 +153,16 @@ def _oc_step(request):
         wait_for_load()
     if current_tab()['targetId'] != target:
         raise RuntimeError('target changed')
+    if operation == 'ui' and request['spec'].get('mode') == 'act':
+        spec = request['spec']
+        if spec.get('role') == 'button' and spec.get('effect') == 'navigate' and not spec.get('frame'):
+            # Same CLI evaluation and final DOM checks as js(), with activation
+            # for the actual navigation click only. Never replay on an exception.
+            reply = cdp('Runtime.evaluate', expression=_OC_QUERY + '(' + json.dumps(spec) + ')',
+                        returnByValue=True, awaitPromise=True, userGesture=True)
+            if 'exceptionDetails' in reply or not isinstance(reply.get('result', {}).get('value'), dict):
+                raise RuntimeError('navigation outcome unknown')
+            return dict(target=target, state=reply['result']['value'])
     if operation == 'ui':
         state = js(_OC_QUERY + '(' + json.dumps(request['spec']) + ')')
         spec = request['spec']
