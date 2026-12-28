@@ -8,7 +8,7 @@ Continue on `dev/prd-1.3` from the existing Site Extensions work. Follow the [mo
 |---|---|
 | G0 | Reconcile the two [baselines](docs/prd-1.3/G0.md), preserve data and distinguish active guidance from past results. |
 | G1 | Trace a real Hermes Main request through `original_chrome`, upstream Browser Use CLI and the Site Extensions relay to the correct Chrome tab. Separately identify native execution. |
-| G2 | Preserve the original profile, per-agent windows, popups, background operation, shared human work, retention and recovery. R08 stays frozen. |
+| G2 | Update and roll back Browser Use CLI independently of the installed plugin and Hermes. Preserve the original profile, per-agent windows, popups, background operation, shared human work, retention and recovery. R08 stays frozen. |
 | G3 | Resolve automation → named control → CLI/DOM. Learn and repair from verified use; ask before disabling or deleting. Preserve packages, jobs and schedules. |
 | G4 | Exchange any secret privately with or without a site. Keep Kredensial and Live Browser separate, optional and independently configurable. Do not restore the old Telegram panel. |
 | G5 | Verify the installed candidate and recovery in an isolated Hermes Main profile. Stop before daily installation or activation. |

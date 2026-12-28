@@ -11,6 +11,8 @@ Use your existing signed-in Chrome profile with Hermes Main. This development br
 
 One writer controls a target. Do not switch executors on failure. In independent mode, a site without a package still has CLI/DOM access. Dyra can learn and repair controls and automations from verified use, without overwriting package sources. Disabling or deleting them requires prior approval.
 
+**Independent engine.** In the selected Hermes profile, `hermes original-chrome-engine install` uses the bundled wheels manifest for first setup only. Use `hermes original-chrome-engine status` to check the active version. Run `hermes original-chrome-engine update` for the latest official Browser Use release or append an exact version. Only this explicit update resolves upstream dependencies. The runtime stores its own verified manifest. `rebuild` repairs the selected release; `rollback` restores a verified prior runtime. Neither operation requires editing the plugin, updating Hermes or reinstalling site packages.
+
 **Telegram design.** [Kredensial](docs/CREDENTIAL-ENTRY.md) handles private input and display, including standalone secrets. Live Browser is a separate optional Mini App for agent-owned task pages only. They have independent network settings. Neither is required for ordinary browsing. These are requirements, not a release announcement.
 
 [Earlier task results](docs/prd-1.3/STATUS.md) · [Test boundaries](docs/prd-1.3/TESTING.md) · [Release on hold](docs/prd-1.3/G5.md)

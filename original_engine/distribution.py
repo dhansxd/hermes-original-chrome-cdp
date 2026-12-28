@@ -9,6 +9,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import urllib.error
 import uuid
 from contextlib import contextmanager
 from pathlib import Path
@@ -49,13 +50,14 @@ def _environment(root):
                 BH_UPDATE_CHECK='0', BH_RECORD='0', DO_NOT_TRACK='1', ANONYMIZED_TELEMETRY='false')
 
 
-def _artifacts():
+def _artifacts(lock=None):
     if (sys.platform != 'darwin' or platform.machine() != 'arm64'
             or sys.implementation.name != 'cpython' or sys.version_info.minor not in range(11, 15)):
         raise EngineError('unsupported_runtime_platform')
     tag = 'cp3' + str(sys.version_info.minor)
-    for record in json.loads(_lock_bytes()):
-        files = [f for f in record['files'] if f['name'].endswith(
+    for record in json.loads(_lock_bytes() if lock is None else lock):
+        # A resolver report already selected one wheel for this interpreter.
+        files = record['files'] if record.get('resolved') else [f for f in record['files'] if f['name'].endswith(
             ('-py3-none-any.whl', '-py2.py3-none-any.whl', '-cp311-abi3-macosx_11_0_arm64.whl',
              f'-{tag}-{tag}-macosx_11_0_arm64.whl'))]
         if len(files) != 1 or not record['license']:
@@ -79,34 +81,82 @@ def _download(wheel, folder, offline):
     else:
         raise EngineError('untrusted_wheel_source')
     with source:
-        data = source.read(wheel['size'] + 1)
-    if len(data) != wheel['size'] or hashlib.sha256(data).hexdigest() != wheel['sha256']:
+        data = source.read(wheel['size'] + 1) if 'size' in wheel else source.read()
+    if len(data) != wheel.get('size', len(data)) or hashlib.sha256(data).hexdigest() != wheel['sha256']:
         raise EngineError('wheel_integrity_error')
     dest.write_bytes(data)
 
 
-def _run(args, root):
-    result = subprocess.run(args, env=_environment(root), cwd=root, stdin=subprocess.DEVNULL,
-                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=180)
+def _run(args, root, error='engine_provision_failed'):
+    try:
+        result = subprocess.run(args, env=_environment(root), cwd=root, stdin=subprocess.DEVNULL,
+                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=180)
+    except subprocess.TimeoutExpired:
+        raise EngineError(error) from None
     if result.returncode:
-        raise EngineError('engine_provision_failed')
+        raise EngineError(error)
 
 
-def _build(slot, temp, offline):
+def _resolved_lock(report, version):
+    records = []
+    for item in report['install']:
+        meta, download = item['metadata'], item['download_info']
+        name = re.sub(r'[-_.]+', '-', meta['name'].lower())
+        url = download['url']
+        digest = download['archive_info'].get('hashes', {}).get('sha256', '')
+        license_id = meta.get('license_expression') or meta.get('license') or next(
+            (c for c in meta.get('classifier', []) if c.startswith('License :: ')), None)
+        if (item.get('is_direct') or item.get('is_yanked') or not license_id
+                or not re.fullmatch(r'[a-z0-9][a-z0-9-]*', name)
+                or not re.fullmatch(r'[A-Za-z0-9_.!+~-]+', meta['version'])
+                or not url.startswith('https://files.pythonhosted.org/')
+                or not re.fullmatch('[0-9a-f]{64}', digest)):
+            raise EngineError('invalid_upstream_artifact')
+        wheel = dict(name=url.rsplit('/', 1)[-1], url=url, sha256=digest)
+        records.append(dict(package=name, version=meta['version'], license=license_id,
+                            files=[wheel], resolved=True))
+    versions = {r['package']: r['version'] for r in records}
+    if len(versions) != len(records) or versions.get('browser-use') != version or 'browser-harness' not in versions:
+        raise EngineError('incompatible_engine_release')
+    return json.dumps(sorted(records, key=lambda r: r['package']), sort_keys=True).encode()
+
+
+def _resolve(pip, temp, version):
+    if version == 'latest':
+        try:
+            with urlopen('https://pypi.org/pypi/browser-use/json', timeout=30) as response:
+                version = json.load(response)['info']['version']
+        except (OSError, KeyError, ValueError):
+            raise EngineError('engine_resolution_failed') from None
+    if not re.fullmatch(r'[0-9][A-Za-z0-9_.!+~-]*', version):
+        raise EngineError('invalid_engine_version')
+    report = temp / 'resolution.json'
+    _run(pip + ['install', '--dry-run', '--ignore-installed', '--only-binary=:all:',
+                '--index-url', 'https://pypi.org/simple/', '--report', report,
+                'browser-use==' + version], temp, 'engine_resolution_failed')
+    return _resolved_lock(json.loads(report.read_bytes()), version)
+
+
+def _build(slot, temp, offline, lock, version):
+    _run([sys.executable, '-I', '-B', '-m', 'venv', '--copies', slot], temp)
+    python = slot / 'bin/python'
+    pip = [python, '-I', '-B', '-m', 'pip', '--isolated', '--disable-pip-version-check', '--no-cache-dir']
+    if version is not None:
+        lock = _resolve(pip, temp, version)
     packages = {}
     requirements = []
-    for record, wheel in _artifacts():
-        _download(wheel, temp, offline)
+    for record, wheel in _artifacts(lock):
+        try:
+            _download(wheel, temp, offline)
+        except (urllib.error.URLError, TimeoutError):
+            raise EngineError('wheel_download_failed') from None
         packages[record['package']] = record['version']
         requirements.append(record['package'] + '==' + record['version'] + ' --hash=sha256:' + wheel['sha256'])
     req = temp / 'requirements.txt'
     req.write_text('\n'.join(requirements) + '\n')
-    _run([sys.executable, '-I', '-B', '-m', 'venv', '--copies', slot], temp)
-    python = slot / 'bin/python'
-    pip = [python, '-I', '-B', '-m', 'pip', '--isolated', '--disable-pip-version-check', '--no-cache-dir']
     _run(pip + ['install', '--no-index', '--only-binary=:all:', '--require-hashes', '--no-deps',
                 '--no-compile', '--find-links', temp, '-r', req], temp)
-    _run(pip + ['check'], temp)
+    _run(pip + ['check'], temp, 'engine_dependency_check_failed')
     _run([python, '-I', '-B', '-c',
           'import sys, json, importlib.metadata as m; from browser_harness import helpers; '
           'from browser_use.cli import main; '
@@ -115,7 +165,8 @@ def _build(slot, temp, offline):
           'assert sys.prefix != sys.base_prefix; '
           'assert all(m.version(k)==v for k,v in json.loads(sys.argv[1]).items()); '
           'assert all(callable(getattr(helpers, k)) for k in ("switch_tab","current_tab","goto_url","new_tab","js"))',
-          json.dumps(packages)], temp)
+          json.dumps(packages)], temp, 'incompatible_engine_release')
+    return lock
 
 
 def _digest(slot):
@@ -131,17 +182,20 @@ def _digest(slot):
     return value.hexdigest()
 
 
-def _publish(root, data):
+def _write_atomic(root, destination, content):
     fd, name = tempfile.mkstemp(dir=root)
     try:
-        with os.fdopen(fd, 'w') as output:
-            json.dump(data, output, sort_keys=True)
+        with os.fdopen(fd, 'wb') as output:
+            output.write(content)
             output.flush()
             os.fsync(output.fileno())
-        _lock_bytes()
-        os.replace(name, root / 'active.json')
+        os.replace(name, destination)
     finally:
         Path(name).unlink(missing_ok=True)
+
+
+def _publish(root, data):
+    _write_atomic(root, root / 'active.json', json.dumps(data, sort_keys=True).encode())
 
 
 class Distribution:
@@ -206,11 +260,36 @@ class Distribution:
             raise EngineError('runtime_integrity_error')
         return python
 
+    def _manifest(self, item):
+        self._descriptor(item)
+        if item.get('manifest'):
+            slot = self.root / item['slot']
+            _check_root(slot)
+            path = slot / 'runtime-lock.json'
+        else:
+            # Slots predating per-installation manifests must remain immutable.
+            path = self.root / (item['lock'] + '.json')
+            if not path.exists():
+                if item['lock'] != PIN:
+                    raise EngineError('engine_lock_unavailable')
+                return _lock_bytes()
+        if path.is_symlink() or not path.is_file():
+            raise EngineError('engine_lock_unavailable')
+        lock = path.read_bytes()
+        if hashlib.sha256(lock).hexdigest() != item['lock']:
+            raise EngineError('engine_lock_changed')
+        return lock
+
+    def version(self):
+        lock = self._manifest(self._read().get('current'))
+        return next(r['version'] for r in json.loads(lock) if r['package'] == 'browser-use')
+
     def _intact(self, *candidates):
         # Only retain a known working rollback pointer. Never pick an unrecorded directory,
         # nor delete a damaged slot that another process may still be using.
         for item in candidates:
             try:
+                self._manifest(item)
                 self._verify(item)
             except (EngineError, OSError):
                 continue
@@ -218,13 +297,10 @@ class Distribution:
         return None
 
     def python(self):
-        _lock_bytes()
         item = self._read().get('current')
-        self._descriptor(item)
-        if item['lock'] != PIN:
-            raise EngineError('engine_upgrade_required')
+        self._manifest(item)
         python = self._verify(item)
-        _lock_bytes()
+        self._manifest(item)
         return python
 
     def _activate(self, item, before):
@@ -240,22 +316,34 @@ class Distribution:
                 data['other_lock'] = other
         _publish(self.root, data)
 
-    def install(self, *, offline=None, rebuild=False):
+    def install(self, *, offline=None, rebuild=False, version=None):
+        if version is not None and (offline is not None or rebuild):
+            raise EngineError('invalid_update_options')
         with self._write():
-            _lock_bytes()
             before = self._read()
             old = before.get('current')
-            if old and old.get('lock') == PIN and not rebuild:
-                self._verify(old)
-                _lock_bytes()
+            if old and not old.get('manifest'):
+                self._descriptor(old)
+                path = self.root / (old['lock'] + '.json')
+                if not path.exists():
+                    _write_atomic(self.root, path, self._manifest(old))
+            if old and version is None and not rebuild:
+                self.python()
                 return 'already_current'
+            lock = None
+            if version is None:
+                lock = self._manifest(old) if old else _lock_bytes()
             slot = self.root / uuid.uuid4().hex
             slot.mkdir(mode=0o700)
             try:
                 with tempfile.TemporaryDirectory(dir=self.root) as scratch:
-                    _build(slot, Path(scratch), offline)
-                new = dict(slot=slot.name, lock=PIN, digest=_digest(slot))
+                    lock = _build(slot, Path(scratch), offline, lock, version)
+                (slot / 'runtime-lock.json').write_bytes(lock)
+                new = dict(slot=slot.name, lock=hashlib.sha256(lock).hexdigest(),
+                           digest=_digest(slot), manifest=True)
                 self._verify(new)
+                if version is None and not old:
+                    _lock_bytes()
                 self._activate(new, before)
             except BaseException:
                 # Never delete a published slot, including a signal just after replace().
@@ -266,15 +354,9 @@ class Distribution:
 
     def rollback(self):
         with self._write():
-            _lock_bytes()
             before = self._read()
-            previous = before.get('previous')
-            self._descriptor(previous)
-            if previous['lock'] != PIN:
-                other = before.get('other_lock')
-                if not isinstance(other, dict) or other.get('lock') != PIN:
-                    raise EngineError('engine_rollback_requires_matching_lock')
-                previous = other
+            previous = before.get('other_lock') or before.get('previous')
+            self._manifest(previous)
             self._verify(previous)
             self._activate(previous, before)
             return 'rolled_back'

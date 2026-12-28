@@ -23,12 +23,17 @@ class RecoveryTests(unittest.TestCase):
         self.enterContext(patch.object(distribution, '_build', self.build))
 
     @staticmethod
-    def build(slot, scratch, offline):
+    def build(slot, scratch, offline, lock, version):
         path = slot / 'bin/python'
         path.parent.mkdir()
         path.write_bytes(b'test only, not launched')
         path.chmod(0o700)
         (slot / 'dependency').write_text('present')
+        if version:
+            records = json.loads(distribution.LOCK.read_bytes())
+            next(p for p in records if p['package'] == 'browser-use')['version'] = version
+            return json.dumps(records).encode()
+        return lock
 
     def two_slots(self):
         self.runtime.install()
@@ -48,25 +53,24 @@ class RecoveryTests(unittest.TestCase):
         ):
             yield lock
 
-    def test_old_process_cannot_load_another_releases_artifacts(self):
+    def test_old_process_cannot_bootstrap_another_releases_artifacts(self):
         lock = self.home / 'next.json'
         lock.write_bytes(distribution.LOCK.read_bytes() + b'\n')
-        self.runtime.install()
         with patch.object(distribution, 'LOCK', lock):
             with self.assertRaisesRegex(EngineError, 'engine_lock_changed'):
                 list(distribution._artifacts())
-            self.assertEqual(self.runtime.status(), 'engine_lock_changed')
             with self.assertRaisesRegex(EngineError, 'engine_lock_changed'):
                 self.runtime.install()
 
-    def test_missing_lock_cannot_publish_or_forget_previous(self):
-        self.two_slots()
+    def test_missing_runtime_lock_cannot_publish_or_forget_previous(self):
+        a, b = self.two_slots()
         old = (self.root / 'active.json').read_bytes()
-        with patch.object(distribution, 'LOCK', self.home / 'missing.json'):
-            self.assertEqual(self.runtime.status(), 'engine_lock_unavailable')
-            for action in (self.runtime.rollback, self.runtime.install):
-                with self.assertRaisesRegex(EngineError, 'engine_lock_unavailable'):
-                    action()
+        for path in (a, b):
+            (path.parent.parent / 'runtime-lock.json').unlink()
+        self.assertEqual(self.runtime.status(), 'engine_lock_unavailable')
+        for action in (self.runtime.rollback, self.runtime.install):
+            with self.assertRaisesRegex(EngineError, 'engine_lock_unavailable'):
+                action()
         self.assertEqual((self.root / 'active.json').read_bytes(), old)
 
     def test_missing_offline_artifact_never_falls_back_to_network(self):
@@ -78,17 +82,16 @@ class RecoveryTests(unittest.TestCase):
     def test_unverified_alternate_is_not_selected(self):
         self.runtime.install()
         a = self.runtime.python()
-        with self.next_release():
-            self.two_slots()
+        self.runtime.install(version='1.0.11')
         a.unlink()
         old = (self.root / 'active.json').read_bytes()
         with self.assertRaisesRegex(EngineError, 'runtime_integrity_error'):
             self.runtime.rollback()
         self.assertEqual((self.root / 'active.json').read_bytes(), old)
 
-    def test_lock_switch_during_slot_verification_requires_reload(self):
+    def test_runtime_lock_switch_during_slot_verification_is_rejected(self):
         self.runtime.install()
-        lock = self.home / 'mounted.json'
+        lock = self.runtime.python().parent.parent / 'runtime-lock.json'
         saved = distribution.LOCK.read_bytes()
         verify = self.runtime._verify
 
@@ -97,7 +100,7 @@ class RecoveryTests(unittest.TestCase):
             lock.write_bytes(saved + b'\n')
             return result
 
-        with patch.object(distribution, 'LOCK', lock), patch.object(self.runtime, '_verify', switch):
+        with patch.object(self.runtime, '_verify', switch):
             for op in (self.runtime.python, self.runtime.install):
                 with self.subTest(op=op.__name__):
                     lock.write_bytes(saved)
@@ -105,48 +108,96 @@ class RecoveryTests(unittest.TestCase):
                         op()
 
     def test_lock_switch_during_build_does_not_publish_a_mixed_slot(self):
-        self.runtime.install()
         pointer = self.root / 'active.json'
-        baseline = pointer.read_bytes()
         with self.next_release() as lock:
 
             def replace_release(*args):
-                self.build(*args)
+                data = self.build(*args)
                 lock.write_bytes(b'[]')
+                return data
 
             with patch.object(distribution, '_build', replace_release):
                 with self.assertRaisesRegex(EngineError, 'engine_lock_changed'):
                     self.runtime.install()
-        self.assertEqual(pointer.read_bytes(), baseline)
-        self.assertEqual(self.runtime.status(), 'ready')
+        self.assertFalse(pointer.exists())
+        self.assertEqual(self.runtime.status(), 'engine_not_installed')
 
-    def test_cross_release_rollback_requires_matching_plugin_and_keeps_active_usable(self):
+    def test_update_rebuild_and_rollback_are_independent_of_plugin_release(self):
         self.runtime.install()
         a = self.runtime.python()
+        self.runtime.install(version='1.0.11')
+        b = self.runtime.python()
         with self.next_release():
-            self.runtime.install()
-            b = self.runtime.python()
-            with self.assertRaisesRegex(EngineError, 'engine_rollback_requires_matching_lock'):
-                self.runtime.rollback()
+            self.assertEqual(self.runtime.install(), 'already_current')
             self.assertEqual(self.runtime.python(), b)
-        self.assertEqual(self.runtime.status(), 'engine_upgrade_required')
+            self.assertEqual(self.runtime.version(), '1.0.11')
+            self.assertEqual(self.runtime.rollback(), 'rolled_back')
+            self.assertEqual(self.runtime.python(), a)
         self.assertEqual(self.runtime.rollback(), 'rolled_back')
-        self.assertEqual(self.runtime.python(), a)
+        self.assertEqual(self.runtime.python(), b)
 
     def test_same_release_rebuild_and_rollback_keep_distinct_release_selectable(self):
         self.runtime.install()
         a = self.runtime.python()
-        with self.next_release():
-            self.runtime.install()
-            b = self.runtime.python()
-            self.runtime.install(rebuild=True)
-            self.assertEqual(self.runtime.rollback(), 'rolled_back')
-            self.assertEqual(self.runtime.python(), b)
+        self.runtime.install(version='1.0.11')
+        self.runtime.install(rebuild=True)
+        b = self.runtime.python()
+        self.assertEqual(self.runtime.version(), '1.0.11')
         self.assertEqual(self.runtime.rollback(), 'rolled_back')
         self.assertEqual(self.runtime.python(), a)
         with self.next_release():
             self.assertEqual(self.runtime.rollback(), 'rolled_back')
             self.assertEqual(self.runtime.python(), b)
+
+    def test_installed_legacy_slot_usable_and_recoverable(self):
+        self.root.mkdir(mode=0o700)
+        slot = self.root / ('1' * 32)
+        slot.mkdir(mode=0o700)
+        self.build(slot, None, None, None, None)
+        data = dict(slot=slot.name, lock=distribution.PIN, digest=distribution._digest(slot))
+        (self.root / 'active.json').write_text(json.dumps(dict(format=1, current=data)))
+        self.assertEqual(self.runtime.python(), slot / 'bin/python')
+        self.runtime.install(version='1.0.11')
+        with self.next_release():
+            self.runtime.rollback()
+            self.assertEqual(self.runtime.python(), slot / 'bin/python')
+
+    def test_latest_uses_exact_pypi_release_and_binary_only_resolution(self):
+        import io
+        with patch.object(distribution, 'urlopen', return_value=io.BytesIO(
+                b'{"info":{"version":"1.0.12"}}')), patch.object(distribution, '_run') as run:
+            (self.home / 'resolution.json').write_text('{"install":[]}')
+            with self.assertRaisesRegex(EngineError, 'incompatible_engine_release'):
+                distribution._resolve(['pip'], self.home, 'latest')
+            self.assertIn('browser-use==1.0.12', run.call_args.args[0])
+            self.assertIn('--only-binary=:all:', run.call_args.args[0])
+            self.assertIn('--dry-run', run.call_args.args[0])
+
+    def test_resolver_validates_version_source_and_hash(self):
+        rows = []
+        for p, wheel in distribution._artifacts():
+            if p['package'] in ('browser-use', 'browser-harness'):
+                rows.append(dict(metadata=dict(name=p['package'], version=p['version'], license=p['license']),
+                                 download_info=dict(url=wheel['url'], archive_info=dict(hashes=dict(sha256=wheel['sha256'])))))
+        version = next(r['metadata']['version'] for r in rows if r['metadata']['name'] == 'browser-use')
+        result = distribution._resolved_lock(dict(install=rows), version)
+        self.assertEqual(len(list(distribution._artifacts(result))), 2)
+        with self.assertRaisesRegex(EngineError, 'incompatible_engine_release'):
+            distribution._resolved_lock(dict(install=rows), '0.0.0')
+        for bad in [dict(url='https://example.org/file.whl'), dict(archive_info={'hashes': {}})]:
+            with patch.dict(rows[0]['download_info'], bad), self.assertRaisesRegex(EngineError, 'invalid_upstream'):
+                distribution._resolved_lock(dict(install=rows), version)
+
+    def test_update_failure_leaves_old_runtime_and_pointer(self):
+        self.runtime.install()
+        a = self.runtime.python()
+        before = (self.root / 'active.json').read_bytes()
+        with patch.object(distribution, '_build', side_effect=EngineError('engine_provision_failed')):
+            with self.assertRaisesRegex(EngineError, 'engine_provision_failed'):
+                self.runtime.install(version='1.0.11')
+        self.assertEqual((self.root / 'active.json').read_bytes(), before)
+        self.assertEqual(self.runtime.python(), a)
+        self.assertEqual(list(self.root.glob('*/bin/python')), [a])
 
     def test_missing_dependency_repair_retains_older_healthy_slot(self):
         a, b = self.two_slots()

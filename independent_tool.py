@@ -375,13 +375,18 @@ def runtime(ctx):
 
 def register_independent(ctx, provider, *, mode=None):
     def setup(parser):
-        parser.add_argument('operation', choices=['install', 'status', 'rebuild', 'rollback'])
+        parser.add_argument('operation', choices=['install', 'update', 'status', 'rebuild', 'rollback'])
+        parser.add_argument('version', nargs='?', help='Upstream version for update (default: latest)')
         parser.add_argument('--wheelhouse', type=Path, help='Offline pinned wheels only')
 
     def manage(args):
         try:
             release = runtime(ctx)
-            if args.operation in ('install', 'rebuild'):
+            if args.operation == 'update':
+                status = release.install(version=args.version or 'latest', offline=args.wheelhouse)
+            elif args.version is not None:
+                raise EngineError('version_requires_update')
+            elif args.operation in ('install', 'rebuild'):
                 status = release.install(offline=args.wheelhouse, rebuild=args.operation == 'rebuild')
             elif args.operation == 'rollback':
                 status = release.rollback()
@@ -391,7 +396,10 @@ def register_independent(ctx, provider, *, mode=None):
             raise SystemExit(str(error)) from None
         except Exception:
             raise SystemExit('runtime_operation_failed') from None
-        print(json.dumps({'engine': status}))
+        result = {'engine': status}
+        if status in ('installed', 'already_current', 'ready', 'rolled_back'):
+            result['version'] = release.version()
+        print(json.dumps(result))
         if status not in ('installed', 'already_current', 'ready', 'rolled_back'):
             raise SystemExit(1)
 
