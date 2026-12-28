@@ -167,6 +167,65 @@ class WindowState(unittest.TestCase):
         self.assertEqual([row['state'] for row in result], ['parked'])
         self.wire.close.assert_called_once()
 
+    def test_idle_inventory_reports_survivors_without_selecting_another_tab(self):
+        self.relay.owned_pages.update(('remaining', 'moved', 'different-profile'))
+        self.book.checkpoint(self.relay, keep=True, release=True, progress='inspect')
+        _, before = self.book.lookup('first')
+        pages = [dict(type='page', targetId=t, browserContextId='other' if t=='different-profile' else 'ctx')
+                 for t in ('remaining', 'moved', 'different-profile', 'personal')]
+
+        def live(method, params=None):
+            if method == 'Target.getTargets':
+                return dict(targetInfos=pages)
+            self.assertEqual(method, 'Browser.getWindowForTarget')
+            self.assertIn(params['targetId'], ('remaining', 'moved'))
+            return dict(windowId=7 if params['targetId']=='remaining' else 8)
+
+        self.wire.call.side_effect = live
+        with patch('relay.startup.endpoint_identity', return_value=self.relay.identity), patch('relay.consent_guard'):
+            item, = self.book.inventory(self.book.root, current=self.relay)
+            self.assertEqual((item['window'], item['state'], item['target'], item['targets']),
+                             (7, 'parked', None, ['remaining']))
+            self.assertEqual(self.book.lookup('first')[1], before)
+            for fields in (dict(writer='live'), dict(operation='pending'), dict(operation='private'),
+                           dict(interrupted=True), dict(manual=True)):
+                with self.book.transaction() as rows:
+                    rows['first'] = dict(before, **fields)
+                self.assertFalse(self.book.inventory(self.book.root, current=self.relay))
+
+    def test_only_requested_surviving_tab_can_replace_a_closed_idle_selection(self):
+        import relay
+
+        self.relay.owned_pages.add('remaining')
+        self.book.checkpoint(self.relay, keep=True, release=True, progress='inspect')
+        _, saved = self.book.lookup('first')
+        session = self.relay
+        session.window_key = None
+        session.owned_pages.clear()
+        session.owned = set()
+        session.ledger = self.book
+        session.window_request = ('first', ('next', 'new', 'chat'), 'reading')
+        session.start_lock = threading.Lock()
+        session.data = self.book.root
+        session._identity = Mock(return_value=dict(session.identity, endpoint='ws://unit'))
+        session._connect_mac = Mock()
+        session._event = Mock()
+        pages = [dict(type='page', targetId=t, browserContextId='ctx') for t in ('remaining', 'personal')]
+        self.wire.call.side_effect = lambda method, *args: (
+            dict(targetInfos=pages) if method=='Target.getTargets' else dict(windowId=7))
+        with patch('relay.consent_guard'), patch('relay.Connection', return_value=self.wire):
+            for choice in (None, 'personal', 'agent'):
+                with self.assertRaisesRegex(RuntimeError, 'no longer open'):
+                    relay.ChromeSession.reconnect(session, saved, selected=choice)
+            relay.ChromeSession.reconnect(session, saved, selected='remaining')
+            self.assertEqual(session.owned_pages, {'remaining'})
+            self.assertEqual(session.kept_target, 'remaining')
+            self.assertEqual(saved['target'], 'agent')
+            with self.book.reattach(session, saved):
+                self.assertIsNone(self.book.lookup('first')[0])
+            self.book.checkpoint(session, release=True, progress='inspect')
+            self.assertEqual(self.book.lookup('first')[1]['target'], 'remaining')
+
     def test_inventory_retires_only_an_absent_idle_window(self):
         self.book.checkpoint(self.relay, keep=True, release=True)
         with self.book.transaction() as rows:

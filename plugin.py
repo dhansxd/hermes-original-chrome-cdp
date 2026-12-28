@@ -1373,6 +1373,8 @@ def register(ctx):
             'Use minimize_window or restore_window as needed. Ordinary windows close at task end. '
             'For a requested continuation across chats, list_windows then original_chrome inspect '
             'with the parked session ID. close_window closes that retained session on request. '
+            'If the saved tab closed (target null), inspect only the requested surviving ID from targets. '
+            'Ask which tab if ambiguous. '
             'Only on explicit request to work in a personal window: list_manual_windows, then attach_window '
             'with the chosen target and profile, then inspect. Ask if ambiguous. Detach by default.'
         )

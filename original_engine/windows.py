@@ -140,6 +140,13 @@ class Windows:
             raise ValueError('Several idle windows match. Use a session ID from list_windows.')
         return candidates[0] if candidates else (None, None)
 
+    @staticmethod
+    def can_select_tab(row):
+        # A parked public window can outlive its selected tab. A pending
+        # operation or a borrowed personal tab must stay bound to its target.
+        return (row.get('kept') and not row.get('manual') and not row.get('writer')
+                and not row.get('interrupted') and row.get('operation') == 'public')
+
     def inventory(self, data, *, manual=False, current=None):
         if '.' in __package__:
             from ..relay import consent_guard, startup
@@ -176,12 +183,23 @@ class Windows:
                         target = row['target']
                         claimed.add(row['window'])
                         owned.update(row['tabs'])
-                        if target not in pages or pages[target].get('browserContextId') != row['context']:
+                        if manual or row['manual']:
                             continue
-                        if not manual and not row['manual']:
-                            result.append(dict(session=name, target=target, profile=row['profile'],
-                                               state='active' if _active(row) else 'parked' if row['kept'] else 'interrupted',
-                                               progress=row['progress'], deadline=row['deadline'], window=row['window']))
+                        item = dict(session=name, target=target, profile=row['profile'],
+                                    state='active' if _active(row) else 'parked' if row['kept'] else 'interrupted',
+                                    progress=row['progress'], deadline=row['deadline'], window=row['window'])
+                        if target not in pages:
+                            if not self.can_select_tab(row):
+                                continue
+                            remaining = [t for t in row['tabs'] if t in pages
+                                         and pages[t].get('browserContextId') == row['context']
+                                         and window_id(wire, t) == row['window']]
+                            if not remaining:
+                                continue
+                            item.update(target=None, targets=remaining)
+                        elif pages[target].get('browserContextId') != row['context']:
+                            continue
+                        result.append(item)
                     if manual:
                         for target, page in pages.items():
                             if target in owned:
