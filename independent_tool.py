@@ -1,7 +1,9 @@
 """Public Main adapter for a single independent browser writer."""
 
+from ipaddress import ip_address
 import json
 from pathlib import Path
+from urllib.parse import urlsplit
 
 if __package__:
     from .original_engine.harness import EngineError
@@ -303,12 +305,32 @@ def action_error(args):
     return None
 
 
-def admission_error(args):
+def _loopback(url):
+    address = urlsplit(url)
+    if address.scheme not in ('http', 'https') or address.username is not None:
+        return False
+    if address.hostname == 'localhost':
+        return True
+    try:
+        return ip_address(address.hostname).is_loopback
+    except ValueError:
+        return False
+
+
+def admission_error(args, provider):
     """Check before taking ownership and again before dispatch. Never cache a URL decision."""
     if error := action_error(args):
         return error
     if 'url' in args:
         try:
+            # A loopback dashboard in Chrome on this Mac is a local navigation,
+            # not an HTTP fetch by Hermes. Use the profile's browser policy.
+            if _loopback(args['url']) and provider.default_device() == 'local':
+                decision = provider.check_navigation(args['url'])
+                if decision['error'] is None and decision['url'] and _loopback(decision['url']):
+                    return None
+                return 'host_url_refused'
+
             from tools.url_safety import is_safe_url
 
             if is_safe_url(args['url']):
@@ -418,6 +440,8 @@ def register_independent(ctx, provider, *, mode=None):
     ctx.register_system_prompt_section('original-chrome.mode', instructions)
     if mode != 'independent':
         return
+
+    provider.check_navigation = lambda url: ctx.policy.check_navigation(url)
 
     def run_bound_job(kind, package, identifier, binding, attempt, complete, track):
         import os
@@ -557,7 +581,7 @@ def register_independent(ctx, provider, *, mode=None):
     def execute(args, task_id='', session_id='', **kwargs):
         task = None
         try:
-            if error := admission_error(args):
+            if error := admission_error(args, provider):
                 raise EngineError(error)
             if args['action'] == 'credential':
                 from gateway.session_context import get_session_env
@@ -582,7 +606,7 @@ def register_independent(ctx, provider, *, mode=None):
                         ctx.state.data_dir, session_id, name, choice.device, choice.profile.id
                     )
                     session = provider.allocate_independent(choice)
-                    task = Task(identity, python, session, admit_navigation=admission_error)
+                    task = Task(identity, python, session, admit_navigation=lambda request: admission_error(request, provider))
                     if choice.attachment:
                         record = choice.attachment
                         try:

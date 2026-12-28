@@ -433,7 +433,7 @@ class ChromeProvider(BrowserProvider):
                     return {'action': 'block', 'message': 'Original Chrome is not the selected browser.'}
                 return None
             kwargs['config'] = config
-            if tool_name == TOOL and (error := admission_error(args)):
+            if tool_name == TOOL and (error := admission_error(args, self)):
                 return {'action': 'block', 'message': error}
             if tool_name == TOOL and args['action'] == 'credential':
                 return None

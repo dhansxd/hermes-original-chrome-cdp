@@ -7,7 +7,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from independent_tool import TOOL, SCHEMA, action_error, can_start_task, register_independent
+from independent_tool import TOOL, SCHEMA, action_error, admission_error, can_start_task, register_independent
 from plugin import ChromeProvider, NAME, SessionProfile
 
 
@@ -120,6 +120,41 @@ class EnvelopeTests(unittest.TestCase):
                 self.assertEqual(pre, dict(action='block', message='host_url_refused'))
                 self.assertFalse(provider.sessions or provider.profile_choices or provider.owners)
         self.assertEqual(check.call_count, 2)
+
+    def test_local_dashboard_uses_browser_policy_and_rechecks_at_dispatch(self):
+        ctx = Mock()
+        provider = ChromeProvider(lambda key: 'independent' if key == 'execution_mode' else None)
+        self.addCleanup(provider.unload)
+        register_independent(ctx, provider, mode='independent')
+        execute = ctx.register_tool.call_args.kwargs['handler']
+        provider.choose_profile = Mock(return_value=Mock())
+        provider.allocate_independent = Mock(side_effect=AssertionError('must not allocate a relay'))
+        cfg = dict(browser=dict(cloud_provider=NAME))
+        url = 'http://127.0.0.1:20128/dashboard'
+        ctx.policy.check_navigation.side_effect = [dict(url=url, error=None), dict(url=None, error='blocked')]
+        args = dict(action='open', url=url)
+        pre = provider.prepare_call(TOOL, args, 'task', session_id='chat', session_key='route', config=cfg)
+        self.assertEqual(pre['action'], 'modify')
+        result = json.loads(execute(dict(args, **pre['args']), task_id='task', session_id='chat'))
+        self.assertEqual(result['error'], 'host_url_refused')
+        self.assertEqual(ctx.policy.check_navigation.call_count, 2)
+        provider.allocate_independent.assert_not_called()
+
+    def test_loopback_navigation_is_scoped_to_the_local_browser(self):
+        provider = ChromeProvider()
+        self.addCleanup(provider.unload)
+        provider.check_navigation = Mock(side_effect=lambda url: dict(url=url, error=None))
+        with patch('tools.url_safety.is_safe_url', return_value=False) as check:
+            for url in ('http://localhost:8181/', 'https://[::1]/', 'http://127.0.0.1:20128/'):
+                self.assertIsNone(admission_error(dict(action='new_tab', url=url), provider))
+            check.assert_not_called()
+            for url in ('http://localhost.example.org/', 'http://127.0.0.1@other.test/', 'http://192.168.1.2/'):
+                self.assertEqual(admission_error(dict(action='open', url=url), provider), 'host_url_refused')
+            provider.default_device = lambda: 'remote'
+            self.assertEqual(admission_error(dict(action='open', url='http://localhost/'), provider),
+                             'host_url_refused')
+            self.assertEqual(provider.check_navigation.call_count, 3)
+            self.assertEqual(check.call_count, 4)
 
     def test_dispatch_does_not_reuse_an_earlier_url_decision(self):
         ctx = Mock()
