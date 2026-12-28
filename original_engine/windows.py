@@ -51,6 +51,81 @@ def _windowless(pid):
 
 
 @contextmanager
+def _chrome_ax(identity):
+    if __package__ and '.' in __package__:
+        from .. import startup
+        from ..consent import AX
+    else:
+        import startup
+        from consent import AX
+    ax = AX()
+    try:
+        if not ax.trusted() or not startup.process_alive(identity):
+            raise RuntimeError('Chrome window identity is not confirmed.')
+        windows = [w for w in startup._chrome_windows(ax, identity['pid'])
+                   if ax.text(w, 'AXSubrole') == 'AXStandardWindow']
+        yield ax, windows
+    finally:
+        ax.clear()
+
+
+def _ax_key(ax, window):
+    # Scope the AX window and its chrome to this process lifetime. No titles or page data.
+    button = ax.attr(window, 'AXMinimizeButton')
+    if button:
+        return fingerprint(ax.cf.CFHash(window), ax.cf.CFHash(button))
+
+
+def _bind_window(identity, bounds):
+    if sys.platform != 'darwin' or 'endpoint' not in identity:
+        return None
+    try:
+        frame = tuple(bounds[k] for k in ('left', 'top', 'width', 'height'))
+        with _chrome_ax(identity) as (ax, windows):
+            matches = [w for w in windows if ax.geometry(w) == frame]
+            if len(matches) == 1:
+                return _ax_key(ax, matches[0])
+    except (KeyError, RuntimeError, OSError):
+        return None
+
+
+def _minimized_windows(identity, *, restore=None):
+    """Chrome cannot host its CDP consent sheet when every window is minimized."""
+    if sys.platform != 'darwin':
+        return set()
+    import ctypes as c
+    try:
+        with _chrome_ax(identity) as (ax, windows):
+            yes = c.c_void_p.in_dll(ax.cf, 'kCFBooleanTrue')
+            no = c.c_void_p.in_dll(ax.cf, 'kCFBooleanFalse')
+
+            def minimized(w):
+                flag = ax.attr(w, 'AXMinimized')
+                return flag and ax.cf.CFEqual(flag, yes)
+
+            if not windows or not all(map(minimized, windows)):
+                return set()
+            keys = [_ax_key(ax, w) for w in windows]
+            if None in keys or len(set(keys)) != len(keys):
+                return set()
+            if restore in keys:
+                window = windows[keys.index(restore)]
+                if _ax_key(ax, window) != restore or not minimized(window):
+                    return set()
+                write = ax.ax.AXUIElementSetAttributeValue
+                write.argtypes = [c.c_void_p, c.c_void_p, c.c_void_p]
+                write.restype = c.c_int
+                if write(window, ax.string('AXMinimized'), no):
+                    return set()
+                until = time.monotonic() + 2
+                while minimized(window) and time.monotonic() < until:
+                    time.sleep(.05)
+            return set(keys)
+    except (RuntimeError, OSError, ValueError):
+        return set()
+
+
+@contextmanager
 def _connection(data, identity):
     if __package__ and '.' in __package__:
         from ..relay import Connection, connect, connect_with_consent
@@ -233,6 +308,14 @@ class Windows:
         return (row.get('kept') and not row.get('manual') and not row.get('writer')
                 and not row.get('interrupted') and row.get('operation') == 'public')
 
+    def prepare_reconnect(self, identity, record):
+        if (not record.get('ax_key') or record['chrome'] != process(identity) or record['manual']
+                or record.get('operation') == 'private' or _active(record)):
+            return
+        with self.transaction() as rows:
+            if record in rows.values() and (record['deadline'] is None or record['deadline'] > time.time()):
+                _minimized_windows(identity, restore=record['ax_key'])
+
     def inventory(self, data, *, manual=False, current=None):
         if '.' in __package__:
             from ..relay import consent_guard, startup
@@ -259,6 +342,19 @@ class Windows:
                             if row['chrome'] == chrome and self.can_select_tab(row):
                                 del rows[name]
                         return []
+            if not known and not manual and (keys := _minimized_windows(identity)):
+                # Listing does not restore or claim a window. Reconnect still verifies
+                # the actual tab, profile, context and CDP window before any page work.
+                with self.transaction() as rows:
+                    if startup.endpoint_identity(data) != identity:
+                        raise RuntimeError('Chrome changed during window inspection.')
+                    matched = [(name, row) for name, row in rows.items() if row['chrome'] == chrome
+                               and not row['manual'] and row.get('ax_key') in keys]
+                    if matched:
+                        return [dict(session=name, target=row['target'], profile=row['profile'],
+                                     state='active' if _active(row) else 'parked' if self._parked(row) else 'interrupted',
+                                     progress=row['progress'], deadline=row['deadline'], window=row['window'])
+                                for name, row in matched]
             with nullcontext(current.wire) if known else _connection(data, identity) as wire:
                 with self.transaction() as rows:
                     pages = {p['targetId']: p for p in wire.call('Target.getTargets')['targetInfos']
@@ -424,6 +520,8 @@ class Windows:
             )
             if recover and not manual:
                 rows[name]['return_route'] = list(owner[1:])
+            if old and old.get('ax_key'):
+                rows[name]['ax_key'] = old['ax_key']
         relay.main_window = window
         relay.window_key = (name, writer)
 
@@ -468,6 +566,10 @@ class Windows:
                 row['target'] = target
             if display:
                 row['display'] = display
+                if not row['manual'] and not row.get('ax_key'):
+                    binding = _bind_window(relay.identity, info['bounds'])
+                    if binding:
+                        row['ax_key'] = binding
             if navigation is not None and not row['manual']:
                 # Bind a public navigation to this exact target. Never store
                 # an address or restore a destination from a model guess.
@@ -576,6 +678,8 @@ if __name__ == '__main__':
     def expire(row):
         identity = startup.endpoint_identity(Path(sys.argv[2]))
         if process(identity) == row['chrome']:
+            if not row['manual'] and row.get('ax_key'):
+                _minimized_windows(identity, restore=row['ax_key'])
             with _connection(Path(sys.argv[2]), identity) as wire:
                 close_physical(wire, row['window'])
 

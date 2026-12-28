@@ -369,6 +369,70 @@ class WindowState(unittest.TestCase):
             connect.assert_called_once()
         self.assertIsNotNone(self.book.lookup('first')[1])
 
+    def test_minimized_inventory_does_not_restore_or_claim_until_reconnecting(self):
+        self.wire.call.return_value = dict(windowId=7, bounds=dict(windowState='normal'))
+        with patch('original_engine.windows._bind_window', return_value='native-7'):
+            self.book.checkpoint(self.relay, target='agent', keep=True, progress='inspect', release=True)
+        _, saved = self.book.lookup('first')
+        self.assertEqual(saved['ax_key'], 'native-7')
+        with self.book.transaction() as rows:
+            rows['other'] = dict(saved, window=8, ax_key='different')
+        with patch('relay.consent_guard'), patch('relay.connect_with_consent') as connect, \
+             patch('relay.startup.endpoint_identity', return_value=self.relay.identity), \
+             patch('original_engine.windows._windowless', return_value=False), \
+             patch('original_engine.windows._minimized_windows', return_value={'native-7'}) as scan:
+            item, = self.book.inventory(self.book.root)
+            self.assertEqual((item['session'], item['state'], item['target']), ('first', 'parked', 'agent'))
+            connect.assert_not_called()
+            scan.assert_called_once_with(self.relay.identity)
+            self.assertEqual(self.book.lookup('first')[1], saved)
+            self.book.prepare_reconnect(self.relay.identity, saved)
+            scan.assert_called_with(self.relay.identity, restore='native-7')
+
+    def test_reconnect_never_restores_manual_private_busy_expired_or_replaced_window(self):
+        self.book.checkpoint(self.relay, keep=True, progress='inspect', release=True)
+        _, old = self.book.lookup('first')
+        saved = dict(old, ax_key='native-7')
+        with patch('original_engine.windows._minimized_windows') as scan:
+            for change in [dict(manual=True, deadline=10**12), dict(operation='private'),
+                           dict(writer='other'), dict(deadline=1), dict(chrome=[22,11])]:
+                row = dict(saved, **change)
+                with self.book.transaction() as rows:
+                    rows['first'] = row
+                self.book.prepare_reconnect(self.relay.identity, row)
+                self.book.prepare_reconnect(self.relay.identity, saved)
+            scan.assert_not_called()
+
+    def test_native_binding_requires_unique_geometry_and_two_matching_window_handles(self):
+        from original_engine.windows import _bind_window, _minimized_windows
+        ax = Mock()
+        ax.attr.side_effect = lambda w, key: w+100 if key == 'AXMinimizeButton' else (w in minimized)
+        ax.geometry.return_value = (5, 10, 800, 600)
+        ax.cf.CFHash.side_effect = int
+        ax.cf.CFEqual.side_effect = lambda a,b: a == b
+        ax.string.side_effect = str
+        identity = dict(self.relay.identity, endpoint='ws://unit')
+        bounds = dict(left=5, top=10, width=800, height=600)
+        minimized = {7}
+        with patch('original_engine.windows.sys.platform', 'darwin'), \
+             patch('original_engine.windows._chrome_ax') as reader, patch('ctypes.c_void_p') as ptr:
+            ptr.in_dll.side_effect = lambda lib, name: name == 'kCFBooleanTrue'
+            reader.return_value.__enter__.return_value = (ax, [7])
+            key = _bind_window(identity, bounds)
+            self.assertTrue(key)
+            reader.return_value.__enter__.return_value = (ax, [7,8])
+            self.assertIsNone(_bind_window(identity, bounds))
+            write = ax.ax.AXUIElementSetAttributeValue
+            self.assertFalse(_minimized_windows(identity, restore=key))
+            minimized.add(8)
+            self.assertIn(key, _minimized_windows(identity))
+            _minimized_windows(identity, restore='different')
+            write.assert_not_called()
+            write.side_effect = lambda w, *_: minimized.discard(w)
+            _minimized_windows(identity, restore=key)
+            write.assert_called_once_with(7, 'AXMinimized', False)
+            self.assertEqual(minimized, {8})
+
     def test_missing_ax_or_minimized_window_is_not_an_empty_inventory(self):
         from original_engine.windows import _windowless
         from consent import ConsentError

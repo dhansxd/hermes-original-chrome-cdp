@@ -303,6 +303,8 @@ class ChromeSession:
             self.identity = self._identity()
             if [self.identity['pid'], self.identity['started']] != record['chrome']:
                 raise RuntimeError('The original Chrome process has ended.')
+            if self.ledger and record.get('ax_key'):
+                self.ledger.prepare_reconnect(self.identity, record)
             self.wire = Connection(self._connect_mac(self.identity['endpoint']), self._event)
             pages = self.wire.call('Target.getTargets')['targetInfos']
             owned = {p['targetId'] for p in pages if p.get('type') == 'page'
