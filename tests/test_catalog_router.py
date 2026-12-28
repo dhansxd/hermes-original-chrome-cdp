@@ -10,7 +10,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from original_engine.catalog import Catalog, scope
 from original_engine.effects import effect
 from original_engine.router import Router, Intent
-from original_engine.task import Identity
+from original_engine.task import Identity, Task
 from site_packages import PackageView, disable_site, install_site, remove_site, site_manifests
 
 
@@ -131,6 +131,37 @@ class Cases(unittest.TestCase):
             effect(*args, active=lambda: True, inspect=lambda: 'ready', act=action)['status'], 'held'
         )
         action.assert_called_once()
+
+    def test_recipes_do_not_skip_an_open_or_join_different_tabs(self):
+        task = Task(Identity(self.home, 'chat', 'run', 'local', 'Default'), sys.executable, Mock())
+        engine = task.engine
+        engine.proc = Mock()
+        engine.target = 'first'
+        engine.relay.dialog_sessions = set()
+        engine.relay._inventory.return_value = [dict(type='page', targetId='first')]
+        engine.surface = Mock()
+        engine.surface.check.return_value = None
+
+        def step(action):
+            engine.ui = Mock(side_effect=[
+                dict(status='page', page=self.page), dict(status='ready'),
+                dict(status='matched', locator=self.locator), dict(status='dispatched'), dict(status='verified'),
+            ])
+            self.assertEqual(task.router.run(Intent(self.origin, action, action, 'Done'))['learning'], 'candidate')
+
+        step('report')
+        engine.ui = Mock(return_value=dict(status='page', page=self.page))
+        engine.navigate = Mock(return_value=dict(target='first', state={}))
+        task.perform('open', url=self.origin + '/report')
+        step('expand')
+        engine.target = 'second'
+        step('separate')
+        engine.target = 'first'
+        step('summary')
+        with self.catalog.db() as db:
+            saved = [json.loads(row[0]) for row in db.execute('SELECT steps FROM recipes')]
+        self.assertEqual([[s['action'] for s in seq] for seq in saved], [['expand', 'summary']])
+        self.assertEqual(len(self.catalog.list(self.origin)), 4)
 
     def test_recipes_cannot_span_forget_in_another_task(self):
         engine = Mock()

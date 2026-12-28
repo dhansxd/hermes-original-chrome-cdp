@@ -605,6 +605,7 @@ class Task:
                     )
                 self._tabs.add(self.engine.target)
                 result = self.engine.navigate(url, new=create)
+                self.router.opened(result['target'])
                 self._tabs.add(result['target'])
                 from .preview import display_origin
 

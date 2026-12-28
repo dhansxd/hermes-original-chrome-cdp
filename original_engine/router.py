@@ -100,6 +100,11 @@ class Router:
         self.outstanding = None
         self.last_landing = None
 
+    def opened(self, target):
+        # Explicit URL navigation is not a replayable control in a recipe.
+        for _, tabs in self._sequence.values():
+            tabs.pop(target, None)
+
     def page(self, frame=''):
         state = self.engine.ui({'mode': 'page', 'frame': frame} if frame else {'mode': 'page'})
         if state.get('status') != 'page':
@@ -567,10 +572,11 @@ class Router:
             if learned:
                 result['learning'] = learned
                 # Another task may have forgotten the site since our last step.
-                previous, sequence = self._sequence.get(site, (None, None))
+                previous, tabs = self._sequence.get(site, (None, None))
                 if previous != generation:
-                    sequence = []
-                    self._sequence[site] = (generation, sequence)
+                    tabs = {}
+                    self._sequence[site] = (generation, tabs)
+                sequence = tabs.setdefault(self.engine.target, [])
                 sequence.append((intent.action, variant))
                 self.catalog.sequence(site, self.identity.task, [n for n, v in sequence],
                                       variants=[v for n, v in sequence], generation=generation)
