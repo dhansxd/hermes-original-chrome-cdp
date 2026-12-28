@@ -130,15 +130,22 @@ class Windows:
             return True
 
     def lookup(self, name=None, *, owner=None, alias=None):
+        conversation = fingerprint(*owner[1:]) if owner else None
         with self.transaction() as rows:
             candidates = [(key, row) for key, row in rows.items()
-                          if not _active(row) and row.get('operation') != 'private'
-                          and (row['kept'] or (name and owner and self._interrupted(row, fingerprint(*owner[1:]))))
+                          if (self._parked(row) or (name and owner and self._interrupted(row, conversation)))
                           and (key == name if name else
-                               row['conversation'] == fingerprint(*owner[1:]) and row['alias'] == fingerprint(alias))]
+                               row['conversation'] == conversation and row['alias'] == fingerprint(alias))]
         if len(candidates) > 1:
             raise ValueError('Several idle windows match. Use a session ID from list_windows.')
         return candidates[0] if candidates else (None, None)
+
+    @staticmethod
+    def _parked(row):
+        # A resumed window still has its keep flag while its writer works.
+        # Losing that writer is an interruption, not a release to another agent.
+        return (row['kept'] and not row['writer'] and not row.get('interrupted')
+                and row.get('operation') != 'private')
 
     @staticmethod
     def can_select_tab(row):
@@ -173,8 +180,7 @@ class Windows:
                             continue
                         # A kept window can be closed between turns. Never retire
                         # interrupted work or a timer on a window with manual tabs.
-                        if (row['kept'] and not row['writer'] and not row.get('interrupted')
-                                and not row['manual'] and row.get('operation') != 'private'
+                        if (self._parked(row) and not row['manual']
                                 and pages.keys().isdisjoint(row['tabs'])):
                             if live_windows is None:
                                 live_windows = {window_id(wire, page) for page in pages}
@@ -194,7 +200,7 @@ class Windows:
                         if manual or row['manual']:
                             continue
                         item = dict(session=name, target=target, profile=row['profile'],
-                                    state='active' if _active(row) else 'parked' if row['kept'] else 'interrupted',
+                                    state='active' if _active(row) else 'parked' if self._parked(row) else 'interrupted',
                                     progress=row['progress'], deadline=row['deadline'], window=row['window'])
                         if target not in pages:
                             if not self.can_select_tab(row):

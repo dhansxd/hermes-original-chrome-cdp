@@ -46,6 +46,21 @@ class WindowState(unittest.TestCase):
         self.book.discard(self.relay)
         self.assertFalse(self.book.interrupted('session', 'chat'))
 
+    def test_resumed_keep_is_not_idle_if_writer_exits_during_work(self):
+        self.book.checkpoint(self.relay, keep=True, release=True, progress='open')
+        _, saved = self.book.lookup('first')
+        owner = ('second', 'new', 'chat')
+        self.book.claim(self.relay, 'first', owner, 'continue', expected=saved)
+        self.book.mark(self.relay, 'pending')
+        with patch('original_engine.windows._active', return_value=False):
+            self.assertIsNone(self.book.lookup('first')[0])
+            self.assertIsNone(self.book.lookup('first', owner=self.owner)[0])
+            self.assertEqual(self.book.lookup('first', owner=owner)[0], 'first')
+            self.assertEqual(self.book.interrupted('new', 'chat'), [('first', 'open', True)])
+        self.book.checkpoint(self.relay, release=True, interrupted=True)
+        self.assertIsNone(self.book.lookup('first', owner=self.owner)[0])
+        self.assertEqual(self.book.lookup('first', owner=owner)[0], 'first')
+
     def _detach_after_switching_tabs(self, interrupted):
         import relay
 

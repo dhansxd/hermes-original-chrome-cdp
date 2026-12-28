@@ -78,7 +78,20 @@ def run():
         assert engine.python() == a
         assert engine.rollback() == 'rolled_back' and engine.python() == c
         assert engine.rollback() == 'rolled_back' and engine.python() == a
-        package._run([a, '-I', '-B', '-c', 'from browser_harness import helpers, run'], root)
+        # Exercise the actual CLI entry point and core imports in the restored
+        # slot, without the Hermes interpreter, configuration or credentials.
+        package._run([a, '-I', '-B', '-c', """
+import importlib.metadata as metadata
+import sys
+from browser_harness import helpers, run
+from browser_use.cli import main
+assert any(e.name == 'browser-use' and e.group == 'console_scripts' and e.load() is main
+           for e in metadata.distribution('browser-use').entry_points)
+sys.path.insert(0, sys.argv[1])
+from original_engine import task, router, jobs, windows
+assert not any(name.split('.')[0] in {'hermes_agent', 'hermes_cli', 'gateway', 'hermes_constants'}
+               for name in sys.modules)
+""", str(package.LOCK.parents[1])], root)
         next(wheels.glob('browser_harness-*.whl')).write_bytes(b'corrupt')
         try:
             engine.install(offline=wheels, rebuild=True)
@@ -98,6 +111,7 @@ def run():
                     rollback_roundtrip=True,
                     failed_upgrade=True,
                     rollback=True,
+                    restored_cli_without_hermes=True,
                     corrupt_wheel_rejected=True,
                 )
             )
