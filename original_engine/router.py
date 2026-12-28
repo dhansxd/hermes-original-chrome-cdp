@@ -509,6 +509,10 @@ class Router:
             dispatched = last == 'dispatched'
 
         def inspect():
+            if dispatched and intent.effect == 'navigate' and not active():
+                # A child may already be in front. Do not probe underneath
+                # it or treat the opener's heading as a completed login.
+                return 'inactive'
             status = proof()
             if dispatched:
                 until = self.clock() + 1.5

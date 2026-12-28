@@ -162,6 +162,41 @@ class TabSelection(unittest.TestCase):
     def test_stop_during_final_check_withholds_cli_output(self):
         self.check_stopped_read('browser_use', 'output', {'helper': 'page_info'})
 
+    def test_popup_after_click_is_not_a_login_receipt(self):
+        self.task._tabs = {'active', 'own'}
+        self.engine.surface.check = Mock(return_value=None)
+        pages = [self.current, self.other]
+        self.engine.relay._inventory.return_value = pages
+        parent = dict(origin='https://example.org', path='/', frame='main',
+                      language='id', layout='wide', document='1')
+        def ui(spec):
+            if spec['mode'] == 'page':
+                return dict(status='page', page=parent)
+            if spec['mode'] == 'proof':
+                self.assertEqual(len(pages), 2, 'must not inspect the opener after a popup')
+                return dict(status='ready')
+            if spec['mode'] == 'resolve':
+                return dict(status='matched', locator='button:nth-of-type(1)')
+            self.assertEqual(spec['mode'], 'act')
+            pages.append(dict(type='page', targetId='child', openerId='active', url='not-for-output'))
+            return dict(status='dispatched')
+
+        self.engine.ui = ui
+        with unittest.mock.patch.object(self.task.router, '_packages', return_value=[]), \
+                unittest.mock.patch.object(self.task.router, 'catalog', policy=lambda site: (False, 0),
+                                            lookup=lambda *args: None, blocked=lambda *args: False):
+            reply = self.task.perform('act', intent=dict(origin=parent['origin'], action='add',
+                                                         label='Add', expect='Connect'))
+        self.assertFalse(reply['success'])
+        self.assertEqual(reply['status'], 'child_pending')
+        self.assertEqual(reply['child_target'], 'child')
+        self.assertNotIn('not-for-output', str(reply))
+        self.assertEqual(self.task.phase, 'active')
+        with self.assertRaisesRegex(EngineError, 'child_pending'):
+            self.task.guard()
+        pages.pop()
+        self.task.guard()
+
     def check_stopped_read(self, route, field, cli):
         self.task._tabs = {'active', 'own'}
 

@@ -551,6 +551,16 @@ class Task:
                     interruption = self.engine.surface.check(self.engine.target)
                     if interruption:
                         result['interruption'] = interruption
+                    if (request.effect == 'navigate' and self.phase == 'active'
+                            and self.engine.target in self._tabs and self.popup()):
+                        # Only the relay can establish ownership. Never return a
+                        # popup URL (it may contain a one-time sign-in grant).
+                        children = [p['targetId'] for p in self.engine.relay._inventory()
+                                    if p['type'] == 'page' and p['targetId'] not in self._tabs
+                                    and p.get('openerId') == self.engine.target]
+                        result['status'] = 'child_pending'
+                        if len(children) == 1:
+                            result['child_target'] = children[0]
                     if result.get('status') == 'verified' and not self._active():
                         result['status'] = 'unconfirmed'
                         if request.effect == 'read':
