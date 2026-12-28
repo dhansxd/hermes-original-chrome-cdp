@@ -1,6 +1,14 @@
 # Tutorial
 
-> **Development · PRD 1.3.1** — [Active mode contract](prd-1.3/CONTRACT.md). Independent tasks use upstream Browser Use CLI through the Site Extensions relay. Learn from verified use; ask before disabling or deleting. Private exchange works by design with or without a site. Telegram Mini App is for credentials only. These are requirements, not claims of readiness. The legacy guidance below applies to native compatibility or historical builds only, never as a fallback or a test mandate.
+## Choose the guide for the selected mode
+
+Follow the [PRD 1.3.1 contract](prd-1.3/CONTRACT.md). In independent mode use the [independent skill](../skills/independent/chrome-profiles.md). For a site task, check the profile, origin, account and task tab. Use `original_chrome` with Browser Use CLI through the Site Extensions relay. Prefer an applicable automation, then a verified control, then CLI/DOM if neither covers the step. Verify the result before continuing. Do not substitute the native examples below on failure.
+
+Learn and repair from verified use without overwriting installed packages. Ask before disabling or removing. For private input or storage, see the [credential guide](CREDENTIAL-ENTRY.md). The separate Live Browser Mini App is optional and is not a credential form.
+
+## Native compatibility walkthrough
+
+The setup, scripts and examples below describe native mode and earlier test builds, not the current acceptance procedure. Their example commands do not authorize any installation, publication, package removal or schedule change.
 
 This walkthrough connects Hermes's native browser tools to your original Google
 Chrome profile on macOS. It uses your own local Chrome installation and sign-ins.
@@ -227,11 +235,13 @@ Chrome connection are running.
 
 ## Manage experimental site catalogs
 
+The package operations below are examples. Before disabling or deleting a control, automation or package, ask the user and wait for approval.
+
 On `codex/chrome-site-extensions`, tell Hermes which site and controls
 you want to reuse. For example, “Map the inbox link on this site and save
 it for my next visit.” Hermes inspects the page, chooses stable selectors,
 writes the JSON and calls `install_site` to save it in the active Hermes
-profile. Ordinary browsing leaves the catalog unchanged.
+profile. On that branch, ordinary browsing leaves the catalog unchanged.
 
 Format 1 supports one control selector inside an identified item for an
 account. Use [format 2](#manage-format-2-extensions) for several named

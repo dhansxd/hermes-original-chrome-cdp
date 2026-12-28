@@ -1,10 +1,19 @@
 # Contributor instructions
 
-> **Development · PRD 1.3.1** — [Active mode contract](docs/prd-1.3/CONTRACT.md). Independent tasks use upstream Browser Use CLI through the Site Extensions relay. Learn from verified use; ask before disabling or deleting. Private exchange works by design with or without a site. Telegram Mini App is for credentials only. These are requirements, not claims of readiness. The legacy guidance below applies to native compatibility or historical builds only, never as a fallback or a test mandate.
+## Development on dev/prd-1.3
+
+Follow the [PRD 1.3.1 contract](docs/prd-1.3/CONTRACT.md) and the approved checklist. Requirements are not evidence of runtime support. Work on the authorized stage only.
+
+- Keep the existing provider. Independent tasks use `original_chrome` through the upstream Browser Use CLI and Site Extensions relay. Preserve the native tools without using them as a second writer or fallback.
+- Preserve Chrome profiles, ownership and recovery. Active agents and subagents work in separate windows. Do not change or retest R08, including its callers.
+- Learn and repair controls and automations from verified use, separately from package sources. Ask and wait before disabling or deleting. Preserve user data, scheduled jobs and pauses.
+- Private exchange supports any secret, with or without a site. Use the requested source. The optional Kredensial and Live Browser Mini Apps are separate; neither is a prerequisite for the other. Keep private data out of the stream.
 
 Read [PLAN.md](PLAN.md), [HANDOFF.md](HANDOFF.md), the README and the tutorial before changing the provider.
 
 ## Stable provider contract
+
+The following describes the stable/native baseline, not the independent executor, catalog or storage contract. Its old test and deployment instructions are not active.
 
 - Register original Chrome as a browser provider. Add only capabilities missing from the installed Hermes and Browser Harness. Never patch, replace or restrict their native tools, handlers, schemas or page actions. Keep clicks, typing, forms, DOM, screenshots, uploads and downloads in native `browser_exec`.
 - Follow the user's sign-in or sign-up instructions and the form or prompt currently visible. Honor an explicit password manager at each step. Otherwise use the available choices without a preferred manager, site-specific rules or a fixed sequence. Use Hermes's existing `browser_vault` for supported fields when appropriate. Saving credentials is optional. Leave storage to the user's existing password manager or Hermes, and OTP prompts and TOTP generation to Hermes. Keep sign-up and other web forms in the native browser. Do not add a second credential store or login flow.
@@ -14,7 +23,7 @@ Read [PLAN.md](PLAN.md), [HANDOFF.md](HANDOFF.md), the README and the tutorial b
 - Use one selected device. Report a failure on that device. Use the actual Chrome profile through CDP without copying cookies or starting a second Chrome application.
 - Ordinary task windows close when the task ends. Keep a window when requested, resume its exact session in the same conversation, and close it when requested. The same ownership and resume rules apply to every website and Hermes entry point. Keep the existing stop, interruption, disconnect and cleanup behavior.
 - Use Hermes’s official plugin manager. Document the manual browser-provider selection and switch-back steps. Keep Hermes chat, replies, tools, core, Browser Harness and 9Router upstream.
-- Reusable clicks, site extensions and catalog management belong on an experimental branch. Keep site catalogs and automations optional and removable, including Threads. Do not hardcode a site or treat the social simulations as the complete set of workflows. Hermes authors and saves site catalogs. Never add a plugin recorder or derive catalog changes automatically from browser activity. Preserve its history and previous user data during stable upgrades.
+- Preserve native package management and its history. The stable branch uses explicit catalog edits. This does not prevent learning from verified actions in independent mode. Approval is required before disabling or deleting controls or automations.
 
 ## Working in this repository
 

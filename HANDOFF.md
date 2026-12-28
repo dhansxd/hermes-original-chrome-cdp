@@ -1,6 +1,14 @@
 # Melanjutkan pekerjaan
 
-> **Development · PRD 1.3.1** — [Active mode contract](docs/prd-1.3/CONTRACT.md). Independent tasks use upstream Browser Use CLI through the Site Extensions relay. Learn from verified use; ask before disabling or deleting. Private exchange works by design with or without a site. Telegram Mini App is for credentials only. These are requirements, not claims of readiness. The legacy guidance below applies to native compatibility or historical builds only, never as a fallback or a test mandate.
+## Acuan aktif · PRD 1.3.1
+
+Lanjutkan dari `dev/prd-1.3` sesuai [kontrak](docs/prd-1.3/CONTRACT.md) dan checklist yang telah disetujui. Gunakan kembali [bukti awal](docs/prd-1.3/G0.md) sesuai revisinya. Registrasi provider bukan bukti jalur mandiri. Bedakan hasil `browser_exec` dari `original_chrome` → Browser Use CLI resmi → relay Site Extensions → Chrome asli.
+
+Pertahankan otomatisasi, profil, data dan jendela tiap agent. Bekukan R08 beserta pemanggilnya. Dua Mini App opsional, Kredensial dan Live Browser, punya tombol, fungsi dan konfigurasi jaringan masing-masing. Bukti panel lama tidak membuktikan keduanya. V35 masih gagal. Jangan menyentuh instalasi harian.
+
+## Arsip Site Extensions
+
+Catatan berikut merekam cara kerja dan hasil pada tanggalnya, bukan urutan tugas, pilihan model, prosedur uji atau status instalasi saat ini.
 
 Kontrak versi stabil ada di [PLAN.md](PLAN.md). Baca [aturan repo](AGENTS.md) dan [tutorial](docs/TUTORIAL.md). Bandingkan perubahan terhadap revisi yang sedang terpasang melalui alat bawaan Hermes.
 
@@ -40,7 +48,7 @@ Uji setelah pemasangan mencapai editor kosong pada ketiga situs asli dan menolak
 
 ## Riwayat pengujian
 
-**Urutan aktif sejak 17 Desember 2026.** Buka [checklist PRD](docs/superpowers/specs/2026-12-16-site-extensions-design.md#7-urutan-implementasi-dan-syarat-lulus) dan [rencana verifikasi](docs/superpowers/plans/2026-12-17-browser-first.md). [A1 lulus](docs/superpowers/plans/2026-12-17-browser-first.md#hasil-a1) pada `81223f5`. [Hasil A2](docs/superpowers/plans/2026-12-17-browser-first.md#hasil-a2) membandingkan `codex/chrome-site-extensions` dengan `codex/chrome-login-verification` di `6b9b106` tanpa paket situs. [A2 lulus di macOS dengan dua profil Chrome asli](docs/superpowers/plans/2026-12-17-browser-first.md#isolasi-dua-profil-chrome-asli). Empat tugas, enam tugas paralel dan perutean ID sesi lama lulus pada kedua revisi. Tiga permintaan kandidat sempat berhenti sebelum pemanggilan tool dan lulus saat diulang. Penyebab jedanya belum diketahui.
+**Urutan pada 17 Desember 2026.** Buka [checklist PRD](docs/superpowers/specs/2026-12-16-site-extensions-design.md#7-urutan-implementasi-dan-syarat-lulus) dan [rencana verifikasi](docs/superpowers/plans/2026-12-17-browser-first.md). [A1 lulus](docs/superpowers/plans/2026-12-17-browser-first.md#hasil-a1) pada `81223f5`. [Hasil A2](docs/superpowers/plans/2026-12-17-browser-first.md#hasil-a2) membandingkan `codex/chrome-site-extensions` dengan `codex/chrome-login-verification` di `6b9b106` tanpa paket situs. [A2 lulus di macOS dengan dua profil Chrome asli](docs/superpowers/plans/2026-12-17-browser-first.md#isolasi-dua-profil-chrome-asli). Empat tugas, enam tugas paralel dan perutean ID sesi lama lulus pada kedua revisi. Tiga permintaan kandidat sempat berhenti sebelum pemanggilan tool dan lulus saat diulang. Penyebab jedanya belum diketahui.
 
 **[Pemilihan profil uji](docs/superpowers/plans/2026-12-17-browser-first.md#a-browser-tanpa-ekstensi).** Semua profil Chrome dalam satu profil Hermes dapat memakai ekstensi yang sama untuk situs yang cocok. Pilihan profil khusus hanya berlaku saat menguji Threads asli. Untuk uji lainnya, pilih profil Chrome asli sesuai skenario, satu per satu. Profil yang belum masuk ke situs juga boleh digunakan.
 

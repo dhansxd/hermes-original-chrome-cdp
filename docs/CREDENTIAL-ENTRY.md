@@ -1,8 +1,21 @@
 # Credential entry in Original Chrome
 
-> **Development · PRD 1.3.1** — [Active mode contract](prd-1.3/CONTRACT.md). Independent tasks use upstream Browser Use CLI through the Site Extensions relay. Learn from verified use; ask before disabling or deleting. Private exchange works by design with or without a site. Telegram Mini App is for credentials only. These are requirements, not claims of readiness. The legacy guidance below applies to native compatibility or historical builds only, never as a fallback or a test mandate.
+## Independent mode · PRD 1.3.1
 
-## Current support
+Use the [mode contract](prd-1.3/CONTRACT.md) and the capabilities available in this session. A credential can be any secret, not just a site login. If the account, operation, source or destination is ambiguous, ask before acting. Do not switch providers on failure.
+
+| Request | Expected behavior |
+|---|---|
+| Save or view an item | Use the selected store and private surface. No browser, site or login is required. Viewing does not save or fill. |
+| Use a stored credential | Use the requested manager directly when sufficient. Login, sign-up and form filling do not automatically require a Mini App. |
+| Enter values via chat | Offer the requested private input. Match the current fields and stage, requesting only the missing values. Recheck the target on return. A filled field does not prove login. |
+| Receive a site result | Show it privately or save to the selected destination as requested. Return status, not the value. |
+
+On Telegram the Kredensial button opens the matching request. Live Browser is a separate optional Mini App, not a way to transmit or display a secret. Each has its own HTTPS provider and network choice. Keep values out of messages, tool arguments, model context, logs and previews. T25/V35 require marker checks before real private input during verification.
+
+## Native compatibility and historical host support
+
+The remaining examples describe the named host builds, not requirements for Hermes Main. Native vault operations depend on the actual schema. The custom gateway's temporary DM handle is not the Kredensial Mini App.
 
 Identify the requested form before choosing a credential source. One page
 can offer registration and sign-in side by side. A vault login is bound

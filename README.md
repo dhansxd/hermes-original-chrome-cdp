@@ -1,10 +1,25 @@
 # Original Chrome for Hermes
 
-> **Development · PRD 1.3.1** — [Active mode contract](docs/prd-1.3/CONTRACT.md). Independent tasks use upstream Browser Use CLI through the Site Extensions relay. Learn from verified use; ask before disabling or deleting. Private exchange works by design with or without a site. Telegram Mini App is for credentials only. These are requirements, not claims of readiness. The legacy guidance below applies to native compatibility or historical builds only, never as a fallback or a test mandate.
+Use your existing signed-in Chrome profile with Hermes Main. This development branch keeps the Site Extensions provider `original-chrome-default`. See the [PRD 1.3.1 contract](docs/prd-1.3/CONTRACT.md) for requirements and [candidate evidence](docs/prd-1.3/VERIFICATION.md) for what has actually been tested.
 
-> [Development tasks](docs/prd-1.3/STATUS.md) · [44 active scenarios](docs/prd-1.3/VERIFICATION.md) · [Test commands](docs/prd-1.3/TESTING.md) · [Release on hold](docs/prd-1.3/G5.md)
+## Which tool controls the page?
 
-Use your installed, signed-in Google Chrome as the browser backend for Hermes Agent.
+| `execution_mode` | Page actions | Guide |
+|---|---|---|
+| `native` (current default) | Hermes `browser_exec`, with the installed host's capabilities | [Native skill](skills/chrome-profiles/SKILL.md) |
+| `independent` | `original_chrome` → upstream Browser Use CLI → Site Extensions relay → original Chrome | [Independent skill](skills/independent/chrome-profiles.md) |
+
+One writer controls a target. Do not switch executors on failure. In independent mode, a site without a package still has CLI/DOM access. Dyra can learn and repair controls and automations from verified use, without overwriting package sources. Disabling or deleting them requires prior approval.
+
+**Telegram design.** [Kredensial](docs/CREDENTIAL-ENTRY.md) handles private input and display, including standalone secrets. Live Browser is a separate optional Mini App for agent-owned task pages only. They have independent network settings. Neither is required for ordinary browsing. These are requirements, not a release announcement.
+
+[Earlier task results](docs/prd-1.3/STATUS.md) · [Test boundaries](docs/prd-1.3/TESTING.md) · [Release on hold](docs/prd-1.3/G5.md)
+
+## Native compatibility reference
+
+The remaining setup, task and verification examples describe the stable provider or the indicated historical branch. They are not independent-mode instructions or permission to install in a daily profile.
+
+The following instructions apply when `execution_mode` is `native`.
 The stable plugin supplies device and profile selection, connection to Chrome, and
 isolated task windows. Hermes registers and runs its own `browser_exec` tool.
 Use the helpers described by the installed Hermes version for all page interactions.
@@ -208,6 +223,8 @@ The [step-by-step tutorial](docs/TUTORIAL.md) covers installation checks, profil
 changes, parallel sessions, updates, and switching back to the built-in browser.
 
 ## Keep a window available across turns
+
+This section describes native retention. For independent work, see [ownership and continuity](docs/prd-1.3/CONTRACT.md#chrome-ownership-and-continuity).
 
 Only when the user asks to leave the window open, call `chrome_profiles`
 with `{"action":"keep_window"}` and the current browser `session`.

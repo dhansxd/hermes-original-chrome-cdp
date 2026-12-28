@@ -3,7 +3,7 @@ name: chrome-profiles
 description: Use before website actions to check site automations and controls, and for Chrome profiles, windows, sign-in, sign-up, 2FA, passkeys, CAPTCHA and Mac verification.
 ---
 
-In independent mode use `original_chrome` throughout (automation → control → Browser Use CLI/DOM). If unavailable, report the gap. Never switch writers on error. Learn and repair only from verified non-private use. Ask before disabling or deleting. Private input, view or storage does not require a site unless the operation concerns a page. Use a supported private surface, not chat text. Telegram Mini App is only for credentials. The instructions below are **native compatibility** only. Never infer custom-host features from this guide.
+This guide is for **native compatibility**. Use the selected provider's native page tool, not a second writer. If the session is in independent mode, follow its registered skill instead. Do not switch modes on failure. Check the actual host schema; a custom gateway capability is not implied by Hermes Main. Keep the optional Kredensial and Live Browser Mini Apps separate. Neither is a prerequisite for ordinary browsing.
 
 Use native `browser_exec` in the selected Chrome. Open the first URL with `goto_url(url)` in the existing task tab. If the task needs another tab, call `new_tab()` and then `goto_url(url)`. On a blank tab, `new_tab(url)` can retry a slow navigation in a second tab. Reuse a task tab by its `targetId` when returning to its editor or result. Open another window when the task needs it. Check the signed-in account before writing and the result before retrying.
 
@@ -64,7 +64,7 @@ For a read-only format 1 lookup, import `read_site` from the same module. Call `
 
 Install a requested site package once per Hermes profile. All Chrome profiles within it can reuse the same controls and automations on matching origins and routes without reinstalling the package. For each task or job, use the selected Chrome profile and verify the account before any account-specific action.
 
-When asked to learn a control or maintain a package, check `list_sites()` and the active manifest for the page first. Inspect the requested control in the live DOM. Keep the package source outside the plugin. For edits, preserve its ID and other controls and publish a new version. Ordinary browsing leaves catalogs unchanged.
+When asked to learn a control or maintain a package, check `list_sites()` and the active manifest for the page first. Inspect the requested control in the live DOM. Keep the package source outside the plugin. For edits, preserve its ID and other controls and publish a new version. Native browsing does not rewrite installed packages. Ask and wait for approval before disabling or deleting a control, automation or package.
 
 If adapting a community project, check the source revision, license and relevant functions against the live page. Adapt only the needed selectors or behavior to the local package and native browser calls. Keep required attribution with the package. Test the intended target and a missing or ambiguous target without external effects.
 

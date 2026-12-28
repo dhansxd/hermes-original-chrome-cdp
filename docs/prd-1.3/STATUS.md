@@ -1,6 +1,6 @@
-# PRD 1.3.1 · Gerbang kandidat
+# PRD 1.3.1 · Riwayat gerbang kandidat
 
-Tanda centang berlaku untuk cakupan kandidat yang sudah dibuktikan, bukan otomatis mengikuti hasil lama. Lihat [44 skenario aktif](VERIFICATION.md); G5 ditahan dan G6 di luar tugas. V35 tetap gagal. Tautan ke bukti lama tidak meluluskan tugas versi baru.
+Daftar ini mempertahankan centang dan [44 skenario pada revisi terdahulu](VERIFICATION.md) sesuai bukti saat itu. Untuk pekerjaan aktif ikuti [kontrak](CONTRACT.md) serta checklist 04 dan matriks 05 di PRD-Original-Chrome. Keduanya mencakup T46–T47 dan V48–V50 untuk Live Browser, bukan pengaktifan kembali T44–T45 atau V45–V47. T29 khusus Mini App Kredensial. Bukti lama tidak meluluskan cakupan baru. G5 ditahan, V35 tetap gagal dan G6 di luar tugas.
 
 - [x] **T01** Rekonsiliasi revisi · [G0](G0.md)
 - [x] **T02** Inventaris data dan jadwal · [G0](G0.md)
