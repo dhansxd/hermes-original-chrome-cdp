@@ -138,6 +138,59 @@ class Controls(unittest.TestCase):
         with self.assertRaisesRegex(EngineError, 'task_unconfirmed'), self.task.writer():
             self.fail()
 
+    def test_keep_after_public_wait_timeout_does_not_confirm_the_wait(self):
+        @contextmanager
+        def scope(task):
+            yield self.relay, 'sid', 'tab'
+
+        def expire(*args):
+            self.now += 10
+            return 'not_ready', None
+
+        self.relay.private_residue = False
+        self.relay.kept_target = 'tab'
+        with (patch('original_engine.continuity.private_page', scope),
+              patch('original_engine.continuity.page_status', side_effect=expire)):
+            result = wait_for(self.task, dict(origin='https://example.com', expect='Ready', seconds=2))
+        self.assertEqual(result['status'], 'expired')
+        self.assertFalse(result['success'])
+        self.assertEqual(result['submits'], 0)
+        self.assertFalse(self.task.hold('waiting'))
+        self.assertFalse(self.task.hold('parked', target='other'))
+        for obj, field in ((self.relay, 'private_residue'), (self.relay, 'private_phase'),
+                           (self.task, '_private_binding'), (self.task, 'pending'),
+                           (self.task.router, 'outstanding'), (self.task.router.decisions, 'pending')):
+            with self.subTest(field=field), patch.object(obj, field, True):
+                self.assertFalse(self.task.hold('parked', target='tab'))
+        self.assertEqual(self.task.phase, 'unconfirmed')
+        self.assertTrue(self.task.hold('parked', target='tab'))
+        self.assertTrue(self.task.can_detach())
+        with patch.object(self.task.engine, 'resumable', return_value=True):
+            self.assertTrue(self.task.resume('chat', 'parked'))
+        self.task._uncertain()
+        self.assertFalse(self.task.hold('parked', target='tab'))
+
+    def test_timeout_never_releases_an_unconfirmed_private_wait(self):
+        proof = self.protect()
+        self.relay.private_phase = False
+        self.relay.kept_target = 'tab'
+
+        @contextmanager
+        def scope(task, **kwargs):
+            yield self.relay, 'sid', 'tab'
+
+        def expire(*args):
+            self.now += 10
+            return 'not_ready', None
+
+        with (patch('original_engine.continuity.private_page', scope),
+              patch('original_engine.continuity.page_status', side_effect=expire)):
+            result = wait_for(self.task, dict(proof, seconds=2))
+        self.assertEqual(result['status'], 'expired')
+        self.assertIsNotNone(self.task._private_binding)
+        self.assertFalse(self.task.hold('parked', target='tab'))
+        self.assertFalse(self.task.can_detach())
+
     def test_private_proof_rejected_before_launch(self):
         from original_engine.private_session import prompt
 

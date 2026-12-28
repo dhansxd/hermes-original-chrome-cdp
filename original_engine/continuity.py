@@ -99,7 +99,12 @@ def wait_for(task, spec, *, announce=None, interval=0.35):
     held = task._private_binding is not None
     scope = private_page(task, destination=spec, recheck=True) if held else private_page(task)
     with scope as (relay, sid, target), dialog_events(relay) as wake:
-        return observe_attached(task, relay, sid, spec, announce=announce, interval=interval, wake=wake)
+        result = observe_attached(task, relay, sid, spec, announce=announce, interval=interval, wake=wake)
+        if not held and result['status'] == 'expired':
+            with task._state:
+                if task._phase == 'unconfirmed' and not task._private_binding:
+                    task._expired_public_wait = target
+        return result
 
 
 def observe_attached(task, relay, sid, spec, *, announce=None, interval=0.35, rejected=None, wake=None):
