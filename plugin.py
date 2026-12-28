@@ -19,7 +19,7 @@ from agent.browser_provider import BrowserProvider
 
 if __package__:
     from .original_engine.windows import Windows, visibility, close_physical
-    from .independent_tool import TOOL, admission_error, can_start_task, register_independent
+    from .independent_tool import SESSION_HELP, TOOL, admission_error, can_start_task, register_independent
     from .native_auth import auth_prompt
     from .relay import ChromeSession, DISCONNECTED
     from .startup import CHROME, PERSONAL
@@ -28,7 +28,7 @@ if __package__:
     from .windows_chrome import WindowsChrome
 else:
     from original_engine.windows import Windows, visibility, close_physical
-    from independent_tool import TOOL, admission_error, can_start_task, register_independent
+    from independent_tool import SESSION_HELP, TOOL, admission_error, can_start_task, register_independent
     from native_auth import auth_prompt
     from relay import ChromeSession, DISCONNECTED
     from startup import CHROME, PERSONAL
@@ -1412,9 +1412,7 @@ def register(ctx):
         fields['action']['enum'].extend([*INDEPENDENT_WINDOWS, 'attach_window'])
         fields['timer'] = {'type': 'string', 'enum': ['set', 'extend', 'cancel']}
         fields['seconds'] = {'type': 'number', 'description': 'Positive duration for set or extend, from now or existing deadline respectively.'}
-        profile_schema['parameters']['properties']['session']['description'] = (
-            'Use the same alias in chrome_profiles and original_chrome. Default: default.'
-        )
+        fields['session']['description'] = SESSION_HELP
     ctx.register_tool(name=PROFILE_TOOL, toolset='browser', handler=profile_control,
                       check_fn=provider.is_available, schema=profile_schema)
     register_independent(ctx, provider, mode=mode)

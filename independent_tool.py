@@ -27,6 +27,11 @@ else:
     from standalone import open_task
 
 TOOL = 'original_chrome'
+SESSION_HELP = (
+    'Use the same session in chrome_profiles and original_chrome. Default: default. '
+    'For a new task use an alias of 1–64 ASCII letters, digits, underscores or hyphens, no spaces. '
+    'For a retained window use the exact session ID returned by list_windows.'
+)
 NATIVE_GUIDE = (
     'Untuk menjelajah dengan Original Chrome, gunakan browser_exec. '
     'new_tab dan goto_url adalah fungsi Python di dalam code, bukan nama alat. '
@@ -248,7 +253,7 @@ SCHEMA = {
                 'required': ['origin', 'operation'],
                 'additionalProperties': False,
             },
-            'session': {'type': 'string', 'description': 'Optional task alias.'},
+            'session': {'type': 'string', 'description': SESSION_HELP},
         },
         'required': ['action'],
         'additionalProperties': False,
