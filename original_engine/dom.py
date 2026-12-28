@@ -223,6 +223,17 @@ DOM = with_surfaces(r"""(spec => {
     if(spec.mode==='proof')return status('ready');
   }
   const role = spec.role === 'link' ? 'a[href],[role=link]' : 'button,[role=button]';
+  function matchesLabel(n){
+    if(name(n)===spec.label)return true;
+    // A decorative icon can contribute its ligature to innerText but not
+    // to the button's name. Only accept a direct caption next to such icons.
+    if(spec.role!=='button'||spec.effect!=='navigate'||n.hasAttribute('aria-label')||
+       n.hasAttribute('aria-labelledby')||!n.children.length||
+       !Array.from(n.children).every(c=>c.matches('[aria-hidden=true]')))return false;
+    const caption=Array.from(n.childNodes).filter(c=>c.nodeType===Node.TEXT_NODE)
+      .map(c=>c.data).join(' ').trim().replace(/\s+/g,' ');
+    return caption===spec.label;
+  }
   let options;
   if (spec.locator) {
     const candidate = document.querySelector('body>'+spec.locator);
@@ -230,12 +241,12 @@ DOM = with_surfaces(r"""(spec => {
   } else if (control.selectors?.length && !spec.discover) {
     options=[...new Set(control.selectors.flatMap(selector=>find(root,selector)))];
   } else {
-    options=find(root,role).filter(n=>name(n)===spec.label);
+    options=find(root,role).filter(matchesLabel);
   }
   if (!options.length) return status('no_control');
   if (options.length!==1) return status('ambiguous_control');
   const n=options[0];
-  if (!n.matches(role) || name(n)!==spec.label)
+  if (!n.matches(role) || !matchesLabel(n))
     return status(spec.locator?'stale':'semantic_conflict');
   if (layers.inside(n,'[hidden],[aria-hidden=true],[inert],:disabled,[aria-disabled=true],[contenteditable=true]'))
     return status('disabled');
@@ -250,7 +261,7 @@ DOM = with_surfaces(r"""(spec => {
   }
   const locator=steps.join('>');
   if (spec.mode==='act') {
-    if (spec.locator && find(root,role).filter(v=>name(v)===spec.label).length!==1)
+    if (spec.locator && find(root,role).filter(matchesLabel).length!==1)
       return status('ambiguous_control');
     if (find(root,'h1,h2,h3,h4,h5,h6,[role=heading],[role=status]').some(v=>name(v)===spec.expect))
       return status('state_changed');
