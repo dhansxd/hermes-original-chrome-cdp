@@ -1068,6 +1068,8 @@ class ChromeProvider(BrowserProvider):
               failed=False, interrupted=False, turn_exit_reason=None, **kwargs):
         if not session_id:
             return
+        shutdown = interrupted and turn_exit_reason in (
+            'interrupted_by_system(gateway_shutdown)', 'interrupted_during_api_call(gateway_shutdown)')
         park = completed and not (failed or interrupted or turn_exit_reason == 'guardrail_halt')
         # The host's iteration budget is not a Stop or a request to cancel
         # an already confirmed keep/countdown on an independent window.
@@ -1079,6 +1081,16 @@ class ChromeProvider(BrowserProvider):
                 if (choice.owner[1] != session_id or (task_id is not None and choice.owner[0] != task_id)
                         or (turn_id is not None and choice.turn_id != turn_id) or choice.parked):
                     continue
+                if shutdown and self.windows and not choice.finished:
+                    # Hermes ends the interrupted turn before it unloads the provider.
+                    task = self.independent.get(choice.browser_name)
+                    if task and task.phase in ('active', 'observing', 'unconfirmed') and not task.pending:
+                        relay = task.engine.relay
+                        if (relay.window_key and not relay.closed and not relay.manual_window
+                                and not relay.private_residue and not task._private_binding
+                                and (not relay.private_phase or task.phase == 'observing')):
+                            relay.detach_only = relay.interrupted_on_close = True
+                            relay.release_on_close = False
                 if (choice.kept_title is not None and not choice.finished
                         and (park or (limited and self.windows and choice.browser_name in self.independent))):
                     task = self.independent.get(choice.browser_name)

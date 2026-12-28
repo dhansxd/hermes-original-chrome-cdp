@@ -42,6 +42,30 @@ class RetainedRotation(unittest.TestCase):
     def rotate(self):
         self.provider.compacted(session_id='new', old_session_id='old', kind='summarize', reason='manual')
 
+    def test_gateway_shutdown_detaches_interrupted_public_work_only(self):
+        self.provider.windows = Mock()
+        self.choice.parked = False
+        relay = self.task.engine.relay
+        relay.closed = relay.manual_window = False
+        relay.private_phase = True
+        self.task._phase = 'observing'
+        for reason, private, expected in (
+            ('interrupted_by_system(gateway_shutdown)', False, True),
+            ('interrupted_during_api_call(gateway_shutdown)', False, True),
+            ('interrupted_by_system(gateway_shutdown)', True, False),
+            ('interrupted_by_user', False, False),
+            ('interrupted', False, False),
+        ):
+            with self.subTest(reason=reason, private=private), patch.object(self.provider, 'finish') as finish:
+                relay.detach_only = relay.interrupted_on_close = relay.release_on_close = False
+                relay.private_residue = private
+                self.provider.ended(session_id='old', interrupted=True, turn_exit_reason=reason)
+                finish.assert_called_once()
+                self.assertEqual(relay.detach_only, expected)
+                self.assertEqual(relay.interrupted_on_close, expected)
+                self.assertFalse(relay.release_on_close)
+                self.assertFalse(self.choice.parked)
+
     def test_iteration_budget_does_not_cancel_an_independent_keep(self):
         self.provider.windows = Mock()
         relay = self.task.engine.relay
