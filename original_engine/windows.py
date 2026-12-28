@@ -153,7 +153,7 @@ class Windows:
                 if not anchor or peer['operation'] == 'private':
                     raise RuntimeError('The original Chrome window is not available for tab return.')
 
-                def still_active():
+                def still_active(peer=peer):
                     return (active() and relay.window_key == (name, writer) and _active(peer)
                             and all(r['deadline'] is None or r['deadline'] > time.time() for r in (row, peer)))
 
