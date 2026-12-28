@@ -179,9 +179,10 @@ class ItemRequest:
             state = self.status
             if action in ('status', 'resume_input'):
                 return state
-            if action == 'cancel':
+            if action in ('cancel', 'expire'):
                 self.cancelled = True
-                return self._finish('cancelled') if state in ('waiting', 'showing') else state
+                reason = 'expired' if action == 'expire' else 'cancelled'
+                return self._finish(reason) if state in ('waiting', 'showing') else state
             if state == 'showing' and action == 'done':
                 return self._finish('viewed')
             if action not in ('save', 'copy', 'update', 'delete') or not self._start(owner, action):

@@ -237,7 +237,7 @@ stroke-width="2" aria-hidden="true"><rect x="4" y="10" width="16" height="12" rx
      if(action)send(action,undefined,true).catch(()=>{});
      clear();scope.textContent=message;
    }
-   const expired=()=>end('Waktu habis.','cancel');
+   const expired=()=>end('Waktu habis.','expire');
    const expiry=setTimeout(expired,Math.max(0,millis()));
    const timer=setInterval(()=>{if(seconds()<=0)expired();else if(!hidden())remaining(seconds())},500);
    const check=setInterval(async()=>{

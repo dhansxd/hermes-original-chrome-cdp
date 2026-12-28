@@ -122,6 +122,30 @@ class Exchange(unittest.TestCase):
         with self.assertRaisesRegex(EngineError, 'provider_operation_unavailable'):
             self.stores.for_site('source', d.kind, 'catatan')
 
+    def test_form_deadline_is_not_a_user_cancel(self):
+        # The form deducts the round trip when calculating its remaining
+        # time. Its timeout can reach the server before the next clock tick.
+        req = self.request('save', kind='otp')
+        self.now += 89.9
+        self.assertEqual(req.receive('another', 'expire'), 'inactive')
+        self.assertEqual(req.status, 'waiting')
+        self.assertEqual(req.receive('42', 'expire'), 'expired')
+        self.assertTrue(req.done.is_set())
+        self.assertEqual(req.receive('42', 'save', self.marker), 'inactive')
+        self.assertEqual(req.receive('42', 'cancel'), 'expired')
+        self.assertFalse(self.source.values)
+
+        stopped = self.request('view')
+        self.assertEqual(stopped.receive('42', 'cancel'), 'cancelled')
+        self.assertEqual(stopped.receive('42', 'expire'), 'cancelled')
+        saved = self.request('save')
+        self.assertEqual(saved.receive('42', 'save', self.marker), 'saved')
+        self.assertEqual(saved.receive('42', 'expire'), 'saved')
+        display = self.request('view')
+        self.assertEqual(display.reveal('42', lambda value: value == self.marker), 'showing')
+        self.assertEqual(display.receive('42', 'expire'), 'expired')
+        self.assertEqual(display.receive('42', 'done'), 'inactive')
+
     def test_timeout_stop_and_failure_return_only_status(self):
         a = self.request('save')
         self.now += 301
