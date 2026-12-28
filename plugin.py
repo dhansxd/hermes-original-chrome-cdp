@@ -60,6 +60,7 @@ class SessionProfile:
     requested_target: str | None = None
     draft_directory: Path | None = None
     attachment: dict | None = None
+    recover_on_start: bool = False
 
     def kept_window_info(self):
         info = {'session': self.browser_name, 'title': self.kept_title}
@@ -230,7 +231,7 @@ class ChromeProvider(BrowserProvider):
         session = self._allocate(identifier, name, choice.device, choice)
         if self.windows and choice.device == 'local':
             session.ledger = self.windows
-            session.window_request = (name, choice.owner, choice.alias)
+            session.window_request = (name, choice.owner, choice.alias, choice.recover_on_start)
         session.cache_key = 'independent:' + identifier
         self.sessions[identifier] = session
         self.independent_names[identifier] = name
@@ -562,6 +563,13 @@ class ChromeProvider(BrowserProvider):
                 choice.owner = owner
                 choice.parked = False
                 choice.turn_id = turn
+                if tool_name == TOOL:
+                    entries = (config.get('plugins') or {}).get('entries') or {}
+                    choice.recover_on_start = bool(
+                        (entries.get(NAME) or {}).get('allow_gateway_injection') is True
+                        and platform and route and route != session_id and session_id not in self.parents
+                        and not get_session_env('HERMES_CRON_SESSION', '')
+                    )
                 if tool_name == PROFILE_TOOL:
                     result['args']['session'] = base
                     return result
@@ -1108,8 +1116,37 @@ class ChromeProvider(BrowserProvider):
         for base in unused:
             self.forget_profiles(session_name=base)
 
+    def start_recovery(self, ctx):
+        """Gateway registration can precede the host accepting plugin turns."""
+        if not hasattr(ctx, 'process_role') or ctx.process_role() != 'gateway':
+            return
+        stopped = threading.Event()
+        ctx.on_unload(stopped.set)
+
+        def schedule(session, route):
+            if stopped.is_set() or self.unloading:
+                return False
+            record = ctx.sessions.get(session)
+            if not record or record.get('ended_at') or record.get('parent_session_id'):
+                return None
+            return ctx.inject_message(
+                'Resume only the interrupted Original Chrome work identified in the current recovery context. '
+                'Inspect the original tab and verify the last outcome first. Do not repeat the request or any '
+                'uncertain action. If there is no matching checkpoint, do nothing.',
+                role='Original Chrome recovery', session_key=route)
+
+        def wake():
+            try:
+                for _ in range(60):
+                    if stopped.is_set() or not self.windows.request_recovery(schedule) or stopped.wait(1):
+                        return
+            except Exception:
+                logging.getLogger(__name__).warning('Chrome recovery scheduling was not confirmed.')
+
+        threading.Thread(target=wake, name='original-chrome-recovery', daemon=True).start()
+
     def recovery_context(self, session_id='', parent_session_id='', **kwargs):
-        """Hermes owns restart scheduling. Provide only the matching interrupted task's checkpoint."""
+        """Provide only the matching interrupted task's checkpoint."""
         if self.unloading or not self.windows or not session_id or parent_session_id:
             return
         from gateway.session_context import get_session_env
@@ -1431,3 +1468,5 @@ def register(ctx):
     ctx.register_hook('on_human_input_request', provider.human_wait)
     ctx.register_hook('on_human_input_resolved', provider.human_resume)
     ctx.on_unload(provider.unload)
+    if mode == 'independent':
+        provider.start_recovery(ctx)

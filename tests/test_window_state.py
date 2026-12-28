@@ -37,6 +37,41 @@ class WindowState(unittest.TestCase):
             self.assertEqual(self.book.interrupted('session', 'chat'), [])
             self.assertIsNone(self.book.lookup('first', owner=self.owner)[0])
 
+    def test_gateway_wakes_only_after_writer_loss_and_only_once(self):
+        self.book.discard(self.relay)
+        self.book.claim(self.relay, 'first', self.owner, 'reading', recover=True)
+        self.book.checkpoint(self.relay, progress='inspect')
+        schedule = Mock(side_effect=[False, True])
+        self.assertFalse(self.book.request_recovery(schedule))
+        schedule.assert_not_called()
+        with patch('original_engine.windows._active', return_value=False):
+            self.assertTrue(self.book.request_recovery(schedule))
+            self.assertFalse(self.book.request_recovery(schedule))
+            self.assertFalse(self.book.request_recovery(schedule))
+            self.assertEqual(schedule.call_count, 2)
+            schedule.assert_called_with('session', 'chat')
+            self.assertEqual(self.book.interrupted('session', 'chat'), [('first', 'inspect', False)])
+            self.assertIsNone(self.book.lookup('first', owner=('other', 'user', 'chat'))[0])
+
+    def test_gateway_never_schedules_parked_private_manual_or_expired_work(self):
+        schedule = Mock()
+        for case in ('parked', 'private', 'manual', 'expired', 'unbound'):
+            with self.subTest(case=case):
+                with self.book.transaction() as rows:
+                    rows.clear()
+                self.book.claim(self.relay, 'first', self.owner, 'reading',
+                                recover=case != 'unbound', manual=case == 'manual')
+                self.book.checkpoint(self.relay, progress='inspect', release=True, keep=True,
+                                     interrupted=case != 'parked')
+                if case in ('private', 'expired'):
+                    with self.book.transaction() as rows:
+                        if case == 'private':
+                            rows['first']['operation'] = 'private'
+                        else:
+                            rows['first']['deadline'] = 1
+                self.assertFalse(self.book.request_recovery(schedule))
+                schedule.assert_not_called()
+
     def test_unload_without_keep_is_not_park_cancel_or_completion(self):
         self.book.checkpoint(self.relay, progress='act', release=True, interrupted=True)
         self.assertEqual(self.book.interrupted('session','chat'), [('first','act',False)])

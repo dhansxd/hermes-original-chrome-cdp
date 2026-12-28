@@ -1,6 +1,6 @@
 """Local Chrome window identity, exclusive writer and per-window deadlines.
 
-Persist process/window/target identities, not page contents, URLs or chat data.
+Persist process/window/target identities and active return routes, not page contents, URLs or messages.
 Window IDs are unique only within one Chrome process lifetime.
 """
 import hashlib
@@ -133,6 +133,25 @@ class Windows:
             return [(name, row.get('progress'), row['operation'] == 'pending')
                     for name, payload in db.execute('SELECT id,data FROM windows')
                     if self._interrupted(row := json.loads(payload), conversation)]
+
+    def request_recovery(self, schedule):
+        """One accepted wake-up per interrupted conversation, never a replay of a site command."""
+        if not (self.root / 'windows.db').is_file():
+            return False
+        waiting = False
+        with self.transaction() as rows:
+            groups = {}
+            for row in rows.values():
+                address = row.get('return_route')
+                if address and self._interrupted(row, fingerprint(*address)):
+                    groups.setdefault(tuple(address), []).append(row)
+            for address, group in groups.items():
+                if schedule(*address) is False:
+                    waiting = True  # The host has not accepted a turn.
+                    continue
+                for row in group:
+                    row.pop('return_route', None)
+        return waiting
 
     def mark(self, relay, operation):
         name, writer = relay.window_key
@@ -365,7 +384,7 @@ class Windows:
         finally:
             db.close()
 
-    def claim(self, relay, name, owner, alias, *, expected=None, manual=False):
+    def claim(self, relay, name, owner, alias, recover=False, *, expected=None, manual=False):
         import psutil
         target = relay.kept_target or relay.initial_target
         key = process(relay.identity)
@@ -403,6 +422,8 @@ class Windows:
                 progress=old['progress'] if old else 'open',
                 navigation=old.get('navigation', {}) if old else {},
             )
+            if recover and not manual:
+                rows[name]['return_route'] = list(owner[1:])
         relay.main_window = window
         relay.window_key = (name, writer)
 
@@ -466,6 +487,8 @@ class Windows:
                     del rows[name]
                     return
                 row.pop('borrowed', None)
+                if not interrupted:
+                    row.pop('return_route', None)
                 row['writer'] = None
                 row['interrupted'] = interrupted
 
