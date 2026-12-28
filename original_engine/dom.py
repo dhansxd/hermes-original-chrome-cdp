@@ -191,7 +191,10 @@ DOM = with_surfaces(r"""(spec => {
     root=items[0];
   }
   if (spec.area) {
-    const areas=find(root,'section,main,form,nav,[role=region]').filter(n=>n.getAttribute('aria-label')===spec.area);
+    const areas=find(root,'section,main,form,nav,[role=region]').filter(n=>
+      n.getAttribute('aria-label')===spec.area ||
+      (spec.effect==='navigate' && n.matches('form[aria-labelledby]:not([aria-label])') &&
+       layers.referenced(n)===spec.area));
     if (areas.length!==1) return status(areas.length?'ambiguous_area':'missing_area');
     root=areas[0];
   }
