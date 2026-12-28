@@ -76,7 +76,7 @@ class Launches:
         self.bot_id = str(bot_id)
         self.lock = threading.Lock()
         self.pending = {}
-        self.used_queries = {}
+        self.offers = {}
         self.closed = False
         self.clock = clock
 
@@ -97,15 +97,37 @@ class Launches:
             user, query, issued = verify(raw, self.bot_id, self.clock(), inline=True)
             start = button
         with self.lock:
-            if button == 'inline':
-                choices = [(key, item) for key, item in self.pending.items()
-                           if item.session is None and item.request.destination.owner == user
-                           and item.created <= issued + 5 and item.request.status == 'waiting']
-                if query in self.used_queries or not choices:
+            if self.closed:
+                raise ValueError('unavailable')
+            if button is not None:
+                # A signed inline launch sees only its original pending requests.
+                # A refresh can shrink the list, not claim a newer task or pick
+                # the remaining option on the user's behalf.
+                now = self.clock()
+                self.offers = {q: offer for q, offer in self.offers.items() if offer[0] >= now - 90}
+                if not _fresh(issued, now):
                     raise ValueError('unavailable')
-                if len(choices) > 1:
-                    return dict(choices=[dict(id=key, text=item.request.summary()) for key, item in choices])
-                start = choices[0][0]
+                if query not in self.offers:
+                    if button != 'inline':
+                        raise ValueError('unavailable')
+                    ids = tuple(key for key, item in self.pending.items()
+                                if item.session is None and item.request.destination.owner == user
+                                and item.created <= issued + 5 and item.request.status == 'waiting')
+                    self.offers[query] = (issued, ids)
+                timestamp, ids = self.offers[query]
+                if timestamp != issued or not ids:
+                    raise ValueError('unavailable')
+                if button == 'inline':
+                    if len(ids) > 1:
+                        choices = [dict(id=key, text=item.request.summary()) for key in ids
+                                   if (item := self.pending.get(key)) and item.session is None
+                                   and item.request.destination.owner == user and item.request.status == 'waiting']
+                        if not choices:
+                            raise ValueError('unavailable')
+                        return dict(choices=choices)
+                    start = ids[0]
+                elif button not in ids:
+                    raise ValueError('unavailable')
             item = self.pending.get(start)
             if (
                 item is None
@@ -132,10 +154,9 @@ class Launches:
                 raise ValueError('unavailable')
             if button is not None:
                 # A signed query may claim only one request across all concurrent tasks.
-                self.used_queries = {q: t for q, t in self.used_queries.items() if t >= now - 90}
-                if query in self.used_queries:
+                if self.offers.get(query) != (issued, ids):
                     raise ValueError('unavailable')
-                self.used_queries[query] = issued
+                self.offers[query] = (issued, ())
             item.session = session
             return dict(details, access=start + '.' + session)
 
@@ -158,7 +179,7 @@ class Launches:
         with self.lock:
             self.closed = True
             pending, self.pending = self.pending, {}
-            self.used_queries.clear()
+            self.offers.clear()
         for item in pending.values():
             item.request.receive(item.request.destination.owner, 'cancel')
 

@@ -71,6 +71,67 @@ class PrivateIdentity(unittest.TestCase):
             self.assertIsNone(self.launches.request(reply['access']))
             self.assertEqual(self.r.status, 'cancelled')
 
+    def test_inline_choice_stays_bound_to_the_original_offer(self):
+        second = self.launches.add(Request(self.d, lambda: self.d, lambda *_: True))
+        raw = self.launch(inline=True)
+        with patch('original_engine.telegram_private.verify',
+                   side_effect=lambda s, b, n, **kw: verify(s, b, n, public_key=self.public, **kw)):
+            choices = self.launches.claim(raw, button='inline')['choices']
+            self.assertEqual({c['id'] for c in choices}, {self.start, second})
+            self.launches.drop(second)
+            replacement = self.launches.add(Request(self.d, lambda: self.d, lambda *_: True))
+            with self.assertRaises(ValueError):
+                self.launches.claim(raw, button=replacement)
+            with self.assertRaises(ValueError):
+                self.launches.claim(raw, button=second)
+            remaining = self.launches.claim(raw, button='inline')['choices']
+            self.assertEqual([c['id'] for c in remaining], [self.start])
+            first = self.launches.claim(raw, button=self.start)
+            self.assertIs(self.launches.request(first['access']), self.r)
+            fresh = self.launch(inline=True, query_id='new-query')
+            other = self.launches.claim(fresh, button='inline')
+            self.assertIs(self.launches.request(other['access']), self.launches.pending[replacement].request)
+
+    def test_inline_two_choices_racing_grant_only_one_session(self):
+        second = self.launches.add(Request(self.d, lambda: self.d, lambda *_: True))
+        raw = self.launch(inline=True)
+        with patch('original_engine.telegram_private.verify',
+                   side_effect=lambda s, b, n, **kw: verify(s, b, n, public_key=self.public, **kw)):
+            self.assertEqual(len(self.launches.claim(raw, button='inline')['choices']), 2)
+            entered, release = threading.Event(), threading.Event()
+            describe = self.r.describe
+
+            def delayed():
+                entered.set()
+                if not release.wait(4):
+                    raise TimeoutError
+                return describe()
+
+            with patch.object(self.r, 'describe', delayed), ThreadPoolExecutor(2) as pool:
+                first = pool.submit(self.launches.claim, raw, button=self.start)
+                try:
+                    self.assertTrue(entered.wait(2))
+                    winner = pool.submit(self.launches.claim, raw, button=second).result(timeout=2)
+                finally:
+                    release.set()
+                with self.assertRaises(ValueError):
+                    first.result(timeout=2)
+            self.assertIs(self.launches.request(winner['access']), self.launches.pending[second].request)
+            self.assertIsNone(self.launches.pending[self.start].session)
+
+    def test_empty_inline_launch_cannot_claim_a_later_request(self):
+        raw = self.launch(inline=True)
+        self.launches.drop(self.start)
+        with patch('original_engine.telegram_private.verify',
+                   side_effect=lambda s, b, n, **kw: verify(s, b, n, public_key=self.public, **kw)):
+            with self.assertRaises(ValueError):
+                self.launches.claim(raw, button='inline')
+            request = Request(self.d, lambda: self.d, lambda *_: True)
+            self.launches.add(request)
+            with self.assertRaises(ValueError):
+                self.launches.claim(raw, button='inline')
+            self.assertEqual(request.status, 'waiting')
+
     def test_pending_claim_rechecks_time_after_verification(self):
         for elapsed in (91, -6, 90, -5):
             with self.subTest(elapsed=elapsed):
