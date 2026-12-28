@@ -58,6 +58,8 @@ class Catalog:
                     id INTEGER PRIMARY KEY AUTOINCREMENT, site TEXT, variant TEXT, action TEXT, locator TEXT,
                     state TEXT, first_document TEXT, successes INTEGER, last_seen INTEGER, source TEXT);
                 CREATE INDEX IF NOT EXISTS by_variant ON controls(site,variant,state);
+                CREATE TABLE IF NOT EXISTS control_choice (
+                    site TEXT, variant TEXT, control_id INTEGER, PRIMARY KEY(site,variant));
                 CREATE TABLE IF NOT EXISTS recipes (
                     site TEXT, fingerprint TEXT, steps TEXT, first_task TEXT, state TEXT,
                     PRIMARY KEY(site,fingerprint));
@@ -78,6 +80,7 @@ class Catalog:
         with self.db() as db:
             paused, generation = self._policy(db, site)
             if operation == 'forget':
+                db.execute('DELETE FROM control_choice WHERE site=?', (site,))
                 db.execute('DELETE FROM controls WHERE site=?', (site,))
                 db.execute('DELETE FROM recipes WHERE site=?', (site,))
                 paused = 1
@@ -87,23 +90,44 @@ class Catalog:
                 raise ValueError('Unknown catalog operation')
             db.execute('INSERT OR REPLACE INTO policy VALUES (?,?,?)', (site, paused, generation + 1))
 
+    @staticmethod
+    def _current(db, site, variant):
+        # Preference is independent of validation state. Resolve the chosen ID
+        # before filtering by state so a revocation cannot expose an older copy.
+        # Existing catalogs without a choice retain their prior lookup order.
+        return db.execute(
+            "SELECT * FROM controls WHERE site=? AND variant=? AND state!='inactive' "
+            "ORDER BY id=(SELECT control_id FROM control_choice WHERE site=? AND variant=?) DESC, "
+            "state IN ('active','candidate') DESC, id DESC LIMIT 1",
+            (site, variant, site, variant),
+        ).fetchone()
+
+    @staticmethod
+    def _choose(db, site, variant, identifier):
+        db.execute('INSERT OR REPLACE INTO control_choice VALUES (?,?,?)', (site, variant, identifier))
+
     def lookup(self, site, variant):
         with self.db() as db:
-            row = db.execute(
-                'SELECT * FROM controls WHERE site=? AND variant=? '
-                "AND state IN ('active','candidate') ORDER BY id DESC LIMIT 1",
-                (site, variant),
-            ).fetchone()
-            if row and _LOCATOR.fullmatch(row['locator']):
+            row = self._current(db, site, variant)
+            if row and row['state'] in ('active', 'candidate') and _LOCATOR.fullmatch(row['locator']):
                 return dict(row)
 
-    def blocked(self, site, variant):
+    @staticmethod
+    def _position(db, site, variant, locator):
+        return db.execute(
+            'SELECT * FROM controls WHERE site=? AND variant=? AND locator=? '
+            "AND state NOT IN ('inactive','stale') ORDER BY id DESC LIMIT 1",
+            (site, variant, locator),
+        ).fetchone()
+
+    def blocked(self, site, variant, locator=None):
         with self.db() as db:
-            row = db.execute(
-                "SELECT state FROM controls WHERE site=? AND variant=? AND state!='inactive' "
-                'ORDER BY id DESC LIMIT 1',
-                (site, variant),
-            ).fetchone()
+            row = self._current(db, site, variant)
+            if row and row['state'] in ('disabled', 'quarantined'):
+                return True
+            if locator is None or (row and row['locator'] == locator):
+                return False
+            row = self._position(db, site, variant, locator)
             return row is not None and row['state'] in ('disabled', 'quarantined')
 
     def mark(self, site, identifier, status, *, generation=None):
@@ -117,7 +141,7 @@ class Catalog:
                     return False
                 return (
                     db.execute(
-                        "UPDATE controls SET state=? WHERE site=? AND id=? AND state IN ('active','candidate','stale')",
+                        "UPDATE controls SET state=? WHERE site=? AND id=? AND state IN ('candidate','stale')",
                         (status, site, identifier),
                     ).rowcount
                     == 1
@@ -136,16 +160,13 @@ class Catalog:
             prior = db.execute('SELECT * FROM controls WHERE site=? AND id=?', (site, identifier)).fetchone()
             if not prior or not _LOCATOR.fullmatch(prior['locator']):
                 raise ValueError('Unknown control')
+            # Revalidate the selected version in-page without demoting its siblings.
             db.execute(
-                "UPDATE controls SET state='stale' WHERE site=? AND variant=? "
-                "AND state IN ('active','candidate')",
-                (site, prior['variant']),
-            )
-            # Restore to a candidate; the next use still requires full in-page validation.
-            db.execute(
-                "UPDATE controls SET state='candidate', last_seen=? WHERE id=?",
+                "UPDATE controls SET state=CASE WHEN state='active' THEN state ELSE 'candidate' END, "
+                "last_seen=? WHERE id=?",
                 (int(self.clock()), identifier),
             )
+            self._choose(db, site, prior['variant'], identifier)
             db.execute(
                 'INSERT OR REPLACE INTO policy VALUES (?,?,?)',
                 (site, self._policy(db, site)[0], self._policy(db, site)[1] + 1),
@@ -157,12 +178,14 @@ class Catalog:
         with self.db() as db:
             if self._policy(db, site) != (0, generation):
                 return
-            row = db.execute(
-                'SELECT * FROM controls WHERE site=? AND variant=? '
-                "AND state IN ('active','candidate') ORDER BY id DESC LIMIT 1",
-                (site, variant),
-            ).fetchone()
-            if row and row['locator'] == locator:
+            row = self._current(db, site, variant)
+            if row and row['state'] in ('disabled', 'quarantined'):
+                return
+            if not row or row['locator'] != locator or row['state'] == 'stale':
+                row = self._position(db, site, variant, locator)
+                if row and row['state'] in ('disabled', 'quarantined'):
+                    return
+            if row:
                 state = (
                     'active'
                     if row['first_document'] and key(document) != row['first_document']
@@ -173,13 +196,13 @@ class Catalog:
                     'first_document=coalesce(first_document,?) WHERE id=?',
                     (state, int(self.clock()), key(document), row['id']),
                 )
+                self._choose(db, site, variant, row['id'])
                 return state
-            if row:
-                db.execute("UPDATE controls SET state='stale' WHERE id=?", (row['id'],))
-            db.execute(
+            cursor = db.execute(
                 'INSERT INTO controls VALUES(NULL,?,?,?,?,?,?,?,?,?)',
                 (site, variant, action, locator, 'candidate', key(document), 1, int(self.clock()), 'local'),
             )
+            self._choose(db, site, variant, cursor.lastrowid)
             return 'candidate'
 
     def list(self, site):
@@ -257,11 +280,18 @@ class Catalog:
                 db.execute("UPDATE recipes SET state='ready' WHERE site=? AND fingerprint=? AND state='draft'",
                            (site, fingerprint))
 
-    @staticmethod
-    def _usable(db, site, steps):
-        return all(db.execute(
-            "SELECT 1 FROM controls WHERE site=? AND action=? AND variant=? AND state='active'",
-            (site, step['action'], step['variant'])).fetchone() for step in steps)
+    @classmethod
+    def _usable(cls, db, site, steps):
+        for step in steps:
+            row = cls._current(db, site, step['variant'])
+            if not row or row['state'] not in ('active', 'candidate') or row['action'] != step['action']:
+                return False
+            if row['state'] == 'candidate' and not db.execute(
+                "SELECT 1 FROM controls WHERE site=? AND action=? AND variant=? AND state='active'",
+                (site, step['action'], step['variant']),
+            ).fetchone():
+                return False
+        return True
 
     def recipes(self, site):
         with self.db() as db:

@@ -326,6 +326,86 @@ class Cases(unittest.TestCase):
         self.assertEqual(router.run(self.intent)['status'], 'ambiguous_control')
         self.assertEqual(self.catalog.lookup(self.origin, self.variant)['state'], 'active')
 
+    def test_repair_keeps_proven_locator_and_ready_recipe_across_revisits(self):
+        moved = 'main:nth-of-type(1)>button:nth-of-type(4)'
+        names = ['report', 'expand']
+        variants = [self.variant, scope(self.page, 'expand', 'button', 'Show details', '')]
+        for doc in ('first', 'second'):
+            for name, variant in zip(names, variants):
+                self.catalog.record(self.origin, variant, name, self.locator, doc, 0)
+            self.catalog.sequence(self.origin, doc, names, variants=variants)
+        prior = self.catalog.lookup(self.origin, self.variant)
+        recipe, = self.catalog.recipes(self.origin)
+        engine = Mock()
+        router = Router(Identity(self.home, 'chat', 'move', 'local', 'Default'), engine)
+        engine.ui.side_effect = [
+            dict(status='page', page=self.page), dict(status='stale'),
+            dict(status='matched', locator=moved), dict(status='dispatched'), dict(status='verified'),
+        ]
+        self.assertEqual(router.run(self.intent), dict(route='dom_repair', status='verified', learning='candidate'))
+        self.assertEqual([c.args[0]['mode'] for c in engine.ui.call_args_list],
+                         ['page', 'act', 'resolve', 'act', 'proof'])
+        catalog = Catalog(self.home)
+        self.assertEqual(catalog.list(self.origin)[0]['state'], 'active')
+        self.assertIn(recipe, catalog.recipes(self.origin))
+        self.assertEqual(catalog.lookup(self.origin, self.variant)['locator'], moved)
+        self.assertEqual(catalog.record(self.origin, self.variant, 'report', moved, '1', 0), 'candidate')
+        self.assertEqual(catalog.record(self.origin, self.variant, 'report', moved, '2', 0), 'active')
+        self.assertEqual(catalog.record(self.origin, self.variant, 'report', self.locator, '3', 0), 'active')
+        self.assertEqual(catalog.lookup(self.origin, self.variant)['id'], prior['id'])
+        self.assertEqual([c['state'] for c in catalog.list(self.origin)], ['active'] * 3)
+        for status in ('stale', 'quarantined'):
+            self.assertFalse(catalog.mark(self.origin, prior['id'], status, generation=0))
+        self.assertEqual(catalog.lookup(self.origin, self.variant)['state'], 'active')
+
+    def test_existing_catalog_without_choice_retains_active_version_and_ignores_import(self):
+        with self.catalog.db() as db:
+            db.execute('DROP TABLE control_choice')
+            db.execute("INSERT INTO controls VALUES (NULL,?,?,?,?, 'active', NULL, 2, 7, 'local')",
+                       (self.origin, self.variant, 'report', self.locator))
+        catalog = Catalog(self.home)
+        before = catalog.lookup(self.origin, self.variant)
+        self.assertEqual((before['state'], before['successes'], before['last_seen']), ('active', 2, 7))
+        catalog.suggest(self.origin, [dict(variant=self.variant, action='report', locator='button:nth-of-type(2)')])
+        self.assertEqual(catalog.lookup(self.origin, self.variant), before)
+        self.assertEqual(catalog.record(self.origin, self.variant, 'report', self.locator, '3', 0), 'active')
+        self.assertEqual([c['state'] for c in catalog.list(self.origin)], ['active', 'inactive'])
+
+    def test_disable_after_move_does_not_select_an_older_copy_or_revive_a_recipe(self):
+        moved = 'button:nth-of-type(4)'
+        for doc in ('first', 'second'):
+            self.catalog.record(self.origin, self.variant, 'report', self.locator, doc, 0)
+            self.catalog.sequence(self.origin, doc, ['report', 'report'], variants=[self.variant] * 2)
+        old = self.catalog.lookup(self.origin, self.variant)
+        self.catalog.record(self.origin, self.variant, 'report', moved, 'third', 0)
+        current = self.catalog.lookup(self.origin, self.variant)
+        self.catalog.mark(self.origin, current['id'], 'disabled')
+        self.assertTrue(self.catalog.blocked(self.origin, self.variant))
+        self.assertIsNone(self.catalog.lookup(self.origin, self.variant))
+        self.assertFalse(self.catalog.recipes(self.origin))
+        for generation in (0, 1):
+            self.assertIsNone(self.catalog.record(self.origin, self.variant, 'report', moved, '4', generation))
+        self.assertEqual([c['state'] for c in self.catalog.list(self.origin)], ['active', 'disabled'])
+        self.catalog.restore(self.origin, old['id'])
+        self.assertEqual(self.catalog.lookup(self.origin, self.variant)['id'], old['id'])
+        code, = self.catalog.recipes(self.origin)
+        engine = Mock()
+        router = Router(Identity(self.home, 'chat', 'recipe', 'local', 'Default'), engine)
+        engine.ui.side_effect = [
+            dict(status='page', page=self.page), dict(status='stale'), dict(status='matched', locator=moved),
+        ]
+        recipe = Intent(self.origin, 'summary', 'Summary', 'Done', recipe=code, steps=[vars(self.intent)] * 2)
+        self.assertEqual(router.run(recipe), dict(status='inactive', route='dom_repair', completed=0))
+        self.assertEqual([c.args[0]['mode'] for c in engine.ui.call_args_list], ['page', 'act', 'resolve'])
+        self.assertIsNone(self.catalog.record(self.origin, self.variant, 'report', moved, '5', 2))
+        self.assertEqual(len(self.catalog.list(self.origin)), 2)
+        self.catalog.configure(self.origin, 'forget')
+        self.assertFalse(self.catalog.blocked(self.origin, self.variant))
+        self.assertEqual(self.catalog.policy(self.origin), (1, 3))
+        self.assertIsNone(self.catalog.record(self.origin, self.variant, 'report', moved, '6', 3))
+        self.catalog.configure(self.origin, 'resume')
+        self.assertEqual(self.catalog.record(self.origin, self.variant, 'report', moved, '6', 4), 'candidate')
+
     def test_link_receipt_is_task_local_and_does_not_enter_catalog_or_next_action(self):
         engine = Mock(target='tab')
         router = Router(Identity(self.home, 'chat', 'reader', 'local', 'Default'), engine)

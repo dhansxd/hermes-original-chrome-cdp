@@ -380,11 +380,13 @@ class Router:
         def valid():
             if not active() or self._packages(page) != packages:
                 return False
-            if candidate:
+            if candidate or (expected and spec.get('discover')):
                 if self.catalog.policy(site)[1] != generation:
                     return False
                 if not spec.get('discover'):
                     return self.catalog.lookup(site, variant) == candidate
+                if expected and self.catalog.blocked(site, variant, spec.get('resolved')):
+                    return False
             return True
 
         def proof():
