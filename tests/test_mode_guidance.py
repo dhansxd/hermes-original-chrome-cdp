@@ -1,3 +1,4 @@
+import argparse
 import json
 from pathlib import Path
 import sys
@@ -14,6 +15,19 @@ URL = 'https://example.com'
 
 
 class ModeGuidanceTests(unittest.TestCase):
+    def test_engine_release_argument_does_not_trigger_hermes_global_version(self):
+        from independent_tool import register_independent
+        ctx = Mock()
+        register_independent(ctx, Mock(), mode='native')
+        setup = next(c.args[2] for c in ctx.register_cli_command.call_args_list
+                     if c.args[0] == 'original-chrome-engine')
+        parser = argparse.ArgumentParser()
+        parser.add_argument('--version', action='store_true')
+        setup(parser.add_subparsers().add_parser('original-chrome-engine'))
+        args = parser.parse_args(['original-chrome-engine', 'update', '1.0.11'])
+        self.assertFalse(args.version)
+        self.assertEqual(args.engine_version, '1.0.11')
+
     def test_labelled_protocol_rejects_extra_steps_and_type_coercion(self):
         fixed = labelled_open(URL)
         args = fixed['arguments']

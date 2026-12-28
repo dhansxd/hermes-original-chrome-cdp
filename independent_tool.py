@@ -376,15 +376,15 @@ def runtime(ctx):
 def register_independent(ctx, provider, *, mode=None):
     def setup(parser):
         parser.add_argument('operation', choices=['install', 'update', 'status', 'rebuild', 'rollback'])
-        parser.add_argument('version', nargs='?', help='Upstream version for update (default: latest)')
+        parser.add_argument('engine_version', nargs='?', help='Upstream version for update (default: latest)')
         parser.add_argument('--wheelhouse', type=Path, help='Offline pinned wheels only')
 
     def manage(args):
         try:
             release = runtime(ctx)
             if args.operation == 'update':
-                status = release.install(version=args.version or 'latest', offline=args.wheelhouse)
-            elif args.version is not None:
+                status = release.install(version=args.engine_version or 'latest', offline=args.wheelhouse)
+            elif args.engine_version is not None:
                 raise EngineError('version_requires_update')
             elif args.operation in ('install', 'rebuild'):
                 status = release.install(offline=args.wheelhouse, rebuild=args.operation == 'rebuild')
