@@ -1,6 +1,7 @@
 import json
 from pathlib import Path
 import sys
+import tempfile
 import unittest
 from unittest.mock import Mock
 
@@ -32,6 +33,7 @@ class ModeGuidanceTests(unittest.TestCase):
 
     def registration(self, mode):
         ctx = Mock()
+        ctx.state.data_dir = Path(self.enterContext(tempfile.TemporaryDirectory()))
         ctx.get_config.side_effect = lambda key: mode if key == 'execution_mode' else None
         register(ctx)
         self.addCleanup(ctx.register_browser_provider.call_args.args[0].unload)
@@ -41,7 +43,7 @@ class ModeGuidanceTests(unittest.TestCase):
         tools = {c.kwargs['name']: c.kwargs['schema'] for c in ctx.register_tool.call_args_list}
         return skill, tools
 
-    def test_mode_changes_advice_but_not_profile_actions_or_parameters(self):
+    def test_independent_mode_preserves_native_schema_and_adds_only_window_controls(self):
         default, old = self.registration(None)
         native, legacy = self.registration('native')
         independent, new = self.registration('independent')
@@ -55,6 +57,15 @@ class ModeGuidanceTests(unittest.TestCase):
         for schema in (old['chrome_profiles'], new['chrome_profiles']):
             schema.pop('description')
             schema['parameters']['properties']['session'].pop('description')
+        fields = new['chrome_profiles']['parameters']['properties']
+        additions = ['minimize_window', 'restore_window', 'window_timer', 'list_manual_windows', 'attach_window']
+        actions = fields['action']['enum']
+        self.assertEqual(actions[-len(additions):], additions)
+        del actions[-len(additions):]
+        self.assertEqual(fields.pop('timer'), {'type': 'string', 'enum': ['set', 'extend', 'cancel']})
+        seconds = fields.pop('seconds')
+        self.assertTrue(seconds.pop('description'))
+        self.assertEqual(seconds, {'type': 'number'})
         self.assertEqual(old, {k: new[k] for k in old})
 
     def test_native_example_has_a_step_label_and_binds_the_first_url_once(self):
