@@ -653,20 +653,31 @@ def register_independent(ctx, provider, *, mode=None):
                     choice.requested_target = choice.kept_title = None
             elif recovered and choice.requested_target and choice.requested_target not in task.engine.relay.owned_pages:
                 choice.requested_target = task.engine.target
-            if (not recovered and provider.windows and relay.window_key and not relay.private_residue
-                    and args['action'] in ('open', 'new_tab', 'act', 'catalog')):
-                provider.windows.mark(relay, 'pending')
-            result = recovered or task.perform(
-                args.get('action'),
-                url=args.get('url'),
-                target=args.get('target'),
-                intent=args.get('intent'),
-                catalog=args.get('catalog'),
+            # Restoring a page completes an inspection, not an outstanding read.
+            # Use the normal router to verify the replacement before reading.
+            action = args['action']
+            intent = args.get('intent') or {}
+            reading = action == 'capabilities' or (
+                action == 'act' and intent.get('effect') == 'read' and not intent.get('recipe')
             )
+            if recovered and (not reading or recovered['state'].get('interruption')):
+                result = recovered
+                if action != 'inspect':
+                    result = dict(recovered, success=False, status='not_dispatched')
+                progress = 'recovered'
+            else:
+                if (provider.windows and relay.window_key and not relay.private_residue
+                        and action in ('open', 'new_tab', 'act', 'catalog')):
+                    provider.windows.mark(relay, 'pending')
+                result = task.perform(action, url=args.get('url'), target=args.get('target'),
+                                      intent=args.get('intent'), catalog=args.get('catalog'))
+                if recovered:
+                    result.update(recovered=True, window_replaced=recovered['window_replaced'],
+                                  target=recovered['target'])
+                progress = action if result.get('success') else 'unconfirmed'
             relay = task.engine.relay
             if provider.windows and relay.window_key and not relay.private_residue:
-                provider.windows.checkpoint(relay, target=task.engine.target,
-                                            progress='recovered' if recovered else args['action'] if result.get('success') else 'unconfirmed')
+                provider.windows.checkpoint(relay, target=task.engine.target, progress=progress)
         except EngineError as error:
             result = dict(success=False, executor='independent', error=str(error))
         except Exception:

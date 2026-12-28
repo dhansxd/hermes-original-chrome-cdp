@@ -203,6 +203,48 @@ class EnvelopeTests(unittest.TestCase):
         finally:
             provider.owners.clear()
 
+    def test_recovery_finishes_the_read_not_just_navigation(self):
+        ctx = Mock()
+        ctx.get_config.return_value = 'independent'
+        provider = ChromeProvider(lambda k: 'independent' if k == 'execution_mode' else None)
+        self.addCleanup(provider.unload)
+        register_independent(ctx, provider)
+        execute = ctx.register_tool.call_args.kwargs['handler']
+        name = 'reading'
+        choice = SessionProfile(('task', 'chat', 'chat'), profile=Mock(), browser_name=name, writer=TOOL)
+        provider.profile_choices[name] = choice
+        provider.profile_routes[name] = name
+        provider.owners[name] = choice.owner
+        provider.windows = Mock()
+        task = provider.independent[name] = Mock(phase='active')
+        task.engine.relay.private_residue = False
+        task.engine.target = 'replacement'
+        task.recover_page.return_value = dict(success=True, recovered=True, window_replaced=True,
+                                              target='replacement', state={})
+        task.perform.return_value = dict(success=True, status='verified', route='dom')
+        intent = dict(action='read_page', effect='read', origin='https://example.org',
+                      label='content', expect='ready')
+
+        def dispatch(**args):
+            return json.loads(execute(dict(args, session=name), task_id='task', session_id='chat'))
+
+        try:
+            result = dispatch(action='act', intent=intent)
+            self.assertEqual(result['status'], 'verified')
+            self.assertTrue(result['window_replaced'])
+            self.assertEqual(result['target'], 'replacement')
+            task.perform.assert_called_once()
+            self.assertEqual(task.perform.call_args.kwargs['intent'], intent)
+            task.perform.reset_mock()
+            self.assertTrue(dispatch(action='inspect')['recovered'])
+            self.assertFalse(dispatch(action='act', intent=dict(intent, effect='submit'))['success'])
+            task.recover_page.return_value['state'] = dict(interruption='dialog_pending')
+            self.assertFalse(dispatch(action='act', intent=intent)['success'])
+            task.perform.assert_not_called()
+        finally:
+            provider.owners.clear()
+            provider.independent.clear()
+
     def test_parked_writer_is_not_disclosed_to_a_different_conversation(self):
         provider = ChromeProvider(lambda k: 'independent' if k == 'execution_mode' else None)
         self.addCleanup(provider.unload)
