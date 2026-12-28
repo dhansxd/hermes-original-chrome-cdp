@@ -8,6 +8,30 @@ from unittest.mock import Mock, MagicMock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from original_engine.task import Task, Identity
 from original_engine.harness import EngineError
+from original_engine.native_surface import _automation_infobar
+
+
+class ChromeInfobar(unittest.TestCase):
+    def test_same_chrome_notice_in_popup_and_regular_window(self):
+        for count in (3, 5):
+            groups = list(range(count))
+            tree = dict.fromkeys(groups, [])
+            tree.update(bar=groups)
+            tree[1], tree[2] = ['message', 'settings'], ['close']
+            labels = dict(bar='Infobar', message='Chrome sedang dikontrol oleh software uji otomatis',
+                          settings='Nonaktifkan di setelan', close='Tutup')
+            ax = Mock()
+            ax.children.side_effect = tree.__getitem__
+            ax.control_pid.return_value = 7
+            def text(node, field):
+                if field == 'AXRole':
+                    return 'AXGroup' if node in groups else 'AXStaticText' if node == 'message' else 'AXButton'
+                return '' if field == 'AXSubrole' else labels[node]
+            ax.text.side_effect = text
+            self.assertTrue(_automation_infobar(ax, 'bar', 7))
+            self.assertFalse(_automation_infobar(ax, 'bar', 8))
+            labels['message'] = 'Different notification'
+            self.assertFalse(_automation_infobar(ax, 'bar', 7))
 
 
 class TabSelection(unittest.TestCase):

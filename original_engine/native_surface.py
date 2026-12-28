@@ -123,7 +123,8 @@ def _automation_infobar(ax, node, pid):
     if ax.text(node, 'AXTitle') != 'Infobar':
         return False
     groups = ax.children(node)
-    if len(groups) != 5:
+    # Chrome's compact popup uses three groups for the same notice.
+    if len(groups) not in (3, 5):
         return False
     labels = []
     for group in groups:
