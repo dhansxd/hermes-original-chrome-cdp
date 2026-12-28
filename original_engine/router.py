@@ -345,7 +345,15 @@ class Router:
             if (intent.account or intent.object or intent.parameters
                     or any(intent.action in p.get('automations', ()) for p in packages)):
                 return {'status': 'read_contract_required'}
-            return self.engine.read_page(page, intent.area) if active() else {'status': 'inactive'}
+            if not active():
+                return {'status': 'inactive'}
+            target = self.engine.target
+            reply = self.engine.read_page(page, intent.area)
+            if reply['status'] == 'verified':
+                status = self._read_status(active, target, page, packages)
+                if status != 'verified':
+                    return dict(route='dom', status=status)
+            return reply
         if not flows and intent.effect in ('draft', 'submit') and not ('account' in control and 'target' in control):
             return {'status': 'unverified_scope'}
         if control or not flows:
@@ -582,6 +590,15 @@ class Router:
                                       variants=[v for n, v in sequence], generation=generation)
         return dict(result, status=status)
 
+    def _read_status(self, active, target, page, packages):
+        # A read may finish after a tab switch, including during the final page probe.
+        if not active() or self.engine.target != target:
+            return 'inactive'
+        observed = self.page()
+        if not active() or self.engine.target != target or self._packages(page) != packages:
+            return 'inactive'
+        return 'verified' if observed == page else 'unconfirmed'
+
     def _cli(self, intent, page, packages, active):
         """General upstream capability on a real miss, never after a failed site action."""
         target = self.engine.target
@@ -615,9 +632,12 @@ class Router:
         else:
             dispatch()
             status = reply['status']
-            if status == 'dispatched' and valid():
-                if intent.effect == 'read':
-                    status = 'verified' if reply.get('output') is not None and self.page() == page else 'unconfirmed'
-                else:
-                    status = 'verified' if proof() == 'verified' else 'unconfirmed'
+            if status == 'dispatched' and intent.effect == 'read':
+                status = self._read_status(active, target, page, packages)
+                if status != 'verified':
+                    return dict(route='browser_use', status=status)
+                if reply.get('output') is None:
+                    status = 'unconfirmed'
+            elif status == 'dispatched' and valid():
+                status = 'verified' if proof() == 'verified' else 'unconfirmed'
         return dict(route='browser_use', status=status, output=reply.get('output', ''))

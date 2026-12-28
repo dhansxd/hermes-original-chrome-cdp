@@ -353,6 +353,40 @@ class Cases(unittest.TestCase):
         self.assertEqual(router.run(intent), dict(route='browser_use', status='verified', output='Public report'))
         engine.upstream.assert_called_once_with(self.page, intent.cli)
 
+    def test_late_public_read_keeps_no_output_after_context_changes(self):
+        for cli in (None, {'helper': 'page_info'}):
+            for change in ('target', 'document', 'cancel', 'during_check'):
+                with self.subTest(cli=cli, change=change):
+                    engine = Mock(target='tab')
+                    engine.ui.return_value = dict(status='page', page=self.page)
+                    router = Router(Identity(self.home, 'chat', 'read', 'local', 'Default'), engine)
+                    intent = Intent(self.origin, 'article', 'Content', 'ready', effect='read', cli=cli)
+                    active = True
+
+                    def delayed(*args):
+                        nonlocal active
+                        if change == 'target':
+                            engine.target = 'other'
+                        elif change == 'document':
+                            engine.ui.return_value = dict(status='page', page=dict(self.page, document='next'))
+                        elif change == 'cancel':
+                            active = False
+                        else:
+                            def observed(spec):
+                                engine.target = 'other'
+                                return dict(status='page', page=self.page)
+                            engine.ui.side_effect = observed
+                        if cli:
+                            return dict(status='dispatched', output='late result')
+                        return dict(status='verified', content='late result', route='dom')
+
+                    read = engine.upstream if cli else engine.read_page
+                    read.side_effect = delayed
+                    result = router.run(intent, active=lambda: active)
+                    read.assert_called_once()
+                    self.assertNotIn('late result', str(result))
+                    self.assertEqual(result['status'], 'unconfirmed' if change == 'document' else 'inactive')
+
     def test_cli_read_not_replaced_by_learned_navigation_with_same_name(self):
         self.catalog.record(self.origin, self.variant, 'report', self.locator, '0', 0)
         engine = Mock(target='tab')
@@ -485,6 +519,7 @@ class Cases(unittest.TestCase):
             dict(status='page', page=self.page), dict(status='ready'),
             dict(status='matched', locator=self.locator), dict(status='dispatched'),
             dict(status='verified', landing=address), dict(status='page', page=self.page),
+            dict(status='page', page=self.page),
         ]
         result = router.run(Intent(self.origin, 'reports', 'Reports', 'Latest report', role='link'))
         self.assertEqual(result['status'], 'verified')
