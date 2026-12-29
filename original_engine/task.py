@@ -70,6 +70,7 @@ class Task:
         self.observation_end = None
         self.observation_signal = None
         self._expired_public_wait = None
+        self._awaiting_controls = None
         self._private_binding = None
         self.engine.dispatch = self._dispatch
 
@@ -83,9 +84,10 @@ class Task:
                 raise DispatchRefused('task_' + phase)
             yield
 
-    def _uncertain(self):
+    def _uncertain(self, *, awaiting_controls=None):
         with self._state:
             self._expired_public_wait = None
+            self._awaiting_controls = awaiting_controls
             if self._phase == 'paused':
                 if self._prior == 'active':
                     self._prior = 'unconfirmed'
@@ -579,6 +581,14 @@ class Task:
                     raise EngineError('origin_changed')
                 label = request.label if request.action == 'read_controls' else None
                 result = self.router.read_public(page, self.router._packages(page), current, request.area, label)
+                # A guessed heading may never appear. A fresh control list lets the
+                # agent continue, without certifying or repeating the earlier click.
+                if request.action == 'read_controls' and result['status'] == 'verified':
+                    with self._state:
+                        if (self._phase == 'unconfirmed' and self._awaiting_controls
+                                and self._awaiting_controls == self.engine.target):
+                            self._phase = 'active'
+                            self._awaiting_controls = None
                 return dict(success=result['status'] == 'verified', executor='independent',
                             previous='unconfirmed', **result)
         if action in ('act', 'capabilities', 'catalog'):
@@ -647,7 +657,7 @@ class Task:
                     raise EngineError('invalid_catalog_operation')
                 if result.get('status') == 'unconfirmed' or (
                         result.get('status') == 'held' and self.router.outstanding is not None):
-                    self._uncertain()
+                    self._uncertain(awaiting_controls=self.engine.target if result.get('dispatched') else None)
                 return dict(
                     success=result['status'] in ('verified', 'updated', 'exported', 'available'),
                     executor='independent',

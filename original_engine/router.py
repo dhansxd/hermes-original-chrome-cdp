@@ -114,10 +114,12 @@ class Router:
         self.dialog_preferences = {}
         self.decisions = Decisions(identity)
         self._sequence = {}
+        self._unconfirmed_press = {}
         self.outstanding = None
         self.last_landing = None
 
     def opened(self, target):
+        self._unconfirmed_press.pop(target, None)
         # Explicit URL navigation is not a replayable control in a recipe.
         for _, tabs in self._sequence.values():
             tabs.pop(target, None)
@@ -481,6 +483,15 @@ class Router:
                 outcome = 'evidence_mismatch'
             return dict(result, status=outcome)
 
+        target = self.engine.target
+        public = intent.effect == 'navigate' and not (flows or control or intent.frame or expected)
+        press = (site, page['document'], page['path'], intent.area, intent.role, intent.label)
+        if public and self._unconfirmed_press.get(target) == press:
+            # Renaming a request is not permission to repeat a click.
+            status = proof()['status']
+            if status == 'verified':
+                del self._unconfirmed_press[target]
+            return dict(result, status='already_dispatched' if status == 'ready' else status)
         if candidate:
             # Only a local, package-free navigation can have a candidate. Its
             # proof and resolution run inside the guarded act, not as two reads.
@@ -499,7 +510,6 @@ class Router:
 
         dispatched = False
         last = None
-        target = self.engine.target
 
         def act():
             nonlocal dispatched, last
@@ -637,11 +647,16 @@ class Router:
                     return dict(result, status=state)
                 act()
             status = inspect() if dispatched else last
+            if dispatched:
+                self._unconfirmed_press.pop(target, None)
             if dispatched and (status == 'missing_area' or (status == 'origin_changed' and 'destination' in spec)):
                 # A replaced form or a redirect is not a receipt or permission to click again.
                 result['dispatched'] = True
             if status == 'ready':
                 status = 'unconfirmed'
+                if dispatched and public:
+                    self._unconfirmed_press[target] = press
+                    result['dispatched'] = True
                 # A menu can show a different caption or role. Report only
                 # matching controls, never count a partial match as a receipt.
                 if (dispatched and intent.expect_role and not (flows or control or intent.frame)

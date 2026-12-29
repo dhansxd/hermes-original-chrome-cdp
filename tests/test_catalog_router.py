@@ -432,6 +432,44 @@ class Cases(unittest.TestCase):
             self.assertFalse(focused)
             self.assertEqual(engine.relay.temporary_focus.call_count, int(hidden))
 
+    def test_fresh_controls_allow_a_different_click_not_a_replay(self):
+        relay = Mock(dialog_sessions=set())
+        relay._inventory.return_value = [dict(type='page', targetId='tab')]
+        task = Task(Identity(self.home, 'chat', 'work', 'local', 'Default'), sys.executable, relay,
+                    clock=iter([0, 2, 3]).__next__)
+        engine = task.engine
+        engine.proc, engine.target = Mock(), 'tab'
+        engine.surface.check = Mock(return_value=None)
+        presses = []
+
+        def ui(spec):
+            if spec['mode'] == 'page':
+                return dict(status='page', page=self.page)
+            if spec['mode'] == 'controls':
+                return dict(status='verified', content=[dict(role='button', label='Next')])
+            if spec['mode'] == 'proof':
+                return dict(status='verified' if 'Next' in presses else 'ready')
+            if spec['mode'] == 'resolve':
+                return dict(status='matched', locator=self.locator)
+            self.assertEqual(spec['mode'], 'act')
+            presses.append(spec['label'])
+            return dict(status='dispatched')
+
+        engine.ui = ui
+        first = dict(origin=self.origin, action='open', label='Options', expect='Options menu')
+        result = task.perform('act', intent=first)
+        self.assertFalse(result['success'])
+        self.assertEqual(result['status'], 'unconfirmed')
+        self.assertEqual(task.phase, 'unconfirmed')
+        controls = task.perform('act', intent=dict(origin=self.origin, action='read_controls', effect='read'))
+        self.assertEqual(controls['previous'], 'unconfirmed')
+        self.assertEqual(task.phase, 'active')
+        self.assertFalse(self.catalog.list(self.origin))
+        retry = task.perform('act', intent=dict(first, action='click'))
+        self.assertEqual(retry['status'], 'already_dispatched')
+        self.assertTrue(task.perform('act', intent=dict(first, label='Next', expect='Done'))['success'])
+        self.assertEqual(presses, ['Options', 'Next'])
+
     def test_missing_control_receipt_shows_current_matches_without_confirming_or_repeating(self):
         engine = Mock(target='tab')
         intent = Intent(self.origin, 'open', 'Open', 'Reports', expect_role='link')
