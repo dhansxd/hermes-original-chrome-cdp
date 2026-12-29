@@ -57,7 +57,7 @@ class Task:
         self._handoff = None
         self._handback = None
         self._tabs = set()
-        self._selected_popup = None
+        self._popup_chain = []
         self._origins = {}
         self._navigation = {}
         self._link_proofs = {}
@@ -651,11 +651,11 @@ class Task:
                         raise EngineError('task_cancelled')
             if action == 'inspect':
                 relay = self.engine.relay
-                # After targetDestroyed, the old popup has no window to inspect.
-                # Only an explicit inspection of its owned opener can rebind it.
-                # Keep the same surface guard and never infer a site outcome.
-                returning = (target is not None and self._selected_popup == (previous, target)
-                             and previous not in relay.owned_pages and target in relay.owned_pages
+                # Several popups may close together. Only an explicit inspection of
+                # the nearest surviving owned opener can rebind the lost selection.
+                returning = (target is not None and len(self._popup_chain) > 1 and self._popup_chain[0] == previous
+                             and previous not in relay.owned_pages
+                             and target == next((t for t in self._popup_chain if t in relay.owned_pages), None)
                              and not relay.private_phase and not relay.private_residue
                              and not self._handback and not self.pending and self.phase == 'active'
                              and not self.router.outstanding and not self.router.decisions.pending)
@@ -669,10 +669,12 @@ class Task:
                     raise
                 children = getattr(relay, 'children', None)
                 children = children.copy() if isinstance(children, dict) else {}
-                selected = result['target']
-                self._selected_popup = (selected, children[selected]) if selected in children else None
                 if children:
                     result['child_targets'] = list(children)
+                chain = [result['target']]
+                while chain[-1] in children:
+                    chain.append(children.pop(chain[-1]))
+                self._popup_chain = chain
                 if self.router.decisions.pending:
                     result['state']['interruption'] = 'dialog_outcome_pending'
             else:

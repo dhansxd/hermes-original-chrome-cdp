@@ -276,6 +276,36 @@ class TabSelection(unittest.TestCase):
         self.engine.surface.check.assert_called_once_with('active')
         self.assertEqual(self.engine._fixed_call.call_count, 2)
 
+    def test_nested_popups_close_before_inspection_of_the_original_tab(self):
+        self.task._tabs = {'active', 'own'}
+        relay = self.engine.relay
+        relay.private_phase = relay.private_residue = False
+        relay.children = {'first': 'active', 'last': 'first'}
+        relay.owned_pages = self.task._tabs | relay.children.keys()
+        relay._inventory.side_effect = lambda: [dict(type='page', targetId=t) for t in relay.owned_pages]
+        self.engine.surface.check = Mock(side_effect=lambda t: None if t in relay.owned_pages
+                                         else 'native_surface_unverified')
+
+        def select(request, target, new):
+            self.engine.target = target
+            return dict(target=target, state={})
+
+        self.engine._fixed_call.side_effect = select
+        with unittest.mock.patch('original_engine.harness.NativeSurface') as surface:
+            surface.return_value.check.return_value = None
+            self.task.perform('inspect', target='last')
+            relay.owned_pages.remove('last')
+            del relay.children['last']
+            with self.assertRaisesRegex(EngineError, 'native_surface_unverified'):
+                self.task.perform('inspect', target='active')  # first is still open
+            relay.owned_pages.remove('first')
+            relay.children.clear()
+            with self.assertRaisesRegex(EngineError, 'native_surface_unverified'):
+                self.task.perform('inspect', target='own')
+            result = self.task.perform('inspect', target='active')
+        self.assertEqual(result['target'], 'active')
+        self.assertEqual(self.engine._fixed_call.call_count, 2)
+
     def test_owned_popup_is_actionable_in_the_opening_turn_not_behind_it(self):
         self.task._tabs = {'active', 'own'}
         relay = self.engine.relay
