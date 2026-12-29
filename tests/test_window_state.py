@@ -356,6 +356,28 @@ class WindowState(unittest.TestCase):
             client.close.assert_called_once_with()
         self.assertFalse(wire.pending)
 
+    def test_committed_compaction_keeps_the_gateway_alias_without_a_hook_session_key(self):
+        from gateway.session_context import clear_session_vars, set_session_vars
+        from plugin import ChromeProvider
+
+        provider = ChromeProvider()
+        self.addCleanup(provider.unload)
+        provider.windows = self.book
+        self.relay.channel = 'retained'
+        self.book.checkpoint(self.relay, keep=True, release=True, progress='inspect')
+        tokens = set_session_vars(session_id='session', session_key='chat')
+        try:
+            # Main sends the old and new IDs, not session_key, in post_compaction.
+            provider.compacted(session_id='next', old_session_id='session', kind='summarize')
+        finally:
+            clear_session_vars(tokens)
+        name, row = self.book.lookup(owner=('next-task', 'next', 'chat'), alias='reading')
+        self.assertEqual(name, 'first')
+        self.assertEqual((row['target'], row['writer'], row['channel']), ('agent', None, 'retained'))
+        self.assertIsNone(self.book.lookup(owner=self.owner, alias='reading')[0])
+        self.assertIsNone(self.book.lookup(owner=('other', 'next', 'different'), alias='reading')[0])
+        self.wire.call.assert_called_once()
+
     def test_park_relinquishes_writer_not_wire_and_disconnect_is_explicit(self):
         self.relay.channel = 'retained'
         self.book.discard(self.relay)

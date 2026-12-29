@@ -1071,7 +1071,13 @@ class ChromeProvider(BrowserProvider):
                     or any(c.owner[1] == new for c in self.profile_choices.values())):
                 return
             if self.windows:
-                self.windows.rotate(old, new, kwargs.get('session_key') or old)
+                from gateway.session_context import get_session_env
+
+                # Main's post_compaction supplies IDs, not the stable gateway route.
+                route = kwargs.get('session_key')
+                if not route and get_session_env('HERMES_SESSION_ID', '') in (old, new):
+                    route = get_session_env('HERMES_SESSION_KEY', '')
+                self.windows.rotate(old, new, old if not route or route == new else route)
             for choice in self.profile_choices.values():
                 task_id, conversation, route = choice.owner
                 name = choice.browser_name
