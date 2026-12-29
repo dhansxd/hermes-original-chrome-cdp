@@ -359,6 +359,13 @@ class TabSelection(unittest.TestCase):
             surface.return_value.check.return_value = None
             self.task.perform('inspect', target='child')
             self.assertTrue(self.task.popup())
+            self.task.router.capabilities = Mock(return_value=dict(status='available'))
+            self.assertTrue(self.task.perform('capabilities', target='child')['success'])
+            for target in ('active', 'own', 'unknown'):
+                with self.assertRaisesRegex(EngineError, '^target_lost$'):
+                    self.task.perform('capabilities', target=target)
+            self.task.router.capabilities.assert_called_once_with()
+            self.assertEqual(self.engine.target, 'child')
             self.assertTrue(self.task.perform('act', intent=intent)['success'])
             self.assertEqual(self.task._tabs, {'active', 'own'})
             pages.append(dict(type='page', targetId='second', openerId='active'))

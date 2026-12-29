@@ -70,6 +70,13 @@ class EnvelopeTests(unittest.TestCase):
         ):
             self.assertEqual(action_error(args), 'invalid_browser_arguments')
 
+    def test_capabilities_accepts_an_optional_current_tab_id(self):
+        request = dict(action='capabilities', target='child')
+        self.assertIsNone(action_error(request))
+        self.assertFalse(can_start_task(request))
+        for target in (' ', 5, None):
+            self.assertEqual(action_error(dict(request, target=target)), 'invalid_browser_arguments')
+
     def test_invalid_requests_never_allocate_or_echo(self):
         ctx = Mock()
         ctx.get_config.return_value = 'independent'

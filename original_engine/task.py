@@ -571,8 +571,10 @@ class Task:
             # bind it like inspect, but only inspect acknowledges a prior handback.
             listing = action == 'capabilities'
             with self.writer(read=listing, inspect_target=None if listing else ...):
-                if self.engine.target is None or url is not None or target is not None:
+                if self.engine.target is None or url is not None or (target is not None and not listing):
                     raise EngineError('open_site_first')
+                if target is not None and target != self.engine.target:
+                    raise SelectionRejected('target_lost')
                 self.guard(selected_child=action in ('act', 'capabilities'))
                 if self.engine.proc is None:
                     self.engine.__enter__()

@@ -64,7 +64,8 @@ PROMPT = (
     'action=list_windows lalu pakai ID session hasilnya untuk original_chrome action=inspect saat melanjutkan '
     'atau chrome_profiles action=close_window bila diminta menutup. '
     'Untuk halaman yang sudah terbuka gunakan inspect, lalu capabilities. Katalog tab aktif cukup '
-    '{"action":"capabilities"}; jika sesi bernama, tambahkan session yang sama. Automations adalah deklarasi; '
+    '{"action":"capabilities"}; target opsional untuk memastikan tab yang sama, bukan berpindah tab. '
+    'Jika sesi bernama, tambahkan session yang sama. Automations adalah deklarasi; '
     'cocokkan interactive_effects sebelum menjalankan otomasi. Gunakan otomasi atau kontrol yang cocok langsung. '
     'Untuk melihat tombol dan tautan publik yang tampak, gunakan act dengan intent.action=read_controls, '
     'effect=read dan origin. Tambahkan label untuk menyaring nama. Untuk klik navigasi lewat act, isi intent '
@@ -292,7 +293,7 @@ def action_error(args):
         expected = str if field == 'url' else dict
         if not isinstance(args.get(field), expected) or not args[field]:
             return 'invalid_browser_arguments'
-    if action == 'inspect':
+    if action in ('inspect', 'capabilities'):
         allowed.add('target')
     if action == 'passkey_prompt':
         allowed.update(('target', 'trigger'))
@@ -708,7 +709,9 @@ def register_independent(ctx, provider, *, mode=None):
                 return json.dumps(
                     task.captcha_status(args['target'], wait_for_change=args.get('wait_for_change', False))
                 )
-            recovered = task.recover_page(args.get('target')) if provider.windows and choice.device == 'local' else None
+            # Only inspect can request recovery of a different tab.
+            selected = args.get('target') if args['action'] == 'inspect' else None
+            recovered = task.recover_page(selected) if provider.windows and choice.device == 'local' else None
             if recovered and recovered['window_replaced']:
                 with provider.lock:
                     choice.requested_target = choice.kept_title = None
