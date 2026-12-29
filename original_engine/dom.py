@@ -203,12 +203,12 @@ DOM = with_surfaces(r"""(spec => {
     if (areas.length!==1) return status(areas.length?'ambiguous_area':'missing_area');
     root=areas[0];
   }
-  if(spec.mode==='read'){
+  function publicText(container){
     // Rendered public text only. Do not read form values, editable content,
     // resource URLs, scripts, attributes or browser storage.
     // Follow rendered children in order, including open components. A slotted
     // caption belongs at its slot, not a second time under the component host.
-    const parts=[], todo=[root];
+    const parts=[], todo=[container];
     while(todo.length){
       const node=todo.pop();
       if(node.nodeType!==Node.TEXT_NODE){
@@ -222,7 +222,10 @@ DOM = with_surfaces(r"""(spec => {
       const text=node.textContent.trim().replace(/\s+/g,' ');
       if(text)parts.push(text);
     }
-    const content=parts.join('\n');
+    return parts;
+  }
+  if(spec.mode==='read'){
+    const content=publicText(root).join('\n');
     return {status:content?'verified':'empty',content};
   }
   function available(selector){
@@ -234,9 +237,16 @@ DOM = with_surfaces(r"""(spec => {
   }
   const links='a[href],[role=link]', buttons='button,[role=button]';
   const publicControl=n=>!layers.inside(n,'form,[contenteditable],[role=textbox]')&&exposed(n,layers);
+  // A decorative icon can contribute its ligature to innerText. Use the
+  // same rendered caption for finding, pressing and verifying the control.
+  function controlName(n){
+    if(n.hasAttribute('aria-label')||n.hasAttribute('aria-labelledby')||!n.querySelector('[aria-hidden=true]'))
+      return name(n);
+    return publicText(n).join(' ')||name(n);
+  }
   function results(){
     if(spec.expect_role)
-      return available(spec.expect_role==='link'?links:buttons).filter(n=>name(n)===spec.expect&&publicControl(n));
+      return available(spec.expect_role==='link'?links:buttons).filter(n=>controlName(n)===spec.expect&&publicControl(n));
     return available('h1,h2,h3,h4,h5,h6,[role=heading],[role=status]').filter(n=>name(n)===spec.expect);
   }
   // A local navigation already has a structural locator. Check for an existing
@@ -256,7 +266,7 @@ DOM = with_surfaces(r"""(spec => {
     const query=spec.label.toLowerCase(), content=[];
     for(const n of available(links+','+buttons)){
       if(!publicControl(n))continue;
-      const label=name(n);
+      const label=controlName(n);
       if(label.toLowerCase().includes(query))
         content.push({role:n.matches(links)?'link':'button',label});
     }
@@ -264,7 +274,7 @@ DOM = with_surfaces(r"""(spec => {
   }
   const role = spec.role === 'link' ? links : buttons;
   function matchesLabel(n){
-    if(name(n)===spec.label)return true;
+    if(name(n)===spec.label || (spec.effect==='navigate'&&controlName(n)===spec.label))return true;
     // A decorative icon can contribute its ligature to innerText but not
     // to the button's name. Only accept a direct caption next to such icons.
     if(spec.role!=='button'||spec.effect!=='navigate'||n.hasAttribute('aria-label')||
