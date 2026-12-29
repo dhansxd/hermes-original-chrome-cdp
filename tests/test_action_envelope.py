@@ -173,12 +173,21 @@ class EnvelopeTests(unittest.TestCase):
     def test_chrome_pages_follow_browser_policy(self):
         provider = ChromeProvider()
         self.addCleanup(provider.unload)
-        for url in ('chrome://settings/manageProfile', 'chrome://extensions/', 'chrome-extension://' + 'a'*32 + '/'):
+        for url in ('file:///tmp/page', 'about:blank', 'chrome://settings/manageProfile',
+                    'chrome://extensions/', 'chrome-extension://' + 'a'*32 + '/'):
             provider.check_navigation = Mock(return_value=dict(url=url, error=None))
             self.assertIsNone(admission_error(dict(action='open', url=url), provider))
             provider.check_navigation.assert_called_once_with(url)
             provider.check_navigation.return_value = dict(url=None, error='blocked')
             self.assertEqual(admission_error(dict(action='new_tab', url=url), provider), 'host_url_refused')
+
+    def test_only_destructive_catalog_changes_need_plugin_approval(self):
+        from plugin import approve_browser_step
+        for cli in (dict(helper='js'), dict(helper='cdp'), dict(code='print(list_tabs())')):
+            self.assertIsNone(approve_browser_step(TOOL, dict(action='act', intent=dict(cli=cli))))
+        for operation in ('disable', 'forget'):
+            reply = approve_browser_step(TOOL, dict(action='catalog', catalog=dict(operation=operation)))
+            self.assertEqual(reply['action'], 'approve')
 
     def test_dispatch_does_not_reuse_an_earlier_url_decision(self):
         ctx = Mock()

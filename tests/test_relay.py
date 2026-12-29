@@ -563,6 +563,18 @@ class RelayTests(unittest.TestCase):
         self.assertNotIn('Target.activateTarget', forwarded)
         self.assertNotIn('Page.bringToFront', forwarded)
 
+    def test_independent_activation_reaches_chrome_for_owned_tabs_only(self):
+        self.session.independent = True
+        self.assertEqual(self.command('Target.activateTarget', {'targetId': 'owned'}), {'native': True})
+        self.assertEqual(self.command('Page.bringToFront', sid='page-sid'), {'native': True})
+        with self.assertRaises(RuntimeError):
+            self.command('Target.activateTarget', {'targetId': 'manual'})
+        with self.assertRaises(RuntimeError):
+            self.command('Page.bringToFront', sid='other')
+        forwarded = [c.args[0] for c in self.wire.call.call_args_list]
+        self.assertEqual(forwarded.count('Target.activateTarget'), 1)
+        self.assertEqual(forwarded.count('Page.bringToFront'), 1)
+
     def test_temporary_focus_only_accepts_a_task_owned_tab(self):
         with patch.dict(os.environ, BU_CDP_WS=self.session.url):
             with self.assertRaisesRegex(relay.CDPError, 'does not belong'):

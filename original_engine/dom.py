@@ -66,7 +66,7 @@ DOM = with_surfaces(r"""(spec => {
     return lines.length>0&&lines.every(r=>exposed(node,layers,r));
   }
   const query=(document,location,performance,innerWidth,checked=null)=>{
-  const page = {origin:location.origin,path:location.pathname,document:String(performance.timeOrigin),
+  const page = {origin:location.protocol==='about:'?'about:':location.origin,path:location.pathname,document:String(performance.timeOrigin),
                 language:document.documentElement.lang.slice(0,24),layout:innerWidth<720?'compact':'wide',
                 frame:title?'same:'+title:'main'};
   if(title) page.parent=top.location.pathname;

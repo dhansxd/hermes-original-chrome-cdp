@@ -4,7 +4,6 @@ import json
 import os
 import re
 import secrets
-import socket
 import subprocess
 import tempfile
 import threading
@@ -21,6 +20,10 @@ def chrome_page(url):
     return bool(re.fullmatch(r'(?:chrome://[a-z0-9-]+|chrome-extension://[a-p]{32})(?:[/?#][^\s\\]*)?', url))
 
 
+def local_page(url):
+    return chrome_page(url) or url.startswith(('file:///', 'about:'))
+
+
 class EngineError(RuntimeError):
     """Errors crossing the adapter carry a status only, never page or process output."""
 
@@ -33,7 +36,7 @@ class DispatchRefused(EngineError):
     """A hold won the race with the first IPC write. The payload was never sent."""
 
 
-def _environment(root, endpoint, owner):
+def _environment(root, endpoint, owner, workspace=None):
     if not re.fullmatch(r'ws://127\.0\.0\.1:[0-9]{1,5}/devtools/browser/[A-Za-z0-9_-]{32,64}', endpoint):
         raise EngineError('invalid_task_relay')
     return dict(
@@ -49,15 +52,15 @@ def _environment(root, endpoint, owner):
         BH_HOME=str(root),
         BH_RUNTIME_DIR=str(root),
         BH_TMP_DIR=str(root),
-        BH_AGENT_WORKSPACE=str(root),
+        BH_AGENT_WORKSPACE=str(workspace or root),
         BH_REQUIRE_EXISTING_DAEMON='1',
-        BH_RECORD='0',
         BH_UPDATE_CHECK='0',
         BH_TELEMETRY='0',
-        BH_TAB_MARKER='0',
+        BH_TAB_MARKER=os.environ.get('BH_TAB_MARKER', '0'),
         ANONYMIZED_TELEMETRY='false',
         DO_NOT_TRACK='1',
         NO_PROXY='127.0.0.1,localhost',
+        **{k: os.environ[k] for k in ('BH_RECORD', 'BH_DOMAIN_SKILLS') if k in os.environ},
     )
 
 
@@ -66,11 +69,12 @@ class BrowserUse:
 
     _entry = 'from browser_use.cli import main; raise SystemExit(main())'
 
-    def __init__(self, python, relay, *, timeout=30, dialog_wait=600):
+    def __init__(self, python, relay, *, workspace=None, timeout=30, dialog_wait=600):
         self.python = Path(python)
         if not self.python.is_absolute() or not self.python.is_file():
             raise EngineError('engine_not_installed')
         self.relay = relay
+        self.workspace = workspace
         self.surface = NativeSurface(relay)
         self.dispatch = nullcontext
         self.timeout = timeout
@@ -81,13 +85,13 @@ class BrowserUse:
         self._client = None
         self.fixed = None
         self.proc = None
-        self._transport = None
         self._tmp = None
         self.name = 'oc-' + secrets.token_hex(10)
         self.target = None
 
     def replacement(self, target):
-        fresh = type(self)(self.python, self.relay, timeout=self.timeout, dialog_wait=self.dialog_wait)
+        fresh = type(self)(self.python, self.relay, workspace=self.workspace,
+                           timeout=self.timeout, dialog_wait=self.dialog_wait)
         fresh.target = target
         fresh.surface = self.surface
         fresh.dispatch = self.dispatch
@@ -107,56 +111,31 @@ class BrowserUse:
             self._tmp = tempfile.TemporaryDirectory(prefix='oc-', dir='/tmp')
             self.root = Path(self._tmp.name).resolve()
             try:
-                self.env = _environment(self.root, self.relay.url, self.name)
+                if self.workspace:
+                    self.workspace.mkdir(mode=0o700, parents=True, exist_ok=True)
+                self.env = _environment(self.root, self.relay.url, self.name, self.workspace)
                 # Only the initial CLI process may start its own transport. The explicit
                 # WebSocket selects CDP; all later CLI invocations require this daemon.
                 boot = ("import os; os.environ['BH_OWNER_PID']=str(os.getpid()); "
                         "os.environ.pop('BH_REQUIRE_EXISTING_DAEMON'); " + self._entry)
                 self.fixed = FixedClient([self.python, '-I', '-B', '-c', boot], self.root, self.env)
                 self.proc = self.fixed.process
-                until = time.monotonic() + self.timeout
-                while not self._owns_socket():
-                    if self.aborted.is_set() or self.proc.poll() is not None or time.monotonic() >= until:
-                        raise EngineError('engine_not_ready')
-                    time.sleep(0.03)
+                try:
+                    ready = self.fixed.wait_ready(self.timeout)
+                except OSError:
+                    ready = False
+                if not ready or self.aborted.is_set() or self.proc.poll() is not None:
+                    raise EngineError('engine_not_ready')
                 return self
             except BaseException:
                 self.close()
                 raise
-
-    def _owns_socket(self):
-        if self.proc.poll() is not None:
-            return False
-        try:
-            with socket.socket(socket.AF_UNIX) as channel:
-                channel.settimeout(0.5)
-                channel.connect(str(self.root / f'bu-{self.name}.sock'))
-                channel.sendall((json.dumps(dict(meta='ping', owner=self.name)) + '\n').encode())
-                with channel.makefile('rb') as msg:
-                    reply = json.loads(msg.readline(8192))
-            pid = reply.get('pid')
-            if (reply.get('pong') is not True or type(pid) is not int or pid <= 1
-                    or reply.get('browser_kind') != 'cdp' or reply.get('active')):
-                return False
-            if self._transport is None:
-                import psutil
-                try:
-                    child = psutil.Process(pid)
-                    if child.ppid() != self.proc.pid:
-                        return False
-                    self._transport = child
-                except psutil.Error:
-                    return False
-            return self._transport.pid == pid and self._transport.is_running()
-        except (OSError, ValueError, AttributeError):
-            return False
 
     def _check(self, target, *, selecting=False):
         # A detached task may still validate its owned target after a private step.
         if (
             self.aborted.is_set()
             or (self.fixed is not None and self.fixed.process.poll() is not None)
-            or (self.proc is not None and not self._owns_socket())
         ):
             raise EngineError('engine_lost')
         if self.relay.closed or self.relay.disconnected:
@@ -166,11 +145,13 @@ class BrowserUse:
             pages = self.relay._inventory()
         except Exception:
             raise EngineError('relay_lost') from None
-        if not any(page['targetId'] == target and page['type'] == 'page' for page in pages):
-            if selecting and any(p['type'] == 'page' and p['targetId'] == self.target for p in pages):
+        live = {p['targetId'] for p in pages if p['type'] == 'page'}
+        if target not in live:
+            if selecting and self.target in live:
                 # Same public refusal for missing and out-of-scope IDs. No fallback to another tab.
                 raise SelectionRejected('target_lost')
             raise EngineError('target_lost')
+        return live
 
     def resumable(self, target, *, reconnect=None):
         """Require a live browser task queue, not just a matching ID in the inventory."""
@@ -195,7 +176,7 @@ class BrowserUse:
 
                 before = frame()
                 if before.get('unreachableUrl') or not (
-                    before['url'].startswith(('https://', 'http://')) or chrome_page(before['url'])
+                    before['url'].startswith(('https://', 'http://')) or local_page(before['url'])
                 ):
                     return False
                 world = wire.call(
@@ -219,7 +200,8 @@ class BrowserUse:
                         'Runtime.evaluate',
                         dict(expression="""new Promise(done=>setTimeout(()=>done(
                         document.readyState==='complete' && !document.prerendering &&
-                        self===top && location.origin!=='null' && (document.wasDiscarded?'discarded':true)
+                        self===top && (location.origin!=='null'||location.protocol==='about:') &&
+                        (document.wasDiscarded?'discarded':true)
                     ),0))""",
                              contextId=world['executionContextId'], returnByValue=True, awaitPromise=True),
                         sid, timeout=1.8)
@@ -330,7 +312,7 @@ class BrowserUse:
         return reply
 
     def _call(self, operation, *, target=None, **params):
-        # Only internal verbs. No Python or JS supplied by the host/user.
+        # Only the one-shot CLI receives user scripts, not the persistent worker.
         with self.lock:
             if self.proc is None:
                 raise EngineError('engine_lost')
@@ -339,7 +321,7 @@ class BrowserUse:
                 # command timeout and incorrectly poison the only writer.
                 raise EngineError('dialog_pending')
             target = target or self.target
-            self._check(target, selecting=operation == 'inspect' and target != self.target)
+            before = self._check(target, selecting=operation == 'inspect' and target != self.target)
             spec = params.get('spec') or {}
             if operation != 'ui' or spec.get('mode') in ('act', 'proof', 'dialog') or spec.get('press'):
                 # Guard again at dispatch: the browser may have opened a native
@@ -401,16 +383,29 @@ class BrowserUse:
                     raise ValueError
             except (ValueError, IndexError):
                 raise EngineError('invalid_engine_reply') from None
+            state = result['state']
+            call = params.get('call', {})
+            closed = None
+            if call.get('helper') == 'close_tab' and state.get('status') == 'dispatched':
+                args = call.get('args', [])
+                requested = args[0] if args else call.get('kwargs', {}).get('target')
+                if isinstance(requested, dict):
+                    requested = requested.get('targetId') or requested.get('target_id')
+                if state.get('output') == (requested or target) and state['output'] in before:
+                    closed = state['output']
             try:
-                self._check(result['target'])
+                live = self._check(result['target'])
             except EngineError as exc:
-                # Only close_tab expects the selected target to disappear.
-                if not (str(exc) == 'target_lost' and operation == 'cli'
-                        and params['call']['helper'] == 'close_tab' and result['target'] == target
-                        and result.get('state') == dict(status='dispatched', output=target)
-                        and target not in self.relay.owned_pages):
+                if str(exc) != 'target_lost' or closed != result['target']:
                     raise
-                result['state']['status'] = 'tab_closed'
+                live = set()
+            if 'code' in call:
+                # A script can create more than one tab. Only claim tabs attached by the CLI.
+                state['opened'] = list((live - before).intersection(state.pop('attached', ())))
+            if closed and closed not in live:
+                state['status'] = 'tab_closed'
+            elif call.get('helper') == 'close_tab' and state.get('status') == 'dispatched':
+                state['status'] = 'unconfirmed'
             self.target = result['target']
             return result
 
@@ -422,8 +417,7 @@ class BrowserUse:
             raise EngineError('invalid_navigation')
         parsed = urlsplit(url)
         if (
-            (parsed.scheme not in ('http', 'https') and not chrome_page(url))
-            or not parsed.hostname
+            (not local_page(url) and (parsed.scheme not in ('http', 'https') or not parsed.hostname))
             or parsed.username is not None
             or any(ord(ch) <= 32 or ch == '\\' for ch in url)
         ):
@@ -464,19 +458,7 @@ class BrowserUse:
             if self.fixed is not None:
                 self.fixed.close()
                 self.fixed = None
-            if self._transport is not None:
-                import psutil
-                try:
-                    # Verified CLI child only. Never signal a PID read from a file.
-                    self._transport.terminate()
-                    try:
-                        self._transport.wait(3)
-                    except psutil.TimeoutExpired:
-                        self._transport.kill()
-                        self._transport.wait(3)
-                except psutil.NoSuchProcess:
-                    pass
-                self._transport = None
+            # BH_OWNER_PID binds transport lifetime to that CLI, including on crash.
             if self._tmp:
                 self._tmp.cleanup()
                 self._tmp = None
@@ -492,19 +474,33 @@ _CLIENT = (
     ACTIONS
     + """
 if request['operation']=='cli':
-    # Use the public functions provided by this CLI version. The request is
-    # JSON data, never Python source, an import path or a model-built script.
     target=request['target']
     switch_tab(target)
     if current_tab()['targetId'] != target:
         raise RuntimeError('wrong task')
     # The page may have changed while this CLI process started, even without a navigation.
     preflight=request.get('preflight')
-    check=js(_OC_QUERY + '(' + json.dumps(preflight or {'mode':'page'}) + ')')
+    check=dict(status='page',page=None)
+    if request['page'] is not None:
+        check=js(_OC_QUERY + '(' + json.dumps(preflight or {'mode':'page'}) + ')')
     if preflight and check.get('status') != 'page':
         reply=dict(target=target,state=check)
     elif check.get('status') != 'page' or check['page'] != request['page']:
         reply=dict(target=target,state={'status':'document_changed'})
+    elif 'code' in request['call']:
+        # This executes inside the upstream CLI, on its existing tab and helper namespace.
+        import contextlib, io
+        stream=io.StringIO()
+        with contextlib.redirect_stdout(stream):
+            exec(request['call']['code'], globals().copy())
+        attached=[t['targetId'] for t in list_tabs() if t['owner']=='you']
+        if attached:
+            try:
+                target=current_tab()['targetId']
+            except RuntimeError:
+                # A script may have closed the tab it switched to. Do not request a new one.
+                pass
+        reply=dict(target=target,state=dict(status='dispatched',output=stream.getvalue(),attached=attached))
     else:
         call=request['call']
         helper=globals().get(call['helper'])

@@ -7,7 +7,7 @@ from urllib.parse import urlsplit
 
 if __package__:
     from .relay import RetainedTargetLost
-    from .original_engine.harness import EngineError, chrome_page
+    from .original_engine.harness import EngineError, local_page
     from .original_engine.task import Identity, Task
     from .original_engine.cards import Cards
     from .original_engine.channels import Channels
@@ -19,7 +19,7 @@ if __package__:
     from .standalone import open_task
 else:
     from relay import RetainedTargetLost
-    from original_engine.harness import EngineError, chrome_page
+    from original_engine.harness import EngineError, local_page
     from original_engine.task import Identity, Task
     from original_engine.cards import Cards
     from original_engine.channels import Channels
@@ -78,7 +78,9 @@ PROMPT = (
     'dan expect_role dengan link atau button. Jika menu tampil di depan, baca kontrolnya tanpa mengeklik ulang. '
     'Cek kondisi terkini, lewati langkah yang sudah selesai. Untuk membaca isi publik: act dengan intent.effect=read, '
     'expect=ready, action=read_page. Untuk kemampuan umum yang belum tercakup, gunakan intent.cli '
-    'sesuai cli_helpers dan cli_parameters di capabilities, pada tab tugas tanpa rahasia. Jangan menebak kontrol, mengulangi aksi yang belum pasti '
+    'dengan helper dan argumen atau intent.cli.code berisi Python Browser Use CLI (print hasil). '
+    'CLI tidak perlu label, prediksi hasil atau nama aksi buatan. executed berarti kode berjalan, bukan bukti hasil situs. '
+    'Gunakan tab tugas tanpa rahasia. Jangan menebak kontrol, mengulangi aksi yang belum pasti '
     'atau beralih alat saat gagal. Tangani dialog terlebih dahulu sesuai preferensi pengguna. '
     'Gunakan private_input hanya untuk kolom kosong yang diminta pada halaman HTTPS. '
     'Kolom terisi belum berarti berhasil masuk. Jangan masukkan nilai privat ke dalam argumen alat. '
@@ -120,7 +122,7 @@ SCHEMA = {
             },
             'url': {
                 'type': 'string',
-                'description': 'HTTP(S), chrome:// or chrome-extension:// address for open and new_tab.',
+                'description': 'Chrome navigation URL for open or new_tab, including browser pages and local files.',
             },
             'target': {
                 'type': 'string',
@@ -193,7 +195,7 @@ SCHEMA = {
             },
             'intent': {
                 'type': 'object',
-                'description': 'For named buttons and links use navigate with label. Omit expect when exploring, then check read_page or read_controls. An existing match skips the click. Public reads and CLI tab operations need neither field. Other CLI interactions need expect, not a label. Never supply credentials.',
+                'description': 'For named controls use origin, action and label. For Browser Use CLI, cli alone suffices. Optional expect checks an observable result. Never supply credentials.',
                 'properties': {
                     **{
                         k: {'type': 'string'}
@@ -218,13 +220,14 @@ SCHEMA = {
                     'expect_role': {'enum': ['link', 'button'], 'type': 'string', 'description': 'Only for public navigation or interaction: expect names a visible control instead of a heading or status.'},
                     'cli': {
                         'type': 'object',
-                        'description': 'Browser Use CLI helper for a missing site capability on the task tab. Supply only non-private arguments. Upload is transfer, submission is submit. Never replay uncertain actions.',
+                        'description': 'On this task tab use either code or a helper call. Supply only non-private arguments. Never replay uncertain actions.',
                         'properties': {
+                            'code': {'type': 'string', 'description': 'Python as accepted by Browser Use CLI. Helpers are preloaded. Use print for output.'},
                             'helper': {'type': 'string', 'description': 'Upstream helper name, e.g. scroll, fill_input, press_key, js, upload_file.'},
                             'args': {'type': 'array', 'items': {}},
                             'kwargs': {'type': 'object'},
                         },
-                        'required': ['helper'], 'additionalProperties': False,
+                        'additionalProperties': False,
                     },
                     'parameters': {'type': 'object', 'description': 'Requested public arguments of an installed workflow, such as file paths. Never include credentials. Do not attach files for readiness checks.'},
                     'recipe': {'type': 'string', 'description': 'Reusable recipe ID from capabilities matching the requested sequence.'},
@@ -235,7 +238,6 @@ SCHEMA = {
                         'description': 'For content or a reviewed package check use read; expect ready or verified. Draft, submit and transfer require account, object and original event ID.',
                     },
                 },
-                'required': ['origin', 'action'],
                 'additionalProperties': False,
             },
             'catalog': {
@@ -337,7 +339,7 @@ def admission_error(args, provider):
     if 'url' in args:
         try:
             # These are local browser navigations, not HTTP fetches by Hermes.
-            internal = chrome_page(args['url'])
+            internal = local_page(args['url'])
             if (internal or _loopback(args['url'])) and provider.default_device() == 'local':
                 decision = provider.check_navigation(args['url'])
                 if decision['error'] is None and decision['url'] and (
@@ -757,7 +759,8 @@ def register_independent(ctx, provider, *, mode=None):
             relay = task.engine.relay
             if provider.windows and relay.window_key and not relay.private_residue:
                 provider.windows.checkpoint(
-                    relay, target=None if result.get('status') == 'tab_closed' else task.engine.target,
+                    relay, target=None if result.get('status') == 'tab_closed' and result.get('output') == task.engine.target
+                    else task.engine.target,
                     progress=progress,
                     navigation=task.recovery_addresses() if progress != 'unconfirmed' else None,
                 )

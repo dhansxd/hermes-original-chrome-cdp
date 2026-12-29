@@ -39,6 +39,25 @@ class UpstreamArguments(unittest.TestCase):
         self.assertIn('scroll', info['cli_helpers'])
         self.assertNotIn('scroll', info['cli_parameters'])
 
+    def test_cli_program_can_combine_helpers_and_change_selection(self):
+        selected = ['first']
+        def select(tab):
+            selected[0] = tab
+        request = dict(operation='cli', target='first', page={'document': 'a'},
+                       call=dict(code="print(current_tab()['targetId'])\nswitch_tab('second')\nprint(override())"))
+        def override():
+            return selected[0]
+        override.__module__ = 'another_cli_module'
+        worker = dict(json=json, request=request, override=override, switch_tab=select,
+                      list_tabs=lambda: [dict(targetId='second', owner='you')],
+                      current_tab=lambda: {'targetId': selected[0]},
+                      js=lambda _: dict(status='page', page=request['page']))
+        with unittest.mock.patch('sys.stdout'):
+            exec(_CLIENT, worker)
+        self.assertIn('override', worker['_oc_helper_info']()['cli_helpers'])
+        self.assertEqual(worker['reply'], dict(target='second', state=dict(status='dispatched',
+                         output='first\nsecond\n', attached=['second'])))
+
     def dispatch(self, helper, args, kwargs):
         request = dict(operation='cli', target='task', page={'document': 'a'},
                        call=dict(helper='measure', args=args, kwargs=kwargs))

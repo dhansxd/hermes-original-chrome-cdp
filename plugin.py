@@ -1292,11 +1292,8 @@ def approve_browser_step(tool_name, args, **kwargs):
     if tool_name != TOOL or not isinstance(args, dict):
         return
     catalog = args.get('catalog')
-    intent = args.get('intent')
     if isinstance(catalog, dict) and catalog.get('operation') in ('disable', 'forget'):
         message = 'Original Chrome: ' + json.dumps(catalog, ensure_ascii=False)
-    elif isinstance(intent, dict) and isinstance(intent.get('cli'), dict) and intent['cli'].get('helper') in ('js', 'cdp'):
-        message = 'Browser Use CLI · ' + str(intent.get('origin')) + '\n' + json.dumps(intent['cli'], ensure_ascii=False)
     else:
         return
     return dict(action='approve', message=message,

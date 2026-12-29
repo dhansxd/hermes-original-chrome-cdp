@@ -1,12 +1,12 @@
 """One decision per site intent. A miss is the only reason to widen a search."""
 
 from contextlib import nullcontext
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import re
 import secrets
 import time
 
-from .catalog import Catalog, safe_action, scope
+from .catalog import Catalog, scope
 from .decisions import Decisions
 from .effects import NOT_DISPATCHED, confirm_existing, effect, key
 from .harness import EngineError, chrome_page
@@ -47,21 +47,27 @@ class Intent:
         reading = public and values.get('effect') == 'read' and (
             values.get('action') in ('read_controls', 'read_page') or values.get('cli')
         )
-        gesture = public and values.get('effect') == 'interact' and values.get('cli')
+        cli = values.get('cli') if isinstance(values, dict) else None
+        if cli is not None:
+            if not isinstance(cli, dict):
+                raise EngineError('invalid_intent')
+            if 'code' in cli:
+                if len(cli) != 1 or not isinstance(cli['code'], str) or not cli['code'].strip():
+                    raise EngineError('invalid_intent')
+            elif (set(cli) - {'helper', 'args', 'kwargs'}
+                  or not isinstance(cli.get('helper'), str)
+                  or not cli['helper'].isidentifier() or cli['helper'].startswith('_')
+                  or not isinstance(cli.get('args', []), list)
+                  or not isinstance(cli.get('kwargs', {}), dict)):
+                raise EngineError('invalid_intent')
+            values = {'origin': '', 'action': '', 'label': '', **values}
         exploratory = (public and values.get('action') != 'dialog.choose'
                        and not any(values.get(k) for k in ('frame', 'expect_role', 'event')))
-        # Tab management has a browser target, not a button or heading on the site.
-        tab = (exploratory and isinstance(values.get('cli'), dict)
-               and values['cli'].get('helper') in ('new_tab', 'switch_tab', 'close_tab')
-               and values.get('effect', 'navigate') in ('navigate', 'interact'))
-        explore = tab or (exploratory and 'expect' not in values and not values.get('cli')
-                          and values.get('effect', 'navigate') == 'navigate')
+        explore = exploratory and not reading and (cli is not None or values.get('effect', 'navigate') == 'navigate')
         if explore:
             values = {'expect': '', **values}
         if reading:
-            values = {'expect': 'ready', **values}
-        if reading or gesture or tab:
-            values = {'label': '', **values}
+            values = {'expect': 'ready', 'label': '', **values}
         try:
             item = cls(**values)
         except TypeError:
@@ -73,19 +79,13 @@ class Intent:
             )
             or (bool(item.recipe) != (item.steps is not None))
             or (item.recipe and (not isinstance(item.steps, list) or not item.steps or item.cli))
-            or (item.cli is not None and (
-                not isinstance(item.cli, dict) or set(item.cli) - {'helper', 'args', 'kwargs'}
-                or not isinstance(item.cli.get('helper'), str)
-                or not re.fullmatch('[a-zA-Z][a-zA-Z0-9_]*', item.cli['helper'])
-                or not isinstance(item.cli.get('args', []), list)
-                or not isinstance(item.cli.get('kwargs', {}), dict)))
             or (item.parameters is not None and (
                 not isinstance(item.parameters, dict) or
                 any(not isinstance(k, str) or k in ('cdp', 'account', 'target', 'profile_target')
                     for k in item.parameters)))
-            or not safe_action(item.action)
-            or not item.origin.strip() or (not explore and not item.expect.strip())
-            or (not (reading or gesture or tab) and not item.label.strip())
+            or (not cli and (not item.action.strip() or not item.origin.strip()))
+            or (not explore and not item.expect.strip())
+            or (not (reading or cli) and not item.label.strip())
             or (
                 item.frame
                 and (not item.frame.strip() or item.effect != 'navigate' or item.account or item.object)
@@ -105,7 +105,7 @@ class Intent:
             or (item.effect == 'read' and item.expect not in ('ready', 'verified'))
         ):
             raise EngineError('invalid_intent')
-        if item.effect in ('draft', 'submit', 'transfer') and not all(
+        if item.effect in ('draft', 'submit', 'transfer') and not (cli and public and not item.event) and not all(
             v.strip() for v in (item.account, item.object, item.event)
         ):
             raise EngineError('missing_effect_scope')
@@ -147,12 +147,16 @@ class Router:
         page = state['page']
         if page['frame'] != ('same:' + frame if frame else 'main') or not (
             page['origin'].startswith(('https://', 'http://')) or chrome_page(page['origin'])
+            or page['origin'] in ('file://', 'about:')
         ):
             raise EngineError('unsupported_page')
         return page
 
     def capabilities(self):
         state = self.engine.ui(dict(mode='page', cli_helpers=True))
+        if state.get('status') != 'page' and state.get('cli_helpers'):
+            return dict(status='available', interruption=state['status'], packages=[],
+                        cli_helpers=state['cli_helpers'], cli_parameters=state['cli_parameters'])
         page = self._checked_page(state)
         entries = self._packages(page)
 
@@ -216,7 +220,7 @@ class Router:
         return dict(status='updated')
 
     def _packages(self, page):
-        if chrome_page(page['origin']):
+        if not page['origin'].startswith(('https://', 'http://')):
             return []
         try:
             return self.view.packages(page['origin'], page['path'])
@@ -299,6 +303,10 @@ class Router:
             return self.dialog(intent, active)
         if not self.decisions.reconcile(self.engine, active):
             raise EngineError('dialog_outcome_pending')
+        if (intent.cli and not intent.origin and not intent.action and not intent.expect
+                and intent.cli.get('helper') in ('new_tab', 'switch_tab', 'close_tab', 'activate_tab', 'list_tabs')):
+            # A browser tab operation has no site contract. The relay checks ownership.
+            return dict(route='browser_use', **self.engine.upstream(None, intent.cli))
         count = 0
         # A menu can be a dialog. Inspect its own controls or follow a public
         # link in it, without opening the underlying page to other operations.
@@ -322,6 +330,8 @@ class Router:
             if not count or not active():
                 raise EngineError('dialog_pending') from None
             page = self.page(intent.frame)
+        if intent.cli and not intent.origin:
+            intent = replace(intent, origin=page['origin'])
         result = self._run_site(intent, active, page)
         if count:
             result['decisions'] = result.get('decisions', 0) + count
@@ -352,6 +362,8 @@ class Router:
         self.last_landing = None
         if intent.origin != page['origin']:
             return {'status': 'origin_changed'}
+        if intent.cli and not intent.action and not intent.expect:
+            return dict(route='browser_use', **self.engine.upstream(page, intent.cli))
         packages = self._packages(page)
         # Existing package contracts describe top-level routes, not embedded documents.
         if intent.frame and packages:
@@ -729,7 +741,7 @@ class Router:
             spec['effect'] = intent.effect
             if intent.expect_role:
                 spec['expect_role'] = intent.expect_role
-        external = intent.effect in ('draft', 'submit', 'transfer')
+        external = intent.effect in ('draft', 'submit', 'transfer') and bool(intent.event)
 
         def valid():
             return active() and self.engine.target == target and self._packages(page) == packages
@@ -742,7 +754,7 @@ class Router:
         def dispatch():
             if not valid() or self.page() != page:
                 raise EngineError('document_changed')
-            if intent.effect in ('interact', 'navigate'):
+            if intent.expect and intent.effect in ('interact', 'navigate'):
                 # A user may have completed this step during model latency.
                 # A changed document is not permission to repeat the action.
                 before = proof()
@@ -751,7 +763,7 @@ class Router:
                     return
             if external:
                 self.outstanding = key(target, vars(intent)), page, packages, spec
-            if intent.effect == 'read':
+            if intent.effect == 'read' or not intent.expect:
                 reply.update(self.engine.upstream(page, intent.cli))
             else:
                 reply.update(self.engine.upstream(page, intent.cli, preflight=dict(spec, mode='preflight')))
@@ -773,12 +785,12 @@ class Router:
         else:
             dispatch()
             status = reply['status']
+            if status == 'dispatched' and not intent.expect:
+                return dict(route='browser_use', **reply)
             if status == 'dispatched' and intent.effect == 'read':
                 status = self._read_status(active, target, page, packages)
                 if status != 'verified':
                     return dict(route='browser_use', status=status)
-                if reply.get('output') is None:
-                    status = 'unconfirmed'
             elif status == 'dispatched' and valid():
                 after = proof()
                 # A new origin is not proof of success. As with a named press,

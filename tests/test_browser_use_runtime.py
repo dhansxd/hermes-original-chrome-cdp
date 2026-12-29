@@ -1,5 +1,4 @@
 """Check the distribution and CLI boundary without connecting to a browser."""
-import json
 import sys
 import unittest
 from pathlib import Path
@@ -34,24 +33,16 @@ class BrowserUseRuntime(unittest.TestCase):
             self.assertIn('from browser_use.cli import main', engine._entry)
             self.assertNotIn('browser_harness.run', engine._entry)
 
-    def test_reject_unrelated_daemon_and_replacement(self):
-        engine = BrowserUse(sys.executable, Mock())
-        engine.root = Path('/tmp')
-        engine.proc = Mock(pid=42)
-        engine.proc.poll.return_value = None
-        with patch('original_engine.harness.socket.socket') as sock, patch('psutil.Process') as process:
-            read = sock.return_value.__enter__.return_value.makefile.return_value.__enter__.return_value.readline
-            read.return_value = json.dumps(dict(pid=100, browser_kind='cdp', pong=True))
-            child = process.return_value
-            child.pid = 100
-            child.ppid.return_value = 41
-            self.assertFalse(engine._owns_socket())
-            self.assertIsNone(engine._transport)
-            child.ppid.return_value = 42
-            child.is_running.return_value = True
-            self.assertTrue(engine._owns_socket())
-            read.return_value = json.dumps(dict(pid=101, browser_kind='cdp', pong=True))
-            self.assertFalse(engine._owns_socket())
-            child.is_running.return_value = False
-            read.return_value = json.dumps(dict(pid=100, browser_kind='cdp', pong=True))
-            self.assertFalse(engine._owns_socket())
+    def test_cli_must_confirm_the_named_cdp_connection_before_becoming_ready(self):
+        import os
+        import socket
+        from original_engine.fixed import _PROGRAM
+
+        for name, kind, current, expected in [('other','cdp',True,b''), ('test','local',True,b''),
+                                               ('test','cdp',False,b''), ('test','cdp',True,b'R')]:
+            with self.subTest(name=name, kind=kind, current=current):
+                parent, child = socket.socketpair()
+                with parent, patch.dict(os.environ, OC_COMMAND_PIPE=str(child.detach()), BU_NAME='test'):
+                    parent.shutdown(socket.SHUT_WR)
+                    exec(_PROGRAM, dict(list_browsers=lambda: [dict(name=name, kind=kind, current=current)]))
+                    self.assertEqual(parent.recv(1), expected)

@@ -116,7 +116,7 @@ def _resolved_lock(report, version):
         records.append(dict(package=name, version=meta['version'], license=license_id,
                             files=[wheel], resolved=True))
     versions = {r['package']: r['version'] for r in records}
-    if len(versions) != len(records) or versions.get('browser-use') != version or 'browser-harness' not in versions:
+    if len(versions) != len(records) or versions.get('browser-use') != version:
         raise EngineError('incompatible_engine_release')
     return json.dumps(sorted(records, key=lambda r: r['package']), sort_keys=True).encode()
 
@@ -158,13 +158,12 @@ def _build(slot, temp, offline, lock, version):
                 '--no-compile', '--find-links', temp, '-r', req], temp)
     _run(pip + ['check'], temp, 'engine_dependency_check_failed')
     _run([python, '-I', '-B', '-c',
-          'import sys, json, importlib.metadata as m; from browser_harness import helpers; '
+          'import sys, json, importlib.metadata as m; '
           'from browser_use.cli import main; '
           'assert any(e.name=="browser-use" and e.group=="console_scripts" and e.load() is main '
           'for e in m.distribution("browser-use").entry_points); '
           'assert sys.prefix != sys.base_prefix; '
-          'assert all(m.version(k)==v for k,v in json.loads(sys.argv[1]).items()); '
-          'assert all(callable(getattr(helpers, k)) for k in ("switch_tab","current_tab","goto_url","new_tab","js"))',
+          'assert all(m.version(k)==v for k,v in json.loads(sys.argv[1]).items())',
           json.dumps(packages)], temp, 'incompatible_engine_release')
     return lock
 
@@ -278,6 +277,8 @@ class Distribution:
         lock = path.read_bytes()
         if hashlib.sha256(lock).hexdigest() != item['lock']:
             raise EngineError('engine_lock_changed')
+        if not any(row['package'] == 'browser-use' for row in json.loads(lock)):
+            raise EngineError('incompatible_engine_release')
         return lock
 
     def version(self):

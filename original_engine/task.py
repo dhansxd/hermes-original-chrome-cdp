@@ -41,7 +41,8 @@ class Identity:
 class Task:
     def __init__(self, identity, python, session, *, clock=time.monotonic, admit_navigation=None):
         self.identity = identity
-        self.engine = BrowserUse(python, session)
+        session.independent = True
+        self.engine = BrowserUse(python, session, workspace=identity.workspace / 'browser-use')
         self.router = Router(identity, self.engine, clock=clock, admit_navigation=admit_navigation)
         self.clock = clock
         self.lock = Lock()
@@ -647,19 +648,21 @@ class Task:
                             raise EngineError('profile_target_unavailable')
                         return self._active(selected_child=True)
 
-                    previous = self.engine.target
                     result = self.router.run(request, active=active)
                     if result.get('route') == 'browser_use' and result['status'] == 'tab_closed':
                         # Do not recover a completed tab or choose its successor for the agent.
-                        self._navigation.pop(previous, None)
-                        self._link_proofs.pop(previous, None)
+                        closed = result['output']
+                        self._navigation.pop(closed, None)
+                        self._link_proofs.pop(closed, None)
+                        self._origins.pop(closed, None)
                         return dict(success=True, executor='independent', **result)
-                    if (request.cli and result.get('route') == 'browser_use'
-                            and self.engine.target != previous and result['status'] == 'dispatched'):
-                        # CLI selection is verified by the relay, not proof of the destination.
-                        if request.cli['helper'] == 'new_tab':
+                    if request.cli and result.get('route') == 'browser_use' and result['status'] == 'dispatched':
+                        if request.cli.get('helper') == 'new_tab':
                             self._tabs.add(self.engine.target)
-                        result.update(target=self.engine.target, status='unconfirmed', dispatched=True)
+                        self._tabs.update(result.get('opened', ()))
+                        # A completed CLI invocation is not a website receipt.
+                        status = 'unconfirmed' if request.expect else 'executed'
+                        result.update(target=self.engine.target, status=status, dispatched=True)
                     interruption = self.engine.surface.check(self.engine.target)
                     if interruption:
                         result['interruption'] = interruption
@@ -675,7 +678,7 @@ class Task:
                             result['child_target'] = children[0]
                         elif children:
                             result['child_targets'] = children
-                    if result.get('status') == 'verified' and not self._active(selected_child=True):
+                    if result.get('status') in ('verified', 'executed') and not self._active(selected_child=True):
                         result['status'] = 'unconfirmed'
                         if request.effect == 'read':
                             result.pop('content', None)
@@ -692,7 +695,7 @@ class Task:
                         result.get('status') == 'held' and self.router.outstanding is not None):
                     self._uncertain(awaiting_read=self.engine.target if result.get('dispatched') else None)
                 return dict(
-                    success=result['status'] in ('verified', 'updated', 'exported', 'available'),
+                    success=result['status'] in ('executed', 'verified', 'updated', 'exported', 'available'),
                     executor='independent',
                     **result,
                 )

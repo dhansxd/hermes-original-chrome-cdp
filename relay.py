@@ -187,6 +187,8 @@ def temporary_focus(current_tab, *, endpoint=None):
 
 
 class ChromeSession:
+    independent = False
+
     def __init__(self, data, profile, *, profile_identity=None, desktop=None, check_device=lambda: None):
         self.desktop = desktop
         self.check_device = check_device
@@ -798,7 +800,7 @@ class ChromeSession:
             params = dict(params, targetId=target)
             if method == 'Target.attachToTarget':
                 params['flatten'] = True
-            if method == 'Target.activateTarget':
+            if method == 'Target.activateTarget' and not self.independent:
                 # Native provider helpers also serve cloud browsers and activate tabs.
                 # Owned CDP attachments work while real Chrome stays in the background.
                 return {}
@@ -859,7 +861,7 @@ class ChromeSession:
             # The native helper mirrors Win32 codes into this macOS-only field.
             # Omit that encoding so unhandled page keys cannot reach Cocoa menus.
             params = {key: value for key, value in params.items() if key != 'nativeVirtualKeyCode'}
-        if method == 'Page.bringToFront':
+        if method == 'Page.bringToFront' and not self.independent:
             return {}
         if self.ledger and (method in ('Input.dispatchMouseEvent', 'Input.dispatchKeyEvent', 'Page.navigate')
                             or method in ('Runtime.evaluate', 'Runtime.callFunctionOn')

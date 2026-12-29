@@ -367,7 +367,7 @@ class Cases(unittest.TestCase):
         self.assertEqual(Intent.parse(dict(args, action='read_page')).expect, 'ready')
         info = dict(helper='page_info')
         self.assertEqual(Intent.parse(dict(args, action='info', cli=info)).cli, info)
-        for change in (dict(effect='navigate'), dict(effect='interact', cli=info),
+        for change in (dict(effect='navigate'), dict(effect='interact'),
                        dict(account='team'), dict(action='reports'), dict(expect='Reports')):
             with self.assertRaisesRegex(EngineError, 'invalid_intent'):
                 Intent.parse(args | change)
@@ -447,7 +447,7 @@ class Cases(unittest.TestCase):
                          ['page', 'proof', 'resolve', 'act', 'proof'])
         self.assertFalse(self.catalog.list(self.origin))
         for extra in (dict(expect_role='button'), dict(effect='submit'), dict(effect='interact'),
-                      dict(cli=dict(helper='click')), dict(account='a'), dict(action='dialog.choose')):
+                      dict(cli=dict(helper='click', code='x')), dict(account='a'), dict(action='dialog.choose')):
             with self.assertRaisesRegex(EngineError, 'invalid_intent'):
                 Intent.parse(args | extra)
         self.install()
@@ -584,9 +584,34 @@ class Cases(unittest.TestCase):
         self.assertEqual(router.run(Intent.parse(args))['status'], 'verified')
         engine.upstream.assert_called_once_with(self.page, call, preflight=dict(
             mode='preflight', page=self.page, area='', effect='interact', expect='Add', expect_role='button'))
-        for bad in (dict(args, expect=''), dict(args, effect='navigate'), dict(args, cli=None)):
+        for bad in (dict(args, expect=''), dict(args, cli=None)):
             with self.assertRaisesRegex(EngineError, 'invalid_intent'):
                 Intent.parse(bad)
+
+    def test_cli_operations_do_not_need_site_metadata_or_catalog_names(self):
+        engine = Mock(target='tab')
+        router = Router(Identity(self.home, 'chat', 'cli', 'local', 'Default'), engine)
+        engine.ui.return_value = dict(status='page', page=self.page)
+        engine.upstream.return_value = dict(status='dispatched', output=1)
+        for args in (dict(cli=dict(code='print(page_info())')),
+                     dict(action='step2', effect='interact', cli=dict(helper='scroll', args=[1,2])),
+                     dict(action='read_author', cli=dict(helper='js', args=['document.title'])),
+                     dict(effect='draft', cli=dict(helper='type_text', args=['text']))):
+            result = router.run(Intent.parse(args))
+            self.assertEqual(result, dict(route='browser_use', status='dispatched', output=1))
+            engine.upstream.assert_called_with(self.page, args['cli'])
+        self.assertEqual(engine.upstream.call_count, 4)
+        self.assertEqual(router.run(Intent.parse(dict(origin=self.other, cli=dict(helper='scroll')))),
+                         dict(status='origin_changed'))
+        self.assertEqual(engine.upstream.call_count, 4)
+
+    def test_browser_tabs_on_an_empty_document_need_no_site_match(self):
+        engine = Mock(target='tab')
+        router = Router(Identity(self.home, 'chat', 'cli', 'local', 'Default'), engine)
+        engine.upstream.return_value = dict(status='dispatched', output=[])
+        router.run(Intent.parse(dict(cli=dict(helper='list_tabs'))))
+        engine.ui.assert_not_called()
+        engine.upstream.assert_called_once_with(None, dict(helper='list_tabs'))
 
     def test_public_cli_gesture_can_continue_from_a_fresh_read_without_replay(self):
         relay = Mock(dialog_sessions=set())

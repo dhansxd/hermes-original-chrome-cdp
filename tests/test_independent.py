@@ -21,8 +21,14 @@ class IndependentTests(unittest.TestCase):
             env = _environment(root, 'ws://127.0.0.1:4000/devtools/browser/'+'a'*43, 'new-owner')
             self.assertEqual(env['BU_NAME'],'new-owner')
             self.assertFalse(set(env) & {'BU_CDP_URL','BU_AUTOSPAWN','API_KEY','BH_OWNS_BROWSER'})
-            for key in ('BH_TELEMETRY','BH_RECORD','BH_UPDATE_CHECK'):
+            for key in ('BH_TELEMETRY','BH_UPDATE_CHECK'):
                 self.assertEqual(env[key], '0')
+            self.assertEqual(env.get('BH_RECORD'), os.environ.get('BH_RECORD'))
+            with patch.dict(os.environ, BH_RECORD='1', BH_DOMAIN_SKILLS='1'):
+                configured = _environment(root, env['BU_CDP_WS'], 'owner', root / 'workspace')
+                self.assertEqual(configured['BH_RECORD'], '1')
+                self.assertEqual(configured['BH_DOMAIN_SKILLS'], '1')
+                self.assertEqual(configured['BH_AGENT_WORKSPACE'], str(root / 'workspace'))
             with self.assertRaisesRegex(EngineError,'invalid_task_relay'):
                 _environment(root,'ws://localhost:9222/devtools/browser/discovery','new-owner')
 
@@ -32,13 +38,14 @@ class IndependentTests(unittest.TestCase):
         with self.assertRaisesRegex(EngineError,'invalid_identity'):
             Identity(Path('relative'),'chat','task','local','Default')
         engine = Harness(sys.executable, Mock())
-        for url in ('file:///tmp/page', 'https://user:password@app.example/', 'javascript:foo',
+        for url in ('https://user:password@app.example/', 'javascript:foo',
                     'https://host.invalid\\x', 'https://host.invalid/\n'):
             with self.subTest(url=url), self.assertRaisesRegex(EngineError,'invalid_navigation'):
                 engine.navigate(url)
 
     def test_chrome_navigation(self):
-        for url in ('chrome://settings/', 'chrome://extensions', 'chrome-extension://' + 'a'*32 + '/options.html'):
+        for url in ('file:///tmp/page', 'about:blank', 'chrome://settings/', 'chrome://extensions',
+                    'chrome-extension://' + 'a'*32 + '/options.html'):
             Harness.validate_navigation(url)
         for url in ('chrome://user@settings/', 'chrome://settings:80/', 'chrome-extension://example.org/'):
             with self.assertRaisesRegex(EngineError, 'invalid_navigation'):

@@ -162,6 +162,18 @@ class RecoveryTests(unittest.TestCase):
             self.runtime.rollback()
             self.assertEqual(self.runtime.python(), slot / 'bin/python')
 
+    def test_rollback_cannot_select_an_old_harness_only_install(self):
+        first, second = self.two_slots()
+        lock = first.parent.parent / 'runtime-lock.json'
+        lock.write_text(json.dumps([r for r in json.loads(lock.read_bytes()) if r['package'] != 'browser-use']))
+        pointer = self.runtime._read()
+        pointer['previous'].update(lock=hashlib.sha256(lock.read_bytes()).hexdigest(),
+                                   digest=distribution._digest(first.parent.parent))
+        (self.root / 'active.json').write_text(json.dumps(pointer))
+        with self.assertRaisesRegex(EngineError, 'incompatible_engine_release'):
+            self.runtime.rollback()
+        self.assertEqual(self.runtime.python(), second)
+
     def test_latest_uses_exact_pypi_release_and_binary_only_resolution(self):
         import io
         with patch.object(distribution, 'urlopen', return_value=io.BytesIO(

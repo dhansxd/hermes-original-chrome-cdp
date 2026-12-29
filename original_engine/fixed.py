@@ -36,6 +36,11 @@ class FixedClient:
             self.channel.close()
             raise
 
+    def wait_ready(self, timeout):
+        # The CLI executes our program only after its own connection setup succeeds.
+        self.channel.settimeout(timeout)
+        return self.channel.recv(1) == b'R'
+
     def send(self, payload, *, timeout):
         self.sequence += 1
         self.channel.settimeout(timeout)
@@ -177,14 +182,9 @@ def _oc_step(request):
     return dict(target=target, state=state)
 
 def _oc_public_helper(name):
-    # Discovery and dispatch use the same exports of the running CLI.
-    import sys
+    # Include CLI overrides and agent_helpers.py, regardless of their defining module.
     helper=globals().get(name)
-    if name.startswith('_') or not callable(helper):
-        return False
-    exports=sys.modules.get(js.__module__)
-    return (getattr(helper,'__module__',None)==js.__module__ or
-            getattr(exports,name,None) is getattr(helper,'__wrapped__',helper))
+    return not name.startswith('_') and callable(helper) and getattr(helper, '__module__', None)!='builtins'
 
 def _oc_signature(helper):
     import inspect
@@ -211,6 +211,10 @@ import json, os, socket
 def _oc_loop():
     with socket.socket(fileno=int(os.environ.pop('OC_COMMAND_PIPE'))) as channel:
         channel.set_inheritable(False)
+        if not any(b['current'] and b['name']==os.environ['BU_NAME'] and b['kind']=='cdp'
+                   for b in list_browsers()):
+            return
+        channel.sendall(b'R')
         with channel.makefile('rb') as pipe:
             sequence = 0
             while True:
@@ -224,8 +228,7 @@ def _oc_loop():
                 # Emptying the stack between calls also avoids retaining prior page results.
                 request=json.loads(data)
                 reply=_oc_step(request)
-                if (request['operation']=='ui' and request['spec'].get('cli_helpers')
-                        and reply['state'].get('status')=='page'):
+                if request['operation']=='ui' and request['spec'].get('cli_helpers'):
                     reply['state'].update(_oc_helper_info())
                 channel.sendall(seq+b'\t'+json.dumps(reply,allow_nan=False).encode()+b'\n')
                 del line, data, request, reply

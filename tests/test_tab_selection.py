@@ -271,7 +271,6 @@ class TabSelection(unittest.TestCase):
         self.task = Task(Identity(Path('/tmp'), 'owner', 'test', 'local', 'Default'), sys.executable, relay)
         self.engine = self.task.engine
         self.engine.proc = Mock()
-        self.engine._owns_socket = Mock(return_value=True)
         self.engine.target = 'active'
         self.engine._fixed_call = Mock()
 
@@ -389,7 +388,7 @@ class TabSelection(unittest.TestCase):
                 args = dict(origin='https://example.org', action=helper, effect=effect, cli=dict(helper=helper))
                 intent = Intent.parse(args)
                 self.assertEqual((intent.label, intent.expect), ('', ''))
-                for extra in (dict(expect_role='button'), dict(account='team'), dict(effect='submit')):
+                for extra in (dict(expect_role='button'), dict(account='team'), dict(effect='submit', event='send')):
                     with self.assertRaises(EngineError):
                         Intent.parse(args | extra)
 
@@ -414,6 +413,27 @@ class TabSelection(unittest.TestCase):
                 else:
                     reply = self.engine.upstream({}, dict(helper=helper))
                     self.assertEqual(reply, dict(status='tab_closed', output='active'))
+
+    def test_cli_close_background_tab_preserves_the_selected_recovery_address(self):
+        self.engine.env, self.engine.root = {}, Path('/tmp')
+        self.engine.surface.check = Mock(return_value=None)
+        relay = self.engine.relay
+        relay.owned_pages = {'active', 'own'}
+        self.task._tabs = {'active', 'own'}
+        self.task._navigation = {'active': 'https://example.org/', 'own': 'https://example.net/'}
+
+        def close(*args):
+            relay.owned_pages.remove('own')
+            relay._inventory.return_value = [self.current]
+            return b'OC_RESULT:{"target":"active","state":{"status":"dispatched","output":"own"}}'
+        with unittest.mock.patch('original_engine.harness.subprocess.Popen') as process:
+            process.return_value.returncode = 0
+            self.engine._exchange = Mock(side_effect=close)
+            reply = self.task.perform('act', intent=dict(cli=dict(helper='close_tab', args=['own'])))
+        self.assertEqual(reply['status'], 'tab_closed')
+        self.assertEqual(self.task._navigation, {'active': 'https://example.org/'})
+        self.assertEqual(self.engine.target, 'active')
+        self.engine._exchange.assert_called_once()
 
     def test_cli_new_tab_is_a_task_tab_not_a_blocking_popup(self):
         self.task._tabs = {'active'}
