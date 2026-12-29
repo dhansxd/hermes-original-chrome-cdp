@@ -220,10 +220,19 @@ DOM = with_surfaces(r"""(spec => {
     const content=parts.join('\n');
     return {status:content?'verified':'empty',content};
   }
+  function results(){
+    const selector='h1,h2,h3,h4,h5,h6,[role=heading],[role=status]';
+    // Check the same open components as a public read, not a wider scope
+    // for an account, transaction or other receipt.
+    const nodes=(spec.effect==='navigate'||spec.effect==='interact')&&!spec.account&&!spec.object
+      ? layers.across(selector).filter(n=>layers.visible(n)&&(root===document||layers.encloses(root,n)))
+      : find(root,selector);
+    return nodes.filter(n=>name(n)===spec.expect);
+  }
   // A local navigation already has a structural locator. Check for an existing
   // result before resolving it, in the same synchronous turn as the final guards.
   if (spec.mode==='proof' || (spec.mode==='act' && spec.locator)) {
-    const found=find(root,'h1,h2,h3,h4,h5,h6,[role=heading],[role=status]').filter(n=>name(n)===spec.expect);
+    const found=results();
     // Bind a public link destination to the very document that proved the result.
     // Never reconstruct an address by dropping parameters or a fragment.
     if(found.length===1 && spec.mode==='proof' && spec.effect==='navigate' && spec.role==='link'
@@ -274,8 +283,7 @@ DOM = with_surfaces(r"""(spec => {
   if (spec.mode==='act') {
     if (spec.locator && find(root,role).filter(matchesLabel).length!==1)
       return status('ambiguous_control');
-    if (find(root,'h1,h2,h3,h4,h5,h6,[role=heading],[role=status]').some(v=>name(v)===spec.expect))
-      return status('state_changed');
+    if (results().length) return status('state_changed');
     if (locator!==spec.resolved) return status('document_changed');
     const b=n.getBoundingClientRect(), x=b.x+b.width/2, y=b.y+b.height/2;
     const hit=document.elementFromPoint(x,y);

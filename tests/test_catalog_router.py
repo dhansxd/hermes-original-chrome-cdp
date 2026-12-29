@@ -358,11 +358,13 @@ class Cases(unittest.TestCase):
     def test_public_interaction_checks_completion_in_same_document(self):
         engine = Mock(target='tab')
         router = Router(Identity(self.home, 'chat', 'work', 'local', 'Default'), engine)
-        intent = Intent(self.origin, 'next', 'Next', 'Done', effect='interact', cli={'helper': 'click'})
         def ui(spec):
             return dict(status='page', page=self.page) if spec['mode']=='page' else dict(status='verified')
         engine.ui.side_effect = ui
-        self.assertEqual(router.run(intent)['status'], 'verified')
+        for effect in ('interact', 'navigate'):
+            intent = Intent(self.origin, 'next', 'Next', 'Done', effect=effect, cli={'helper': 'click'})
+            self.assertEqual(router.run(intent)['status'], 'verified')
+            self.assertEqual(engine.ui.call_args.args[0]['effect'], effect)
         engine.upstream.assert_not_called()
 
     def test_general_cli_uses_same_document_not_a_replacement_for_failed_action(self):

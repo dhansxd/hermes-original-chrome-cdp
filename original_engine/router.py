@@ -613,6 +613,8 @@ class Router:
         """General upstream capability on a real miss, never after a failed site action."""
         target = self.engine.target
         spec = dict(mode='proof', page=page, area=intent.area, expect=intent.expect)
+        if intent.effect in ('navigate', 'interact') and not (intent.account or intent.object):
+            spec['effect'] = intent.effect
         external = intent.effect in ('draft', 'submit', 'transfer')
 
         def valid():
