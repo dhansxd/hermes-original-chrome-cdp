@@ -575,6 +575,14 @@ class RelayTests(unittest.TestCase):
         self.assertEqual(forwarded.count('Target.activateTarget'), 1)
         self.assertEqual(forwarded.count('Page.bringToFront'), 1)
 
+    def test_only_confirmed_owned_cli_closes_are_observed(self):
+        self.session.independent = True
+        with self.assertRaises(RuntimeError):
+            self.command('Target.closeTarget', {'targetId': 'manual'})
+        self.assertEqual(self.session.cli_closed, set())
+        self.command('Target.closeTarget', {'targetId': 'owned'})
+        self.assertEqual(self.session.cli_closed, {'owned'})
+
     def test_temporary_focus_only_accepts_a_task_owned_tab(self):
         with patch.dict(os.environ, BU_CDP_WS=self.session.url):
             with self.assertRaisesRegex(relay.CDPError, 'does not belong'):

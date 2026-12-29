@@ -785,7 +785,7 @@ class Router:
         else:
             dispatch()
             status = reply['status']
-            if status == 'dispatched' and not intent.expect:
+            if status == 'tab_closed' or (status == 'dispatched' and not intent.expect):
                 return dict(route='browser_use', **reply)
             if status == 'dispatched' and intent.effect == 'read':
                 status = self._read_status(active, target, page, packages)
@@ -799,4 +799,4 @@ class Router:
                     return dict(route='browser_use', status='unconfirmed', dispatched=True,
                                 output=reply.get('output', ''))
                 status = 'verified' if after == 'verified' else 'unconfirmed'
-        return dict(route='browser_use', status=status, output=reply.get('output', ''))
+        return dict(reply, route='browser_use', status=status, output=reply.get('output', ''))

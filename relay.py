@@ -206,6 +206,7 @@ class ChromeSession:
         self.owned = set()
         # The relay also owns attached workers. Only pages can anchor a kept window.
         self.owned_pages = set()
+        self.cli_closed = set()
         self.borrowed_pages = set()
         self.context = None
         self.initial_target = None
@@ -810,6 +811,8 @@ class ChromeSession:
                     if target == self.kept_target:
                         raise RuntimeError('Use close_window to close the kept Chrome window.')
                     result = self.wire.call(method, params)
+                    if self.independent and result.get('success'):
+                        self.cli_closed.add(target)
             else:
                 result = self.wire.call(method, params)
             if method in {'Target.getTargetInfo', 'Browser.getWindowForTarget'}:

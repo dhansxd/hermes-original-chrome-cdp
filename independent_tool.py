@@ -759,8 +759,7 @@ def register_independent(ctx, provider, *, mode=None):
             relay = task.engine.relay
             if provider.windows and relay.window_key and not relay.private_residue:
                 provider.windows.checkpoint(
-                    relay, target=None if result.get('status') == 'tab_closed' and result.get('output') == task.engine.target
-                    else task.engine.target,
+                    relay, target=result.get('target') if result.get('status') == 'tab_closed' else task.engine.target,
                     progress=progress,
                     navigation=task.recovery_addresses() if progress != 'unconfirmed' else None,
                 )

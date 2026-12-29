@@ -431,9 +431,34 @@ class TabSelection(unittest.TestCase):
             self.engine._exchange = Mock(side_effect=close)
             reply = self.task.perform('act', intent=dict(cli=dict(helper='close_tab', args=['own'])))
         self.assertEqual(reply['status'], 'tab_closed')
+        self.assertEqual(reply['target'], 'active')
         self.assertEqual(self.task._navigation, {'active': 'https://example.org/'})
         self.assertEqual(self.engine.target, 'active')
         self.engine._exchange.assert_called_once()
+
+    def test_script_close_uses_chrome_receipt_not_stdout_or_manual_loss(self):
+        self.engine.env, self.engine.root = {}, Path('/tmp')
+        self.engine.surface.check = Mock(return_value=None)
+        relay = self.engine.relay
+        relay.cli_closed = set()
+        for accepted in (True, False):
+            relay._inventory.return_value = [self.current, self.other]
+            def close(*args):
+                if accepted:
+                    relay.cli_closed.add('active')
+                relay._inventory.return_value = [self.other]
+                return b'OC_RESULT:{"target":"active","state":{"status":"dispatched","output":"custom"}}'
+            with unittest.mock.patch('original_engine.harness.subprocess.Popen') as process:
+                process.return_value.returncode = 0
+                self.engine._exchange = Mock(side_effect=close)
+                if accepted:
+                    reply = self.engine.upstream({}, dict(code='close_tab()'))
+                    self.assertEqual(reply['closed_targets'], ['active'])
+                    self.assertEqual((reply['status'],reply['output']), ('tab_closed','custom'))
+                else:
+                    with self.assertRaisesRegex(EngineError, '^target_lost$'):
+                        self.engine.upstream({}, dict(code='print("custom")'))
+                self.engine._exchange.assert_called_once()
 
     def test_cli_new_tab_is_a_task_tab_not_a_blocking_popup(self):
         self.task._tabs = {'active'}

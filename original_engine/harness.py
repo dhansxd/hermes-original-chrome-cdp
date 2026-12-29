@@ -131,7 +131,7 @@ class BrowserUse:
                 self.close()
                 raise
 
-    def _check(self, target, *, selecting=False):
+    def _check(self, target, *, selecting=False, closing=()):
         # A detached task may still validate its owned target after a private step.
         if (
             self.aborted.is_set()
@@ -146,7 +146,7 @@ class BrowserUse:
         except Exception:
             raise EngineError('relay_lost') from None
         live = {p['targetId'] for p in pages if p['type'] == 'page'}
-        if target not in live:
+        if target not in live and target not in closing:
             if selecting and self.target in live:
                 # Same public refusal for missing and out-of-scope IDs. No fallback to another tab.
                 raise SelectionRejected('target_lost')
@@ -340,6 +340,8 @@ class BrowserUse:
             if operation not in ('installed', 'cli'):
                 return self._fixed_call(request, target, operation == 'new')
             # Installed programs run in a short-lived CLI on the same verified socket.
+            if operation == 'cli':
+                self.relay.cli_closed.clear()
             source = 'import json\nrequest = json.loads(' + repr(request) + ')\n' + _CLIENT
             with self._state:
                 if self.aborted.is_set():
@@ -385,24 +387,25 @@ class BrowserUse:
                 raise EngineError('invalid_engine_reply') from None
             state = result['state']
             call = params.get('call', {})
-            closed = None
+            closing = set()
             if call.get('helper') == 'close_tab' and state.get('status') == 'dispatched':
                 args = call.get('args', [])
                 requested = args[0] if args else call.get('kwargs', {}).get('target')
                 if isinstance(requested, dict):
                     requested = requested.get('targetId') or requested.get('target_id')
                 if state.get('output') == (requested or target) and state['output'] in before:
-                    closed = state['output']
-            try:
-                live = self._check(result['target'])
-            except EngineError as exc:
-                if str(exc) != 'target_lost' or closed != result['target']:
-                    raise
-                live = set()
+                    closing.add(state['output'])
+            elif 'code' in call:
+                # A script has arbitrary stdout. Only the relay knows which closes Chrome accepted.
+                closing = before.intersection(self.relay.cli_closed)
+            live = self._check(result['target'], closing=closing)
+            closed = closing - live
             if 'code' in call:
                 # A script can create more than one tab. Only claim tabs attached by the CLI.
                 state['opened'] = list((live - before).intersection(state.pop('attached', ())))
-            if closed and closed not in live:
+                if closed:
+                    state['closed_targets'] = sorted(closed)
+            if closed and (call.get('helper') == 'close_tab' or result['target'] in closed):
                 state['status'] = 'tab_closed'
             elif call.get('helper') == 'close_tab' and state.get('status') == 'dispatched':
                 state['status'] = 'unconfirmed'

@@ -649,20 +649,25 @@ class Task:
                         return self._active(selected_child=True)
 
                     result = self.router.run(request, active=active)
-                    if result.get('route') == 'browser_use' and result['status'] == 'tab_closed':
-                        # Do not recover a completed tab or choose its successor for the agent.
-                        closed = result['output']
-                        self._navigation.pop(closed, None)
-                        self._link_proofs.pop(closed, None)
-                        self._origins.pop(closed, None)
-                        return dict(success=True, executor='independent', **result)
-                    if request.cli and result.get('route') == 'browser_use' and result['status'] == 'dispatched':
-                        if request.cli.get('helper') == 'new_tab':
-                            self._tabs.add(self.engine.target)
+                    if request.cli and result.get('route') == 'browser_use':
                         self._tabs.update(result.get('opened', ()))
-                        # A completed CLI invocation is not a website receipt.
-                        status = 'unconfirmed' if request.expect else 'executed'
-                        result.update(target=self.engine.target, status=status, dispatched=True)
+                        closed = result.get('closed_targets', ())
+                        if result['status'] == 'tab_closed' and not closed:
+                            closed = [result['output']]
+                        for tab in closed:
+                            self._navigation.pop(tab, None)
+                            self._link_proofs.pop(tab, None)
+                            self._origins.pop(tab, None)
+                        if result['status'] == 'tab_closed':
+                            if self.engine.target not in closed:
+                                result['target'] = self.engine.target
+                            return dict(success=True, executor='independent', **result)
+                        if result['status'] == 'dispatched':
+                            if request.cli.get('helper') == 'new_tab':
+                                self._tabs.add(self.engine.target)
+                            # A completed CLI invocation is not a website receipt.
+                            status = 'unconfirmed' if request.expect else 'executed'
+                            result.update(target=self.engine.target, status=status, dispatched=True)
                     interruption = self.engine.surface.check(self.engine.target)
                     if interruption:
                         result['interruption'] = interruption
