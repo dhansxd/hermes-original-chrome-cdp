@@ -51,6 +51,17 @@ class Cases(unittest.TestCase):
         with PackageView(self.home).activate():
             install_site(lambda _: True, source)
 
+    def test_chrome_ui_uses_browser_use_without_web_packages(self):
+        engine = Mock(target='tab')
+        page = dict(self.page, origin='chrome://settings', path='/manageProfile')
+        engine.ui.return_value = dict(status='page', page=page)
+        engine.upstream.return_value = dict(status='dispatched', output='settings')
+        router = Router(Identity(self.home, 'chat', 'read', 'local', 'Default'), engine)
+        self.assertEqual(router.capabilities()['packages'], [])
+        intent = Intent(page['origin'], 'inspect_tab', 'Page', 'ready', effect='read', cli={'helper': 'page_info'})
+        self.assertEqual(router.run(intent)['status'], 'verified')
+        engine.upstream.assert_called_once_with(page, intent.cli)
+
     def test_bound_view_pins_without_host_and_never_runs_on_lookup(self):
         self.install()
         self.assertFalse(self.view.packages(self.origin, '/other'))

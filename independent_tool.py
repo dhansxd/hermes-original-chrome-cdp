@@ -7,7 +7,7 @@ from urllib.parse import urlsplit
 
 if __package__:
     from .relay import RetainedTargetLost
-    from .original_engine.harness import EngineError
+    from .original_engine.harness import EngineError, chrome_page
     from .original_engine.task import Identity, Task
     from .original_engine.cards import Cards
     from .original_engine.channels import Channels
@@ -19,7 +19,7 @@ if __package__:
     from .standalone import open_task
 else:
     from relay import RetainedTargetLost
-    from original_engine.harness import EngineError
+    from original_engine.harness import EngineError, chrome_page
     from original_engine.task import Identity, Task
     from original_engine.cards import Cards
     from original_engine.channels import Channels
@@ -110,7 +110,7 @@ SCHEMA = {
             },
             'url': {
                 'type': 'string',
-                'description': 'Public HTTP(S) address, required for open and new_tab.',
+                'description': 'HTTP(S), chrome:// or chrome-extension:// address for open and new_tab.',
             },
             'target': {
                 'type': 'string',
@@ -325,11 +325,13 @@ def admission_error(args, provider):
         return error
     if 'url' in args:
         try:
-            # A loopback dashboard in Chrome on this Mac is a local navigation,
-            # not an HTTP fetch by Hermes. Use the profile's browser policy.
-            if _loopback(args['url']) and provider.default_device() == 'local':
+            # These are local browser navigations, not HTTP fetches by Hermes.
+            internal = chrome_page(args['url'])
+            if (internal or _loopback(args['url'])) and provider.default_device() == 'local':
                 decision = provider.check_navigation(args['url'])
-                if decision['error'] is None and decision['url'] and _loopback(decision['url']):
+                if decision['error'] is None and decision['url'] and (
+                    decision['url'] == args['url'] if internal else _loopback(decision['url'])
+                ):
                     return None
                 return 'host_url_refused'
 

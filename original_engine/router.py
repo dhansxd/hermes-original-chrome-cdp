@@ -8,7 +8,7 @@ import time
 from .catalog import Catalog, safe_action, scope
 from .decisions import Decisions
 from .effects import confirm_existing, effect, key
-from .harness import EngineError
+from .harness import EngineError, chrome_page
 from .jobs import reviewed, workflow
 
 if '.' in __package__:
@@ -110,15 +110,15 @@ class Router:
         if state.get('status') != 'page':
             raise EngineError(state['status'])
         page = state['page']
-        if page['frame'] != ('same:' + frame if frame else 'main') or not page['origin'].startswith(
-            ('https://', 'http://')
+        if page['frame'] != ('same:' + frame if frame else 'main') or not (
+            page['origin'].startswith(('https://', 'http://')) or chrome_page(page['origin'])
         ):
             raise EngineError('unsupported_page')
         return page
 
     def capabilities(self):
         page = self.page()
-        entries = self.view.packages(page['origin'], page['path'])
+        entries = self._packages(page)
 
         def interactive_effects(package):
             # A declaration (or a scheduled grant) is not an interactive contract.
@@ -177,6 +177,8 @@ class Router:
         return dict(status='updated')
 
     def _packages(self, page):
+        if chrome_page(page['origin']):
+            return []
         try:
             return self.view.packages(page['origin'], page['path'])
         except (KeyError, OSError, ValueError, TypeError):

@@ -392,6 +392,15 @@ class Controls(unittest.TestCase):
             self.assertFalse(task.resume('chat', 'waiting', still_current=lambda: False))
             self.assertTrue(task.resume('chat', 'waiting'))
 
+    def test_resume_existing_chrome_page_without_reopening_it(self):
+        self.task.engine.surface.check = Mock(return_value=None)
+        page = dict(frameTree={'frame': dict(id='f', loaderId='d', url='chrome://settings/')})
+        wire = self.relay.wire
+        wire.call.side_effect = [dict(sessionId='sid'), page, dict(executionContextId=10),
+                                 dict(result=dict(value=True)), page, {}]
+        self.assertTrue(self.task.engine.resumable('tab'))
+        self.assertNotIn('Page.navigate', {call.args[0] for call in wire.call.call_args_list})
+
     def test_blank_or_navigating_document_never_becomes_ready_at_resume(self):
         self.assertTrue(self.task.hold('parked'))
         wire = self.relay.wire

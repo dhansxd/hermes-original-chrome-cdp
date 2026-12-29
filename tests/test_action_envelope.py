@@ -156,6 +156,16 @@ class EnvelopeTests(unittest.TestCase):
             self.assertEqual(provider.check_navigation.call_count, 3)
             self.assertEqual(check.call_count, 4)
 
+    def test_chrome_pages_follow_browser_policy(self):
+        provider = ChromeProvider()
+        self.addCleanup(provider.unload)
+        for url in ('chrome://settings/manageProfile', 'chrome://extensions/', 'chrome-extension://' + 'a'*32 + '/'):
+            provider.check_navigation = Mock(return_value=dict(url=url, error=None))
+            self.assertIsNone(admission_error(dict(action='open', url=url), provider))
+            provider.check_navigation.assert_called_once_with(url)
+            provider.check_navigation.return_value = dict(url=None, error='blocked')
+            self.assertEqual(admission_error(dict(action='new_tab', url=url), provider), 'host_url_refused')
+
     def test_dispatch_does_not_reuse_an_earlier_url_decision(self):
         ctx = Mock()
         ctx.get_config.return_value = 'independent'

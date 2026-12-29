@@ -37,6 +37,13 @@ class IndependentTests(unittest.TestCase):
             with self.subTest(url=url), self.assertRaisesRegex(EngineError,'invalid_navigation'):
                 engine.navigate(url)
 
+    def test_chrome_navigation(self):
+        for url in ('chrome://settings/', 'chrome://extensions', 'chrome-extension://' + 'a'*32 + '/options.html'):
+            Harness.validate_navigation(url)
+        for url in ('chrome://user@settings/', 'chrome://settings:80/', 'chrome-extension://example.org/'):
+            with self.assertRaisesRegex(EngineError, 'invalid_navigation'):
+                Harness.validate_navigation(url)
+
     def test_single_writer_and_stop_before_start(self):
         session = Mock()
         task = Task(Identity(Path('/tmp'),'chat','task','local','Default'),sys.executable,session)

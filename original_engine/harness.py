@@ -16,6 +16,11 @@ from .fixed import ACTIONS, FixedClient
 from .native_surface import NativeSurface
 
 
+def chrome_page(url):
+    """Chrome WebUI or an installed extension, not an HTTP site package."""
+    return bool(re.fullmatch(r'(?:chrome://[a-z0-9-]+|chrome-extension://[a-p]{32})(?:[/?#][^\s\\]*)?', url))
+
+
 class EngineError(RuntimeError):
     """Errors crossing the adapter carry a status only, never page or process output."""
 
@@ -189,7 +194,9 @@ class BrowserUse:
                     return wire.call('Page.getFrameTree', {}, sid, timeout=2)['frameTree']['frame']
 
                 before = frame()
-                if before.get('unreachableUrl') or not before['url'].startswith(('https://', 'http://')):
+                if before.get('unreachableUrl') or not (
+                    before['url'].startswith(('https://', 'http://')) or chrome_page(before['url'])
+                ):
                     return False
                 world = wire.call(
                     'Page.createIsolatedWorld',
@@ -406,7 +413,7 @@ class BrowserUse:
             raise EngineError('invalid_navigation')
         parsed = urlsplit(url)
         if (
-            parsed.scheme not in ('http', 'https')
+            (parsed.scheme not in ('http', 'https') and not chrome_page(url))
             or not parsed.hostname
             or parsed.username is not None
             or any(ord(ch) <= 32 or ch == '\\' for ch in url)
