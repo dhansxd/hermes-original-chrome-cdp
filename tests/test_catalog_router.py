@@ -338,6 +338,26 @@ class Cases(unittest.TestCase):
         engine.read_page.assert_called_once_with(self.page, '')
         engine.upstream.assert_not_called()
 
+    def test_read_controls_uses_the_requested_label_not_the_whole_page(self):
+        engine = Mock(target='tab')
+        router = Router(Identity(self.home, 'chat', 'read', 'local', 'Default'), engine)
+        intent = Intent(self.origin, 'read_controls', 'Menu', 'ready', effect='read')
+        engine.read_page.side_effect = AssertionError('A label query must not request the page body')
+        page = dict(status='page', page=self.page)
+        match = dict(status='verified', content=[dict(role='button', label='Main menu')])
+        for current in (True, False):
+            after = page if current else dict(status='page', page=dict(self.page, document='new'))
+            engine.ui.side_effect = [page, match, after]
+            reply = router.run(intent)
+            self.assertEqual(engine.ui.call_args_list[-2].args[0],
+                             dict(mode='controls', page=self.page, area='', label='Menu'))
+            if current:
+                self.assertEqual(reply, dict(match, route='dom'))
+            else:
+                self.assertEqual(reply, dict(status='unconfirmed', route='dom'))
+        engine.read_page.assert_not_called()
+        engine.upstream.assert_not_called()
+
     def test_capabilities_separate_declared_scheduled_and_interactive_without_execution(self):
         from original_engine import jobs
         self.install()

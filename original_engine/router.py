@@ -350,7 +350,11 @@ class Router:
             if not active():
                 return {'status': 'inactive'}
             target = self.engine.target
-            reply = self.engine.read_page(page, intent.area)
+            if intent.action == 'read_controls':
+                query = dict(mode='controls', page=page, area=intent.area, label=intent.label)
+                reply = dict(self.engine.ui(query), route='dom')
+            else:
+                reply = self.engine.read_page(page, intent.area)
             if reply['status'] == 'verified':
                 status = self._read_status(active, target, page, packages)
                 if status != 'verified':

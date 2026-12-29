@@ -223,7 +223,7 @@ DOM = with_surfaces(r"""(spec => {
   function available(selector){
     // Match navigation and its result in the same open components as a
     // public read, without widening account or transaction checks.
-    return (spec.effect==='navigate'||spec.effect==='interact')&&!spec.account&&!spec.object
+    return (spec.mode==='controls'||spec.effect==='navigate'||spec.effect==='interact')&&!spec.account&&!spec.object
       ? layers.across(selector).filter(n=>layers.visible(n)&&(root===document||layers.encloses(root,n)))
       : find(root,selector);
   }
@@ -243,7 +243,18 @@ DOM = with_surfaces(r"""(spec => {
     if(found.length)return status(found.length>1?'ambiguous_result':'verified');
     if(spec.mode==='proof')return status('ready');
   }
-  const role = spec.role === 'link' ? 'a[href],[role=link]' : 'button,[role=button]';
+  const links='a[href],[role=link]', buttons='button,[role=button]';
+  if(spec.mode==='controls'){
+    const query=spec.label.toLowerCase(), content=[];
+    for(const n of available(links+','+buttons)){
+      if(layers.inside(n,'form,[contenteditable],[role=textbox]')||!exposed(n,layers))continue;
+      const label=name(n);
+      if(label.toLowerCase().includes(query))
+        content.push({role:n.matches(links)?'link':'button',label});
+    }
+    return {status:'verified',content};
+  }
+  const role = spec.role === 'link' ? links : buttons;
   function matchesLabel(n){
     if(name(n)===spec.label)return true;
     // A decorative icon can contribute its ligature to innerText but not
