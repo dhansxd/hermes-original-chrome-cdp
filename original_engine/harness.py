@@ -401,7 +401,16 @@ class BrowserUse:
                     raise ValueError
             except (ValueError, IndexError):
                 raise EngineError('invalid_engine_reply') from None
-            self._check(result['target'])
+            try:
+                self._check(result['target'])
+            except EngineError as exc:
+                # Only close_tab expects the selected target to disappear.
+                if not (str(exc) == 'target_lost' and operation == 'cli'
+                        and params['call']['helper'] == 'close_tab' and result['target'] == target
+                        and result.get('state') == dict(status='dispatched', output=target)
+                        and target not in self.relay.owned_pages):
+                    raise
+                result['state']['status'] = 'tab_closed'
             self.target = result['target']
             return result
 

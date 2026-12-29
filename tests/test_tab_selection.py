@@ -382,6 +382,28 @@ class TabSelection(unittest.TestCase):
     def test_stop_during_final_check_withholds_cli_output(self):
         self.check_stopped_read('browser_use', 'output', {'helper': 'page_info'})
 
+    def test_cli_close_requires_the_closed_id_and_its_disappearance(self):
+        self.engine.env, self.engine.root = {}, Path('/tmp')
+        self.engine.surface.check = Mock(return_value=None)
+        relay = self.engine.relay
+        def close(*args):
+            relay.owned_pages.remove('active')
+            relay._inventory.return_value = [self.other]
+            return b'OC_RESULT:{"target":"active","state":{"status":"dispatched","output":"active"}}'
+
+        with unittest.mock.patch('original_engine.harness.subprocess.Popen') as process:
+            process.return_value.returncode = 0
+            self.engine._exchange = Mock(side_effect=close)
+            for helper in ('click', 'close_tab'):
+                relay.owned_pages = {'active', 'own'}
+                relay._inventory.return_value = [self.current, self.other]
+                if helper == 'click':
+                    with self.assertRaisesRegex(EngineError, '^target_lost$'):
+                        self.engine.upstream({}, dict(helper=helper))
+                else:
+                    reply = self.engine.upstream({}, dict(helper=helper))
+                    self.assertEqual(reply, dict(status='tab_closed', output='active'))
+
     def test_cli_new_tab_is_a_task_tab_not_a_blocking_popup(self):
         self.task._tabs = {'active'}
         pages = [self.current]

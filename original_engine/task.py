@@ -649,6 +649,11 @@ class Task:
 
                     previous = self.engine.target
                     result = self.router.run(request, active=active)
+                    if result.get('route') == 'browser_use' and result['status'] == 'tab_closed':
+                        # Do not recover a completed tab or choose its successor for the agent.
+                        self._navigation.pop(previous, None)
+                        self._link_proofs.pop(previous, None)
+                        return dict(success=True, executor='independent', **result)
                     if (request.cli and result.get('route') == 'browser_use'
                             and self.engine.target != previous and result['status'] == 'dispatched'):
                         # CLI selection is verified by the relay, not proof of the destination.
