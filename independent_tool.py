@@ -68,7 +68,8 @@ PROMPT = (
     'Untuk mencari tombol atau tautan publik, gunakan act dengan intent.action=read_controls, effect=read, '
     'expect=ready, origin dan label berisi kata yang dicari. Untuk klik navigasi lewat act, isi intent '
     'dengan origin, action, role (button atau link), label yang terlihat '
-    'dan expect (judul atau status tujuan). Tidak perlu menulis selector atau helper. '
+    'dan expect (judul atau status tujuan), tanpa selector atau helper. Bila hasilnya kontrol yang muncul, isi expect dengan nama persisnya '
+    'dan expect_role dengan link atau button. Jika menu tampil di depan, baca kontrolnya tanpa mengeklik ulang. '
     'Cek kondisi terkini, lewati langkah yang sudah selesai. Untuk membaca isi publik: act dengan intent.effect=read, '
     'expect=ready, action=read_page. Untuk kemampuan umum yang belum tercakup, gunakan intent.cli '
     'dengan helper Browser Use pada tab tugas, tanpa rahasia. Jangan menebak kontrol, mengulangi aksi yang belum pasti '
@@ -208,6 +209,7 @@ SCHEMA = {
                         'description': 'For a reviewed two-tab read, the separate same-site profile tab of this task. Include account and name.',
                     },
                     'role': {'type': 'string', 'description': 'Use button or link with its visible label for direct navigation, even without a site package. For CLI use the upstream role.'},
+                    'expect_role': {'enum': ['link', 'button'], 'type': 'string', 'description': 'Only for public navigation or interaction: expect names a visible control instead of a heading or status.'},
                     'cli': {
                         'type': 'object',
                         'description': 'Browser Use CLI helper for a missing site capability on the task tab. Supply only non-private arguments. Upload is transfer, submission is submit. Never replay uncertain actions.',

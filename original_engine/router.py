@@ -36,6 +36,7 @@ class Intent:
     cli: dict | None = None
     recipe: str = ''
     steps: list | None = None
+    expect_role: str = ''
 
     @classmethod
     def parse(cls, values):
@@ -74,6 +75,8 @@ class Intent:
                 )
             )
             or (not item.cli and item.role not in ('button', 'link'))
+            or (item.expect_role and (item.expect_role not in ('button', 'link')
+                or item.effect not in ('navigate', 'interact') or item.account or item.object))
             or item.effect not in ('navigate', 'draft', 'submit', 'read', 'interact', 'transfer')
             or (item.effect in ('interact', 'transfer') and not item.cli)
             or (item.effect == 'read' and item.expect not in ('ready', 'verified'))
@@ -401,6 +404,8 @@ class Router:
             object=intent.object,
             expect=intent.expect,
         )
+        if intent.expect_role:
+            spec['expect_role'] = intent.expect_role
         route = 'automation' if flows else 'control' if control else 'learned' if candidate else 'dom'
         result = {'route': route}
         if package or flows:
@@ -630,6 +635,8 @@ class Router:
         spec = dict(mode='proof', page=page, area=intent.area, expect=intent.expect)
         if intent.effect in ('navigate', 'interact') and not (intent.account or intent.object):
             spec['effect'] = intent.effect
+            if intent.expect_role:
+                spec['expect_role'] = intent.expect_role
         external = intent.effect in ('draft', 'submit', 'transfer')
 
         def valid():

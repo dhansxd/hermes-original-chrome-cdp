@@ -232,7 +232,11 @@ DOM = with_surfaces(r"""(spec => {
       ? layers.across(selector).filter(n=>layers.visible(n)&&(root===document||layers.encloses(root,n)))
       : find(root,selector);
   }
+  const links='a[href],[role=link]', buttons='button,[role=button]';
+  const publicControl=n=>!layers.inside(n,'form,[contenteditable],[role=textbox]')&&exposed(n,layers);
   function results(){
+    if(spec.expect_role)
+      return available(spec.expect_role==='link'?links:buttons).filter(n=>name(n)===spec.expect&&publicControl(n));
     return available('h1,h2,h3,h4,h5,h6,[role=heading],[role=status]').filter(n=>name(n)===spec.expect);
   }
   // A local navigation already has a structural locator. Check for an existing
@@ -242,17 +246,16 @@ DOM = with_surfaces(r"""(spec => {
     // Bind a public link destination to the very document that proved the result.
     // Never reconstruct an address by dropping parameters or a fragment.
     if(found.length===1 && spec.mode==='proof' && spec.effect==='navigate' && spec.role==='link'
-       && !title && !spec.account && !spec.object && location.protocol==='https:'
+       && !title && !spec.account && !spec.object && !spec.expect_role && location.protocol==='https:'
        && location.href===page.origin+page.path)
       return {status:'verified',landing:location.href};
     if(found.length)return status(found.length>1?'ambiguous_result':'verified');
     if(spec.mode==='proof')return status('ready');
   }
-  const links='a[href],[role=link]', buttons='button,[role=button]';
   if(spec.mode==='controls'){
     const query=spec.label.toLowerCase(), content=[];
     for(const n of available(links+','+buttons)){
-      if(layers.inside(n,'form,[contenteditable],[role=textbox]')||!exposed(n,layers))continue;
+      if(!publicControl(n))continue;
       const label=name(n);
       if(label.toLowerCase().includes(query))
         content.push({role:n.matches(links)?'link':'button',label});

@@ -413,6 +413,23 @@ class Cases(unittest.TestCase):
             self.assertEqual(engine.ui.call_args.args[0]['effect'], effect)
         engine.upstream.assert_not_called()
 
+    def test_public_control_receipt_is_explicit_and_checked_before_click(self):
+        from original_engine.harness import EngineError
+        engine = Mock(target='tab')
+        router = Router(Identity(self.home, 'chat', 'read', 'local', 'Default'), engine)
+        args = dict(vars(self.intent), expect='Reports', expect_role='link')
+        for cli in (None, dict(helper='press_key', args=['Enter'])):
+            engine.ui.side_effect = lambda spec: (dict(status='page', page=self.page)
+                                                  if spec['mode']=='page' else dict(status='verified'))
+            self.assertEqual(router.run(Intent.parse(dict(args, cli=cli)))['status'], 'verified')
+            spec = engine.ui.call_args.args[0]
+            self.assertEqual((spec['mode'], spec['expect_role'], spec['expect']), ('proof','link','Reports'))
+        engine.upstream.assert_not_called()
+        for change in (dict(expect_role='unknown'), dict(account='team'),
+                       dict(effect='submit', account='team', object='a', event='send')):
+            with self.assertRaisesRegex(EngineError, 'invalid_intent'):
+                Intent.parse(args | change)
+
     def test_general_cli_uses_same_document_not_a_replacement_for_failed_action(self):
         engine = Mock(target='tab')
         engine.ui.return_value = dict(status='page', page=self.page)
