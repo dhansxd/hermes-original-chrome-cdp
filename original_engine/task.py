@@ -318,8 +318,13 @@ class Task:
                 raise EngineError('focus_busy') from None
             yield
 
-    def _reconcile(self, intent):
+    def _check_target(self, target):
+        if target is not None and target != self.engine.target:
+            raise SelectionRejected('target_lost')
+
+    def _reconcile(self, intent, target=None):
         with self.writer(read=True):
+            self._check_target(target)
             if self.phase != 'unconfirmed' or not self.router.can_reconcile(intent):
                 raise EngineError('task_unconfirmed')
             old = self.engine
@@ -538,18 +543,19 @@ class Task:
             action == 'act'
             and self.phase == 'unconfirmed'
             and url is None
-            and target is None
             and catalog is None
         ):
             request = Intent.parse(intent)
             if self.router.outstanding is not None:
-                return self._reconcile(request)
+                return self._reconcile(request, target)
             # A missing navigation receipt does not hide the current controls.
             # Stay read-only: no CLI helper, workflow, dialog choice or replay.
             if (request.action != 'read_controls' or request.effect != 'read'
                     or request.cli or request.recipe or request.account or request.object or request.parameters):
                 raise EngineError('task_unconfirmed')
             with self.writer(read=True, inspect_target=None):
+                self._check_target(target)
+
                 def current():
                     if self.router.outstanding or self.router.decisions.pending or self._handback:
                         return False
@@ -571,10 +577,9 @@ class Task:
             # bind it like inspect, but only inspect acknowledges a prior handback.
             listing = action == 'capabilities'
             with self.writer(read=listing, inspect_target=None if listing else ...):
-                if self.engine.target is None or url is not None or (target is not None and not listing):
+                if self.engine.target is None or url is not None or (target is not None and action == 'catalog'):
                     raise EngineError('open_site_first')
-                if target is not None and target != self.engine.target:
-                    raise SelectionRejected('target_lost')
+                self._check_target(target)
                 self.guard(selected_child=action in ('act', 'capabilities'))
                 if self.engine.proc is None:
                     self.engine.__enter__()

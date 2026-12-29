@@ -64,7 +64,7 @@ PROMPT = (
     'action=list_windows lalu pakai ID session hasilnya untuk original_chrome action=inspect saat melanjutkan '
     'atau chrome_profiles action=close_window bila diminta menutup. '
     'Untuk halaman yang sudah terbuka gunakan inspect, lalu capabilities. Katalog tab aktif cukup '
-    '{"action":"capabilities"}; target opsional untuk memastikan tab yang sama, bukan berpindah tab. '
+    '{"action":"capabilities"}. Pada capabilities dan act, target opsional untuk memastikan tab yang sama, bukan berpindah tab. '
     'Jika sesi bernama, tambahkan session yang sama. Automations adalah deklarasi; '
     'cocokkan interactive_effects sebelum menjalankan otomasi. Gunakan otomasi atau kontrol yang cocok langsung. '
     'Untuk melihat tombol dan tautan publik yang tampak, gunakan act dengan intent.action=read_controls, '
@@ -293,7 +293,7 @@ def action_error(args):
         expected = str if field == 'url' else dict
         if not isinstance(args.get(field), expected) or not args[field]:
             return 'invalid_browser_arguments'
-    if action in ('inspect', 'capabilities'):
+    if action in ('inspect', 'capabilities', 'act'):
         allowed.add('target')
     if action == 'passkey_prompt':
         allowed.update(('target', 'trigger'))
@@ -709,8 +709,12 @@ def register_independent(ctx, provider, *, mode=None):
                 return json.dumps(
                     task.captcha_status(args['target'], wait_for_change=args.get('wait_for_change', False))
                 )
-            # Only inspect can request recovery of a different tab.
-            selected = args.get('target') if args['action'] == 'inspect' else None
+            action = args['action']
+            # Only inspect selects. Reject stale requests before recovery or marking a write.
+            expected = args.get('target') if action in ('act', 'capabilities') else None
+            if expected is not None and expected != task.engine.target:
+                raise EngineError('target_lost')
+            selected = args.get('target') if action == 'inspect' else None
             recovered = task.recover_page(selected) if provider.windows and choice.device == 'local' else None
             if recovered and recovered['window_replaced']:
                 with provider.lock:
@@ -719,7 +723,6 @@ def register_independent(ctx, provider, *, mode=None):
                 choice.requested_target = task.engine.target
             # Restoring a page completes an inspection, not an outstanding read.
             # Use the normal router to verify the replacement before reading.
-            action = args['action']
             intent = args.get('intent') or {}
             reading = action == 'capabilities' or (
                 action == 'act' and intent.get('effect') == 'read' and not intent.get('recipe')
@@ -730,7 +733,8 @@ def register_independent(ctx, provider, *, mode=None):
                 result.update(recovered=True, window_replaced=recovered['window_replaced'],
                               target=recovered['target'], guidance=recovered['guidance'])
                 progress = 'recovered'
-            elif recovered and (not reading or recovered['state'].get('interruption')):
+            elif recovered and (not reading or recovered['state'].get('interruption')
+                                or (expected is not None and expected != recovered['target'])):
                 result = recovered
                 if action != 'inspect':
                     result = dict(recovered, success=False, status='not_dispatched')

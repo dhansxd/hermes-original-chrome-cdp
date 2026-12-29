@@ -189,12 +189,14 @@ class TabSelection(unittest.TestCase):
         controls = [dict(role='button', label='Library')]
         self.task.router._packages = Mock(return_value=[])
         self.task.router.run = Mock(side_effect=AssertionError('read only, not a workflow'))
-        for same in (True, False):
+        with self.assertRaisesRegex(EngineError, '^target_lost$'):
+            self.task.perform('act', target='own', intent=intent)
+        for same, target in ((True, None), (False, None), (True, 'active')):
             self.engine.ui = Mock(side_effect=[
                 dict(status='page', page=page), dict(status='verified', content=controls),
                 dict(status='page', page=page if same else dict(page, document='2')),
             ])
-            reply = self.task.perform('act', intent=intent)
+            reply = self.task.perform('act', target=target, intent=intent)
             self.assertEqual(reply.get('content'), controls if same else None)
             self.assertEqual(reply['success'], same)
             self.assertEqual(self.task.phase, 'unconfirmed')
@@ -203,6 +205,8 @@ class TabSelection(unittest.TestCase):
             with self.assertRaisesRegex(EngineError, '^task_unconfirmed$'):
                 self.task.perform('act', intent=intent | change)
         self.task.router.outstanding = ('a different write',)
+        with self.assertRaisesRegex(EngineError, '^target_lost$'):
+            self.task.perform('act', target='own', intent=intent)
         with self.assertRaisesRegex(EngineError, '^task_unconfirmed$'):
             self.task.perform('act', intent=intent)
         self.task.router.run.assert_not_called()
@@ -364,9 +368,11 @@ class TabSelection(unittest.TestCase):
             for target in ('active', 'own', 'unknown'):
                 with self.assertRaisesRegex(EngineError, '^target_lost$'):
                     self.task.perform('capabilities', target=target)
+                with self.assertRaisesRegex(EngineError, '^target_lost$'):
+                    self.task.perform('act', target=target, intent=intent)
             self.task.router.capabilities.assert_called_once_with()
             self.assertEqual(self.engine.target, 'child')
-            self.assertTrue(self.task.perform('act', intent=intent)['success'])
+            self.assertTrue(self.task.perform('act', target='child', intent=intent)['success'])
             self.assertEqual(self.task._tabs, {'active', 'own'})
             pages.append(dict(type='page', targetId='second', openerId='active'))
             with self.assertRaisesRegex(EngineError, 'child_pending'):

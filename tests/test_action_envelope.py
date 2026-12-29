@@ -77,6 +77,13 @@ class EnvelopeTests(unittest.TestCase):
         for target in (' ', 5, None):
             self.assertEqual(action_error(dict(request, target=target)), 'invalid_browser_arguments')
 
+    def test_act_can_address_the_inspected_tab_without_creating_a_session(self):
+        intent = dict(origin='https://example.org', action='read_page', effect='read')
+        request = dict(action='act', target='current', intent=intent)
+        self.assertIsNone(action_error(request))
+        self.assertFalse(can_start_task(request))
+        self.assertEqual(action_error(dict(request, target='')), 'invalid_browser_arguments')
+
     def test_invalid_requests_never_allocate_or_echo(self):
         ctx = Mock()
         ctx.get_config.return_value = 'independent'
@@ -281,6 +288,16 @@ class EnvelopeTests(unittest.TestCase):
             return json.loads(execute(dict(args, session=name), task_id='task', session_id='chat'))
 
         try:
+            for action in (dict(action='act', intent=intent), dict(action='capabilities')):
+                self.assertEqual(dispatch(**action, target='other')['error'], 'target_lost')
+            task.recover_page.assert_not_called()
+            provider.windows.mark.assert_not_called()
+            task.engine.target = 'original'
+            changed = dispatch(action='act', intent=intent, target='original')
+            self.assertEqual(changed['status'], 'not_dispatched')
+            self.assertEqual(changed['target'], 'replacement')
+            task.perform.assert_not_called()
+            task.engine.target = 'replacement'
             result = dispatch(action='act', intent=intent)
             self.assertEqual(result['status'], 'verified')
             self.assertTrue(result['window_replaced'])
