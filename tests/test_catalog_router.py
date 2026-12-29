@@ -717,10 +717,11 @@ class Cases(unittest.TestCase):
             dict(status='page', page=self.page), dict(status='ready'),
             dict(status='matched', locator='a:nth-of-type(1)'),
             dict(status='link_destination', href=self.other + '/report'),
-            dict(status='dispatched'), dict(status='origin_changed'),
+            dict(status='dispatched'), dict(status='origin_changed', origin='https://final.example'),
         ])
         result = task.router.run(Intent(self.origin, 'reports', 'Reports', 'Latest report', role='link'))
-        self.assertEqual(result, dict(route='dom', status='origin_changed', dispatched=True))
+        self.assertEqual(result, dict(route='dom', status='origin_changed', dispatched=True,
+                                      origin='https://final.example'))
         self.assertIsNone(task.router.last_landing)
         self.assertEqual(self.catalog.list(self.origin), [])
 

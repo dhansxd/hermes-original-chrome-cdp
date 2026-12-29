@@ -6,6 +6,7 @@ DOM = with_surfaces(r"""(spec => {
   const surfaces=__SURFACES__;
   if(spec.mode==='summary'){
     const layers=surfaces(document), state=layers.summary();
+    if(!state.interruption && ['http:','https:'].includes(location.protocol))state.origin=location.origin;
     if(state.interruption!=='private_or_verification'||layers.nestedPrivate||
        location.protocol!=='https:'||window!==top||!spec.labels)return state;
     // Only match public names understood by the private form. Never read a
@@ -183,6 +184,8 @@ DOM = with_surfaces(r"""(spec => {
   const arriving=spec.mode==='proof' && spec.destination;
   if(arriving && page.document===previous.document)return status('ready');
   const origin=arriving?new URL(spec.destination).origin:previous.origin;
+  if(arriving && page.origin!==origin && ['http:','https:'].includes(location.protocol))
+    return {status:'origin_changed',origin:page.origin};
   if (page.origin!==origin || page.frame!==previous.frame || page.parent!==previous.parent) return status('origin_changed');
   if (spec.mode!=='proof' && Object.keys(page).some(k=>page[k]!==previous[k])) return status('document_changed');
   const name = n => (n.getAttribute('aria-label') || n.innerText || '').trim().replace(/\s+/g,' ');

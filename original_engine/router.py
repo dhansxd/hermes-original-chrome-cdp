@@ -435,6 +435,9 @@ class Router:
 
         def proof():
             receipt = self.engine.ui(dict(spec, mode='proof'))
+            if (receipt['status'] == 'origin_changed' and 'destination' in spec and receipt.get('origin')
+                    and self.engine.target == target and active()):
+                result['origin'] = receipt['origin']
             if receipt['status'] == 'verified' and receipt.get('landing') and not flows:
                 self.last_landing = (receipt['landing'], intent.expect, intent.area)
             return receipt['status']
