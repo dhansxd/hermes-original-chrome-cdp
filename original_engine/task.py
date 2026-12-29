@@ -537,12 +537,35 @@ class Task:
         if (
             action == 'act'
             and self.phase == 'unconfirmed'
-            and self.router.outstanding is not None
             and url is None
             and target is None
             and catalog is None
         ):
-            return self._reconcile(Intent.parse(intent))
+            request = Intent.parse(intent)
+            if self.router.outstanding is not None:
+                return self._reconcile(request)
+            # A missing navigation receipt does not hide the current controls.
+            # Stay read-only: no CLI helper, workflow, dialog choice or replay.
+            if (request.action != 'read_controls' or request.effect != 'read'
+                    or request.cli or request.recipe or request.account or request.object or request.parameters):
+                raise EngineError('task_unconfirmed')
+            with self.writer(read=True, inspect_target=None):
+                def current():
+                    if self.router.outstanding or self.router.decisions.pending or self._handback:
+                        return False
+                    self.guard(selected_child=True)
+                    return self.phase == 'unconfirmed'
+
+                if not current():
+                    raise EngineError('task_unconfirmed')
+                page = self.router.page(front=True)
+                if page['origin'] != request.origin:
+                    raise EngineError('origin_changed')
+                result = self.router.read_public(
+                    page, self.router._packages(page), current, request.area, request.label
+                )
+                return dict(success=result['status'] == 'verified', executor='independent',
+                            previous='unconfirmed', **result)
         if action in ('act', 'capabilities', 'catalog'):
             # Listing capabilities reads the current tab without navigating. Pause can
             # bind it like inspect, but only inspect acknowledges a prior handback.

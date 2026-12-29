@@ -741,8 +741,8 @@ def register_independent(ctx, provider, *, mode=None):
                 if recovered:
                     result.update(recovered=True, window_replaced=recovered['window_replaced'],
                                   target=recovered['target'])
-                # A successful inspection is not a receipt for the pending write.
-                progress = action if result.get('success') and not pending_write(task) else 'unconfirmed'
+                # An inspection never confirms an earlier action.
+                progress = action if result.get('success') and task.phase != 'unconfirmed' else 'unconfirmed'
             relay = task.engine.relay
             if provider.windows and relay.window_key and not relay.private_residue:
                 provider.windows.checkpoint(

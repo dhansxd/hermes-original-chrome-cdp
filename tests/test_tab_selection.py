@@ -180,6 +180,34 @@ class TabSelection(unittest.TestCase):
         self.refused('not-owned')
         self.assertEqual(self.task.phase, 'unconfirmed')
 
+    def test_unconfirmed_navigation_can_still_inspect_controls_without_another_action(self):
+        self.task._phase = 'unconfirmed'
+        self.task._tabs = {'active', 'own'}
+        self.engine.surface.check = Mock(return_value=None)
+        page = dict(origin='https://example.org', path='/', frame='main', document='1')
+        intent = dict(action='read_controls', effect='read', origin=page['origin'])
+        controls = [dict(role='button', label='Library')]
+        self.task.router._packages = Mock(return_value=[])
+        self.task.router.run = Mock(side_effect=AssertionError('read only, not a workflow'))
+        for same in (True, False):
+            self.engine.ui = Mock(side_effect=[
+                dict(status='page', page=page), dict(status='verified', content=controls),
+                dict(status='page', page=page if same else dict(page, document='2')),
+            ])
+            reply = self.task.perform('act', intent=intent)
+            self.assertEqual(reply.get('content'), controls if same else None)
+            self.assertEqual(reply['success'], same)
+            self.assertEqual(self.task.phase, 'unconfirmed')
+        for change in (dict(action='read_page'), dict(cli={'helper':'click_at_xy'}),
+                       dict(action='open', label='Menu', effect='navigate', expect='Library')):
+            with self.assertRaisesRegex(EngineError, '^task_unconfirmed$'):
+                self.task.perform('act', intent=intent | change)
+        self.task.router.outstanding = ('a different write',)
+        with self.assertRaisesRegex(EngineError, '^task_unconfirmed$'):
+            self.task.perform('act', intent=intent)
+        self.task.router.run.assert_not_called()
+        self.assertEqual(self.task.phase, 'unconfirmed')
+
     def test_stop_during_final_check_withholds_completed_read(self):
         self.check_stopped_read('dom', 'content', None)
 

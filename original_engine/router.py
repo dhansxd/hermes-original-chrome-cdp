@@ -372,19 +372,8 @@ class Router:
             if (intent.account or intent.object or intent.parameters
                     or any(intent.action in p.get('automations', ()) for p in packages)):
                 return {'status': 'read_contract_required'}
-            if not active():
-                return {'status': 'inactive'}
-            target = self.engine.target
-            if intent.action == 'read_controls':
-                query = dict(mode='controls', page=page, area=intent.area, label=intent.label)
-                reply = dict(self.engine.ui(query), route='dom')
-            else:
-                reply = self.engine.read_page(page, intent.area)
-            if reply['status'] == 'verified':
-                status = self._read_status(active, target, page, packages)
-                if status != 'verified':
-                    return dict(route='dom', status=status)
-            return reply
+            label = intent.label if intent.action == 'read_controls' else None
+            return self.read_public(page, packages, active, intent.area, label)
         if not flows and intent.effect in ('draft', 'submit') and not ('account' in control and 'target' in control):
             return {'status': 'unverified_scope'}
         if control or not flows:
@@ -618,9 +607,8 @@ class Router:
                 # matching controls, never count a partial match as a receipt.
                 if (dispatched and intent.expect_role and not (flows or control or intent.frame)
                         and valid() and self.engine.target == target):
-                    query = dict(mode='controls', page=page, area=intent.area, label=intent.expect)
-                    observed = self.engine.ui(query)
-                    if observed['status'] == 'verified' and self._read_status(valid, target, page, packages) == 'verified':
+                    observed = self.read_public(page, packages, valid, intent.area, intent.expect)
+                    if observed['status'] == 'verified':
                         result['content'] = observed['content']
         if dispatched and status == 'verified' and valid() and learn and not paused:
             learned = self.catalog.record(
@@ -638,6 +626,21 @@ class Router:
                 self.catalog.sequence(site, self.identity.task, [n for n, v in sequence],
                                       variants=[v for n, v in sequence], generation=generation)
         return dict(result, status=status)
+
+    def read_public(self, page, packages, active, area, label):
+        if not active():
+            return {'status': 'inactive'}
+        target = self.engine.target
+        if label is None:
+            reply = self.engine.read_page(page, area)
+        else:
+            query = dict(mode='controls', page=page, area=area, label=label)
+            reply = dict(self.engine.ui(query), route='dom')
+        if reply['status'] == 'verified':
+            status = self._read_status(active, target, page, packages)
+            if status != 'verified':
+                return dict(route='dom', status=status)
+        return reply
 
     def _read_status(self, active, target, page, packages):
         # A read may finish after a tab switch, including during the final page probe.

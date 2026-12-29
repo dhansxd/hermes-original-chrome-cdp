@@ -337,8 +337,13 @@ class EnvelopeTests(unittest.TestCase):
             execute(dict(action='wait_for', session='work', proof=proof), task_id='task', session_id='chat')
         wait.assert_called_once()
         provider.windows.mark.assert_not_called()
-        task.phase = 'active'
         task.router.outstanding = None
+        execute(dict(action='act', session='work', intent=dict(action='read_controls', effect='read',
+                     origin='https://example.org')), task_id='task', session_id='chat')
+        receipt = provider.windows.checkpoint.call_args.kwargs
+        self.assertEqual(receipt['progress'], 'unconfirmed')
+        self.assertIsNone(receipt['navigation'])
+        task.phase = 'active'
         execute(dict(action='inspect', session='work'), task_id='task', session_id='chat')
         self.assertEqual(provider.windows.checkpoint.call_args.kwargs['progress'], 'inspect')
 
