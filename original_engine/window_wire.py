@@ -29,6 +29,16 @@ def join(channel):
     return unix_connect(channel, open_timeout=5, **OPTIONS)
 
 
+def join_existing(channel):
+    if available(channel):
+        try:
+            return join(channel)
+        except (FileNotFoundError, ConnectionRefusedError):
+            # A terminated worker can leave its socket file behind. No CDP
+            # request has been sent. Other connection errors must propagate.
+            return None
+
+
 def start(root, data, identity):
     """Called under the relay's consent_guard, through handshake completion."""
     child = subprocess.Popen(

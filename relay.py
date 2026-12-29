@@ -302,8 +302,9 @@ class ChromeSession:
 
     def _connect_mac(self, endpoint):
         if self.ledger and self.window_request and not self.closed and not self.manual_window:
-            if window_wire.available(self.channel):
-                return window_wire.join(self.channel)
+            client = window_wire.join_existing(self.channel)
+            if client is not None:
+                return client
             self.channel, client = window_wire.start(self.ledger.root, self.data, self.identity)
             return client
         return connect_with_consent(endpoint, self.data,
@@ -319,9 +320,9 @@ class ChromeSession:
                 raise RuntimeError('The original Chrome process has ended.')
             self.channel = record.get('channel')
             self.manual_window = record['manual']
-            if window_wire.available(self.channel):
-                client = window_wire.join(self.channel)
-            else:
+            client = window_wire.join_existing(self.channel)
+            if client is None:
+                self.channel = None
                 if self.ledger and record.get('ax_key'):
                     self.ledger.prepare_reconnect(self.identity, record)
                 client = self._connect_mac(self.identity['endpoint'])

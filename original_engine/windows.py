@@ -642,6 +642,11 @@ class Windows:
             row = rows.get(name)
             if not row or row['writer'] != writer:
                 raise RuntimeError('Chrome window lease changed.')
+            # An active recovery may have replaced the window worker. Keep
+            # its channel across release, never revive an explicit disconnect.
+            channel = getattr(relay, 'channel', None)
+            if channel and not row['manual'] and not row.get('disconnected'):
+                row['channel'] = channel
             with relay.lock:
                 row['tabs'] = sorted(relay.owned_pages.difference(row.get('borrowed', ())))
                 if isinstance(getattr(relay, 'children', None), dict):

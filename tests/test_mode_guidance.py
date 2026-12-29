@@ -72,7 +72,8 @@ class ModeGuidanceTests(unittest.TestCase):
             schema.pop('description')
             schema['parameters']['properties']['session'].pop('description')
         fields = new['chrome_profiles']['parameters']['properties']
-        additions = ['minimize_window', 'restore_window', 'window_timer', 'list_manual_windows', 'attach_window']
+        additions = ['minimize_window', 'restore_window', 'window_timer', 'list_manual_windows',
+                     'disconnect_cdp', 'attach_window']
         actions = fields['action']['enum']
         self.assertEqual(actions[-len(additions):], additions)
         del actions[-len(additions):]

@@ -377,6 +377,18 @@ class WindowState(unittest.TestCase):
             connect.assert_not_called()
             join.assert_called_once_with('retained')
 
+    def test_recovered_channel_survives_release_but_not_a_requested_disconnect(self):
+        self.relay.channel = 'new-wire'
+        self.book.checkpoint(self.relay, keep=True, progress='inspect', release=True)
+        _, parked = self.book.lookup('first')
+        self.assertEqual(parked.get('channel'), 'new-wire')
+        self.book.claim(self.relay, 'first', self.owner, 'reading', expected=parked)
+        self.assertEqual(self.book.disconnect(*self.relay.window_key), 'new-wire')
+        self.book.checkpoint(self.relay, release=True)
+        _, row = self.book.lookup('first')
+        self.assertTrue(row['disconnected'])
+        self.assertNotIn('channel', row)
+
     def test_timer_handles_only_confirmed_beforeunload_in_expiring_window(self):
         tabs = {'draft': 7, 'peer': 9}
         def cdp(method, params=None, sid=None):

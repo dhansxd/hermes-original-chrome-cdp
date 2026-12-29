@@ -52,6 +52,17 @@ class RelayTests(unittest.TestCase):
     def command(self, method, params=None, sid=None):
         return self.session.command(self.client, method, params or {}, sid)
 
+    def test_dead_window_worker_does_not_leave_an_unusable_channel(self):
+        session = self.session
+        session.ledger, session.window_request = Mock(), ('name', 'owner', 'alias')
+        session.channel = 'previous'
+        with patch.object(relay.window_wire, 'available', return_value=True), \
+             patch.object(relay.window_wire, 'join', side_effect=ConnectionRefusedError), \
+             patch.object(relay.window_wire, 'start', return_value=('replacement', self.client)) as start:
+            self.assertIs(session._connect_mac('unused'), self.client)
+            start.assert_called_once_with(session.ledger.root, session.data, session.identity)
+            self.assertEqual(session.channel, 'replacement')
+
     def test_discovery_only_contains_owned_targets_and_popups(self):
         self.targets += [self.info('popup', 'owned'), self.info('foreign-popup', 'manual'),
                          self.info('other-profile', 'owned', 'other-profile')]
