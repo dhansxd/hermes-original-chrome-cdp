@@ -377,6 +377,43 @@ class WindowState(unittest.TestCase):
             connect.assert_not_called()
             join.assert_called_once_with('retained')
 
+    def test_worker_recovery_requires_the_same_live_window_lease(self):
+        from original_engine.window_wire import can_restart
+        self.relay.channel = 'retained'
+        self.book.checkpoint(self.relay, keep=True, progress='inspect')
+
+        def eligible():
+            return can_restart(self.book.root, self.relay.identity, 'retained')
+
+        self.assertTrue(eligible())
+        self.assertFalse(can_restart(self.book.root, dict(self.relay.identity, started=11), 'retained'))
+        self.assertFalse(can_restart(self.book.root, self.relay.identity, 'replaced'))
+        self.book.checkpoint(self.relay, release=True)
+        self.assertTrue(eligible())
+        self.book.disconnect('first')
+        self.assertFalse(eligible())
+
+    def test_dead_socket_claimed_by_active_relay_cannot_be_restarted_twice(self):
+        import socket
+        from original_engine import window_wire
+        with tempfile.TemporaryDirectory(prefix='ocw-', dir='/tmp') as directory:
+            channel = str(Path(directory) / 'cdp')
+            with socket.socket(socket.AF_UNIX) as dead:
+                dead.bind(channel)
+            self.assertTrue(window_wire.available(channel))
+            self.assertIsNone(window_wire.join_existing(channel))
+            self.assertFalse(window_wire.available(channel))
+
+    def test_worker_recovery_stops_for_manual_or_expired_windows(self):
+        from original_engine.window_wire import can_restart
+        self.relay.channel = 'old'
+        self.book.checkpoint(self.relay, keep=True, progress='inspect', release=True)
+        for changes in (dict(deadline=1), dict(deadline=None, disconnected=True),
+                        dict(disconnected=False, manual=True)):
+            with self.book.transaction() as rows:
+                rows['first'].update(changes)
+            self.assertFalse(can_restart(self.book.root, self.relay.identity, 'old'))
+
     def test_recovered_channel_survives_release_but_not_a_requested_disconnect(self):
         self.relay.channel = 'new-wire'
         self.book.checkpoint(self.relay, keep=True, progress='inspect', release=True)

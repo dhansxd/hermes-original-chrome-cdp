@@ -8,7 +8,8 @@ import subprocess
 import sys
 import tempfile
 import threading
-from contextlib import suppress
+import time
+from contextlib import closing, nullcontext, suppress
 
 from websockets.exceptions import ConnectionClosed
 from websockets.sync.client import connect, unix_connect
@@ -33,9 +34,14 @@ def join_existing(channel):
     if available(channel):
         try:
             return join(channel)
-        except (FileNotFoundError, ConnectionRefusedError):
-            # A terminated worker can leave its socket file behind. No CDP
-            # request has been sent. Other connection errors must propagate.
+        except FileNotFoundError:
+            return None
+        except ConnectionRefusedError:
+            # The active relay won consent_guard before the supervisor. Retire
+            # only its dead socket so they cannot both replace this connection.
+            path = Path(channel)
+            if path.is_socket() and path.name == 'cdp' and path.parent.name.startswith('ocw-'):
+                path.unlink(missing_ok=True)
             return None
 
 
@@ -142,16 +148,50 @@ def record(db, channel):
     return None
 
 
-def run(root, data, identity, channel):
-    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+def can_restart(root, identity, channel):
+    with closing(sqlite3.connect((root / 'windows.db').as_uri() + '?mode=ro', uri=True, timeout=15)) as db:
+        row = record(db, channel)
+    return bool(row and row['chrome'] == [identity['pid'], identity['started']]
+                and not row['manual'] and not row.get('disconnected')
+                and (row['deadline'] is None or row['deadline'] > time.time()))
+
+
+def supervise(root, data, identity, channel):
+    """Wait for this transport only. No CDP socket, site operations or polling here."""
+    from consent import consent_guard
+
+    recovering = False
+    while True:
+        # On first launch the relay owns the lock until it receives our reply.
+        with consent_guard(data) if recovering else nullcontext():
+            if recovering:
+                if not available(channel) or not can_restart(root, identity, channel):
+                    return
+                Path(channel).unlink(missing_ok=True)
+            child = subprocess.Popen(
+                [sys.executable, '-I', '-B', __file__, channel],
+                stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
+            )
+            with child.stdin, child.stdout:
+                print(json.dumps([str(root), str(data), identity, recovering]), file=child.stdin, flush=True)
+                reply = child.stdout.readline()
+            if not recovering:
+                sys.stdout.write(reply)
+                sys.stdout.close()
+        # Never retry a refused handshake, a normal release or a site command.
+        if child.wait() == 0 or not reply or json.loads(reply).get('channel') != channel:
+            return
+        recovering = True
+
+
+def run(root, data, identity, channel, recovering):
     import startup
     from consent import _connect_with_consent, consent_guard
 
     def dial():
         if startup.endpoint_identity(data) != identity:
             raise RuntimeError('The original Chrome process changed.')
-        # The parent holds the consent lock for the first call. Taking a
-        # second flock here would deadlock. Recovery holds it in this process.
+        # The relay or supervisor holds the lock for the first call.
         return _connect_with_consent(identity['endpoint'], data, lambda *a, **k: connect(
             *a, **k, logger=LOG, max_size=64 * 1024 * 1024))
 
@@ -161,7 +201,11 @@ def run(root, data, identity, channel):
             threading.Thread(target=server.serve_forever, daemon=True).start()
             print(json.dumps(dict(channel=channel)), flush=True)
             sys.stdout.close()
-            if not link.used.wait(10):
+            if recovering:
+                # Idle windows have no local client. Restore discovery, not a writer.
+                link.send(None, dict(method='Target.setDiscoverTargets', params=dict(discover=True)))
+                link.destroyed.set()  # reconcile closures during the outage
+            elif not link.used.wait(10):
                 return
             db = None
             while True:
@@ -203,10 +247,14 @@ def run(root, data, identity, channel):
 
 
 if __name__ == '__main__':
-    root, data, identity = json.loads(sys.stdin.readline())
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    root, data, identity, *flags = json.loads(sys.stdin.readline())
     try:
-        with tempfile.TemporaryDirectory(prefix='ocw-', dir='/tmp') as folder:
-            run(Path(root), Path(data), identity, str(Path(folder) / 'cdp'))
+        if flags:
+            run(Path(root), Path(data), identity, sys.argv[1], flags[0])
+        else:
+            with tempfile.TemporaryDirectory(prefix='ocw-', dir='/tmp') as folder:
+                supervise(Path(root), Path(data), identity, str(Path(folder) / 'cdp'))
     except Exception as error:
         if not sys.stdout.closed:
             print(json.dumps(dict(error=str(error))), flush=True)
