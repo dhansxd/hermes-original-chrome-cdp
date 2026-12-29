@@ -201,11 +201,19 @@ DOM = with_surfaces(r"""(spec => {
   if(spec.mode==='read'){
     // Rendered public text only. Do not read form values, editable content,
     // resource URLs, scripts, attributes or browser storage.
-    const tree=document.createTreeWalker(root,NodeFilter.SHOW_TEXT);
-    const parts=[];
-    while(tree.nextNode()){
-      const node=tree.currentNode, el=node.parentElement;
-      if(!el || !visible(el) || el.closest('script,style,noscript,template,input,textarea,select,option,[contenteditable],[role=textbox]'))continue;
+    // Follow rendered children in order, including open components. A slotted
+    // caption belongs at its slot, not a second time under the component host.
+    const parts=[], todo=[root];
+    while(todo.length){
+      const node=todo.pop();
+      if(node.nodeType!==Node.TEXT_NODE){
+        const assigned=node.localName==='slot' && node.assignedNodes?.({flatten:true});
+        const children=assigned?.length?assigned:(node.shadowRoot||node).childNodes;
+        for(let i=children.length-1;i>=0;i--)todo.push(children[i]);
+        continue;
+      }
+      const el=node.parentElement||node.getRootNode().host;
+      if(!el || !layers.visible(el) || layers.inside(el,'script,style,noscript,template,input,textarea,select,option,[contenteditable],[role=textbox]'))continue;
       const text=node.textContent.trim().replace(/\s+/g,' ');
       if(text)parts.push(text);
     }
