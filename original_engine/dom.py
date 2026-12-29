@@ -180,7 +180,10 @@ DOM = with_surfaces(r"""(spec => {
   }else if(spec.page?.front&&spec.mode!=='proof')return status('document_changed');
   if (spec.mode==='page') return {status:'page',page};
   const previous=spec.page;
-  if (page.origin!==previous.origin || page.frame!==previous.frame || page.parent!==previous.parent) return status('origin_changed');
+  const arriving=spec.mode==='proof' && spec.destination;
+  if(arriving && page.document===previous.document)return status('ready');
+  const origin=arriving?new URL(spec.destination).origin:previous.origin;
+  if (page.origin!==origin || page.frame!==previous.frame || page.parent!==previous.parent) return status('origin_changed');
   if (spec.mode!=='proof' && Object.keys(page).some(k=>page[k]!==previous[k])) return status('document_changed');
   const name = n => (n.getAttribute('aria-label') || n.innerText || '').trim().replace(/\s+/g,' ');
   const control=spec.control || {};
@@ -303,7 +306,17 @@ DOM = with_surfaces(r"""(spec => {
   const form=n.form || layers.inside(n,'form');
   if (form && !spec.area && !spec.object) return status('form_scope_required');
   if (form && spec.effect==='navigate' && n.type==='submit') return status('effect_conflict');
-  if (n.matches('a[href]') && (n.origin!==page.origin || n.hasAttribute('download'))) return status('link_scope_changed');
+  if(spec.destination && n.href!==spec.destination)return status('link_scope_changed');
+  if(n.matches('a[href]')){
+    if(n.hasAttribute('download'))return status('link_scope_changed');
+    if(n.origin!==page.origin){
+      if(title || form || spec.effect!=='navigate' || spec.role!=='link' || spec.account || spec.object ||
+         control.selectors || !['http:','https:'].includes(n.protocol) || n.username || n.password)
+        return status('link_scope_changed');
+      // The host checks the actual link, then we resolve it again before the click.
+      if(spec.mode==='act' && !spec.destination)return {status:'link_destination',href:n.href};
+    }
+  }
   const steps=[];
   for(let v=n; v && v!==document.body; v=v.parentElement||v.getRootNode().host) {
     const siblings=[...v.parentNode.children].filter(x=>x.localName===v.localName);

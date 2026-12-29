@@ -102,12 +102,13 @@ class Intent:
 
 
 class Router:
-    def __init__(self, identity, engine, *, clock=time.monotonic):
+    def __init__(self, identity, engine, *, clock=time.monotonic, admit_navigation=None):
         self.identity = identity
         self.engine = engine
         self.view = PackageView(identity.workspace)
         self.catalog = Catalog(identity.workspace)
         self.clock = clock
+        self.admit_navigation = admit_navigation
         self.automations = {}
         self.dialog_preferences = {}
         self.decisions = Decisions(identity)
@@ -519,6 +520,23 @@ class Router:
                     step['reveal'] = secrets.token_hex(16)
                 reply = self.engine.ui(step)
                 last = reply['status']
+                if last == 'link_destination':
+                    href = reply['href']
+                    self.engine.validate_navigation(href)
+                    if self.admit_navigation:
+                        error = self.admit_navigation(dict(action='open', url=href))
+                        if error:
+                            last = error
+                            return
+                    if self.engine.target != target or not valid():
+                        last = 'inactive'
+                        return
+                    step = dict(step, destination=href)
+                    spec['destination'] = href
+                    reply = self.engine.ui(step)
+                    last = reply['status']
+                    if last in ('stale', 'no_control'):
+                        last = 'state_changed'
                 if last == 'revealed':
                     # The first call scrolled but didn't click. Reacquire all
                     # authority before the single follow-up; no repair or retry.
@@ -605,9 +623,8 @@ class Router:
                     return dict(result, status=state)
                 act()
             status = inspect() if dispatched else last
-            if dispatched and status == 'missing_area':
-                # A popup may replace the originating form. The click happened,
-                # but a missing form is not a receipt or permission to click again.
+            if dispatched and (status == 'missing_area' or (status == 'origin_changed' and 'destination' in spec)):
+                # A replaced form or a redirect is not a receipt or permission to click again.
                 result['dispatched'] = True
             if status == 'ready':
                 status = 'unconfirmed'

@@ -42,7 +42,7 @@ class Task:
     def __init__(self, identity, python, session, *, clock=time.monotonic, admit_navigation=None):
         self.identity = identity
         self.engine = BrowserUse(python, session)
-        self.router = Router(identity, self.engine, clock=clock)
+        self.router = Router(identity, self.engine, clock=clock, admit_navigation=admit_navigation)
         self.clock = clock
         self.lock = Lock()
         self._state = RLock()

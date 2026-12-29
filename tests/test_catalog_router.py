@@ -685,6 +685,45 @@ class Cases(unittest.TestCase):
         self.assertEqual(sum(c.args[0]['mode'] == 'act' for c in engine.ui.call_args_list), 1)
         self.assertEqual(self.catalog.list(self.origin), [])
 
+    def test_external_link_uses_navigation_admission_before_one_press(self):
+        request = Intent(self.origin, 'reports', 'Reports', 'Latest report', role='link')
+        href = self.other + '/public-report'
+        for refusal in ('host_url_refused', None):
+            with self.subTest(refusal=refusal):
+                admit = Mock(return_value=refusal)
+                task = Task(Identity(self.home, 'chat', 'reader', 'local', 'Default'),
+                            sys.executable, Mock(), admit_navigation=admit)
+                task.engine.target = 'tab'
+                task.engine.ui = Mock(side_effect=[
+                    dict(status='page', page=self.page), dict(status='ready'),
+                    dict(status='matched', locator='a:nth-of-type(1)'),
+                    dict(status='link_destination', href=href),
+                    dict(status='dispatched'), dict(status='verified', landing=href),
+                ])
+                result = task.router.run(request)
+                admit.assert_called_once_with(dict(action='open', url=href))
+                self.assertEqual(result['status'], refusal or 'verified')
+                calls = [c.args[0] for c in task.engine.ui.call_args_list]
+                self.assertEqual([s['mode'] for s in calls if s.get('destination') == href],
+                                 [] if refusal else ['act', 'proof'])
+                self.assertNotIn(href, str(result))
+        self.assertNotIn(href.encode(), self.catalog.path.read_bytes())
+
+    def test_external_link_does_not_repeat_a_click_after_redirect(self):
+        task = Task(Identity(self.home, 'chat', 'reader', 'local', 'Default'),
+                    sys.executable, Mock(), admit_navigation=lambda _: None)
+        task.engine.target = 'tab'
+        task.engine.ui = Mock(side_effect=[
+            dict(status='page', page=self.page), dict(status='ready'),
+            dict(status='matched', locator='a:nth-of-type(1)'),
+            dict(status='link_destination', href=self.other + '/report'),
+            dict(status='dispatched'), dict(status='origin_changed'),
+        ])
+        result = task.router.run(Intent(self.origin, 'reports', 'Reports', 'Latest report', role='link'))
+        self.assertEqual(result, dict(route='dom', status='origin_changed', dispatched=True))
+        self.assertIsNone(task.router.last_landing)
+        self.assertEqual(self.catalog.list(self.origin), [])
+
     def test_link_receipt_is_task_local_and_does_not_enter_catalog_or_next_action(self):
         engine = Mock(target='tab')
         router = Router(Identity(self.home, 'chat', 'reader', 'local', 'Default'), engine)
