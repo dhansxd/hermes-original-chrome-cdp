@@ -279,6 +279,10 @@ class EnvelopeTests(unittest.TestCase):
             ctx.get_config.return_value = None
             interrupted = dict(success=False, site_result='unconfirmed', status='unconfirmed',
                                error='target_lost', interrupted_target='replacement', submits=0)
+            # The timer has already removed the old window. A public wait
+            # must reach recovery before writing to a replacement lease.
+            task.engine.relay.private_phase = False
+            provider.windows.mark.side_effect = RuntimeError('Chrome window lease changed.')
             with patch('independent_tool.Channels.run', return_value=interrupted) as wait:
                 result = dispatch(action='wait_for', proof=dict(origin='https://example.org', expect='Ready'))
             wait.assert_called_once()

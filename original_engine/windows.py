@@ -640,6 +640,10 @@ class Windows:
                 display = info['bounds']['windowState']
         with self.transaction() as rows:
             row = rows.get(name)
+            if row is None and release and relay.closed and relay.kept_target:
+                # A completed countdown already removed this window. Never
+                # recreate it during teardown or release another writer.
+                return
             if not row or row['writer'] != writer:
                 raise RuntimeError('Chrome window lease changed.')
             # An active recovery may have replaced the window worker. Keep

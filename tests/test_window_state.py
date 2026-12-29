@@ -389,6 +389,21 @@ class WindowState(unittest.TestCase):
         self.assertTrue(row['disconnected'])
         self.assertNotIn('channel', row)
 
+    def test_late_teardown_after_deadline_never_revives_a_window_or_releases_a_peer(self):
+        self.relay.kept_target = 'agent'
+        self.book.checkpoint(self.relay, keep=True, progress='inspect')
+        with self.book.transaction() as rows:
+            peer = dict(rows['first'], writer='other')
+            rows['first']['deadline'] = 1
+        self.book.remaining('first', 7, [22, 10], lambda row: None)
+        self.relay.closed = True
+        self.book.checkpoint(self.relay, release=True, keep=True)
+        with self.book.transaction() as rows:
+            self.assertNotIn('first', rows)
+            rows['first'] = peer
+        with self.assertRaisesRegex(RuntimeError, 'lease changed'):
+            self.book.checkpoint(self.relay, release=True, keep=True)
+
     def test_timer_handles_only_confirmed_beforeunload_in_expiring_window(self):
         tabs = {'draft': 7, 'peer': 9}
         def cdp(method, params=None, sid=None):

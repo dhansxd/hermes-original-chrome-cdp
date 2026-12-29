@@ -672,6 +672,7 @@ def register_independent(ctx, provider, *, mode=None):
                 proof = args.get('proof')
                 if observe or proof is not None:
                     proof = bound_wait(proof, ctx.get_config('site_wait_seconds'))
+                interrupted_read = False
                 try:
                     result = channels.run(
                         task,
@@ -680,10 +681,15 @@ def register_independent(ctx, provider, *, mode=None):
                         proof=None if observe else proof,
                         **channel_context(get_session_env, session_id),
                     )
+                    interrupted_read = (observe and task.engine.target
+                                        and result.pop('interrupted_target', None) == task.engine.target)
                 finally:
-                    if provider.windows and relay.window_key and not relay.private_residue and not relay.private_phase:
+                    # A deadline can retire the lease during a public wait.
+                    # Checkpoint the recovered page, not the expired window.
+                    if (not interrupted_read and provider.windows and relay.window_key
+                            and not relay.private_residue and not relay.private_phase):
                         provider.windows.mark(relay, 'public')
-                if not observe or not task.engine.target or result.pop('interrupted_target', None) != task.engine.target:
+                if not interrupted_read:
                     return json.dumps(result)
             if args['action'] == 'passkey_prompt':
                 return json.dumps(task.passkey_prompt(args['target'], trigger=args.get('trigger', 'button')))
