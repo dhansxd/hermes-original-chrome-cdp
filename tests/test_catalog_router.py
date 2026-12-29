@@ -588,6 +588,42 @@ class Cases(unittest.TestCase):
             with self.assertRaisesRegex(EngineError, 'invalid_intent'):
                 Intent.parse(bad)
 
+    def test_public_cli_gesture_can_continue_from_a_fresh_read_without_replay(self):
+        relay = Mock(dialog_sessions=set())
+        relay._inventory.return_value = [dict(type='page', targetId='tab')]
+        task = Task(Identity(self.home, 'chat', 'gesture', 'local', 'Default'), sys.executable, relay)
+        engine = task.engine
+        engine.proc, engine.target = Mock(), 'tab'
+        engine.surface.check = Mock(return_value=None)
+        engine.ui = Mock(side_effect=lambda spec: (dict(status='page', page=self.page)
+                                                  if spec['mode'] == 'page' else dict(status='ready')))
+        engine.upstream = Mock(return_value=dict(status='dispatched', output=None))
+        gesture = dict(origin=self.origin, action='scroll', effect='interact', expect='More',
+                       cli=dict(helper='scroll', args=[320, 460, 500]))
+        result = task.perform('act', intent=gesture)
+        self.assertEqual((result['success'], result['status']), (False, 'unconfirmed'))
+        self.assertTrue(result['dispatched'])
+        self.assertEqual(task.phase, 'unconfirmed')
+        engine.read_page = Mock(side_effect=[dict(status='empty'), dict(status='verified', content='New text')])
+        read = dict(origin=self.origin, action='read_page', effect='read')
+        self.assertFalse(task.perform('act', intent=read)['success'])
+        self.assertEqual(task.phase, 'unconfirmed')
+        self.assertEqual(task.perform('act', intent=read)['previous'], 'unconfirmed')
+        self.assertEqual(task.phase, 'active')
+        engine.upstream.assert_called_once()
+
+    def test_unconfirmed_scoped_gesture_is_not_public_exploration(self):
+        engine = Mock(target='tab')
+        router = Router(Identity(self.home, 'chat', 'gesture', 'local', 'Default'), engine)
+        page = dict(status='page', page=self.page)
+        engine.ui.side_effect = [page, page, dict(status='ready'), dict(status='ready')]
+        engine.upstream.return_value = dict(status='dispatched')
+        intent = Intent(self.origin, 'next', 'Next', 'Report', effect='interact', account='team',
+                        cli=dict(helper='press_key', args=['ArrowDown']))
+        result = router.run(intent)
+        self.assertEqual(result['status'], 'unconfirmed')
+        self.assertNotIn('dispatched', result)
+
     def test_public_control_receipt_is_explicit_and_checked_before_click(self):
         from original_engine.harness import EngineError
         engine = Mock(target='tab')
