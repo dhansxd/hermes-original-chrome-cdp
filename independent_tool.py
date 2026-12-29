@@ -65,8 +65,10 @@ PROMPT = (
     'atau chrome_profiles action=close_window bila diminta menutup. '
     'Untuk halaman yang sudah terbuka gunakan inspect, lalu capabilities. Katalog tab aktif cukup '
     '{"action":"capabilities"}; jika sesi bernama, tambahkan session yang sama. Automations adalah deklarasi; '
-    'cocokkan interactive_effects sebelum menjalankan otomasi. Gunakan act dengan origin, '
-    'label dan bukti hasil yang tepat. Untuk membaca isi publik: act dengan intent.effect=read, '
+    'cocokkan interactive_effects sebelum menjalankan otomasi. Gunakan otomasi atau kontrol yang cocok langsung. '
+    'Untuk klik navigasi lewat act, isi intent dengan origin, action, role (button atau link), label yang terlihat '
+    'dan expect (judul atau status tujuan). Tidak perlu menulis selector atau helper. '
+    'Cek kondisi terkini, lewati langkah yang sudah selesai. Untuk membaca isi publik: act dengan intent.effect=read, '
     'expect=ready, action=read_page. Untuk kemampuan umum yang belum tercakup, gunakan intent.cli '
     'dengan helper Browser Use pada tab tugas, tanpa rahasia. Jangan menebak kontrol, mengulangi aksi yang belum pasti '
     'atau beralih alat saat gagal. Tangani dialog terlebih dahulu sesuai preferensi pengguna. '
@@ -204,7 +206,7 @@ SCHEMA = {
                         'type': 'string',
                         'description': 'For a reviewed two-tab read, the separate same-site profile tab of this task. Include account and name.',
                     },
-                    'role': {'type': 'string', 'description': 'button or link for a control; upstream element role for a CLI operation.'},
+                    'role': {'type': 'string', 'description': 'Use button or link with its visible label for direct navigation, even without a site package. For CLI use the upstream role.'},
                     'cli': {
                         'type': 'object',
                         'description': 'Browser Use CLI helper for a missing site capability on the task tab. Supply only non-private arguments. Upload is transfer, submission is submit. Never replay uncertain actions.',
