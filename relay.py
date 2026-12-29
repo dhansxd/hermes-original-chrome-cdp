@@ -145,10 +145,10 @@ class Connection:
 
 
 @contextmanager
-def temporary_focus(current_tab):
-    """Temporarily render the current hidden page inside native browser_exec."""
+def temporary_focus(current_tab, *, endpoint=None):
+    """Temporarily render the current hidden page through its task relay."""
     target = current_tab()['targetId']
-    url = os.environ.get('BU_CDP_WS', '')
+    url = endpoint if endpoint is not None else os.environ.get('BU_CDP_WS', '')
     if not re.fullmatch(r'ws://127\.0\.0\.1:\d+/devtools/browser/[\w-]{43}', url):
         raise RuntimeError('Temporary focus requires the original Chrome task relay.')
 
@@ -238,6 +238,9 @@ class ChromeSession:
     @property
     def disconnected(self):
         return self.ready and self.wire.closed
+
+    def temporary_focus(self, current_tab):
+        return temporary_focus(current_tab, endpoint=self.url)
 
     def _resume_page(self, targets):
         pages = [t for t in targets if t['type'] == 'page']

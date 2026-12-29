@@ -1,5 +1,6 @@
 """One decision per site intent. A miss is the only reason to widen a search."""
 
+from contextlib import nullcontext
 from dataclasses import dataclass
 import re
 import secrets
@@ -440,7 +441,7 @@ class Router:
                 result['origin'] = receipt['origin']
             if receipt['status'] == 'verified' and receipt.get('landing') and not flows:
                 self.last_landing = (receipt['landing'], intent.expect, intent.area)
-            return receipt['status']
+            return receipt
 
         def resolve():
             match = self.engine.ui(dict(spec, mode='resolve'))
@@ -469,7 +470,7 @@ class Router:
                 return valid() and self.engine.target == target and self.page() == page and active()
 
             if control:
-                state = proof()
+                state = proof()['status']
                 if state not in ('ready', 'verified'):
                     return dict(result, status=state)
             identity, source = self.view.step(site, page['path'], item['id'], intent.action)
@@ -486,7 +487,7 @@ class Router:
             spec.update(locator=candidate['locator'], resolved=candidate['locator'])
             before = 'pending'
         else:
-            before = proof()
+            before = proof()['status']
             if before not in ('ready', 'verified'):
                 return dict(result, status=before)
             if not valid():
@@ -564,12 +565,19 @@ class Router:
                 # A child may already be in front. Do not probe underneath
                 # it or treat the opener's heading as a completed login.
                 return 'inactive'
-            status = proof()
+            receipt = proof()
+            status = receipt['status']
             if dispatched:
-                until = self.clock() + 1.5
-                while status == 'ready' and self.clock() < until and active():
-                    time.sleep(0.08)
-                    status = proof()
+                # Render a stalled background transition without activating the tab or clicking again.
+                focus = nullcontext()
+                if (status == 'ready' and receipt.get('hidden') and intent.effect == 'navigate'
+                        and self.engine.target == target and active()):
+                    focus = self.engine.relay.temporary_focus(lambda: {'targetId': self.engine.target})
+                with focus:
+                    until = self.clock() + 1.5
+                    while status == 'ready' and self.clock() < until and active():
+                        time.sleep(0.08)
+                        status = proof()['status']
                 # A site step can bring up a decision before it renders its receipt.
                 # Resolve configured choices, then inspect, never call act() again.
                 if status == 'dialog_pending' and self.dialog_preferences and active() and not intent.frame:
@@ -587,7 +595,7 @@ class Router:
                         return str(error)
                     if count:
                         result['decisions'] = count
-                    status = proof() if active() else 'inactive'
+                    status = proof()['status'] if active() else 'inactive'
             return status
 
         if intent.effect != 'navigate':

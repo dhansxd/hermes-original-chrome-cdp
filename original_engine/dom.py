@@ -272,7 +272,7 @@ DOM = with_surfaces(r"""(spec => {
        && location.href===page.origin+page.path)
       return {status:'verified',landing:location.href};
     if(found.length)return status(found.length>1?'ambiguous_result':'verified');
-    if(spec.mode==='proof')return status('ready');
+    if(spec.mode==='proof')return {status:'ready',hidden:document.hidden};
   }
   if(spec.mode==='controls'){
     const query=spec.label.toLowerCase(), content=[];

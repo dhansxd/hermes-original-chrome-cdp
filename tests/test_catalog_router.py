@@ -392,6 +392,46 @@ class Cases(unittest.TestCase):
         engine.read_page.assert_not_called()
         engine.upstream.assert_not_called()
 
+    def test_hidden_navigation_waits_for_render_without_another_click(self):
+        from contextlib import contextmanager
+
+        focused = False
+
+        @contextmanager
+        def focus(current_tab):
+            nonlocal focused
+            self.assertEqual(current_tab()['targetId'], 'tab')
+            focused = True
+            try:
+                yield
+            finally:
+                focused = False
+
+        for hidden in (True, False):
+            engine = Mock(target='tab')
+            engine.relay.temporary_focus.side_effect = focus
+            calls = []
+
+            def ui(spec):
+                calls.append(spec['mode'])
+                if spec['mode'] == 'page':
+                    return dict(status='page', page=self.page)
+                if spec['mode'] == 'proof':
+                    return dict(status='verified' if focused else 'ready', hidden=hidden)
+                if spec['mode'] == 'resolve':
+                    return dict(status='matched', locator=self.locator)
+                self.assertFalse(focused)
+                return dict(status='dispatched')
+
+            engine.ui.side_effect = ui
+            router = Router(Identity(self.home, 'chat', 'read', 'local', 'Default'), engine,
+                            clock=iter([0, 1, 2]).__next__)
+            result = router.run(self.intent)
+            self.assertEqual(result['status'], 'verified' if hidden else 'unconfirmed')
+            self.assertEqual(calls.count('act'), 1)
+            self.assertFalse(focused)
+            self.assertEqual(engine.relay.temporary_focus.call_count, int(hidden))
+
     def test_missing_control_receipt_shows_current_matches_without_confirming_or_repeating(self):
         engine = Mock(target='tab')
         intent = Intent(self.origin, 'open', 'Open', 'Reports', expect_role='link')
