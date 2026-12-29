@@ -204,7 +204,7 @@ class TabSelection(unittest.TestCase):
         self.refused('not-owned')
         self.assertEqual(self.task.phase, 'unconfirmed')
 
-    def test_unconfirmed_navigation_can_still_inspect_controls_without_another_action(self):
+    def test_unconfirmed_navigation_can_still_read_public_evidence_without_another_action(self):
         self.task._phase = 'unconfirmed'
         self.task._tabs = {'active', 'own'}
         self.engine.surface.check = Mock(return_value=None)
@@ -215,16 +215,20 @@ class TabSelection(unittest.TestCase):
         self.task.router.run = Mock(side_effect=AssertionError('read only, not a workflow'))
         with self.assertRaisesRegex(EngineError, '^target_lost$'):
             self.task.perform('act', target='own', intent=intent)
-        for same, target in ((True, None), (False, None), (True, 'active')):
-            self.engine.ui = Mock(side_effect=[
-                dict(status='page', page=page), dict(status='verified', content=controls),
-                dict(status='page', page=page if same else dict(page, document='2')),
-            ])
-            reply = self.task.perform('act', target=target, intent=intent)
-            self.assertEqual(reply.get('content'), controls if same else None)
-            self.assertEqual(reply['success'], same)
-            self.assertEqual(self.task.phase, 'unconfirmed')
-        for change in (dict(action='read_page'), dict(cli={'helper':'click_at_xy'}),
+        for action, mode, content in (('read_controls', 'controls', controls), ('read_page', 'read', 'Library')):
+            for same, target in ((True, None), (False, None), (True, 'active')):
+                self.engine.ui = Mock(side_effect=[
+                    dict(status='page', page=page), dict(status='verified', content=content),
+                    dict(status='page', page=page if same else dict(page, document='2')),
+                ])
+                reply = self.task.perform('act', target=target, intent=dict(intent, action=action))
+                self.assertEqual([c.args[0]['mode'] for c in self.engine.ui.call_args_list], ['page', mode, 'page'])
+                self.assertEqual(reply.get('content'), content if same else None)
+                self.assertEqual(reply['success'], same)
+                self.assertEqual(reply['previous'], 'unconfirmed')
+                self.assertEqual(self.task.phase, 'unconfirmed')
+        for change in (dict(action='read_page', account='owner', label='Report', expect='ready'),
+                       dict(cli={'helper':'click_at_xy'}),
                        dict(action='open', label='Menu', effect='navigate', expect='Library')):
             with self.assertRaisesRegex(EngineError, '^task_unconfirmed$'):
                 self.task.perform('act', intent=intent | change)
@@ -233,6 +237,8 @@ class TabSelection(unittest.TestCase):
             self.task.perform('act', target='own', intent=intent)
         with self.assertRaisesRegex(EngineError, '^task_unconfirmed$'):
             self.task.perform('act', intent=intent)
+        with self.assertRaisesRegex(EngineError, '^task_unconfirmed$'):
+            self.task.perform('act', intent=dict(intent, action='read_page'))
         self.task.router.run.assert_not_called()
         self.assertEqual(self.task.phase, 'unconfirmed')
 

@@ -550,9 +550,9 @@ class Task:
             request = Intent.parse(intent)
             if self.router.outstanding is not None:
                 return self._reconcile(request, target)
-            # A missing navigation receipt does not hide the current controls.
+            # A missing navigation receipt does not hide the current public page.
             # Stay read-only: no CLI helper, workflow, dialog choice or replay.
-            if (request.action != 'read_controls' or request.effect != 'read'
+            if (request.action not in ('read_controls', 'read_page') or request.effect != 'read'
                     or request.cli or request.recipe or request.account or request.object or request.parameters):
                 raise EngineError('task_unconfirmed')
             with self.writer(read=True, inspect_target=None):
@@ -569,9 +569,8 @@ class Task:
                 page = self.router.page(front=True)
                 if page['origin'] != request.origin:
                     raise EngineError('origin_changed')
-                result = self.router.read_public(
-                    page, self.router._packages(page), current, request.area, request.label
-                )
+                label = request.label if request.action == 'read_controls' else None
+                result = self.router.read_public(page, self.router._packages(page), current, request.area, label)
                 return dict(success=result['status'] == 'verified', executor='independent',
                             previous='unconfirmed', **result)
         if action in ('act', 'capabilities', 'catalog'):
