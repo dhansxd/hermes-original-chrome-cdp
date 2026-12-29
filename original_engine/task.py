@@ -413,8 +413,9 @@ class Task:
         old = self.engine
         relay = old.relay
         requested = target or old.target
+        checking = self.phase == 'unconfirmed' and relay.disconnected and requested == old.target
         if (not relay.window_key or not requested or self._private_binding or self.pending
-                or relay.private_phase or relay.private_residue or self.phase != 'active'):
+                or relay.private_phase or relay.private_residue or (self.phase != 'active' and not checking)):
             return
         # A selected popup can lose its connection just like a regular tab,
         # but it must never be recreated by replaying its opening action.
@@ -439,6 +440,8 @@ class Task:
                 raise EngineError('window_lease_changed')
             replaced = False
             if requested not in live:
+                if checking:
+                    raise EngineError('target_lost')
                 if popup:
                     # Leave the selection intact for an explicit inspect of its surviving opener.
                     self.engine = self.router.engine = old.replacement(requested)
@@ -480,6 +483,9 @@ class Task:
                 fresh.surface = type(old.surface)(relay)
             self.engine = self.router.engine = fresh
             fresh.__enter__()
+            if checking:
+                # Let perform inspect or reconcile. Reconnecting is not a receipt.
+                return
             if replaced:
                 fresh.surface.dismiss_restore_offer(new)
             result = fresh.inspect() if new == requested else fresh.navigate(self._navigation[new])

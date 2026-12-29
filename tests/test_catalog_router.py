@@ -4,7 +4,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import Mock, patch
+from unittest.mock import MagicMock, Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from original_engine.catalog import Catalog, scope
@@ -753,11 +753,27 @@ class Cases(unittest.TestCase):
                 other.automations.update(task.router.automations)
                 self.assertEqual(other.run(Intent.parse(intent))['status'], 'held')
                 self.assertIsNone(other.outstanding)
+                if cli:
+                    relay.disconnected = True
+                    relay.private_phase = relay.private_residue = False
+                    relay.reconnect_active.return_value = relay._inventory.return_value
+                    task._tabs = {'tab', 'other'}
+                    fresh = MagicMock(target='tab', relay=relay, ui=Mock(side_effect=observe))
+                    fresh.aborted.is_set.return_value = False
+                    fresh.surface.check.return_value = None
+                    engine.replacement = Mock(return_value=fresh)
+                    task.recover_page('other')
+                    relay.reconnect_active.assert_not_called()
+                    self.assertIsNone(task.recover_page())
+                    engine.replacement.assert_called_once_with('tab')
+                    self.assertEqual(task.phase, 'unconfirmed')
                 state = 'verified'
                 reply = task.perform('act', intent=intent)
                 self.assertEqual((reply['route'], reply['status'], reply['submits']), ('reconcile', 'verified', 0))
                 self.assertEqual(task.phase, 'active')
                 self.assertEqual(engine.upstream.call_count + sent.call_count, 1)
+                if cli:
+                    fresh.upstream.assert_not_called()
 
     def test_lost_cli_transfer_receipt_reconciles_without_dispatching_again(self):
         from original_engine.harness import EngineError

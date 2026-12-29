@@ -71,6 +71,15 @@ class TabSelection(unittest.TestCase):
         fresh.navigate.assert_not_called()
         relay.replace_missing_window.assert_not_called()
 
+    def test_disconnect_with_unknown_result_never_recreates_the_page(self):
+        relay, fresh = self.recovery(True)
+        self.task._uncertain(awaiting_read='active')
+        with self.assertRaisesRegex(EngineError, '^target_lost$'):
+            self.task.recover_page()
+        relay.replace_missing_window.assert_not_called()
+        relay._open_owned_tab.assert_not_called()
+        fresh.navigate.assert_not_called()
+
     def test_disconnected_selected_popup_is_inspected_without_opening_it_again(self):
         relay, fresh = self.recovery(True)
         self.engine.target = 'child'
