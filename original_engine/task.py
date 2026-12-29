@@ -601,11 +601,11 @@ class Task:
                 # Neither confirms an earlier click or a pending write.
                 if result['status'] == 'verified':
                     with self._state:
-                        if (self._phase == 'unconfirmed' and self._awaiting_read
-                                and self._awaiting_read == self.engine.target):
+                        if (self._phase == 'unconfirmed' and self.engine.target
+                                and self.engine.target in (self._awaiting_read, self._expired_public_wait)):
                             self._remember_landing(request)
                             self._phase = 'active'
-                            self._awaiting_read = None
+                            self._awaiting_read = self._expired_public_wait = None
                 return dict(success=result['status'] == 'verified', executor='independent',
                             previous='unconfirmed', **result)
         if action in ('act', 'capabilities', 'catalog'):
@@ -786,6 +786,14 @@ class Task:
                 result['decisions'] = decisions
             if action == 'inspect':
                 with self._state:
+                    # A public wait timed out, not a write. Continue from the current
+                    # page without claiming that the expected result appeared.
+                    if (self._phase == 'unconfirmed' and self._expired_public_wait
+                            and self._expired_public_wait == result['target'] == self.engine.target
+                            and result['state'].get('origin') and not result['state'].get('interruption')
+                            and not self.router.outstanding and not self.pending):
+                        self._phase = 'active'
+                        self._expired_public_wait = None
                     if (
                         self._handback
                         and self.phase == 'active'

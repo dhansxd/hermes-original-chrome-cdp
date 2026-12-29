@@ -176,7 +176,7 @@ class Controls(unittest.TestCase):
         with self.assertRaisesRegex(EngineError, 'task_unconfirmed'), self.task.writer():
             self.fail()
 
-    def test_keep_after_public_wait_timeout_does_not_confirm_the_wait(self):
+    def expire_public_wait(self):
         @contextmanager
         def scope(task):
             yield self.relay, 'sid', 'tab'
@@ -193,6 +193,42 @@ class Controls(unittest.TestCase):
         self.assertEqual(result['status'], 'expired')
         self.assertFalse(result['success'])
         self.assertEqual(result['submits'], 0)
+        return result
+
+    def test_inspect_after_public_timeout_resumes_only_from_the_same_clear_tab(self):
+        result = self.expire_public_wait()
+        engine = self.task.engine
+        engine.proc = Mock()
+        engine.inspect = Mock(return_value=dict(target='tab', state=dict(origin='https://example.com')))
+        engine.inspect.return_value['state']['interruption'] = 'dialog_pending'
+        self.task.perform('inspect')
+        self.assertEqual(self.task.phase, 'unconfirmed')
+        del engine.inspect.return_value['state']['interruption']
+        with patch.object(self.task.router, 'outstanding', Mock()):
+            self.task.perform('inspect')
+            self.assertEqual(self.task.phase, 'unconfirmed')
+        with patch.object(self.task, '_expired_public_wait', 'other'):
+            self.task.perform('inspect')
+            self.assertEqual(self.task.phase, 'unconfirmed')
+        self.task.perform('inspect')
+        self.assertEqual(self.task.phase, 'active')
+        self.assertIsNone(self.task._expired_public_wait)
+        self.assertEqual(result['site_result'], 'expired')
+
+    def test_verified_read_after_public_timeout_allows_the_next_step(self):
+        self.expire_public_wait()
+        origin = 'https://example.com'
+        self.task.engine.surface.check = Mock(return_value=None)
+        self.task.router.page = Mock(return_value=dict(origin=origin))
+        self.task.router._packages = Mock(return_value=[])
+        self.task.engine.read_page = Mock(return_value=dict(status='verified', content='Example'))
+        read = self.task.perform('act', intent=dict(origin=origin, action='read_page', effect='read'))
+        self.assertEqual((read['status'], read['previous']), ('verified', 'unconfirmed'))
+        self.assertEqual(self.task.phase, 'active')
+        self.assertIsNone(self.task._expired_public_wait)
+
+    def test_keep_after_public_wait_timeout_does_not_confirm_the_wait(self):
+        self.expire_public_wait()
         self.assertFalse(self.task.hold('waiting'))
         self.assertFalse(self.task.hold('parked', target='other'))
         for obj, field in ((self.relay, 'private_residue'), (self.relay, 'private_phase'),
