@@ -5,6 +5,8 @@ import json
 import sqlite3
 from contextlib import closing
 
+NOT_DISPATCHED = object()
+
 
 def key(*parts):
     return hashlib.sha256(json.dumps(parts).encode()).hexdigest()
@@ -40,7 +42,11 @@ def effect(workspace, origin, account, kind, target, event, *, active, inspect, 
             db.execute('INSERT INTO effects VALUES (?,?,0)', (identity, scope))
         if not active():
             return {'status': 'inactive'}
-        act()
+        if act() is NOT_DISPATCHED:
+            # Only this call's new reservation, and only with proof the helper never ran.
+            with db:
+                db.execute('DELETE FROM effects WHERE id=? AND scope=? AND verified=0', (identity, scope))
+            return {'status': 'not_dispatched'}
         if inspect() != 'verified':
             return {'status': 'held'}
         with db:

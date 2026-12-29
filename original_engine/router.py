@@ -8,7 +8,7 @@ import time
 
 from .catalog import Catalog, safe_action, scope
 from .decisions import Decisions
-from .effects import confirm_existing, effect, key
+from .effects import NOT_DISPATCHED, confirm_existing, effect, key
 from .harness import EngineError, chrome_page
 from .jobs import reviewed, workflow
 
@@ -750,11 +750,15 @@ class Router:
                 reply.update(self.engine.upstream(page, intent.cli))
             else:
                 reply.update(self.engine.upstream(page, intent.cli, preflight=dict(spec, mode='preflight')))
+                if reply.get('status') in ('helper_unavailable', 'helper_arguments_mismatch'):
+                    return NOT_DISPATCHED
 
         if external:
             try:
                 status = effect(self.identity.workspace, intent.origin, intent.account, intent.effect,
                                 intent.object, intent.event, active=valid, inspect=proof, act=dispatch)['status']
+                if status == 'not_dispatched':
+                    status = reply['status']
             except Exception:
                 if self.outstanding is not None:
                     raise EngineError('outcome_unknown') from None

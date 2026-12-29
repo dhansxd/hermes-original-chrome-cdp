@@ -775,6 +775,26 @@ class Cases(unittest.TestCase):
                 if cli:
                     fresh.upstream.assert_not_called()
 
+    def test_cli_rejection_before_start_allows_correction_not_a_second_transfer(self):
+        engine = Mock(target='tab')
+        engine.ui.side_effect = lambda spec: (dict(status='page', page=self.page)
+                                             if spec['mode'] == 'page' else dict(status='ready'))
+        router = Router(Identity(self.home, 'chat', 'move', 'local', 'Default'), engine)
+        intent = Intent(self.origin, 'send_file', 'Attach', 'Attached', effect='transfer',
+                        account='acct', object='file', event='original', cli={'helper':'upload'})
+        for error, output in [('helper_unavailable', ''), ('helper_arguments_mismatch', 'upload(path)')]:
+            engine.upstream.return_value = dict(status=error, output=output)
+            reply = router.run(intent)
+            self.assertEqual((reply['status'], reply['output']), (error, output))
+            self.assertIsNone(router.outstanding)
+        corrected = Intent(**dict(vars(intent), cli={'helper':'upload', 'args':['report.txt']}))
+        engine.upstream.return_value = dict(status='dispatched')
+        self.assertEqual(router.run(corrected)['status'], 'held')
+        self.assertTrue(router.can_reconcile(corrected))
+        other = Router(router.identity, engine)
+        self.assertEqual(other.run(corrected)['status'], 'held')
+        self.assertEqual(engine.upstream.call_count, 3)
+
     def test_lost_cli_transfer_receipt_reconciles_without_dispatching_again(self):
         from original_engine.harness import EngineError
         engine = Mock(target='tab')
