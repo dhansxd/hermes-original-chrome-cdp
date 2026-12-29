@@ -339,6 +339,23 @@ class WindowState(unittest.TestCase):
         self.assertEqual([row['state'] for row in result], ['parked'])
         self.wire.close.assert_called_once()
 
+    def test_registered_chrome_socket_routes_replies_with_repeated_local_ids(self):
+        import json
+        from cdp_peers import RegisteredSocket
+        from original_engine.window_wire import WindowWire
+        upstream = Mock()
+        wire = WindowWire(RegisteredSocket(upstream, None, None))
+        owner, inventory = Mock(), Mock()
+        wire.clients.update((owner, inventory))
+        for client in [owner, inventory]:
+            wire.send(client, dict(id=1, method='Target.getTargets'))
+        upstream.recv.side_effect = ['{"id":2,"result":{"count":2}}', '{"id":1,"result":{"count":1}}', OSError()]
+        wire.read()
+        for count, client in enumerate([owner, inventory], 1):
+            self.assertEqual(json.loads(client.send.call_args.args[0]), dict(id=1, result=dict(count=count)))
+            client.close.assert_called_once_with()
+        self.assertFalse(wire.pending)
+
     def test_park_relinquishes_writer_not_wire_and_disconnect_is_explicit(self):
         self.relay.channel = 'retained'
         self.book.discard(self.relay)

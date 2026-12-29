@@ -108,8 +108,9 @@ class WindowWire:
 
     def read(self):
         try:
-            for raw in self.ws:
-                self.forward(json.loads(raw))
+            # The registered Chrome socket delegates recv, not __iter__.
+            while True:
+                self.forward(json.loads(self.ws.recv()))
         except (ConnectionClosed, OSError):
             pass
         finally:
