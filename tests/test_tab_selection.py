@@ -124,6 +124,25 @@ class TabSelection(unittest.TestCase):
         self.assertNotIn('interruption', result['state'])
         self.assertEqual(self.task._origins['replacement'], 'https://example.org')
 
+    def test_fresh_page_after_exploration_allows_continuation_and_restores_the_destination(self):
+        relay, fresh = self.recovery()
+        origin = 'https://example.org'
+        self.engine.surface.check = Mock(return_value=None)
+        self.task.router.run = Mock(return_value=dict(route='learned', status='unconfirmed', dispatched=True))
+        self.task.perform('act', intent=dict(origin=origin, action='open', label='Reports', role='link'))
+        self.assertEqual(self.task.phase, 'unconfirmed')
+        page = dict(origin=origin, path='/reports', frame='main', document='new')
+        self.task.router._packages = Mock(return_value=[])
+        self.engine.ui = Mock(return_value=dict(status='page', page=page))
+        self.engine.read_page = Mock(return_value=dict(status='verified', content='Reports', heading='Reports'))
+        read = self.task.perform('act', intent=dict(origin=origin, action='read_page', effect='read'))
+        self.assertEqual((read['status'], read['previous']), ('verified', 'unconfirmed'))
+        self.assertEqual(self.task.phase, 'active')
+        fresh.ui.return_value = dict(status='verified', landing=origin + '/reports')
+        self.task.recover_page()
+        fresh.navigate.assert_called_once_with(origin + '/reports')
+        self.task.router.run.assert_called_once()
+
     def test_resumed_link_needs_a_fresh_public_read_before_recovery(self):
         relay, fresh = self.recovery()
         self.task._navigation.clear()

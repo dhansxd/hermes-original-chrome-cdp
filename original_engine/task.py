@@ -70,7 +70,7 @@ class Task:
         self.observation_end = None
         self.observation_signal = None
         self._expired_public_wait = None
-        self._awaiting_controls = None
+        self._awaiting_read = None
         self._private_binding = None
         self.engine.dispatch = self._dispatch
 
@@ -84,10 +84,10 @@ class Task:
                 raise DispatchRefused('task_' + phase)
             yield
 
-    def _uncertain(self, *, awaiting_controls=None):
+    def _uncertain(self, *, awaiting_read=None):
         with self._state:
             self._expired_public_wait = None
-            self._awaiting_controls = awaiting_controls
+            self._awaiting_read = awaiting_read
             if self._phase == 'paused':
                 if self._prior == 'active':
                     self._prior = 'unconfirmed'
@@ -379,6 +379,21 @@ class Task:
         # A verified link has its own postcondition, not just an address.
         return {t: url for t, url in self._navigation.items() if t not in self._link_proofs}
 
+    def _remember_landing(self, request):
+        from .preview import display_origin
+
+        if not self.router.last_landing:
+            return
+        address, expect, area = self.router.last_landing
+        current = self.engine.target
+        # Only a fresh public proof on an agent tab can supply
+        # a missing recovery address after resume.
+        if (current in self._tabs and display_origin(address)
+                and (current in self._navigation or not self.engine.relay.manual_window)
+                and (request.effect != 'read' or self._navigation.get(current) != address)):
+            self._navigation[current] = address
+            self._link_proofs[current] = (expect, area)
+
     def resume_pages(self, record):
         """Rebuild recovery addresses only from still-open, previously admitted task pages."""
         from .windows import fingerprint
@@ -580,15 +595,17 @@ class Task:
                 if page['origin'] != request.origin:
                     raise EngineError('origin_changed')
                 label = request.label if request.action == 'read_controls' else None
+                self.router.last_landing = None
                 result = self.router.read_public(page, self.router._packages(page), current, request.area, label)
-                # A guessed heading may never appear. A fresh control list lets the
-                # agent continue, without certifying or repeating the earlier click.
-                if request.action == 'read_controls' and result['status'] == 'verified':
+                # Fresh text or controls let the agent continue from the observed page.
+                # Neither confirms an earlier click or a pending write.
+                if result['status'] == 'verified':
                     with self._state:
-                        if (self._phase == 'unconfirmed' and self._awaiting_controls
-                                and self._awaiting_controls == self.engine.target):
+                        if (self._phase == 'unconfirmed' and self._awaiting_read
+                                and self._awaiting_read == self.engine.target):
+                            self._remember_landing(request)
                             self._phase = 'active'
-                            self._awaiting_controls = None
+                            self._awaiting_read = None
                 return dict(success=result['status'] == 'verified', executor='independent',
                             previous='unconfirmed', **result)
         if action in ('act', 'capabilities', 'catalog'):
@@ -637,18 +654,8 @@ class Task:
                         if request.effect == 'read':
                             result.pop('content', None)
                             result.pop('output', None)
-                    if result.get('status') == 'verified' and not interruption and self.router.last_landing:
-                        from .preview import display_origin
-
-                        address, expect, area = self.router.last_landing
-                        current = self.engine.target
-                        # Only a fresh public proof on an agent tab can supply
-                        # a missing recovery address after resume.
-                        if (current in self._tabs and display_origin(address)
-                                and (current in self._navigation or not self.engine.relay.manual_window)
-                                and (request.effect != 'read' or self._navigation.get(current) != address)):
-                            self._navigation[current] = address
-                            self._link_proofs[current] = (expect, area)
+                    if result.get('status') == 'verified' and not interruption:
+                        self._remember_landing(request)
                 elif action == 'capabilities':
                     result = self.router.capabilities()
                 elif isinstance(catalog, dict):
@@ -657,7 +664,7 @@ class Task:
                     raise EngineError('invalid_catalog_operation')
                 if result.get('status') == 'unconfirmed' or (
                         result.get('status') == 'held' and self.router.outstanding is not None):
-                    self._uncertain(awaiting_controls=self.engine.target if result.get('dispatched') else None)
+                    self._uncertain(awaiting_read=self.engine.target if result.get('dispatched') else None)
                 return dict(
                     success=result['status'] in ('verified', 'updated', 'exported', 'available'),
                     executor='independent',

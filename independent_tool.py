@@ -72,7 +72,7 @@ PROMPT = (
     'Untuk melihat tombol dan tautan publik yang tampak, gunakan act dengan intent.action=read_controls, '
     'effect=read dan origin. Tambahkan label untuk menyaring nama. Untuk klik navigasi lewat act, isi intent '
     'dengan origin, action, effect=navigate, role (button atau link) dan label yang terlihat, tanpa selector atau helper. '
-    'Saat menjelajah tanpa tahu hasilnya, hilangkan expect, klik sekali lalu baca read_controls. '
+    'Saat menjelajah tanpa tahu hasilnya, hilangkan expect, klik sekali lalu periksa read_page atau read_controls. '
     'Jangan menebak: judul yang sudah tampil membuat klik dilewati. Jika tahu hasil tujuan, isi expect dengan judul atau status baru. '
     'Bila hasilnya kontrol yang muncul, isi expect dengan nama persisnya '
     'dan expect_role dengan link atau button. Jika menu tampil di depan, baca kontrolnya tanpa mengeklik ulang. '
@@ -193,7 +193,7 @@ SCHEMA = {
             },
             'intent': {
                 'type': 'object',
-                'description': 'For named buttons and links use navigate with label. Omit expect when exploring, then read_controls after dispatch. An existing match skips the click. Public reads need neither field. CLI interact needs expect, not a label. Never supply credentials.',
+                'description': 'For named buttons and links use navigate with label. Omit expect when exploring, then check read_page or read_controls. An existing match skips the click. Public reads need neither field. CLI interact needs expect, not a label. Never supply credentials.',
                 'properties': {
                     **{
                         k: {'type': 'string'}
