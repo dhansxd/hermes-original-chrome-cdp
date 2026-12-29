@@ -624,6 +624,13 @@ class Router:
         def dispatch():
             if not valid() or self.page() != page:
                 raise EngineError('document_changed')
+            if intent.effect in ('interact', 'navigate'):
+                # A user may have completed this step during model latency.
+                # A changed document is not permission to repeat the action.
+                before = proof()
+                if before != 'ready':
+                    reply['status'] = before
+                    return
             if external:
                 self.outstanding = key(target, vars(intent)), page, packages, spec
             reply.update(self.engine.upstream(page, intent.cli))

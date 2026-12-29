@@ -607,7 +607,9 @@ def register_independent(ctx, provider, *, mode=None):
             with provider.lock:
                 choice, task = admitted(name, task_id, session_id)
                 if task is None:
-                    if choice.attachment and args['action'] != 'inspect':
+                    if choice.attachment and args['action'] != 'inspect' and not (
+                            provider.windows.can_select_tab(choice.attachment)
+                            and args['action'] in ('open', 'new_tab', 'capabilities', 'act')):
                         raise EngineError('inspect_window_first')
                     if not can_start_task(args) and not choice.attachment:
                         raise EngineError('open_site_first')
@@ -620,7 +622,7 @@ def register_independent(ctx, provider, *, mode=None):
                     if choice.attachment:
                         record = choice.attachment
                         try:
-                            session.reconnect(record, selected=args.get('target'))
+                            session.reconnect(record, selected=args.get('target') if args['action'] == 'inspect' else None)
                             with session.ledger.reattach(session, record):
                                 task.engine.target = session.kept_target
                                 if not task.engine.resumable(session.kept_target, reconnect=record):

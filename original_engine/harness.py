@@ -346,7 +346,7 @@ class BrowserUse:
                 if self.relay.dialog_sessions:
                     raise EngineError('dialog_pending')
             request = json.dumps(dict(operation=operation, target=target, **params), allow_nan=False)
-            if len(request) > 65536:
+            if operation != 'cli' and len(request) > 65536:
                 raise EngineError('request_too_large')
             if operation not in ('installed', 'cli'):
                 return self._fixed_call(request, target, operation == 'new')
@@ -386,7 +386,7 @@ class BrowserUse:
             finally:
                 with self._state:
                     self._client = None
-            if self.aborted.is_set() or client.returncode or len(output) > 1024 * 1024:
+            if self.aborted.is_set() or client.returncode or (operation != 'cli' and len(output) > 1024 * 1024):
                 raise EngineError('outcome_unknown')
             try:
                 result = json.loads(output.rsplit(b'OC_RESULT:', 1)[1])
@@ -488,8 +488,13 @@ if request['operation']=='cli':
     else:
         call=request['call']
         helper=globals().get(call['helper'])
-        if (call['helper'].startswith('_') or not callable(helper) or isinstance(helper,type)
-                or getattr(helper,'__module__',None)!=js.__module__):
+        # Include public helpers re-exported by the installed CLI, but not
+        # administrative commands from the CLI launcher or arbitrary imports.
+        import sys as _oc_sys
+        exports = _oc_sys.modules.get(js.__module__)
+        if (call['helper'].startswith('_') or not callable(helper) or
+                (getattr(helper,'__module__',None)!=js.__module__ and
+                 getattr(exports,call['helper'],None) is not getattr(helper,'__wrapped__',helper))):
             reply=dict(target=target,state={'status':'helper_unavailable'})
         else:
             # Only a binding failure proves the CLI helper never started.
@@ -507,6 +512,11 @@ if request['operation']=='cli':
                                                 'output':call['helper']+str(signature)})
             else:
                 value=helper(*args,**kwargs)
+                if isinstance(value,(bytes,bytearray,memoryview)):
+                    import base64 as _oc_base64
+                    value=dict(encoding='base64',data=_oc_base64.b64encode(value).decode('ascii'))
+                elif hasattr(value,'__fspath__'):
+                    value=str(value)
                 reply=dict(target=target,state={'status':'dispatched','output':value})
 elif request['operation']=='installed':
     import sys

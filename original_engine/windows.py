@@ -16,6 +16,9 @@ import sys
 import time
 import uuid
 
+if __name__ != '__main__':
+    from . import window_wire
+
 
 def process(identity):
     return [identity['pid'], identity['started']]
@@ -163,14 +166,15 @@ def _minimized_windows(identity, *, restore=None):
 
 
 @contextmanager
-def _connection(data, identity):
+def _connection(data, identity, channel=None):
     if __package__ and '.' in __package__:
         from ..relay import Connection, connect, connect_with_consent
     else:
         from relay import Connection, connect, connect_with_consent
     logger = logging.Logger('original-chrome-inventory', logging.CRITICAL + 1)
-    ws = connect_with_consent(identity['endpoint'], data, lambda *a, **kw: connect(
-        *a, **kw, logger=logger, max_size=64 * 1024 * 1024))
+    ws = window_wire.join(channel) if channel else connect_with_consent(
+        identity['endpoint'], data, lambda *a, **kw: connect(
+            *a, **kw, logger=logger, max_size=64 * 1024 * 1024))
     wire = Connection(ws, lambda event: None)
     try:
         yield wire
@@ -367,9 +371,16 @@ class Windows:
             identity = startup.endpoint_identity(data)
             chrome = process(identity)
             known = current and current.identity == identity and not current.disconnected and not current.closed
+            channel = next((r['channel'] for r in rows.values() if r['chrome'] == chrome
+                            and window_wire.available(r.get('channel'))), None)
+            if not manual and not known and not channel and rows and all(
+                    r.get('disconnected') for r in rows.values() if r['chrome'] == chrome):
+                return [dict(session=name, target=r['target'], profile=r['profile'], state='disconnected',
+                             progress=r['progress'], deadline=r['deadline'], window=r['window'])
+                        for name, r in rows.items() if r['chrome'] == chrome and not r['manual']]
             # Without a window Chrome cannot present a debugging consent sheet.
             # Never infer closure from a failed handshake or start Chrome to list windows.
-            if (not known and sys.platform == 'darwin' and startup.process_alive(identity)
+            if (not known and not channel and sys.platform == 'darwin' and startup.process_alive(identity)
                     and _windowless(identity['pid'])):
                 with self.transaction() as rows:
                     if startup.endpoint_identity(data) != identity:
@@ -379,7 +390,7 @@ class Windows:
                             if row['chrome'] == chrome and self.can_select_tab(row):
                                 del rows[name]
                         return []
-            if not known and not manual and (keys := _minimized_windows(identity)):
+            if not known and not channel and not manual and (keys := _minimized_windows(identity)):
                 # Listing does not restore or claim a window. Reconnect still verifies
                 # the actual tab, profile, context and CDP window before any page work.
                 with self.transaction() as rows:
@@ -392,7 +403,9 @@ class Windows:
                                      state='active' if _active(row) else 'parked' if self._parked(row) else 'interrupted',
                                      progress=row['progress'], deadline=row['deadline'], window=row['window'])
                                 for name, row in matched]
-            with nullcontext(current.wire) if known else _connection(data, identity) as wire:
+            connection = nullcontext(current.wire) if known else (
+                _connection(data, identity, channel) if channel else _connection(data, identity))
+            with connection as wire:
                 with self.transaction() as rows:
                     pages = {p['targetId']: p for p in wire.call('Target.getTargets')['targetInfos']
                              if p.get('type') == 'page'}
@@ -437,6 +450,11 @@ class Windows:
                             item.update(target=None, targets=remaining)
                         elif pages[target].get('browserContextId') != row['context']:
                             continue
+                        if row.get('disconnected'):
+                            item['state'] = 'disconnected'
+                        if (target in pages and row.get('operation') == 'public'
+                                and pages[target].get('title')):
+                            item['title'] = pages[target].get('title', '')
                         result.append(item)
                     if manual:
                         # A writer may still be working on its own tab after
@@ -529,9 +547,16 @@ class Windows:
                 raise RuntimeError('Chrome window ownership changed.')
             if old and old['deadline'] is not None and old['deadline'] <= time.time():
                 raise RuntimeError('The countdown for this window has already expired.')
-            if old and (old['chrome'] != key or old['window'] != window or old['context'] != relay.context
+            if old and (old['chrome'] != key or old['context'] != relay.context
                         or old['profile_id'] != list(relay.profile_identity) or target not in old['tabs']):
                 raise RuntimeError('Chrome window no longer matches its saved identity.')
+            if old and window != old['window'] and old.get('child_windows', {}).get(target) != window:
+                # A task tab can move. Its destination does not inherit ownership
+                # or the timer. Never borrow a second agent's window this way.
+                if (manual or target not in relay.owned_pages or not self.can_select_tab(old)
+                        or not any(window_id(relay.wire, t) == old['window']
+                                   for t in relay.owned_pages if t != target)):
+                    raise RuntimeError('Chrome window no longer matches its saved identity.')
             for other, row in rows.items():
                 if other != name and row['chrome'] == key and (
                         row['window'] == window or target in row['tabs']
@@ -544,6 +569,8 @@ class Windows:
                 if busy and any(p['targetId'] in busy and window_id(relay.wire, p['targetId']) == window
                                 for p in relay.wire.call('Target.getTargets')['targetInfos']):
                     raise RuntimeError('The selected Chrome window contains a tab in use by another task.')
+            if old:
+                window = old['window']
             rows[name] = dict(
                 chrome=key, window=window, context=relay.context, profile=relay.profile,
                 profile_id=list(relay.profile_identity), writer=writer, host=[os.getpid(), psutil.Process().create_time()],
@@ -555,6 +582,13 @@ class Windows:
                 progress=old['progress'] if old else 'open',
                 navigation=old.get('navigation', {}) if old else {},
             )
+            if getattr(relay, 'channel', None) and not manual:
+                rows[name]['channel'] = relay.channel
+            if old and old.get('alias'):
+                rows[name]['alias'] = old['alias']
+            if old and old.get('children'):
+                rows[name]['children'] = old['children']
+                rows[name]['child_windows'] = old.get('child_windows', {})
             if recover and not manual:
                 rows[name]['return_route'] = list(owner[1:])
             if old and old.get('ax_key'):
@@ -589,6 +623,17 @@ class Windows:
                    navigation=None):
         name, writer = relay.window_key
         display = None
+        children = {}
+        if not relay.closed and not relay.disconnected and isinstance(getattr(relay, 'children', None), dict):
+            with relay.lock:
+                children = dict(relay.children)
+            for child in list(children):
+                try:
+                    children[child] = window_id(relay.wire, child)
+                except RuntimeError:
+                    if child in relay.owned_pages:
+                        raise
+                    del children[child]
         if target and not relay.closed and not relay.disconnected:
             info = relay.wire.call('Browser.getWindowForTarget', {'targetId': target})
             if info['windowId'] == relay.main_window:
@@ -599,6 +644,11 @@ class Windows:
                 raise RuntimeError('Chrome window lease changed.')
             with relay.lock:
                 row['tabs'] = sorted(relay.owned_pages.difference(row.get('borrowed', ())))
+                if isinstance(getattr(relay, 'children', None), dict):
+                    row['children'] = {t: p for t, p in relay.children.items() if t in row['tabs']}
+                    child_windows = row.setdefault('child_windows', {})
+                    for child, placed in children.items():
+                        child_windows.setdefault(child, placed)
             if target in row['tabs']:
                 row['target'] = target
             if display:
@@ -636,6 +686,24 @@ class Windows:
         with self.transaction() as rows:
             if rows.get(name, {}).get('writer') == writer:
                 del rows[name]
+
+    def disconnect(self, name, writer=None):
+        with self.transaction() as rows:
+            row = rows.get(name)
+            if not row or row['manual'] or row['writer'] != writer or (not writer and not self._parked(row)):
+                raise RuntimeError('Select an owned Chrome window or an idle retained window.')
+            row['kept'] = row['disconnected'] = True
+            return row.pop('channel', None)
+
+    def rotate(self, old, new, route):
+        before = fingerprint(old, route)
+        after = fingerprint(new, new if route == old else route)
+        with self.transaction() as rows:
+            if any(r['conversation'] == after for r in rows.values()):
+                return
+            for row in rows.values():
+                if row['conversation'] == before and self.can_select_tab(row):
+                    row['conversation'] = after
 
     def change_deadline(self, name, writer, operation, seconds, data):
         if operation not in ('extend', 'set', 'cancel'):
@@ -680,7 +748,7 @@ class Windows:
             return None
 
 
-def close_physical(wire, window, *, only=None):
+def close_physical(wire, window, *, only=None, children=None, countdown=False):
     # Recheck the containing window immediately before closing each tab. No
     # Browser.close, no front-window selection, no following a moved target.
     def targets():
@@ -689,7 +757,7 @@ def close_physical(wire, window, *, only=None):
 
     def belongs(target):
         try:
-            return window_id(wire, target) == window
+            return window_id(wire, target) == (children or {}).get(target, window)
         except RuntimeError:
             # Chrome may destroy a listed page before the window lookup.
             # Confirm disappearance by ID; never repeat the close command.
@@ -698,11 +766,32 @@ def close_physical(wire, window, *, only=None):
             return False
 
     selected = [target for target in targets() if belongs(target)]
+    confirmations = set()
+    observers = {}
+    if countdown:
+        # Dedicated timer connection only. The page may request confirmation
+        # while closing. Never answer a prompt, alert or unrelated window.
+        def event(message):
+            if (message.get('method') == 'Page.javascriptDialogOpening'
+                    and message['params'].get('type') == 'beforeunload'):
+                confirmations.add(message.get('sessionId'))
+            elif message.get('method') == 'Page.javascriptDialogClosed':
+                confirmations.discard(message.get('sessionId'))
+        wire.on_event = event
+        for target in selected:
+            if belongs(target):
+                sid = wire.call('Target.attachToTarget', dict(targetId=target, flatten=True))['sessionId']
+                observers[sid] = target
+                wire.call('Page.enable', {}, sid)
     for target in selected:
         if belongs(target):
             wire.call('Target.closeTarget', {'targetId': target})
     end = time.monotonic() + 5
     while any(belongs(target) for target in targets()):
+        for sid in confirmations.copy():
+            confirmations.discard(sid)
+            if sid in observers and belongs(observers[sid]):
+                wire.call('Page.handleJavaScriptDialog', dict(accept=True), sid)
         if time.monotonic() >= end:
             raise RuntimeError('Window closure is not confirmed.')
         time.sleep(.05)
@@ -710,15 +799,17 @@ def close_physical(wire, window, *, only=None):
 
 if __name__ == '__main__':
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    from original_engine import window_wire
     from relay import consent_guard, startup
 
     def expire(row):
         identity = startup.endpoint_identity(Path(sys.argv[2]))
         if process(identity) == row['chrome']:
-            if not row['manual'] and row.get('ax_key'):
+            channel = row.get('channel') if window_wire.available(row.get('channel')) else None
+            if not channel and not row['manual'] and row.get('ax_key'):
                 _minimized_windows(identity, restore=row['ax_key'])
-            with _connection(Path(sys.argv[2]), identity) as wire:
-                close_physical(wire, row['window'])
+            with _connection(Path(sys.argv[2]), identity, channel) as wire:
+                close_physical(wire, row['window'], countdown=True)
 
     ledger = Windows(sys.argv[1])
     while True:

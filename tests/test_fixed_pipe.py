@@ -35,6 +35,10 @@ class UpstreamArguments(unittest.TestCase):
         self.assertEqual(self.dispatch(measure, [1, 2], {'offset': 3}), dict(status='dispatched', output=12))
         self.assertEqual(calls, [(1, 2, 3)])
 
+    def test_binary_cli_output_survives_json_transport(self):
+        self.assertEqual(self.dispatch(lambda: b'abc', [], {}), {
+            'status': 'dispatched', 'output': {'encoding': 'base64', 'data': 'YWJj'}})
+
     def test_type_error_inside_a_running_helper_is_not_a_binding_error(self):
         calls = []
 

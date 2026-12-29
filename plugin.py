@@ -39,7 +39,7 @@ else:
 NAME = 'original-chrome-default'
 PROFILE_TOOL = 'chrome_profiles'
 WINDOW_ACTIONS = ('keep_window', 'list_windows', 'close_window', 'auth_prompt')
-INDEPENDENT_WINDOWS = ('minimize_window', 'restore_window', 'window_timer', 'list_manual_windows')
+INDEPENDENT_WINDOWS = ('minimize_window', 'restore_window', 'window_timer', 'list_manual_windows', 'disconnect_cdp')
 SESSION_ID = re.compile(r'hc-[0-9a-f]{20}-[0-9a-f]{20}(?:-[0-9a-f]{12})?')
 
 
@@ -461,14 +461,18 @@ class ChromeProvider(BrowserProvider):
                 selection = args.get('profile') if not browse and args.get('action') == 'select' else None
                 device = chrome_device or self.default_device()
                 saved = None
-                if (self.windows and tool_name == TOOL and args.get('session') and device == 'local'
+                if (self.windows and (tool_name == TOOL or selection) and args.get('session') and device == 'local'
                         and alias not in self.profile_routes and isinstance(alias, str)
                         and not any(c.owner == owner and c.turn_id == turn and c.alias == alias
                                     for c in self.profile_choices.values())):
                     base, saved = self.windows.lookup(alias if SESSION_ID.fullmatch(alias) else None,
                                                       owner=owner, alias=alias)
                 if saved:
-                    if args.get('action') != 'inspect':
+                    if selection and saved['profile'] != selection:
+                        raise ValueError('Close the kept Chrome window before switching its profile.')
+                    if (not selection and args.get('action') != 'inspect' and not (
+                            self.windows.can_select_tab(saved) and args.get('action') in (
+                                'open', 'new_tab', 'capabilities', 'act'))):
                         raise ValueError('Inspect the retained window before taking another action.')
                     profile = self.profile_at(device, saved['profile'])
                     if list(profile.identity) != saved['profile_id']:
@@ -647,18 +651,22 @@ class ChromeProvider(BrowserProvider):
                         current.setdefault(row['session'], {}).update(row)
                     windows = list(current.values())
                 return {'success': True, 'status': 'ok', 'windows': windows}
-            active = action in ('keep_window', 'auth_prompt', 'minimize_window', 'restore_window', 'window_timer')
+            active = action in ('keep_window', 'auth_prompt', 'minimize_window', 'restore_window', 'window_timer',
+                                'disconnect_cdp')
             if active and name is None:
                 name = 'default'
             if not isinstance(name, str) or not name:
                 raise ValueError('Pass the session of the Chrome window.')
             choice = self.profile_choices.get(self.profile_routes.get(name))
             if (self.windows and choice is None and SESSION_ID.fullmatch(name)
-                    and action in ('window_timer', 'close_window')):
+                    and action in ('window_timer', 'close_window', 'disconnect_cdp')):
                 self.require_device('local')
                 _, saved = self.windows.lookup(name)
                 if not saved:
                     raise ValueError('No idle kept window with this ID.')
+                if action == 'disconnect_cdp':
+                    channel = self.windows.disconnect(name)
+                    return self._disconnected(name, channel)
                 if action == 'window_timer':
                     deadline = self.windows.change_deadline(name, saved['writer'], timer, seconds, self.data)
                     return {'success': True, 'session': name, 'deadline': deadline}
@@ -673,7 +681,7 @@ class ChromeProvider(BrowserProvider):
                     # follow a tab that has moved since the ownership check.
                     session.release_on_close = True
                     session.check_device()
-                    close_physical(session.wire, session.main_window,
+                    close_physical(session.wire, session.main_window, children=saved.get('child_windows'),
                                    only=None if saved['manual'] else frozenset(session.owned_pages))
                     session.release_on_close = False
                 finally:
@@ -739,6 +747,14 @@ class ChromeProvider(BrowserProvider):
                                    focus=focus, wait_for_prompt=wait_for_prompt, wait_for_verification=wait_for_verification,
                                    verification_secret=verification_secret,
                                    verification_keychain=verification_keychain)
+        if action == 'disconnect_cdp':
+            if not self.windows or not task or not session.window_key:
+                raise ValueError('Use an independent Chrome window.')
+            with task.writer(read=True):
+                channel = self.windows.disconnect(*session.window_key)
+                session.detach_only = session.release_on_close = True
+            self.finish(session_name=name, interrupted=True)
+            return self._disconnected(name, channel)
         if action in ('minimize_window', 'restore_window'):
             tab = target or (task.engine.target if task else None) or session.owned_window()[0]
             with task.writer(read=True) if task else nullcontext():
@@ -759,12 +775,13 @@ class ChromeProvider(BrowserProvider):
                 session.window_key = None
             elif choice.kept_title is None:
                 raise ValueError('Only a kept Chrome window can be closed with this action.')
-            self.finish(session_name=name, interrupted=True)
+            self.finish(session_name=name, interrupted=True, close_kept=True)
             with self.lock:
                 if name in self.owners:
                     raise RuntimeError('Chrome window cleanup is pending. Try close_window again.')
             return {'success': True, 'status': 'ok', 'session': name, 'state': 'closed'}
-        if target is None and name in self.independent:
+        implicit = target is None
+        if implicit and name in self.independent:
             target = self.independent[name].engine.target
         requested_target = target
         if target is None:
@@ -775,6 +792,9 @@ class ChromeProvider(BrowserProvider):
             if not isinstance(target, str) or not target or not session.ready:
                 raise ValueError('Use an open task tab for keep_window.')
             title = 'Google Chrome'
+            if implicit and not session.private_phase and not session.private_residue and not session.dialog_sessions:
+                title = next((p.get('title') or title for p in session._inventory()
+                              if p.get('targetId') == target), title)
         with self.lock, session.lock:
             if (self.unloading or choice.finished or choice.switching or choice.owner != owner
                     or choice.parked or self.owners.get(name) != owner
@@ -787,6 +807,16 @@ class ChromeProvider(BrowserProvider):
         if self.windows and session.window_key:
             self.windows.checkpoint(session, target=target, keep=True)
         return {'success': True, 'status': 'ok', 'state': 'kept', **choice.kept_window_info()}
+
+    @staticmethod
+    def _disconnected(name, channel):
+        import time
+        until = time.monotonic() + 3
+        while channel and Path(channel).is_socket():
+            if time.monotonic() >= until:
+                raise RuntimeError('Chrome disconnection not confirmed.')
+            time.sleep(.05)
+        return dict(success=True, session=name, state='disconnected')
 
     def child_started(self, parent_session_id='', child_session_id='', child_role='', **kwargs):
         if parent_session_id and child_session_id:
@@ -987,6 +1017,12 @@ class ChromeProvider(BrowserProvider):
                     if ((task_id is None or choice.owner[0] == task_id)
                             and (session_id is None or choice.owner[1] == session_id)
                             and (session_name is None or session_name in {base, choice.browser_name})):
+                        if (self.windows and interrupted and not kwargs.get('close_kept') and choice.kept_title is not None
+                                and (task := self.independent.get(choice.browser_name)) is not None):
+                            relay = task.engine.relay
+                            if (relay.window_key and not relay.manual_window and not relay.interrupted_on_close
+                                    and not relay.private_phase and not relay.private_residue and not task.pending):
+                                relay.detach_only = relay.release_on_close = True
                         choice.finished = True
                         if choice.draft_directory and choice.draft_directory.is_dir():
                             try:
@@ -1034,6 +1070,8 @@ class ChromeProvider(BrowserProvider):
                     or self.waiting.get(old) or self.waiting.get(new)
                     or any(c.owner[1] == new for c in self.profile_choices.values())):
                 return
+            if self.windows:
+                self.windows.rotate(old, new, kwargs.get('session_key') or old)
             for choice in self.profile_choices.values():
                 task_id, conversation, route = choice.owner
                 name = choice.browser_name
@@ -1447,6 +1485,7 @@ def register(ctx):
             'field on HTTPS. Never send secret values in tool arguments. Keep the same session alias. '
             'Keep a window on request or when awaiting a user step with keep_window; no implicit timer. '
             'Use window_timer after keep_window to set, extend or cancel a countdown on just that window. '
+            'Use disconnect_cdp only on explicit request to disconnect without closing the window. '
             'Use minimize_window or restore_window as needed. Ordinary windows close at task end. '
             'For a requested continuation across chats, list_windows then original_chrome inspect '
             'with the parked session ID. close_window closes that retained session on request. '

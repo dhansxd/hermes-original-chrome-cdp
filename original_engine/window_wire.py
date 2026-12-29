@@ -1,0 +1,201 @@
+"""A window owns its Chrome socket. Hermes turns own only local relay clients."""
+import json
+import logging
+import os
+from pathlib import Path
+import sqlite3
+import subprocess
+import sys
+import tempfile
+import threading
+from contextlib import suppress
+
+from websockets.exceptions import ConnectionClosed
+from websockets.sync.client import connect, unix_connect
+from websockets.sync.server import unix_serve
+
+
+LOG = logging.Logger('original-chrome-window', logging.CRITICAL + 1)
+OPTIONS = dict(logger=LOG, compression=None, max_size=64 * 1024 * 1024, close_timeout=1)
+
+
+def available(channel):
+    return bool(channel and Path(channel).is_socket())
+
+
+def join(channel):
+    # The socket is inside a per-window 0700 directory. No TCP listener or
+    # address in tool output. Only the existing relay interprets page commands.
+    return unix_connect(channel, open_timeout=5, **OPTIONS)
+
+
+def start(root, data, identity):
+    """Called under the relay's consent_guard, through handshake completion."""
+    child = subprocess.Popen(
+        [sys.executable, '-I', '-B', str(Path(__file__).resolve())],
+        stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+        close_fds=True, start_new_session=True, text=True,
+        env={k: os.environ[k] for k in ('HOME', 'LANG', 'LC_ALL', 'TMPDIR', 'PATH') if k in os.environ},
+    )
+    threading.Thread(target=child.wait, daemon=True).start()
+    with child.stdin, child.stdout:
+        child.stdin.write(json.dumps([str(root.resolve()), str(data), identity]) + '\n')
+        child.stdin.flush()
+        result = json.loads(child.stdout.readline() or '{}')
+    if 'channel' not in result:
+        raise RuntimeError(result.get('error', 'Chrome window transport did not start.'))
+    return result['channel'], join(result['channel'])
+
+
+class WindowWire:
+    """Multiplex inventory, countdown and the one admitted writer, not actions."""
+    def __init__(self, ws):
+        self.ws = ws
+        self.lock = threading.RLock()
+        self.serial = 0
+        self.clients = set()
+        self.pending = {}
+        self.attached = {}
+        self.used = threading.Event()
+        self.destroyed = threading.Event()
+
+    def send(self, client, message):
+        with self.lock:
+            self.serial += 1
+            if client:
+                self.pending[self.serial] = (client, message['id'], message['method'])
+            message['id'] = self.serial
+            self.ws.send(json.dumps(message))
+
+    def serve(self, client):
+        with self.lock:
+            self.clients.add(client)
+            self.used.set()
+        try:
+            for raw in client:
+                self.send(client, json.loads(raw))
+        finally:
+            with self.lock:
+                self.clients.discard(client)
+                for sid, owner in list(self.attached.items()):
+                    if owner is client:
+                        del self.attached[sid]
+                        self.send(None, dict(method='Target.detachFromTarget', params=dict(sessionId=sid)))
+
+    def forward(self, message):
+        with self.lock:
+            if 'id' in message:
+                request = self.pending.pop(message['id'], None)
+                if not request:
+                    return
+                client, message['id'], method = request
+                sid = message.get('result', {}).get('sessionId')
+                if method == 'Target.attachToTarget' and sid:
+                    if client not in self.clients:
+                        self.send(None, dict(method='Target.detachFromTarget', params=dict(sessionId=sid)))
+                        return
+                    self.attached[sid] = client
+                recipients = self.clients.intersection((client,))
+            else:
+                if message.get('method') == 'Target.targetDestroyed':
+                    self.destroyed.set()
+                if message.get('method') == 'Target.detachedFromTarget':
+                    self.attached.pop(message['params']['sessionId'], None)
+                recipients = self.clients.copy()
+        for client in recipients:
+            with suppress(ConnectionClosed, OSError):
+                client.send(json.dumps(message))
+
+    def read(self):
+        try:
+            for raw in self.ws:
+                self.forward(json.loads(raw))
+        except (ConnectionClosed, OSError):
+            pass
+        finally:
+            # Invalidate all pending replies and renderer session IDs, never
+            # send an outstanding command to the replacement Chrome connection.
+            with self.lock:
+                clients = list(self.clients)
+                self.pending.clear()
+                self.attached.clear()
+            for client in clients:
+                client.close()
+
+
+def record(db, channel):
+    for (value,) in db.execute('SELECT data FROM windows'):
+        row = json.loads(value)
+        if row.get('channel') == channel:
+            return row
+    return None
+
+
+def run(root, data, identity, channel):
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    import startup
+    from consent import _connect_with_consent, consent_guard
+
+    def dial():
+        if startup.endpoint_identity(data) != identity:
+            raise RuntimeError('The original Chrome process changed.')
+        # The parent holds the consent lock for the first call. Taking a
+        # second flock here would deadlock. Recovery holds it in this process.
+        return _connect_with_consent(identity['endpoint'], data, lambda *a, **k: connect(
+            *a, **k, logger=LOG, max_size=64 * 1024 * 1024))
+
+    link = WindowWire(dial())
+    try:
+        with unix_serve(link.serve, channel, origins=[None], **OPTIONS) as server:
+            threading.Thread(target=server.serve_forever, daemon=True).start()
+            print(json.dumps(dict(channel=channel)), flush=True)
+            sys.stdout.close()
+            if not link.used.wait(10):
+                return
+            db = None
+            while True:
+                reader = threading.Thread(target=link.read, daemon=True)
+                reader.start()
+                while reader.is_alive():
+                    reader.join(.5)
+                    if link.clients:
+                        continue
+                    if db is None:
+                        if not (root / 'windows.db').exists():
+                            return
+                        db = sqlite3.connect((root / 'windows.db').as_uri() + '?mode=ro', uri=True, timeout=15)
+                    row = record(db, channel)
+                    if not row and not link.clients:
+                        return
+                    if (row and not row['writer'] and link.destroyed.is_set()
+                            and reader.is_alive() and not link.clients):
+                        # Reconcile only after Chrome announces a closure. Never
+                        # run site commands or open a Chrome socket to poll.
+                        from original_engine.windows import Windows
+                        link.destroyed.clear()
+                        try:
+                            Windows(root).inventory(data)
+                        except (OSError, RuntimeError, ValueError, TimeoutError):
+                            # Inventory failure isn't proof that the user closed the window.
+                            pass
+                link.ws.close()
+                if db is None:
+                    db = sqlite3.connect((root / 'windows.db').as_uri() + '?mode=ro', uri=True, timeout=15)
+                with consent_guard(data):
+                    row = record(db, channel)
+                    if not row or not startup.process_alive(identity):
+                        return
+                    link.ws = dial()
+                    link.send(None, dict(method='Target.setDiscoverTargets', params=dict(discover=True)))
+    finally:
+        link.ws.close()
+
+
+if __name__ == '__main__':
+    root, data, identity = json.loads(sys.stdin.readline())
+    try:
+        with tempfile.TemporaryDirectory(prefix='ocw-', dir='/tmp') as folder:
+            run(Path(root), Path(data), identity, str(Path(folder) / 'cdp'))
+    except Exception as error:
+        if not sys.stdout.closed:
+            print(json.dumps(dict(error=str(error))), flush=True)

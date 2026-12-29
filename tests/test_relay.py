@@ -81,6 +81,21 @@ class RelayTests(unittest.TestCase):
         closes = [c.args[1]['targetId'] for c in self.wire.call.call_args_list if c.args[0] == 'Target.closeTarget']
         self.assertEqual(closes, ['owned'])
 
+    def test_late_popup_does_not_grant_manual_sibling(self):
+        self.session.ledger = object()
+        self.session.owned_pages.add('owned')
+        for name, dispatch in (('child', True), ('manual-link', False)):
+            info = self.info(name, 'owned')
+            self.targets.append(info)
+            if dispatch:
+                self.session.dispatching['agent'] = 'owned'
+            self.session._event(dict(method='Page.windowOpen', sessionId='page-sid',
+                                     params=dict(userGesture=True, url=info['url'])))
+            self.session.dispatching.clear()
+            self.session._event(dict(method='Target.targetCreated', params=dict(targetInfo=info)))
+        self.assertEqual(self.session.children, {'child': 'owned'})
+        self.assertEqual(self.session.owned_pages, {'owned', 'child'})
+
     def test_new_tab_remains_owned_if_chrome_opens_it_in_another_window(self):
         upstream = self.wire.call.side_effect
 

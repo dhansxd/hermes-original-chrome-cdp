@@ -23,10 +23,12 @@ from websockets.sync.server import serve
 from websockets.exceptions import ConnectionClosed
 
 if __package__:
+    from .original_engine import window_wire
     from .consent import connect_with_consent, consent_guard
     from . import startup
     from .profiles import get_profile
 else:
+    from original_engine import window_wire
     from consent import connect_with_consent, consent_guard
     import startup
     from profiles import get_profile
@@ -199,7 +201,10 @@ class ChromeSession:
         self.release_on_close = False
         self.interrupted_on_close = False
         self.window_request = None
+        self.channel = None
         self.dispatching = {}
+        self.children = {}
+        self.opening = {}
         self.seed_dir = None
         self.seed_url = None
         self.seed_title = None
@@ -296,6 +301,11 @@ class ChromeSession:
         return self._connect_mac(endpoint)
 
     def _connect_mac(self, endpoint):
+        if self.ledger and self.window_request and not self.closed and not self.manual_window:
+            if window_wire.available(self.channel):
+                return window_wire.join(self.channel)
+            self.channel, client = window_wire.start(self.ledger.root, self.data, self.identity)
+            return client
         return connect_with_consent(endpoint, self.data,
             lambda *a, **kw: connect(*a, **kw, logger=self.logger, max_size=64 * 1024 * 1024))
 
@@ -307,9 +317,15 @@ class ChromeSession:
             self.identity = self._identity()
             if [self.identity['pid'], self.identity['started']] != record['chrome']:
                 raise RuntimeError('The original Chrome process has ended.')
-            if self.ledger and record.get('ax_key'):
-                self.ledger.prepare_reconnect(self.identity, record)
-            self.wire = Connection(self._connect_mac(self.identity['endpoint']), self._event)
+            self.channel = record.get('channel')
+            self.manual_window = record['manual']
+            if window_wire.available(self.channel):
+                client = window_wire.join(self.channel)
+            else:
+                if self.ledger and record.get('ax_key'):
+                    self.ledger.prepare_reconnect(self.identity, record)
+                client = self._connect_mac(self.identity['endpoint'])
+            self.wire = Connection(client, self._event)
             pages = self.wire.call('Target.getTargets')['targetInfos']
             owned = {p['targetId'] for p in pages if p.get('type') == 'page'
                      and p.get('browserContextId') == record['context'] and p['targetId'] in record['tabs']}
@@ -317,8 +333,9 @@ class ChromeSession:
             if closing and not record['manual']:
                 # A close by retained session ID concerns this original window.
                 # The surviving tab only anchors its ownership check, not a page action.
+                locations = record.get('child_windows', {})
                 owned = {t for t in owned if self.wire.call(
-                    'Browser.getWindowForTarget', {'targetId': t})['windowId'] == record['window']}
+                    'Browser.getWindowForTarget', {'targetId': t})['windowId'] == locations.get(t, record['window'])}
                 if target not in owned and self.ledger.can_select_tab(record):
                     target = next(iter(owned), None)
             elif (selected in owned and self.ledger and self.ledger.can_select_tab(record)
@@ -331,6 +348,7 @@ class ChromeSession:
             self.context = record['context']
             self.owned.update(owned)
             self.owned_pages.update(owned)
+            self.children = {t: parent for t, parent in record.get('children', {}).items() if t in owned}
             self.kept_target = self.initial_target = target
             self.wire.call('Target.setDiscoverTargets', {'discover': True})
             self.check_device()
@@ -367,10 +385,13 @@ class ChromeSession:
                 self.wire.close()
             self.ledger.discard(self)
             self.window_key = self.wire = self.initial_target = self.kept_target = None
+            self.channel = None
             self.main_window = self.identity = self.context = None
             self.ready = self.manual_window = self.detach_only = False
             self.owned.clear()
             self.owned_pages.clear()
+            self.children.clear()
+            self.opening.clear()
             if self.seed_dir:
                 self.seed_dir.cleanup()
                 self.seed_dir = None
@@ -601,9 +622,23 @@ class ChromeSession:
         info = params.get('targetInfo', {})
         target = info.get('targetId') or params.get('targetId')
         with self.lock:
+            if self.ledger and method == 'Page.windowOpen':
+                parent = next((tabs[sid] for tabs in self.clients.values() if sid in tabs), None)
+                if parent in self.owned_pages:
+                    # Chrome may deliver targetCreated after the dispatch reply.
+                    # A separate manual click supersedes an unconsumed opening.
+                    if parent in self.dispatching.values() or params.get('userGesture') is False:
+                        self.opening[parent] = hash(params.get('url', ''))
+                    else:
+                        self.opening.pop(parent, None)
+            parent = info.get('openerId')
             if (method == 'Target.targetCreated' and info.get('type') == 'page'
-                    and (self.ledger is None or info.get('openerId') in self.dispatching.values())
-                    and info.get('browserContextId') == self.context and info.get('openerId') in self.owned):
+                    and info.get('browserContextId') == self.context and parent in self.owned
+                    and (self.ledger is None or parent in self.dispatching.values()
+                         or self.opening.get(parent) == hash(info.get('url', '')))):
+                self.opening.pop(parent, None)
+                if self.ledger:
+                    self.children[target] = parent
                 self.owned.add(target)
                 self.owned_pages.add(target)
             # The private attachment has no websocket client. Track only its modal state.
@@ -634,6 +669,8 @@ class ChromeSession:
                     except Exception:
                         pass
             if method == 'Target.targetDestroyed':
+                self.opening.pop(target, None)
+                self.children.pop(target, None)
                 self.owned.discard(target)
                 self.owned_pages.discard(target)
                 self.borrowed_pages.discard(target)

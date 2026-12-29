@@ -221,6 +221,18 @@ class TabSelection(unittest.TestCase):
         pages.pop()
         self.task.guard()
 
+    def test_explicit_leaf_in_multiple_and_nested_popups(self):
+        self.task._tabs = {'active'}
+        relay = self.engine.relay
+        relay.context = 'ctx'
+        relay.owned_pages = {'active', 'one', 'two', 'nested'}
+        relay._inventory.return_value = [self.current] + [
+            dict(type='page', targetId=t, openerId=p, browserContextId='ctx')
+            for t,p in [('one','active'),('two','active'),('nested','one')]]
+        for target in relay.owned_pages:
+            self.engine.target = target
+            self.assertEqual(self.task.popup(selected_child=True), target in ('active', 'one'))
+
     def test_owned_popup_is_actionable_in_the_opening_turn_not_behind_it(self):
         self.task._tabs = {'active', 'own'}
         relay = self.engine.relay

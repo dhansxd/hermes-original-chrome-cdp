@@ -105,14 +105,22 @@ class Task:
         if target not in owned:
             raise EngineError('target_lost')
         pending = owned.keys() - (self._tabs or {target})
-        # Public actions can work inside the one child selected by inspect.
-        # Never promote it to a normal tab: its opener stays blocked.
-        if selected_child and pending == {target}:
-            child = owned[target]
-            opener = child.get('openerId')
-            if (opener in self._tabs and opener in owned and {opener, target} <= relay.owned_pages
-                    and relay.context and child.get('browserContextId') == relay.context):
-                return False
+        # Only an explicitly selected leaf can act. An unrelated tab or
+        # broken opener chain is never promoted to a task popup.
+        if selected_child and target in pending and relay.context and pending <= relay.owned_pages:
+            for child in pending:
+                seen = set()
+                while child in pending:
+                    page = owned[child]
+                    if child in seen or page.get('browserContextId') != relay.context:
+                        return True
+                    seen.add(child)
+                    child = page.get('openerId')
+                    if child == target:
+                        return True
+                if child not in self._tabs or child not in owned or child not in relay.owned_pages:
+                    return True
+            return False
         return bool(pending)
 
     def guard(self, *, selected_child=False):
@@ -360,7 +368,7 @@ class Task:
         from .windows import fingerprint
 
         relay = self.engine.relay
-        self._tabs.update(relay.owned_pages)
+        self._tabs.update(relay.owned_pages.difference(record.get('children', {})))
         if record['manual'] or record.get('operation') != 'public' or not record.get('navigation'):
             return
         for page in relay._inventory():
@@ -563,7 +571,7 @@ class Task:
                     if interruption:
                         result['interruption'] = interruption
                     if (request.effect == 'navigate' and self.phase == 'active'
-                            and self.engine.target in self._tabs and self.popup()):
+                            and self.popup(selected_child=True)):
                         # Only the relay can establish ownership. Never return a
                         # popup URL (it may contain a one-time sign-in grant).
                         children = [p['targetId'] for p in self.engine.relay._inventory()
@@ -572,6 +580,8 @@ class Task:
                         result['status'] = 'child_pending'
                         if len(children) == 1:
                             result['child_target'] = children[0]
+                        elif children:
+                            result['child_targets'] = children
                     if result.get('status') == 'verified' and not self._active(selected_child=True):
                         result['status'] = 'unconfirmed'
                         if request.effect == 'read':
@@ -640,6 +650,9 @@ class Task:
                         raise EngineError('task_cancelled')
             if action == 'inspect':
                 result = self.engine.inspect(target)
+                children = getattr(self.engine.relay, 'children', None)
+                if isinstance(children, dict) and children:
+                    result['child_targets'] = list(children)
                 if self.router.decisions.pending:
                     result['state']['interruption'] = 'dialog_outcome_pending'
             else:

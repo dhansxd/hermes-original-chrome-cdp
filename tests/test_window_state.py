@@ -339,6 +339,58 @@ class WindowState(unittest.TestCase):
         self.assertEqual([row['state'] for row in result], ['parked'])
         self.wire.close.assert_called_once()
 
+    def test_park_relinquishes_writer_not_wire_and_disconnect_is_explicit(self):
+        self.relay.channel = 'retained'
+        self.book.discard(self.relay)
+        self.book.claim(self.relay, 'first', self.owner, 'reading')
+        self.book.checkpoint(self.relay, keep=True, release=True, progress='inspect')
+        self.book.rotate('session', 'next', 'chat')
+        self.assertIsNone(self.book.lookup(owner=self.owner, alias='reading')[0])
+        key, row = self.book.lookup(owner=('t', 'next', 'chat'), alias='reading')
+        self.assertEqual((key, row['writer'], row['channel']), ('first', None, 'retained'))
+        self.wire.call.return_value = dict(targetInfos=[
+            dict(type='page', targetId='agent', browserContextId='ctx', title='Editor')])
+        with patch('relay.startup.endpoint_identity', return_value=self.relay.identity), \
+             patch('relay.consent_guard'), patch('relay.connect_with_consent') as connect, \
+             patch('original_engine.window_wire.available', side_effect=bool), \
+             patch('original_engine.window_wire.join') as join, patch('relay.Connection', return_value=self.wire):
+            self.assertEqual(self.book.inventory(self.book.root)[0]['title'], 'Editor')
+            self.assertEqual(self.book.disconnect('first'), 'retained')
+            self.assertEqual(self.book.inventory(self.book.root)[0]['state'], 'disconnected')
+            connect.assert_not_called()
+            join.assert_called_once_with('retained')
+
+    def test_timer_handles_only_confirmed_beforeunload_in_expiring_window(self):
+        tabs = {'draft': 7, 'peer': 9}
+        def cdp(method, params=None, sid=None):
+            if method == 'Target.getTargets':
+                return dict(targetInfos=[dict(targetId=t, type='page') for t in tabs])
+            if method == 'Browser.getWindowForTarget':
+                return dict(windowId=tabs[params['targetId']])
+            if method == 'Target.attachToTarget':
+                self.assertEqual(params['targetId'], 'draft')
+                return dict(sessionId='watch')
+            if method == 'Target.closeTarget':
+                for session, kind in [('foreign', 'beforeunload'), ('watch', 'beforeunload')]:
+                    self.wire.on_event(dict(method='Page.javascriptDialogOpening',
+                                            sessionId=session, params=dict(type=kind)))
+            elif method == 'Page.handleJavaScriptDialog':
+                self.assertEqual((sid, params), ('watch', {'accept': True}))
+                del tabs['draft']
+            else:
+                self.assertEqual(method, 'Page.enable')
+        self.wire.call.side_effect = cdp
+        close_physical(self.wire, 7, countdown=True)
+        self.assertEqual(tabs, {'peer': 9})
+
+    def test_resume_moved_tab_does_not_transfer_the_timer(self):
+        self.relay.owned_pages.add('anchor')
+        self.book.checkpoint(self.relay, keep=True, release=True, progress='inspect')
+        _, old = self.book.lookup('first')
+        self.wire.call.side_effect = lambda _, p: dict(windowId=7 if p['targetId']=='anchor' else 11)
+        self.book.claim(self.relay, 'first', self.owner, 'reading', expected=old)
+        self.assertEqual(self.relay.main_window, 7)
+
     def test_windowless_inventory_retires_only_idle_public_windows_without_connecting(self):
         self.book.checkpoint(self.relay, keep=True, progress='inspect', release=True)
         with self.book.transaction() as rows:
