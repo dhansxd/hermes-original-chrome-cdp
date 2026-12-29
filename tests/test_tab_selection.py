@@ -124,6 +124,32 @@ class TabSelection(unittest.TestCase):
         self.assertNotIn('interruption', result['state'])
         self.assertEqual(self.task._origins['replacement'], 'https://example.org')
 
+    def test_resumed_link_needs_a_fresh_public_read_before_recovery(self):
+        relay, fresh = self.recovery()
+        self.task._navigation.clear()
+        self.task._tabs.clear()
+        relay.owned_pages = {'active', 'own'}
+        origin = 'https://example.net'
+        address = origin + '/report'
+        self.task.resume_pages(dict(manual=False, operation='public', navigation={}))
+        self.assertEqual(self.task._navigation, {})
+        self.engine.surface.check = Mock(return_value=None)
+        self.task.router._packages = Mock(return_value=[])
+        page = dict(origin=origin, path='/report', frame='main', document='current')
+        self.engine.ui = Mock(return_value=dict(status='page', page=page))
+        for manual in (True, False):
+            relay.manual_window = manual
+            self.engine.read_page = Mock(return_value=dict(status='verified', content='Report', heading='Report'))
+            read = self.task.perform('act', intent=dict(origin=origin, action='read_page', effect='read'))
+            self.assertTrue(read['success'])
+            self.assertEqual(self.task._navigation, {} if manual else {'active': address})
+            self.assertEqual(self.task.recovery_addresses(), {})
+        relay.owned_pages.clear()
+        fresh.ui.return_value = dict(status='verified', landing=address)
+        self.task.recover_page()
+        fresh.navigate.assert_called_once_with(address)
+        self.assertEqual(fresh.ui.call_args.args[0]['expect'], 'Report')
+
     def test_redirect_does_not_verify_another_page_with_same_heading(self):
         relay, fresh = self.recovery()
         self.task._origins['active'] = 'https://example.org'

@@ -624,10 +624,11 @@ class Task:
 
                         address, expect, area = self.router.last_landing
                         current = self.engine.target
-                        # Follow the verified public page, not the previous site's address.
-                        # The original profile/credential binding is independent of recovery.
-                        if (current in self._tabs and current in self._navigation and display_origin(address)
-                                and (request.effect != 'read' or self._navigation[current] != address)):
+                        # Only a fresh public proof on an agent tab can supply
+                        # a missing recovery address after resume.
+                        if (current in self._tabs and display_origin(address)
+                                and (current in self._navigation or not self.engine.relay.manual_window)
+                                and (request.effect != 'read' or self._navigation.get(current) != address)):
                             self._navigation[current] = address
                             self._link_proofs[current] = (expect, area)
                 elif action == 'capabilities':
