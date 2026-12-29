@@ -8,6 +8,7 @@ from unittest.mock import Mock, MagicMock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from original_engine.task import Task, Identity
 from original_engine.harness import EngineError
+from original_engine.router import Intent
 from original_engine.native_surface import _automation_infobar
 
 
@@ -381,6 +382,16 @@ class TabSelection(unittest.TestCase):
 
     def test_stop_during_final_check_withholds_cli_output(self):
         self.check_stopped_read('browser_use', 'output', {'helper': 'page_info'})
+
+    def test_cli_tab_operations_do_not_require_a_site_button_or_heading(self):
+        for helper in ('new_tab', 'switch_tab', 'close_tab'):
+            for effect in ('navigate', 'interact'):
+                args = dict(origin='https://example.org', action=helper, effect=effect, cli=dict(helper=helper))
+                intent = Intent.parse(args)
+                self.assertEqual((intent.label, intent.expect), ('', ''))
+                for extra in (dict(expect_role='button'), dict(account='team'), dict(effect='submit')):
+                    with self.assertRaises(EngineError):
+                        Intent.parse(args | extra)
 
     def test_cli_close_requires_the_closed_id_and_its_disappearance(self):
         self.engine.env, self.engine.root = {}, Path('/tmp')

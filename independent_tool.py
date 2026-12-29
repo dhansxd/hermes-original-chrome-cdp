@@ -193,7 +193,7 @@ SCHEMA = {
             },
             'intent': {
                 'type': 'object',
-                'description': 'For named buttons and links use navigate with label. Omit expect when exploring, then check read_page or read_controls. An existing match skips the click. Public reads need neither field. CLI interact needs expect, not a label. Never supply credentials.',
+                'description': 'For named buttons and links use navigate with label. Omit expect when exploring, then check read_page or read_controls. An existing match skips the click. Public reads and CLI tab operations need neither field. Other CLI interactions need expect, not a label. Never supply credentials.',
                 'properties': {
                     **{
                         k: {'type': 'string'}

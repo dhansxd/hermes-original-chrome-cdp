@@ -48,14 +48,19 @@ class Intent:
             values.get('action') in ('read_controls', 'read_page') or values.get('cli')
         )
         gesture = public and values.get('effect') == 'interact' and values.get('cli')
-        explore = (public and 'expect' not in values and values.get('effect', 'navigate') == 'navigate'
-                   and values.get('action') != 'dialog.choose'
-                   and not any(values.get(k) for k in ('cli', 'frame', 'expect_role', 'event')))
+        exploratory = (public and values.get('action') != 'dialog.choose'
+                       and not any(values.get(k) for k in ('frame', 'expect_role', 'event')))
+        # Tab management has a browser target, not a button or heading on the site.
+        tab = (exploratory and isinstance(values.get('cli'), dict)
+               and values['cli'].get('helper') in ('new_tab', 'switch_tab', 'close_tab')
+               and values.get('effect', 'navigate') in ('navigate', 'interact'))
+        explore = tab or (exploratory and 'expect' not in values and not values.get('cli')
+                          and values.get('effect', 'navigate') == 'navigate')
         if explore:
-            values = {**values, 'expect': ''}
+            values = {'expect': '', **values}
         if reading:
             values = {'expect': 'ready', **values}
-        if reading or gesture:
+        if reading or gesture or tab:
             values = {'label': '', **values}
         try:
             item = cls(**values)
@@ -80,7 +85,7 @@ class Intent:
                     for k in item.parameters)))
             or not safe_action(item.action)
             or not item.origin.strip() or (not explore and not item.expect.strip())
-            or (not (reading or gesture) and not item.label.strip())
+            or (not (reading or gesture or tab) and not item.label.strip())
             or (
                 item.frame
                 and (not item.frame.strip() or item.effect != 'navigate' or item.account or item.object)
