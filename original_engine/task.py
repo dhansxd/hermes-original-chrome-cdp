@@ -416,7 +416,11 @@ class Task:
         if (not relay.window_key or not requested or self._private_binding or self.pending
                 or relay.private_phase or relay.private_residue or self.phase != 'active'):
             return
-        if requested not in self._tabs:
+        # A selected popup can lose its connection just like a regular tab,
+        # but it must never be recreated by replaying its opening action.
+        popup = requested not in self._tabs
+        if popup and not (relay.disconnected and requested == old.target
+                          and len(self._popup_chain) > 1 and self._popup_chain[0] == requested):
             return
         retired = relay.kept_target and not relay.ledger.retained(relay)
         if not retired and not relay.disconnected and requested in relay.owned_pages:
@@ -435,6 +439,10 @@ class Task:
                 raise EngineError('window_lease_changed')
             replaced = False
             if requested not in live:
+                if popup:
+                    # Leave the selection intact for an explicit inspect of its surviving opener.
+                    self.engine = self.router.engine = old.replacement(requested)
+                    raise SelectionRejected('target_lost')
                 if requested not in self._navigation or self.router.outstanding or self.router.decisions.pending:
                     raise EngineError('target_lost')
                 if self._admit_navigation:

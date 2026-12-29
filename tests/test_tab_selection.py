@@ -71,6 +71,45 @@ class TabSelection(unittest.TestCase):
         fresh.navigate.assert_not_called()
         relay.replace_missing_window.assert_not_called()
 
+    def test_disconnected_selected_popup_is_inspected_without_opening_it_again(self):
+        relay, fresh = self.recovery(True)
+        self.engine.target = 'child'
+        self.task._popup_chain = ['child', 'active']
+        relay.children = {'child': 'active'}
+        relay.owned_pages = {'child', 'active'}
+        relay.reconnect_active.return_value = [self.current, dict(type='page', targetId='child')]
+        fresh.inspect.return_value = dict(target='child', state={})
+        self.assertIsNone(self.task.recover_page('unrelated'))
+        relay.reconnect_active.assert_not_called()
+        result = self.task.recover_page()
+        self.assertTrue(result['recovered'])
+        self.assertEqual(result['target'], 'child')
+        self.engine.replacement.assert_called_once_with('child')
+        fresh.inspect.assert_called_once()
+        fresh.navigate.assert_not_called()
+        self.assertNotIn('child', self.task._tabs)
+
+    def test_popup_closed_while_disconnected_needs_explicit_inspection_of_opener(self):
+        relay, fresh = self.recovery(True)
+        self.engine.target = 'child'
+        self.task._popup_chain = ['child', 'active']
+        relay.reconnect_active.return_value = [self.current]
+        relay.owned_pages = {'active'}
+        relay.children = {}
+        with self.assertRaisesRegex(EngineError, '^target_lost$'):
+            self.task.recover_page()
+        self.engine.replacement.assert_called_once_with('child')
+        self.assertEqual(self.task.phase, 'active')
+        fresh.inspect.assert_not_called()
+        fresh.navigate.assert_not_called()
+        relay.replace_missing_window.assert_not_called()
+        relay.disconnected = False
+        fresh.relay, fresh.target = relay, 'child'
+        fresh.inspect.return_value = dict(target='active', state={})
+        self.assertEqual(self.task.perform('inspect', target='active')['target'], 'active')
+        self.assertEqual(fresh.target, 'active')
+        fresh.inspect.assert_called_once_with('active')
+
     def test_timer_removed_window_before_target_destroyed_arrives(self):
         relay, fresh = self.recovery()
         relay.kept_target = 'active'
