@@ -362,7 +362,7 @@ class Windows:
             from ..relay import consent_guard, startup
         else:
             from relay import consent_guard, startup
-        from contextlib import nullcontext
+        from contextlib import nullcontext, suppress
 
         with self.transaction() as rows:
             if not rows and not manual:
@@ -401,7 +401,8 @@ class Windows:
                     if matched:
                         return [dict(session=name, target=row['target'], profile=row['profile'],
                                      state='active' if _active(row) else 'parked' if self._parked(row) else 'interrupted',
-                                     progress=row['progress'], deadline=row['deadline'], window=row['window'])
+                                     progress=row['progress'], deadline=row['deadline'], window=row['window'],
+                                     display='minimized')
                                 for name, row in matched]
             connection = nullcontext(current.wire) if known else (
                 _connection(data, identity, channel) if channel else _connection(data, identity))
@@ -453,6 +454,13 @@ class Windows:
                             continue
                         if row.get('disconnected'):
                             item['state'] = 'disconnected'
+                        elif target in pages:
+                            # The window can change after keep, even with no agent attached.
+                            # A moved tab or popup doesn't describe the main window.
+                            with suppress(RuntimeError, OSError):
+                                info = wire.call('Browser.getWindowForTarget', {'targetId': target})
+                                if info.get('windowId') == row['window']:
+                                    item['display'] = info.get('bounds', {}).get('windowState')
                         if (target in pages and row.get('operation') == 'public'
                                 and pages[target].get('title')):
                             item['title'] = pages[target].get('title', '')

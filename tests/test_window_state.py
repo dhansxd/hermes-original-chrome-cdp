@@ -328,6 +328,22 @@ class WindowState(unittest.TestCase):
             connect.assert_not_called()
         self.assertEqual([row['state'] for row in result], ['active'])
 
+    def test_inventory_reports_live_display_not_last_checkpoint_or_another_window(self):
+        self.wire.call.return_value = dict(windowId=7, bounds={'windowState': 'normal'})
+        self.book.checkpoint(self.relay, target='agent', keep=True, release=True, progress='inspect')
+        _, parked = self.book.lookup('first')
+        pages = dict(targetInfos=[dict(type='page', targetId='agent', browserContextId='ctx')])
+        with patch('relay.startup.endpoint_identity', return_value=self.relay.identity), patch('relay.consent_guard'):
+            for answer, expected in [(dict(windowId=7, bounds={'windowState': 'minimized'}), 'minimized'),
+                                     (dict(windowId=7, bounds={'windowState': 'normal'}), 'normal'),
+                                     (dict(windowId=8, bounds={'windowState': 'normal'}), None),
+                                     (RuntimeError('target closed'), None)]:
+                self.wire.call.side_effect = [pages, answer]
+                item, = self.book.inventory(self.book.root, current=self.relay)
+                self.assertEqual((item['state'], item.get('display')), ('parked', expected))
+                self.wire.call.assert_called_with('Browser.getWindowForTarget', {'targetId': 'agent'})
+        self.assertEqual(self.book.lookup('first')[1], parked)
+
     def test_detached_window_uses_the_original_consent_path(self):
         self.book.checkpoint(self.relay, keep=True, release=True)
         with patch('relay.startup.endpoint_identity', return_value=dict(self.relay.identity, endpoint='ws://unit')), \
@@ -620,6 +636,7 @@ class WindowState(unittest.TestCase):
              patch('original_engine.windows._minimized_windows', return_value={'native-7'}) as scan:
             item, = self.book.inventory(self.book.root)
             self.assertEqual((item['session'], item['state'], item['target']), ('first', 'parked', 'agent'))
+            self.assertEqual(item.get('display'), 'minimized')
             connect.assert_not_called()
             scan.assert_called_once_with(self.relay.identity)
             self.assertEqual(self.book.lookup('first')[1], saved)
