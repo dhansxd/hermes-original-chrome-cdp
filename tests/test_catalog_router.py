@@ -612,6 +612,29 @@ class Cases(unittest.TestCase):
         self.assertEqual(task.phase, 'active')
         engine.upstream.assert_called_once()
 
+    def test_cli_navigation_can_continue_on_the_observed_destination_without_replay(self):
+        relay = Mock(dialog_sessions=set())
+        relay._inventory.return_value = [dict(type='page', targetId='tab')]
+        task = Task(Identity(self.home, 'chat', 'navigation', 'local', 'Default'), sys.executable, relay)
+        engine = task.engine
+        engine.proc, engine.target = Mock(), 'tab'
+        engine.surface.check = Mock(return_value=None)
+        source = dict(status='page', page=self.page)
+        destination = dict(status='page', page=dict(self.page, origin=self.other, document='2'))
+        engine.ui = Mock(side_effect=[source, source, dict(status='ready'), dict(status='origin_changed'),
+                                      destination, destination])
+        engine.upstream = Mock(return_value=dict(status='dispatched'))
+        intent = dict(origin=self.origin, action='navigate', label=self.other, expect='Report',
+                      cli=dict(helper='goto_url', args=[self.other]))
+        result = task.perform('act', intent=intent)
+        self.assertFalse(result['success'])
+        self.assertEqual(task.phase, 'unconfirmed')
+        engine.read_page = Mock(return_value=dict(status='verified', content='New page'))
+        read = dict(origin=self.other, action='read_page', effect='read')
+        self.assertEqual(task.perform('act', intent=read)['previous'], 'unconfirmed')
+        self.assertEqual(task.phase, 'active')
+        engine.upstream.assert_called_once()
+
     def test_unconfirmed_scoped_gesture_is_not_public_exploration(self):
         engine = Mock(target='tab')
         router = Router(Identity(self.home, 'chat', 'gesture', 'local', 'Default'), engine)

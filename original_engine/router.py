@@ -772,9 +772,9 @@ class Router:
                     status = 'unconfirmed'
             elif status == 'dispatched' and valid():
                 after = proof()
-                # A public gesture reached Chrome but the expected control isn't
-                # visible yet. As with a named press, let a fresh read guide the next step.
-                if after == 'ready' and 'effect' in spec:
+                # A new origin is not proof of success. As with a named press,
+                # let a fresh read of the same tab guide the next step.
+                if after in ('ready', 'origin_changed') and 'effect' in spec:
                     return dict(route='browser_use', status='unconfirmed', dispatched=True,
                                 output=reply.get('output', ''))
                 status = 'verified' if after == 'verified' else 'unconfirmed'
