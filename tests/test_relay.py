@@ -107,6 +107,33 @@ class RelayTests(unittest.TestCase):
         self.assertEqual(self.session.children, {'child': 'owned'})
         self.assertEqual(self.session.owned_pages, {'owned', 'child'})
 
+    def test_multiple_delayed_popup_receipts_are_consumed_once_even_out_of_order(self):
+        self.session.ledger = object()
+        self.session.owned_pages.add('owned')
+        def opened(url, manual=False):
+            self.session._event(dict(method='Page.windowOpen', sessionId='page-sid',
+                                     params=dict(userGesture=manual, url=url)))
+
+        def created(name, url):
+            info = dict(self.info(name, 'owned'), url=url)
+            self.session._event(dict(method='Target.targetCreated', params=dict(targetInfo=info)))
+
+        opened('first')
+        opened('second')
+        opened('first')
+        created('b', 'second')
+        created('a', 'first')
+        created('c', 'first')
+        created('other', 'first')
+        self.assertEqual(self.session.children, {'a': 'owned', 'b': 'owned', 'c': 'owned'})
+        self.assertFalse(self.session.opening)
+        self.session._event(dict(method='Target.targetDestroyed', params=dict(targetId='a')))
+        self.assertEqual(self.session.owned_pages, {'owned', 'b', 'c'})
+        opened('pending')
+        opened('pending', manual=True)
+        created('manual', 'pending')
+        self.assertNotIn('manual', self.session.owned_pages)
+
     def test_new_tab_remains_owned_if_chrome_opens_it_in_another_window(self):
         upstream = self.wire.call.side_effect
 

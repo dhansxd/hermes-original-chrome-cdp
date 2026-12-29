@@ -626,18 +626,27 @@ class ChromeSession:
             if self.ledger and method == 'Page.windowOpen':
                 parent = next((tabs[sid] for tabs in self.clients.values() if sid in tabs), None)
                 if parent in self.owned_pages:
-                    # Chrome may deliver targetCreated after the dispatch reply.
-                    # A separate manual click supersedes an unconsumed opening.
+                    # Several windowOpen events may precede the corresponding
+                    # targetCreated events, including repeated destinations.
+                    key = hash(params.get('url', ''))
                     if parent in self.dispatching.values() or params.get('userGesture') is False:
-                        self.opening[parent] = hash(params.get('url', ''))
-                    else:
-                        self.opening.pop(parent, None)
+                        self.opening.setdefault(parent, []).append(key)
+                    elif parent in self.opening:
+                        # A manual click makes matching receipts ambiguous.
+                        self.opening[parent] = [k for k in self.opening[parent] if k != key]
+                        if not self.opening[parent]:
+                            del self.opening[parent]
             parent = info.get('openerId')
+            pending = self.opening.get(parent, ())
             if (method == 'Target.targetCreated' and info.get('type') == 'page'
                     and info.get('browserContextId') == self.context and parent in self.owned
                     and (self.ledger is None or parent in self.dispatching.values()
-                         or self.opening.get(parent) == hash(info.get('url', '')))):
-                self.opening.pop(parent, None)
+                         or hash(info.get('url', '')) in pending)):
+                key = hash(info.get('url', ''))
+                if key in pending:
+                    pending.remove(key)
+                    if not pending:
+                        del self.opening[parent]
                 if self.ledger:
                     self.children[target] = parent
                 self.owned.add(target)
