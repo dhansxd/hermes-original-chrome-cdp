@@ -469,6 +469,22 @@ class Cases(unittest.TestCase):
             self.assertEqual(engine.ui.call_args.args[0]['effect'], effect)
         engine.upstream.assert_not_called()
 
+    def test_cli_gesture_uses_its_arguments_not_a_fictitious_button_label(self):
+        from original_engine.harness import EngineError
+        engine = Mock(target='tab')
+        router = Router(Identity(self.home, 'chat', 'gesture', 'local', 'Default'), engine)
+        call = dict(helper='scroll', args=[480, 600, 600])
+        args = dict(origin=self.origin, action='scroll', effect='interact', cli=call,
+                    expect='Add', expect_role='button')
+        page = dict(status='page', page=self.page)
+        engine.ui.side_effect = [page, page, dict(status='ready'), dict(status='verified')]
+        engine.upstream.return_value = dict(status='dispatched')
+        self.assertEqual(router.run(Intent.parse(args))['status'], 'verified')
+        engine.upstream.assert_called_once_with(self.page, call)
+        for bad in (dict(args, expect=''), dict(args, effect='navigate'), dict(args, cli=None)):
+            with self.assertRaisesRegex(EngineError, 'invalid_intent'):
+                Intent.parse(bad)
+
     def test_public_control_receipt_is_explicit_and_checked_before_click(self):
         from original_engine.harness import EngineError
         engine = Mock(target='tab')

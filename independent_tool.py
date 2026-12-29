@@ -188,7 +188,7 @@ SCHEMA = {
             },
             'intent': {
                 'type': 'object',
-                'description': 'For act: supply label and expect, optional for public reads (read_controls, read_page or a CLI read). Never supply credentials.',
+                'description': 'For act: use label and expect for navigation. Public reads need neither. Public CLI interactions need expect, not a button label. Never supply credentials.',
                 'properties': {
                     **{
                         k: {'type': 'string'}
