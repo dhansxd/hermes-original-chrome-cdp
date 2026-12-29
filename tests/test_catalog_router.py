@@ -358,6 +358,30 @@ class Cases(unittest.TestCase):
         engine.read_page.assert_not_called()
         engine.upstream.assert_not_called()
 
+    def test_missing_control_receipt_shows_current_matches_without_confirming_or_repeating(self):
+        engine = Mock(target='tab')
+        intent = Intent(self.origin, 'open', 'Open', 'Reports', expect_role='link')
+        page = dict(status='page', page=self.page)
+        matches = [dict(role='button', label='View reports')]
+        for current in (True, False):
+            router = Router(Identity(self.home, 'chat', 'read', 'local', 'Default'), engine,
+                            clock=iter([0, 2]).__next__)
+            engine.ui.reset_mock()
+            engine.ui.side_effect = [
+                page, dict(status='ready'), dict(status='matched', locator=self.locator),
+                dict(status='dispatched'), dict(status='ready'), dict(status='verified', content=matches),
+                page if current else dict(status='page', page=dict(self.page, document='new')),
+            ]
+            reply = router.run(intent)
+            self.assertEqual(reply['status'], 'unconfirmed')
+            self.assertEqual(reply.get('content'), matches if current else None)
+            self.assertEqual([c.args[0]['mode'] for c in engine.ui.call_args_list].count('act'), 1)
+            self.assertEqual(engine.ui.call_args_list[-2].args[0],
+                             dict(mode='controls', page=self.page, label='Reports', area=''))
+        self.assertFalse(self.catalog.list(self.origin))
+        engine.read_page.assert_not_called()
+        engine.upstream.assert_not_called()
+
     def test_foreground_menu_does_not_unlock_the_page_behind_it(self):
         from original_engine.harness import EngineError
         engine = Mock(target='tab')

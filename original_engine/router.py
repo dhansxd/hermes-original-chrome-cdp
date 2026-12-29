@@ -486,6 +486,7 @@ class Router:
 
         dispatched = False
         last = None
+        target = self.engine.target
 
         def act():
             nonlocal dispatched, last
@@ -508,7 +509,6 @@ class Router:
                 step = dict(spec, mode='act')
                 if learn and intent.role == 'link' and not intent.frame:
                     step['reveal'] = secrets.token_hex(16)
-                target = self.engine.target
                 reply = self.engine.ui(step)
                 last = reply['status']
                 if last == 'revealed':
@@ -603,6 +603,14 @@ class Router:
                 result['dispatched'] = True
             if status == 'ready':
                 status = 'unconfirmed'
+                # A menu can show a different caption or role. Report only
+                # matching controls, never count a partial match as a receipt.
+                if (dispatched and intent.expect_role and not (flows or control or intent.frame)
+                        and valid() and self.engine.target == target):
+                    query = dict(mode='controls', page=page, area=intent.area, label=intent.expect)
+                    observed = self.engine.ui(query)
+                    if observed['status'] == 'verified' and self._read_status(valid, target, page, packages) == 'verified':
+                        result['content'] = observed['content']
         if dispatched and status == 'verified' and valid() and learn and not paused:
             learned = self.catalog.record(
                 site, variant, intent.action, spec['resolved'], page['document'], generation
