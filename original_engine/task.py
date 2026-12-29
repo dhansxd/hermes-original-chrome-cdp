@@ -57,6 +57,7 @@ class Task:
         self._handoff = None
         self._handback = None
         self._tabs = set()
+        self._selected_popup = None
         self._origins = {}
         self._navigation = {}
         self._link_proofs = {}
@@ -649,9 +650,28 @@ class Task:
                     if self.phase != 'active':
                         raise EngineError('task_cancelled')
             if action == 'inspect':
-                result = self.engine.inspect(target)
-                children = getattr(self.engine.relay, 'children', None)
-                if isinstance(children, dict) and children:
+                relay = self.engine.relay
+                # After targetDestroyed, the old popup has no window to inspect.
+                # Only an explicit inspection of its owned opener can rebind it.
+                # Keep the same surface guard and never infer a site outcome.
+                returning = (target is not None and self._selected_popup == (previous, target)
+                             and previous not in relay.owned_pages and target in relay.owned_pages
+                             and not relay.private_phase and not relay.private_residue
+                             and not self._handback and not self.pending and self.phase == 'active'
+                             and not self.router.outstanding and not self.router.decisions.pending)
+                if returning:
+                    self.engine.target = target
+                try:
+                    result = self.engine.inspect(target)
+                except BaseException:
+                    if returning:
+                        self.engine.target = previous
+                    raise
+                children = getattr(relay, 'children', None)
+                children = children.copy() if isinstance(children, dict) else {}
+                selected = result['target']
+                self._selected_popup = (selected, children[selected]) if selected in children else None
+                if children:
                     result['child_targets'] = list(children)
                 if self.router.decisions.pending:
                     result['state']['interruption'] = 'dialog_outcome_pending'

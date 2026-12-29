@@ -233,6 +233,49 @@ class TabSelection(unittest.TestCase):
             self.engine.target = target
             self.assertEqual(self.task.popup(selected_child=True), target in ('active', 'one'))
 
+    def test_self_closed_selected_popup_allows_inspection_only_of_its_live_opener(self):
+        self.task._tabs = {'active', 'own'}
+        relay = self.engine.relay
+        relay.context = 'profile'
+        relay.owned_pages = {'active', 'own', 'child'}
+        relay.children = {'child': 'active'}
+        relay.private_phase = relay.private_residue = False
+        pages = [self.current, self.other, dict(type='page', targetId='child', openerId='active',
+                                               browserContextId='profile')]
+        relay._inventory.return_value = pages
+        self.engine.surface.check = Mock(side_effect=lambda t: None if t in relay.owned_pages
+                                         else 'native_surface_unverified')
+
+        def select(request, target, new):
+            self.engine.target = target
+            return dict(target=target, state={})
+
+        self.engine._fixed_call.side_effect = select
+        with unittest.mock.patch('original_engine.harness.NativeSurface') as surface:
+            surface.return_value.check.return_value = None
+            self.task.perform('inspect', target='child')
+            pages.pop()
+            relay.owned_pages.remove('child')
+            relay.children.clear()
+            with self.assertRaisesRegex(EngineError, 'native_surface_unverified'):
+                self.task.perform('inspect', target='own')
+            self.assertEqual(self.engine.target, 'child')
+            self.task.router.decisions.pending = {'status': 'unconfirmed'}
+            with self.assertRaisesRegex(EngineError, 'dialog_outcome_pending'):
+                self.task.perform('inspect', target='active')
+            self.task.router.decisions.pending = None
+            relay.dialog_sessions.add('pending')
+            with self.assertRaisesRegex(EngineError, 'dialog_pending'):
+                self.task.perform('inspect', target='active')
+            self.assertEqual(self.engine.target, 'child')
+            relay.dialog_sessions.clear()
+            self.engine.surface.check.reset_mock()
+            result = self.task.perform('inspect', target='active')
+        self.assertEqual(result['target'], 'active')
+        self.assertNotIn('site_result', result)
+        self.engine.surface.check.assert_called_once_with('active')
+        self.assertEqual(self.engine._fixed_call.call_count, 2)
+
     def test_owned_popup_is_actionable_in_the_opening_turn_not_behind_it(self):
         self.task._tabs = {'active', 'own'}
         relay = self.engine.relay
