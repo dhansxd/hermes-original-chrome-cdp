@@ -777,6 +777,16 @@ def close_physical(wire, window, *, only=None, children=None, countdown=False):
     selected = [target for target in targets() if belongs(target)]
     confirmations = set()
     observers = {}
+
+    def timer_call(method, params, sid=None):
+        # A page waiting for a leave decision may not acknowledge a command
+        # until the decision arrives. Never resend it. Only the browser's
+        # beforeunload event authorizes acceptance, and absence proves closure.
+        try:
+            wire.call(method, params, sid, timeout=.5)
+        except TimeoutError:
+            pass
+
     if countdown:
         # Dedicated timer connection only. The page may request confirmation
         # while closing. Never answer a prompt, alert or unrelated window.
@@ -791,10 +801,13 @@ def close_physical(wire, window, *, only=None, children=None, countdown=False):
             if belongs(target):
                 sid = wire.call('Target.attachToTarget', dict(targetId=target, flatten=True))['sessionId']
                 observers[sid] = target
-                wire.call('Page.enable', {}, sid)
+                timer_call('Page.enable', {}, sid)
     for target in selected:
         if belongs(target):
-            wire.call('Target.closeTarget', {'targetId': target})
+            if not countdown:
+                wire.call('Target.closeTarget', {'targetId': target})
+            elif not any(observers.get(sid) == target for sid in confirmations.copy()):
+                timer_call('Target.closeTarget', {'targetId': target})
     end = time.monotonic() + 5
     while any(belongs(target) for target in targets()):
         for sid in confirmations.copy():

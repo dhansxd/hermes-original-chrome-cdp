@@ -406,7 +406,7 @@ class WindowState(unittest.TestCase):
 
     def test_timer_handles_only_confirmed_beforeunload_in_expiring_window(self):
         tabs = {'draft': 7, 'peer': 9}
-        def cdp(method, params=None, sid=None):
+        def cdp(method, params=None, sid=None, **kwargs):
             if method == 'Target.getTargets':
                 return dict(targetInfos=[dict(targetId=t, type='page') for t in tabs])
             if method == 'Browser.getWindowForTarget':
@@ -426,6 +426,58 @@ class WindowState(unittest.TestCase):
         self.wire.call.side_effect = cdp
         close_physical(self.wire, 7, countdown=True)
         self.assertEqual(tabs, {'peer': 9})
+
+    def test_timer_does_not_wait_for_a_blocked_reply_before_confirming_exit(self):
+        for blocked in ('Page.enable', 'Target.closeTarget'):
+            with self.subTest(blocked=blocked):
+                tabs = ['draft']
+                sent = []
+                def cdp(method, params=None, sid=None, **kwargs):
+                    if method == 'Target.getTargets':
+                        return dict(targetInfos=[dict(targetId=t, type='page') for t in tabs])
+                    if method == 'Browser.getWindowForTarget':
+                        self.assertIn(params['targetId'], tabs)
+                        return dict(windowId=7)
+                    if method == 'Target.attachToTarget':
+                        return dict(sessionId='watch')
+                    sent.append(method)
+                    if method == blocked:
+                        self.wire.on_event(dict(method='Page.javascriptDialogOpening', sessionId='watch',
+                                                params=dict(type='beforeunload')))
+                        raise TimeoutError('The renderer cannot reply until the sheet closes.')
+                    if method == 'Page.handleJavaScriptDialog':
+                        self.assertEqual((sid, params), ('watch', {'accept': True}))
+                        tabs.remove('draft')
+
+                self.wire.call.side_effect = cdp
+                close_physical(self.wire, 7, countdown=True)
+                self.assertFalse(tabs)
+                self.assertEqual(sent.count('Target.closeTarget'), int(blocked == 'Target.closeTarget'))
+                self.assertEqual(sent.count('Page.handleJavaScriptDialog'), 1)
+
+    def test_timer_timeout_without_exit_evidence_neither_accepts_nor_repeats(self):
+        def cdp(method, params=None, sid=None, **kwargs):
+            if method == 'Target.getTargets':
+                return dict(targetInfos=[dict(targetId='draft', type='page')])
+            if method == 'Browser.getWindowForTarget':
+                return dict(windowId=7)
+            if method == 'Target.attachToTarget':
+                return dict(sessionId='watch')
+            if method == 'Page.enable':
+                self.wire.on_event(dict(method='Page.javascriptDialogOpening', sessionId='watch',
+                                        params=dict(type='confirm')))
+            elif method == 'Target.closeTarget':
+                raise TimeoutError
+            else:
+                self.fail(method)
+
+        self.wire.call.side_effect = cdp
+        with patch('original_engine.windows.time.monotonic', side_effect=[1, 7]), \
+             self.assertRaisesRegex(RuntimeError, 'closure is not confirmed'):
+            close_physical(self.wire, 7, countdown=True)
+        calls = [call.args[0] for call in self.wire.call.call_args_list]
+        self.assertEqual(calls.count('Target.closeTarget'), 1)
+        self.assertNotIn('Page.handleJavaScriptDialog', calls)
 
     def test_resume_moved_tab_does_not_transfer_the_timer(self):
         self.relay.owned_pages.add('anchor')
