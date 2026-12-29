@@ -608,7 +608,10 @@ class Router:
                 if self.outstanding is not None:
                     raise EngineError('outcome_unknown') from None
                 raise
-            self.outstanding = None
+            # A late receipt after dispatch needs the same proof as a lost reply.
+            # A hold already in the ledger did not dispatch this task's action.
+            if status != 'held' or not dispatched:
+                self.outstanding = None
         elif before == 'verified':
             status = 'verified'
         else:
@@ -722,7 +725,8 @@ class Router:
                 if self.outstanding is not None:
                     raise EngineError('outcome_unknown') from None
                 raise
-            self.outstanding = None
+            if status != 'held' or reply.get('status') != 'dispatched':
+                self.outstanding = None
         else:
             dispatch()
             status = reply['status']

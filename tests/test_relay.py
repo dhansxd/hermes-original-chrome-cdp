@@ -107,6 +107,41 @@ class RelayTests(unittest.TestCase):
         self.assertEqual(self.session.children, {'child': 'owned'})
         self.assertEqual(self.session.owned_pages, {'owned', 'child'})
 
+    def test_nested_popup_survives_its_opener_closing_first(self):
+        from original_engine.task import Identity, Task
+
+        self.session.ledger = object()
+        home = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        task = Task(Identity(home, 'chat', 'work', 'local', 'Default'), sys.executable, self.session)
+        task._tabs = {'owned'}
+        task.engine.target = 'owned'
+        task.engine.proc = Mock()
+        task.engine.surface.check = Mock(return_value=None)
+
+        def click(intent, active):
+            for target, parent in [('middle', 'owned'), ('leaf', 'middle')]:
+                page = self.info(target, parent)
+                self.targets.append(page)
+                self.session.dispatching['action'] = parent
+                self.session._event(dict(method='Target.targetCreated', params=dict(targetInfo=page)))
+            self.session.dispatching.clear()
+            self.targets.append(self.info('manual-link', 'middle'))
+            self.targets[:] = [t for t in self.targets if t['targetId'] != 'middle']
+            self.session._event(dict(method='Target.targetDestroyed', params=dict(targetId='middle')))
+            return dict(status='inactive')
+
+        task.router.run = click
+        result = task.perform('act', intent=dict(origin=self.targets[1]['url'], action='next',
+                                                  label='Next', expect='Ready'))
+        self.assertEqual(result['status'], 'child_pending')
+        self.assertEqual(result['child_target'], 'leaf')
+        task.engine.target = 'leaf'
+        self.assertFalse(task.popup(selected_child=True))
+        self.assertEqual(self.session.children, {'leaf': 'owned'})
+        self.assertEqual(self.session.owned_pages, {'owned', 'leaf'})
+        task.engine.target = 'owned'
+        self.assertTrue(task.popup(selected_child=True))
+
     def test_multiple_delayed_popup_receipts_are_consumed_once_even_out_of_order(self):
         self.session.ledger = object()
         self.session.owned_pages.add('owned')

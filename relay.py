@@ -680,7 +680,12 @@ class ChromeSession:
                         pass
             if method == 'Target.targetDestroyed':
                 self.opening.pop(target, None)
-                self.children.pop(target, None)
+                parent = self.children.pop(target, None)
+                if parent in self.owned:
+                    # A popup can close itself after opening another one.
+                    for child, opener in self.children.items():
+                        if opener == target:
+                            self.children[child] = parent
                 self.owned.discard(target)
                 self.owned_pages.discard(target)
                 self.borrowed_pages.discard(target)

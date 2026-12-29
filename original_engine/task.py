@@ -99,6 +99,14 @@ class Task:
                 self._phase = 'expired'
             return self._phase
 
+    def _opener(self, page):
+        # Chrome can still report the ID of a closed intermediate popup.
+        relay = self.engine.relay
+        opener = page.get('openerId')
+        if isinstance(relay.children, dict) and opener not in relay.owned_pages:
+            return relay.children.get(page['targetId'])
+        return opener
+
     def popup(self, *, selected_child=False):
         relay = self.engine.relay
         owned = {p['targetId']: p for p in relay._inventory() if p['type'] == 'page'}
@@ -116,7 +124,7 @@ class Task:
                     if child in seen or page.get('browserContextId') != relay.context:
                         return True
                     seen.add(child)
-                    child = page.get('openerId')
+                    child = self._opener(page)
                     if child == target:
                         return True
                 if child not in self._tabs or child not in owned or child not in relay.owned_pages:
@@ -608,7 +616,7 @@ class Task:
                         # popup URL (it may contain a one-time sign-in grant).
                         children = [p['targetId'] for p in self.engine.relay._inventory()
                                     if p['type'] == 'page' and p['targetId'] not in self._tabs
-                                    and p.get('openerId') == self.engine.target]
+                                    and self._opener(p) == self.engine.target]
                         result['status'] = 'child_pending'
                         if len(children) == 1:
                             result['child_target'] = children[0]
@@ -637,7 +645,8 @@ class Task:
                     result = self.router.manage(**catalog)
                 else:
                     raise EngineError('invalid_catalog_operation')
-                if result.get('status') == 'unconfirmed':
+                if result.get('status') == 'unconfirmed' or (
+                        result.get('status') == 'held' and self.router.outstanding is not None):
                     self._uncertain()
                 return dict(
                     success=result['status'] in ('verified', 'updated', 'exported', 'available'),

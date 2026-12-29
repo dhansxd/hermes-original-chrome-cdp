@@ -559,6 +559,46 @@ class Cases(unittest.TestCase):
                          'read_contract_required')
         engine.upstream.assert_called_once_with(self.page, intent.cli)
 
+    def test_delayed_write_receipt_survives_inspection_without_a_second_dispatch(self):
+        self.install(controls={})
+        for kind, cli in [('draft', None), ('transfer', {'helper': 'upload'})]:
+            with self.subTest(kind=kind):
+                relay = Mock(dialog_sessions=set())
+                relay._inventory.return_value = [dict(type='page', targetId='tab')]
+                task = Task(Identity(self.home, 'chat', kind, 'local', 'Default'), sys.executable, relay)
+                engine = task.engine
+                engine.proc, engine.target = Mock(), 'tab'
+                engine.resumable = Mock(return_value=True)
+                engine.surface.check = Mock(return_value=None)
+                state = 'ready'
+
+                def observe(spec):
+                    if spec['mode'] == 'page':
+                        return dict(status='page', page=self.page)
+                    self.assertEqual(spec['mode'], 'proof')
+                    return dict(status=state)
+
+                engine.ui = Mock(side_effect=observe)
+                sent = Mock(return_value='dispatched')
+                task.router.automations[('app', '1', 'report', 'draft')] = sent
+                engine.upstream = Mock(return_value=dict(status='dispatched'))
+                task.router.clock = Mock(side_effect=[0, 2])
+                intent = dict(vars(self.intent), effect=kind, account='team', object='item', event='one', cli=cli)
+                self.assertEqual(task.perform('act', intent=intent)['status'], 'held')
+                self.assertEqual(task.phase, 'unconfirmed')
+                self.assertTrue(task.perform('capabilities')['success'])
+                self.assertEqual(task.phase, 'unconfirmed')
+                self.assertEqual(task.perform('act', intent=intent)['status'], 'held')
+                other = Router(task.identity, engine)
+                other.automations.update(task.router.automations)
+                self.assertEqual(other.run(Intent.parse(intent))['status'], 'held')
+                self.assertIsNone(other.outstanding)
+                state = 'verified'
+                reply = task.perform('act', intent=intent)
+                self.assertEqual((reply['route'], reply['status'], reply['submits']), ('reconcile', 'verified', 0))
+                self.assertEqual(task.phase, 'active')
+                self.assertEqual(engine.upstream.call_count + sent.call_count, 1)
+
     def test_lost_cli_transfer_receipt_reconciles_without_dispatching_again(self):
         from original_engine.harness import EngineError
         engine = Mock(target='tab')
