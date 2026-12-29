@@ -68,6 +68,8 @@ class Cases(unittest.TestCase):
                                       cli_parameters={'js': '(expression)'})
         router = Router(Identity(self.home, 'chat', 'read', 'local', 'Default'), engine)
         info = router.capabilities()
+        self.assertEqual(info['origin'], self.origin)
+        self.assertNotIn('path', info)
         self.assertEqual(info['cli_helpers'], ['js', 'page_info'])
         self.assertEqual(info['cli_parameters'], {'js': '(expression)'})
         engine.ui.assert_called_once_with(dict(mode='page', cli_helpers=True))
