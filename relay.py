@@ -50,6 +50,18 @@ def task_targets(infos, owned, seed_url, context):
     return [t for t in infos if t['targetId'] in owned]
 
 
+def _live_children(children, pages):
+    # TargetDestroyed may have arrived while detached. Follow only saved
+    # opener links, never adopt another page from its openerId.
+    links = children.copy()
+    for closed in links.keys() - pages:
+        parent = links.pop(closed)
+        for child, opener in links.items():
+            if opener == closed:
+                links[child] = parent
+    return links
+
+
 def close_task_targets(wire, inventory):
     # Attached workers can outlive every tab. Only task pages own windows.
     def pages():
@@ -352,7 +364,7 @@ class ChromeSession:
             self.context = record['context']
             self.owned.update(owned)
             self.owned_pages.update(owned)
-            self.children = {t: parent for t, parent in record.get('children', {}).items() if t in owned}
+            self.children = _live_children(record.get('children', {}), owned)
             self.kept_target = self.initial_target = target
             self.wire.call('Target.setDiscoverTargets', {'discover': True})
             self.check_device()
@@ -375,6 +387,7 @@ class ChromeSession:
             pages = [t for t in self._inventory() if t.get('type') == 'page']
             with self.lock:
                 self.owned_pages.intersection_update(p['targetId'] for p in pages)
+                self.children = _live_children(self.children, self.owned_pages)
             return pages
 
     def replace_missing_window(self):

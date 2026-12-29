@@ -142,6 +142,35 @@ class RelayTests(unittest.TestCase):
         task.engine.target = 'owned'
         self.assertTrue(task.popup(selected_child=True))
 
+    def test_nested_popup_survives_closures_missed_while_detached(self):
+        from original_engine.task import Identity, Task
+
+        session = self.session
+        session.ledger = Mock()
+        session._identity = Mock(return_value=dict(pid=22, started=10, endpoint='ws://unit'))
+        record = dict(chrome=[22, 10], context=session.context, manual=False, target='leaf',
+                      tabs=['owned', 'first', 'middle', 'leaf'],
+                      children={'first': 'owned', 'middle': 'first', 'leaf': 'middle'})
+        self.targets.extend([self.info('first', 'owned'), self.info('leaf', 'middle'),
+                             self.info('manual-link', 'middle')])
+        with patch.object(relay, 'consent_guard'), patch.object(session, '_connect_mac'), \
+             patch.object(relay, 'Connection', return_value=self.wire):
+            session.reconnect(record)
+            self.assertEqual(session.children, {'first': 'owned', 'leaf': 'first'})
+            self.assertEqual(record['children']['leaf'], 'middle')
+            session.window_key = ('work', 'writer')
+            self.targets[:] = [t for t in self.targets if t['targetId'] != 'first']
+            session.reconnect_active()
+        self.assertEqual(session.children, {'leaf': 'owned'})
+        self.assertEqual(session.owned_pages, {'owned', 'leaf'})
+        home = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        task = Task(Identity(home, 'chat', 'work', 'local', 'Default'), sys.executable, session)
+        task.resume_pages(record)
+        task.engine.target = 'leaf'
+        self.assertFalse(task.popup(selected_child=True))
+        task.engine.target = 'owned'
+        self.assertTrue(task.popup(selected_child=True))
+
     def test_multiple_delayed_popup_receipts_are_consumed_once_even_out_of_order(self):
         self.session.ledger = object()
         self.session.owned_pages.add('owned')

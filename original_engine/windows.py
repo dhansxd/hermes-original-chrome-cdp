@@ -442,9 +442,10 @@ class Windows:
                         if target not in pages:
                             if not self.can_select_tab(row):
                                 continue
+                            locations = row.get('child_windows', {})
                             remaining = [t for t in row['tabs'] if t in pages
                                          and pages[t].get('browserContextId') == row['context']
-                                         and window_id(wire, t) == row['window']]
+                                         and window_id(wire, t) in (row['window'], locations.get(t, row['window']))]
                             if not remaining:
                                 continue
                             item.update(target=None, targets=remaining)

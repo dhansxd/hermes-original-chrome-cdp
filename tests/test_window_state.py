@@ -717,6 +717,24 @@ class WindowState(unittest.TestCase):
                     rows['first'] = dict(before, **fields)
                 self.assertFalse(self.book.inventory(self.book.root, current=self.relay))
 
+    def test_closed_selection_does_not_hide_an_owned_popup_in_its_original_window(self):
+        self.relay.owned_pages.update(('popup', 'moved'))
+        self.relay.children = {'popup': 'agent', 'moved': 'agent'}
+        self.wire.call.return_value = dict(windowId=8)
+        self.book.checkpoint(self.relay, keep=True, release=True, progress='inspect')
+        pages = [dict(type='page', targetId=t, browserContextId='ctx') for t in ('popup', 'moved', 'manual')]
+
+        def live(method, params=None):
+            if method == 'Target.getTargets':
+                return dict(targetInfos=pages)
+            return dict(windowId=9 if params['targetId'] == 'moved' else 8)
+
+        self.wire.call.side_effect = live
+        with patch('relay.startup.endpoint_identity', return_value=self.relay.identity), patch('relay.consent_guard'):
+            item, = self.book.inventory(self.book.root, current=self.relay)
+        self.assertEqual((item['window'], item['target'], item['targets']), (7, None, ['popup']))
+        self.assertEqual(self.book.lookup('first')[1]['target'], 'agent')
+
     def test_only_requested_surviving_tab_can_replace_a_closed_idle_selection(self):
         import relay
 
