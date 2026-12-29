@@ -48,6 +48,23 @@ class UpstreamArguments(unittest.TestCase):
         exec(_CLIENT, worker)
         return worker['reply']['state']
 
+    def test_cli_tab_helpers_report_actual_selection_not_the_input_target(self):
+        for helper, output in [('new_tab', 'next'), ('switch_tab', 'session')]:
+            selected = ['task']
+            def switch_tab(target):
+                selected[0] = target
+                return 'session'
+            def new_tab():
+                selected[0] = 'next'
+                return selected[0]
+            request = dict(operation='cli', target='task', page={'document': 'a'},
+                           call=dict(helper=helper, args=['next'] if helper == 'switch_tab' else []))
+            worker = dict(request=request, json=json, print=lambda _: None, new_tab=new_tab,
+                          switch_tab=switch_tab, current_tab=lambda: {'targetId': selected[0]},
+                          js=lambda _: dict(status='page', page=request['page']))
+            exec(_CLIENT, worker)
+            self.assertEqual(worker['reply'], dict(target='next', state=dict(status='dispatched', output=output)))
+
     def test_invalid_arguments_never_enter_the_helper_or_echo_values(self):
         calls = []
 

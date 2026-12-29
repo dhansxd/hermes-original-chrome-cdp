@@ -292,6 +292,22 @@ class TabSelection(unittest.TestCase):
             self.refused(target)
             self.assertEqual(self.task.phase, 'unconfirmed')
 
+    def test_explicit_inspect_of_surviving_task_tab_after_current_tab_closed(self):
+        self.task._tabs = {'active', 'own'}
+        relay = self.engine.relay
+        relay.owned_pages = {'own'}
+        relay.private_phase = relay.private_residue = False
+        relay._inventory.return_value = [self.other]
+        self.engine.surface.check = Mock(side_effect=lambda t: None if t in relay.owned_pages
+                                         else 'native_surface_unverified')
+        self.engine._fixed_call.return_value = dict(target='own', state={})
+        self.assertIsNone(self.task.recover_page('own'))
+        result = self.task.perform('inspect', target='own')
+        self.assertEqual(result['target'], 'own')
+        self.engine.surface.check.assert_called_once_with('own')
+        self.engine._fixed_call.assert_called_once()
+        relay.reconnect_active.assert_not_called()
+
     def test_rejection_does_not_clear_prior_uncertainty(self):
         self.task._phase = 'unconfirmed'
         self.refused('not-owned')
@@ -365,6 +381,32 @@ class TabSelection(unittest.TestCase):
 
     def test_stop_during_final_check_withholds_cli_output(self):
         self.check_stopped_read('browser_use', 'output', {'helper': 'page_info'})
+
+    def test_cli_new_tab_is_a_task_tab_not_a_blocking_popup(self):
+        self.task._tabs = {'active'}
+        pages = [self.current]
+        relay = self.engine.relay
+        relay._inventory.return_value = pages
+        relay.owned_pages = {'active'}
+        self.engine.surface.check = Mock(return_value=None)
+
+        def open_tab(*args, **kwargs):
+            pages.append(self.other)
+            relay.owned_pages.add('own')
+            self.engine.target = 'own'
+            return dict(route='browser_use', status='dispatched', output='own')
+
+        self.task.router.run = Mock(side_effect=open_tab)
+        reply = self.task.perform('act', intent=dict(origin='https://example.org', action='visit',
+                                  label='Visit', expect='Page', cli=dict(helper='new_tab')))
+        self.assertEqual(reply['status'], 'unconfirmed')
+        self.assertEqual(reply['target'], 'own')
+        self.assertTrue(reply['dispatched'])
+        self.assertFalse(self.task.popup())
+        self.engine._fixed_call.return_value = dict(target='own', state=dict(ready='complete'))
+        self.task.perform('inspect', target='own')
+        self.assertEqual(self.task.phase, 'active')
+        self.task.router.run.assert_called_once()
 
     def test_popup_after_click_is_not_a_login_receipt(self):
         self.task._tabs = {'active', 'own'}

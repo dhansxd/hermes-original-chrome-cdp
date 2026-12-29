@@ -513,6 +513,10 @@ if request['operation']=='cli':
                                                 'output':call['helper']+str(signature)})
             else:
                 value=helper(*args,**kwargs)
+                if call['helper']=='new_tab':
+                    target=value
+                elif call['helper']=='switch_tab':
+                    target=current_tab()['targetId']
                 if isinstance(value,(bytes,bytearray,memoryview)):
                     import base64 as _oc_base64
                     value=dict(encoding='base64',data=_oc_base64.b64encode(value).decode('ascii'))

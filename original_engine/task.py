@@ -647,7 +647,14 @@ class Task:
                             raise EngineError('profile_target_unavailable')
                         return self._active(selected_child=True)
 
+                    previous = self.engine.target
                     result = self.router.run(request, active=active)
+                    if (request.cli and result.get('route') == 'browser_use'
+                            and self.engine.target != previous and result['status'] == 'dispatched'):
+                        # CLI selection is verified by the relay, not proof of the destination.
+                        if request.cli['helper'] == 'new_tab':
+                            self._tabs.add(self.engine.target)
+                        result.update(target=self.engine.target, status='unconfirmed', dispatched=True)
                     interruption = self.engine.surface.check(self.engine.target)
                     if interruption:
                         result['interruption'] = interruption
@@ -725,11 +732,13 @@ class Task:
                         raise EngineError('task_cancelled')
             if action == 'inspect':
                 relay = self.engine.relay
-                # Several popups may close together. Only an explicit inspection of
-                # the nearest surviving owned opener can rebind the lost selection.
-                returning = (target is not None and len(self._popup_chain) > 1 and self._popup_chain[0] == previous
-                             and previous not in relay.owned_pages
-                             and target == next((t for t in self._popup_chain if t in relay.owned_pages), None)
+                # A closed tab has no surface to inspect. Bind only an explicitly
+                # selected task tab, or the nearest live opener for a lost popup.
+                peer = previous in self._tabs and target in self._tabs
+                opener = (len(self._popup_chain) > 1 and self._popup_chain[0] == previous
+                          and target == next((t for t in self._popup_chain if t in relay.owned_pages), None))
+                returning = (target is not None and (peer or opener)
+                             and previous not in relay.owned_pages and target in relay.owned_pages
                              and not relay.private_phase and not relay.private_residue
                              and not self._handback and not self.pending and self.phase == 'active'
                              and not self.router.outstanding and not self.router.decisions.pending)
