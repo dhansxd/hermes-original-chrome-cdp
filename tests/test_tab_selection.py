@@ -249,6 +249,31 @@ class TabSelection(unittest.TestCase):
         self.refused('not-owned')
         self.assertEqual(self.task.phase, 'unconfirmed')
 
+    def test_current_tab_inspection_after_exploration_allows_cli_read_not_a_receipt(self):
+        self.task._tabs = {'active', 'own'}
+        self.engine.surface.check = Mock(return_value=None)
+        self.task._uncertain(awaiting_read='active')
+        self.engine.inspect = Mock(return_value=dict(target='active', state=dict(ready='complete')))
+        state = self.engine.inspect.return_value['state']
+        for blocked in (dict(ready='loading'), dict(ready='complete', interruption='dialog_pending')):
+            with unittest.mock.patch.dict(state, blocked):
+                self.task.perform('inspect')
+                self.assertEqual(self.task.phase, 'unconfirmed')
+        result = self.task.perform('inspect')
+        self.assertEqual(result.get('previous'), 'unconfirmed')
+        self.assertEqual(self.task.phase, 'active')
+        origin = 'chrome://settings'
+        page = dict(origin=origin, path='/appearance', frame='main', document='2')
+        self.engine.ui = Mock(return_value=dict(status='page', page=page))
+        self.engine.upstream = Mock(return_value=dict(status='dispatched', output=dict(title='Appearance')))
+        info = dict(origin=origin, action='page_info', effect='read', cli=dict(helper='page_info'))
+        read = self.task.perform('act', intent=info)
+        self.assertEqual(read['output']['title'], 'Appearance')
+        self.engine.upstream.assert_called_once()
+        self.task._uncertain()
+        self.task.perform('inspect')
+        self.assertEqual(self.task.phase, 'unconfirmed')
+
     def test_unconfirmed_navigation_can_still_read_public_evidence_without_another_action(self):
         self.task._phase = 'unconfirmed'
         self.task._tabs = {'active', 'own'}

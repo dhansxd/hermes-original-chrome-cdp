@@ -786,14 +786,17 @@ class Task:
                 result['decisions'] = decisions
             if action == 'inspect':
                 with self._state:
-                    # A public wait timed out, not a write. Continue from the current
-                    # page without claiming that the expected result appeared.
-                    if (self._phase == 'unconfirmed' and self._expired_public_wait
-                            and self._expired_public_wait == result['target'] == self.engine.target
-                            and result['state'].get('origin') and not result['state'].get('interruption')
+                    # A fresh inspection can guide the next step after exploration
+                    # or a public wait. It is not proof of the previous outcome.
+                    tab, state = result['target'], result['state']
+                    if (self._phase == 'unconfirmed' and tab and tab == self.engine.target
+                            and ((tab == self._awaiting_read and state.get('ready') == 'complete')
+                                 or (tab == self._expired_public_wait and state.get('origin')))
+                            and not state.get('interruption')
                             and not self.router.outstanding and not self.pending):
                         self._phase = 'active'
-                        self._expired_public_wait = None
+                        self._awaiting_read = self._expired_public_wait = None
+                        result = dict(result, previous='unconfirmed')
                     if (
                         self._handback
                         and self.phase == 'active'
