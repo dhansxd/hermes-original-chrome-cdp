@@ -1017,7 +1017,8 @@ class ChromeProvider(BrowserProvider):
                     if ((task_id is None or choice.owner[0] == task_id)
                             and (session_id is None or choice.owner[1] == session_id)
                             and (session_name is None or session_name in {base, choice.browser_name})):
-                        if (self.windows and interrupted and not kwargs.get('close_kept') and choice.kept_title is not None
+                        if (self.windows and (interrupted or failed) and not kwargs.get('close_kept')
+                                and choice.kept_title is not None
                                 and (task := self.independent.get(choice.browser_name)) is not None):
                             relay = task.engine.relay
                             if (relay.window_key and not relay.manual_window and not relay.interrupted_on_close
@@ -1153,7 +1154,7 @@ class ChromeProvider(BrowserProvider):
                 else:
                     turns.append((base, choice.turn_id))
         for base, expected in turns:
-            self.finish(session_name=base, expected_turn=expected, completed=True, interrupted=interrupted)
+            self.finish(session_name=base, expected_turn=expected, completed=True, failed=failed, interrupted=interrupted)
 
     def stopped(self, session_key='', **kwargs):
         """Match Hermes's Stop route to the browser names admitted in that context."""

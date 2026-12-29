@@ -81,6 +81,24 @@ class RetainedRotation(unittest.TestCase):
                 self.assertEqual(relay.detach_only, not interrupted)
                 self.assertEqual(relay.release_on_close, not interrupted)
 
+    def test_failed_turn_releases_writer_without_closing_the_kept_window(self):
+        self.provider.windows = Mock()
+        self.choice.parked = False
+        self.task._phase = 'active'
+        relay = self.task.engine.relay
+        self.provider.sessions['lab'] = relay
+        self.provider.independent_names['lab'] = 'window'
+        relay.lock = self.provider.lock
+        relay.window_key, relay.kept_target = ('window', 'writer'), 'owned'
+        relay.manual_window = relay.interrupted_on_close = False
+        relay.private_residue = relay.private_phase = False
+        relay.detach_only = relay.release_on_close = False
+        self.provider.ended(session_id='old', task_id='begin', turn_id='turn', failed=True)
+        relay.close.assert_called_once()
+        self.assertTrue(relay.detach_only and relay.release_on_close)
+        self.assertFalse(relay.interrupted_on_close)
+        self.assertNotIn('window', self.provider.owners)
+
     def test_failed_observation_detaches_only_a_clean_public_keep(self):
         self.provider.windows = Mock()
         relay = self.task.engine.relay
