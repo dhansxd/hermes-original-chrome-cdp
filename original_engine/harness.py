@@ -495,13 +495,7 @@ if request['operation']=='cli':
     else:
         call=request['call']
         helper=globals().get(call['helper'])
-        # Include public helpers re-exported by the installed CLI, but not
-        # administrative commands from the CLI launcher or arbitrary imports.
-        import sys as _oc_sys
-        exports = _oc_sys.modules.get(js.__module__)
-        if (call['helper'].startswith('_') or not callable(helper) or
-                (getattr(helper,'__module__',None)!=js.__module__ and
-                 getattr(exports,call['helper'],None) is not getattr(helper,'__wrapped__',helper))):
+        if not _oc_public_helper(call['helper']):
             reply=dict(target=target,state={'status':'helper_unavailable'})
         else:
             # Only a binding failure proves the CLI helper never started.

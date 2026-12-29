@@ -62,6 +62,15 @@ class Cases(unittest.TestCase):
         self.assertEqual(router.run(intent)['status'], 'verified')
         engine.upstream.assert_called_once_with(page, intent.cli)
 
+    def test_capabilities_include_cli_names_without_a_second_command(self):
+        engine = Mock(target='tab')
+        engine.ui.return_value = dict(status='page', page=self.page, cli_helpers=['js', 'page_info'])
+        router = Router(Identity(self.home, 'chat', 'read', 'local', 'Default'), engine)
+        self.assertEqual(router.capabilities()['cli_helpers'], ['js', 'page_info'])
+        engine.ui.assert_called_once_with(dict(mode='page', cli_helpers=True))
+        self.assertNotIn('cli_helpers', self.page)
+        engine.upstream.assert_not_called()
+
     def test_bound_view_pins_without_host_and_never_runs_on_lookup(self):
         self.install()
         self.assertFalse(self.view.packages(self.origin, '/other'))

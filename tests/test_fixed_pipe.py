@@ -12,6 +12,19 @@ from original_engine.harness import _CLIENT
 
 
 class UpstreamArguments(unittest.TestCase):
+    def test_discovery_uses_the_running_cli_exports_without_executing_them(self):
+        def page_info():
+            raise AssertionError('Discovery must not call a helper')
+
+        worker = dict(js=lambda: None, page_info=page_info, _internal=page_info, unrelated=len,
+                      version='1.0')
+        exec(ACTIONS, worker)
+        public = worker['_oc_public_helper']
+        self.assertEqual(sorted(name for name in worker if public(name)), ['js', 'page_info'])
+        worker['other_version'] = page_info
+        self.assertTrue(public('other_version'))
+        self.assertFalse(public('missing'))
+
     def dispatch(self, helper, args, kwargs):
         request = dict(operation='cli', target='task', page={'document': 'a'},
                        call=dict(helper='measure', args=args, kwargs=kwargs))

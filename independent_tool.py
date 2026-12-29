@@ -73,7 +73,7 @@ PROMPT = (
     'dan expect_role dengan link atau button. Jika menu tampil di depan, baca kontrolnya tanpa mengeklik ulang. '
     'Cek kondisi terkini, lewati langkah yang sudah selesai. Untuk membaca isi publik: act dengan intent.effect=read, '
     'expect=ready, action=read_page. Untuk kemampuan umum yang belum tercakup, gunakan intent.cli '
-    'dengan helper Browser Use pada tab tugas, tanpa rahasia. Jangan menebak kontrol, mengulangi aksi yang belum pasti '
+    'dengan nama dari cli_helpers di capabilities, pada tab tugas tanpa rahasia. Jangan menebak kontrol, mengulangi aksi yang belum pasti '
     'atau beralih alat saat gagal. Tangani dialog terlebih dahulu sesuai preferensi pengguna. '
     'Gunakan private_input hanya untuk kolom kosong yang diminta pada halaman HTTPS. '
     'Kolom terisi belum berarti berhasil masuk. Jangan masukkan nilai privat ke dalam argumen alat. '

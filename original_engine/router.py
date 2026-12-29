@@ -118,7 +118,10 @@ class Router:
         query = {'mode': 'page', 'frame': frame} if frame else {'mode': 'page'}
         if front:
             query['front'] = True
-        state = self.engine.ui(query)
+        return self._checked_page(self.engine.ui(query), frame)
+
+    @staticmethod
+    def _checked_page(state, frame=''):
         if state.get('status') != 'page':
             raise EngineError(state['status'])
         page = state['page']
@@ -129,7 +132,8 @@ class Router:
         return page
 
     def capabilities(self):
-        page = self.page()
+        state = self.engine.ui(dict(mode='page', cli_helpers=True))
+        page = self._checked_page(state)
         entries = self._packages(page)
 
         def interactive_effects(package):
@@ -153,6 +157,7 @@ class Router:
 
         return dict(
             status='available',
+            cli_helpers=state.get('cli_helpers', []),
             packages=[
                 dict(
                     id=p['id'],

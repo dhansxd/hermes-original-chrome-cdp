@@ -175,6 +175,16 @@ def _oc_step(request):
     else:
         state = _oc_summary(js(_OC_QUERY + "({mode:'summary',labels:" + json.dumps(_oc_fields) + "})"))
     return dict(target=target, state=state)
+
+def _oc_public_helper(name):
+    # Discovery and dispatch use the same exports of the running CLI.
+    import sys
+    helper=globals().get(name)
+    if name.startswith('_') or not callable(helper):
+        return False
+    exports=sys.modules.get(js.__module__)
+    return (getattr(helper,'__module__',None)==js.__module__ or
+            getattr(exports,name,None) is getattr(helper,'__wrapped__',helper))
 """
 )
 
@@ -196,8 +206,13 @@ def _oc_loop():
                 if not sep or not line.endswith(b'\n') or seq!=str(sequence).encode() or len(data)>65537:
                     return
                 # Emptying the stack between calls also avoids retaining prior page results.
-                channel.sendall(seq+b'\t'+json.dumps(_oc_step(json.loads(data)),allow_nan=False).encode()+b'\n')
-                del line, data
+                request=json.loads(data)
+                reply=_oc_step(request)
+                if (request['operation']=='ui' and request['spec'].get('cli_helpers')
+                        and reply['state'].get('status')=='page'):
+                    reply['state']['cli_helpers']=sorted(name for name in globals() if _oc_public_helper(name))
+                channel.sendall(seq+b'\t'+json.dumps(reply,allow_nan=False).encode()+b'\n')
+                del line, data, request, reply
 _oc_loop()
 """
 )
