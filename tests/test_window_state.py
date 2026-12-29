@@ -339,6 +339,36 @@ class WindowState(unittest.TestCase):
         self.assertEqual([row['state'] for row in result], ['parked'])
         self.wire.close.assert_called_once()
 
+    def test_local_window_wire_can_queue_a_query_in_both_directions(self):
+        import json
+        import socket
+        import struct
+        from original_engine import window_wire
+        from original_engine.dom import DOM
+
+        folder = self.enterContext(tempfile.TemporaryDirectory(prefix='ocw-', dir='/tmp'))
+        channel = str(Path(folder) / 'cdp')
+        wire = window_wire.WindowWire(Mock())
+        query = json.dumps(dict(id=1, method='Runtime.evaluate', params=dict(expression=DOM)))
+        with window_wire.unix_serve(wire.serve, channel, **window_wire.OPTIONS) as server:
+            threading.Thread(target=server.serve_forever, daemon=True).start()
+            with window_wire.join(channel) as client:
+                self.assertTrue(wire.used.wait(2))
+                peer, = wire.clients
+                for sock in (client.socket, peer.socket):
+                    # Both senders may hold their protocol locks before either reader runs.
+                    self.assertGreater(sock.getsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF), len(query))
+                    timeout = sock.getsockopt(socket.SOL_SOCKET, socket.SO_SNDTIMEO, struct.calcsize('@ll'))
+                    self.assertTrue(any(timeout))
+                    self.assertIsNone(sock.gettimeout())  # idle reads must not expire
+                received = threading.Event()
+                wire.ws.send.side_effect = lambda raw: received.set()
+                client.send(query)
+                peer.send(query)
+                self.assertEqual(client.recv(timeout=2), query)
+                self.assertTrue(received.wait(2))
+                wire.ws.send.assert_called_once_with(query)
+
     def test_registered_chrome_socket_routes_replies_with_repeated_local_ids(self):
         import json
         from cdp_peers import RegisteredSocket

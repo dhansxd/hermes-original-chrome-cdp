@@ -3,7 +3,9 @@ import json
 import logging
 import os
 from pathlib import Path
+import socket
 import sqlite3
+import struct
 import subprocess
 import sys
 import tempfile
@@ -24,10 +26,25 @@ def available(channel):
     return bool(channel and Path(channel).is_socket())
 
 
+def _prepare_local_socket(sock):
+    # Both sync WebSocket peers hold a protocol lock during sendall. A CLI
+    # query crossing a Chrome event can fill both 8 KiB macOS Unix queues.
+    if sock.getsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF) < 65536:
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 65536)
+    # Bound stalled writes only. Idle reads and Chrome's CDP socket are untouched.
+    sock.setsockopt(socket.SOL_SOCKET, socket.SO_SNDTIMEO, struct.pack('@ll', 5, 0))
+
+
 def join(channel):
     # The socket is inside a per-window 0700 directory. No TCP listener or
     # address in tool output. Only the existing relay interprets page commands.
-    return unix_connect(channel, open_timeout=5, **OPTIONS)
+    client = unix_connect(channel, open_timeout=5, **OPTIONS)
+    try:
+        _prepare_local_socket(client.socket)
+    except OSError:
+        client.close()
+        raise
+    return client
 
 
 def join_existing(channel):
@@ -84,6 +101,7 @@ class WindowWire:
             self.ws.send(json.dumps(message))
 
     def serve(self, client):
+        _prepare_local_socket(client.socket)
         with self.lock:
             self.clients.add(client)
             self.used.set()
