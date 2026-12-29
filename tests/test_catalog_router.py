@@ -64,9 +64,12 @@ class Cases(unittest.TestCase):
 
     def test_capabilities_include_cli_names_without_a_second_command(self):
         engine = Mock(target='tab')
-        engine.ui.return_value = dict(status='page', page=self.page, cli_helpers=['js', 'page_info'])
+        engine.ui.return_value = dict(status='page', page=self.page, cli_helpers=['js', 'page_info'],
+                                      cli_parameters={'js': '(expression)'})
         router = Router(Identity(self.home, 'chat', 'read', 'local', 'Default'), engine)
-        self.assertEqual(router.capabilities()['cli_helpers'], ['js', 'page_info'])
+        info = router.capabilities()
+        self.assertEqual(info['cli_helpers'], ['js', 'page_info'])
+        self.assertEqual(info['cli_parameters'], {'js': '(expression)'})
         engine.ui.assert_called_once_with(dict(mode='page', cli_helpers=True))
         self.assertNotIn('cli_helpers', self.page)
         engine.upstream.assert_not_called()

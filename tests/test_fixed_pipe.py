@@ -25,6 +25,20 @@ class UpstreamArguments(unittest.TestCase):
         self.assertTrue(public('other_version'))
         self.assertFalse(public('missing'))
 
+    def test_discovery_shows_call_shape_without_calling_the_helper(self):
+        def scroll(x, y, dy=-300, *, dx=0):
+            raise AssertionError('must not scroll')
+
+        worker = dict(js=lambda: None, scroll=scroll, unrelated=len, _hidden=scroll)
+        exec(ACTIONS, worker)
+        info = worker['_oc_helper_info']()
+        self.assertEqual(info['cli_helpers'], ['js', 'scroll'])
+        self.assertEqual(info['cli_parameters'], {'scroll': '(x, y, dy=-300, *, dx=0)'})
+        scroll.__signature__ = 'unavailable'
+        info = worker['_oc_helper_info']()
+        self.assertIn('scroll', info['cli_helpers'])
+        self.assertNotIn('scroll', info['cli_parameters'])
+
     def dispatch(self, helper, args, kwargs):
         request = dict(operation='cli', target='task', page={'document': 'a'},
                        call=dict(helper='measure', args=args, kwargs=kwargs))

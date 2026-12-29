@@ -499,12 +499,8 @@ if request['operation']=='cli':
             reply=dict(target=target,state={'status':'helper_unavailable'})
         else:
             # Only a binding failure proves the CLI helper never started.
-            import inspect as _oc_inspect
             args,kwargs=call.get('args',[]),call.get('kwargs',{})
-            try:
-                signature=_oc_inspect.signature(helper)
-            except (TypeError, ValueError):
-                signature=None
+            signature=_oc_signature(helper)
             try:
                 if signature is not None:
                     signature.bind(*args,**kwargs)

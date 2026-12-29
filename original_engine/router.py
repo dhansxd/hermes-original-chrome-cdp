@@ -158,6 +158,7 @@ class Router:
         return dict(
             status='available',
             cli_helpers=state.get('cli_helpers', []),
+            cli_parameters=state.get('cli_parameters', {}),
             packages=[
                 dict(
                     id=p['id'],

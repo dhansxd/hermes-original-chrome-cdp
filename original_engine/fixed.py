@@ -185,6 +185,22 @@ def _oc_public_helper(name):
     exports=sys.modules.get(js.__module__)
     return (getattr(helper,'__module__',None)==js.__module__ or
             getattr(exports,name,None) is getattr(helper,'__wrapped__',helper))
+
+def _oc_signature(helper):
+    import inspect
+    try:
+        return inspect.signature(helper)
+    except (TypeError, ValueError):
+        return None
+
+def _oc_helper_info():
+    names=sorted(name for name in globals() if _oc_public_helper(name))
+    parameters={}
+    for name in names:
+        sig=_oc_signature(globals()[name])
+        if sig is not None and sig.parameters:
+            parameters[name]=str(sig)
+    return dict(cli_helpers=names,cli_parameters=parameters)
 """
 )
 
@@ -210,7 +226,7 @@ def _oc_loop():
                 reply=_oc_step(request)
                 if (request['operation']=='ui' and request['spec'].get('cli_helpers')
                         and reply['state'].get('status')=='page'):
-                    reply['state']['cli_helpers']=sorted(name for name in globals() if _oc_public_helper(name))
+                    reply['state'].update(_oc_helper_info())
                 channel.sendall(seq+b'\t'+json.dumps(reply,allow_nan=False).encode()+b'\n')
                 del line, data, request, reply
 _oc_loop()
