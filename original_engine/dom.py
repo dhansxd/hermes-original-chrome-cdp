@@ -229,7 +229,13 @@ DOM = with_surfaces(r"""(spec => {
   }
   if(spec.mode==='read'){
     const content=publicText(root).join('\n');
-    return {status:content?'verified':'empty',content};
+    const reply={status:content?'verified':'empty',content};
+    // Only the exact public address can be reopened. Never strip a query or fragment.
+    if(content && root===document && !title && location.protocol==='https:' && location.href===page.origin+page.path){
+      const headings=find(document,'h1,[role=heading][aria-level="1"]');
+      if(headings.length===1 && content.includes(name(headings[0])))reply.heading=name(headings[0]);
+    }
+    return reply;
   }
   function available(selector){
     // Match navigation and its result in the same open components as a

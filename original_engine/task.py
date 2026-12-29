@@ -451,9 +451,11 @@ class Task:
                 fresh.surface.dismiss_restore_offer(new)
             result = fresh.inspect() if new == requested else fresh.navigate(self._navigation[new])
             if new != requested and new in self._link_proofs and not result['state'].get('interruption'):
+                from .preview import display_origin
+
                 expect, area = self._link_proofs[new]
                 proof = fresh.ui(dict(mode='proof', effect='navigate', role='link', expect=expect,
-                                      area=area, page=dict(origin=self._origins[new], frame='main')))
+                                      area=area, page=dict(origin=display_origin(self._navigation[new]), frame='main')))
                 if proof.get('status') != 'verified' or proof.get('landing') != self._navigation[new]:
                     result['state']['interruption'] = 'destination_unconfirmed'
             return dict(success=True, executor='independent', recovered=True, window_replaced=replaced,
@@ -623,8 +625,10 @@ class Task:
 
                         address, expect, area = self.router.last_landing
                         current = self.engine.target
-                        if (current in self._tabs and display_origin(address) == request.origin
-                                and request.origin == self._origins.get(current)):
+                        # Follow the verified public page, not the previous site's address.
+                        # The original profile/credential binding is independent of recovery.
+                        if (current in self._tabs and current in self._navigation and display_origin(address)
+                                and (request.effect != 'read' or self._navigation[current] != address)):
                             self._navigation[current] = address
                             self._link_proofs[current] = (expect, area)
                 elif action == 'capabilities':

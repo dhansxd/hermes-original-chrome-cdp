@@ -665,6 +665,9 @@ class Router:
             status = self._read_status(active, target, page, packages)
             if status != 'verified':
                 return dict(route='dom', status=status)
+            heading = reply.pop('heading', None)
+            if heading:
+                self.last_landing = (page['origin'] + page['path'], heading, '')
         return reply
 
     def _read_status(self, active, target, page, packages):

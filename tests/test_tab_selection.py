@@ -100,6 +100,30 @@ class TabSelection(unittest.TestCase):
         self.assertNotIn('interruption', result['state'])
         self.task.router.run.assert_called_once()
 
+    def test_lost_tab_after_public_read_recovers_the_page_seen_not_the_previous_site(self):
+        relay, fresh = self.recovery()
+        origin = 'https://example.net'
+        address = origin + '/report'
+        page = dict(origin=origin, path='/report', frame='main', document='new')
+        self.task._origins['active'] = 'https://example.org'
+        self.task._admit_navigation = Mock(return_value=None)
+        self.engine.surface.check = Mock(return_value=None)
+        self.task.router._packages = Mock(return_value=[])
+        self.engine.ui = Mock(return_value=dict(status='page', page=page))
+        self.engine.read_page = Mock(return_value=dict(status='verified', content='Report', heading='Report'))
+        read = self.task.perform('act', intent=dict(origin=origin, action='read_page', effect='read'))
+        self.assertTrue(read['success'])
+        self.assertEqual(self.task._navigation['active'], address)
+        self.assertNotIn('heading', read)
+        self.assertNotIn('active', self.task.recovery_addresses())
+        fresh.ui.return_value = dict(status='verified', landing=address)
+        result = self.task.recover_page()
+        self.task._admit_navigation.assert_called_once_with(dict(action='open', url=address))
+        fresh.navigate.assert_called_once_with(address)
+        self.assertEqual(fresh.ui.call_args.args[0]['page']['origin'], origin)
+        self.assertNotIn('interruption', result['state'])
+        self.assertEqual(self.task._origins['replacement'], 'https://example.org')
+
     def test_redirect_does_not_verify_another_page_with_same_heading(self):
         relay, fresh = self.recovery()
         self.task._origins['active'] = 'https://example.org'
