@@ -168,18 +168,23 @@ DOM = with_surfaces(r"""(spec => {
     n.click();
     return status('dispatched');
   }
-  if (layers.blocked){
+  const front=layers.blocked&&(spec.front||spec.page?.front)&&layers.front();
+  if (layers.blocked&&!front){
     if(spec.mode==='page'&&!title)return {status:'dialog_pending',origin:page.origin,document:page.document};
     return status('dialog_pending');
   }
   if(layers.privateControls())return status('private_or_verification');
+  if(front){
+    page.front=true;
+    page.section='front:'+(page.section||'');
+  }else if(spec.page?.front&&spec.mode!=='proof')return status('document_changed');
   if (spec.mode==='page') return {status:'page',page};
   const previous=spec.page;
   if (page.origin!==previous.origin || page.frame!==previous.frame || page.parent!==previous.parent) return status('origin_changed');
   if (spec.mode!=='proof' && Object.keys(page).some(k=>page[k]!==previous[k])) return status('document_changed');
   const name = n => (n.getAttribute('aria-label') || n.innerText || '').trim().replace(/\s+/g,' ');
   const control=spec.control || {};
-  let root = document;
+  let root = front||document;
   if (control.account) {
     const accounts=find(document,control.account.selector);
     if (accounts.length!==1 || accounts[0].getAttribute(control.account.attribute)!==spec.account)

@@ -358,6 +358,32 @@ class Cases(unittest.TestCase):
         engine.read_page.assert_not_called()
         engine.upstream.assert_not_called()
 
+    def test_foreground_menu_does_not_unlock_the_page_behind_it(self):
+        from original_engine.harness import EngineError
+        engine = Mock(target='tab')
+        router = Router(Identity(self.home, 'chat', 'read', 'local', 'Default'), engine)
+
+        def ui(spec):
+            if spec['mode'] == 'page':
+                if not spec.get('front'):
+                    return dict(status='dialog_pending')
+                return dict(status='page', page=dict(self.page, front=True))
+            self.assertTrue(spec['page']['front'])
+            return dict(status='verified' if spec['mode']=='controls' else 'ready'
+                        if spec['mode']=='proof' else 'no_control')
+
+        engine.ui.side_effect = ui
+        search = Intent(self.origin, 'read_controls', 'Reports', 'ready', effect='read')
+        self.assertEqual(router.run(search)['status'], 'verified')
+        link = Intent(self.origin, 'reports', 'Reports', 'Reports', role='link')
+        self.assertEqual(router.run(link)['status'], 'no_control')
+        for other in (dict(role='button'), dict(cli={'helper':'press_key'}), dict(account='user'),
+                      dict(action='read_page', effect='read', expect='ready')):
+            with self.assertRaisesRegex(EngineError, 'dialog_pending'):
+                router.run(Intent(**(vars(link) | other)))
+        engine.read_page.assert_not_called()
+        engine.upstream.assert_not_called()
+
     def test_capabilities_separate_declared_scheduled_and_interactive_without_execution(self):
         from original_engine import jobs
         self.install()

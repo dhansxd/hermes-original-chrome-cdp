@@ -105,8 +105,11 @@ class Router:
         for _, tabs in self._sequence.values():
             tabs.pop(target, None)
 
-    def page(self, frame=''):
-        state = self.engine.ui({'mode': 'page', 'frame': frame} if frame else {'mode': 'page'})
+    def page(self, frame='', *, front=False):
+        query = {'mode': 'page', 'frame': frame} if frame else {'mode': 'page'}
+        if front:
+            query['front'] = True
+        state = self.engine.ui(query)
         if state.get('status') != 'page':
             raise EngineError(state['status'])
         page = state['page']
@@ -261,8 +264,14 @@ class Router:
         if not self.decisions.reconcile(self.engine, active):
             raise EngineError('dialog_outcome_pending')
         count = 0
+        # A menu can be a dialog. Inspect its own controls or follow a public
+        # link in it, without opening the underlying page to other operations.
+        front = not (intent.frame or intent.cli or intent.account or intent.object) and (
+            (intent.effect == 'read' and intent.action == 'read_controls') or
+            (intent.effect == 'navigate' and intent.role == 'link' and intent.origin not in self.dialog_preferences)
+        )
         try:
-            page = self.page(intent.frame)
+            page = self.page(intent.frame, front=front)
         except EngineError as exc:
             if str(exc) != 'dialog_pending' or not self.dialog_preferences:
                 raise
@@ -331,6 +340,8 @@ class Router:
                     flows.append((item, run))
         if len(flows) > 1 or (flows and package and flows[0][0] != package):
             return {'status': 'conflict'}
+        if page.get('front') and (flows or control):
+            return {'status': 'dialog_pending'}
         reading = intent.effect == 'read'
         if expected and (reading or flows):
             return {'status': 'recipe_mismatch'}
@@ -608,7 +619,7 @@ class Router:
         # A read may finish after a tab switch, including during the final page probe.
         if not active() or self.engine.target != target:
             return 'inactive'
-        observed = self.page()
+        observed = self.page(front=bool(page.get('front')))
         if not active() or self.engine.target != target or self._packages(page) != packages:
             return 'inactive'
         return 'verified' if observed == page else 'unconfirmed'
