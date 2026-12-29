@@ -592,6 +592,9 @@ def register_independent(ctx, provider, *, mode=None):
         except Exception:
             return dict(success=False, creation='unconfirmed', storage='unconfirmed', current_storage='unverified')
 
+    def pending_write(task):
+        return task.phase == 'unconfirmed' and task.router.outstanding is not None
+
     def execute(args, task_id='', session_id='', **kwargs):
         task = None
         try:
@@ -691,7 +694,7 @@ def register_independent(ctx, provider, *, mode=None):
                     # A deadline can retire the lease during a public wait.
                     # Checkpoint the recovered page, not the expired window.
                     if (not interrupted_read and provider.windows and relay.window_key
-                            and not relay.private_residue and not relay.private_phase):
+                            and not relay.private_residue and not relay.private_phase and not pending_write(task)):
                         provider.windows.mark(relay, 'public')
                 if not interrupted_read:
                     return json.dumps(result)
@@ -734,7 +737,8 @@ def register_independent(ctx, provider, *, mode=None):
                 if recovered:
                     result.update(recovered=True, window_replaced=recovered['window_replaced'],
                                   target=recovered['target'])
-                progress = action if result.get('success') else 'unconfirmed'
+                # A successful inspection is not a receipt for the pending write.
+                progress = action if result.get('success') and not pending_write(task) else 'unconfirmed'
             relay = task.engine.relay
             if provider.windows and relay.window_key and not relay.private_residue:
                 provider.windows.checkpoint(

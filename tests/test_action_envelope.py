@@ -307,6 +307,41 @@ class EnvelopeTests(unittest.TestCase):
             provider.owners.clear()
             provider.independent.clear()
 
+    def test_inspecting_a_tab_does_not_confirm_an_interrupted_write(self):
+        ctx = Mock()
+        ctx.get_config.return_value = None
+        provider = ChromeProvider(lambda k: 'independent' if k == 'execution_mode' else None)
+        self.addCleanup(provider.unload)
+        register_independent(ctx, provider, mode='independent')
+        execute = ctx.register_tool.call_args.kwargs['handler']
+        choice = SessionProfile(('task', 'chat', 'chat'), profile=Mock(), browser_name='work', writer=TOOL)
+        provider.profile_choices['work'] = choice
+        provider.profile_routes['work'] = 'work'
+        provider.owners['work'] = choice.owner
+        provider.windows = Mock()
+        task = provider.independent['work'] = Mock(phase='unconfirmed')
+        task.engine.relay.private_residue = task.engine.relay.private_phase = False
+        task.recover_page.return_value = None
+        task.router.outstanding = object()
+        task.perform.return_value = dict(success=True)
+        self.addCleanup(provider.independent.clear)
+        self.addCleanup(provider.owners.clear)
+        for action in ('inspect', 'capabilities'):
+            reply = execute(dict(action=action, session='work'), task_id='task', session_id='chat')
+            self.assertTrue(json.loads(reply)['success'])
+            receipt = provider.windows.checkpoint.call_args.kwargs
+            self.assertEqual(receipt['progress'], 'unconfirmed')
+            self.assertIsNone(receipt['navigation'])
+        with patch('independent_tool.Channels.run', return_value=dict(success=False)) as wait:
+            proof = dict(origin='https://example.org', expect='Ready')
+            execute(dict(action='wait_for', session='work', proof=proof), task_id='task', session_id='chat')
+        wait.assert_called_once()
+        provider.windows.mark.assert_not_called()
+        task.phase = 'active'
+        task.router.outstanding = None
+        execute(dict(action='inspect', session='work'), task_id='task', session_id='chat')
+        self.assertEqual(provider.windows.checkpoint.call_args.kwargs['progress'], 'inspect')
+
     def test_parked_writer_is_not_disclosed_to_a_different_conversation(self):
         provider = ChromeProvider(lambda k: 'independent' if k == 'execution_mode' else None)
         self.addCleanup(provider.unload)
