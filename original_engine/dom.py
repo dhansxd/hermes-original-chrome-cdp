@@ -220,14 +220,15 @@ DOM = with_surfaces(r"""(spec => {
     const content=parts.join('\n');
     return {status:content?'verified':'empty',content};
   }
-  function results(){
-    const selector='h1,h2,h3,h4,h5,h6,[role=heading],[role=status]';
-    // Check the same open components as a public read, not a wider scope
-    // for an account, transaction or other receipt.
-    const nodes=(spec.effect==='navigate'||spec.effect==='interact')&&!spec.account&&!spec.object
+  function available(selector){
+    // Match navigation and its result in the same open components as a
+    // public read, without widening account or transaction checks.
+    return (spec.effect==='navigate'||spec.effect==='interact')&&!spec.account&&!spec.object
       ? layers.across(selector).filter(n=>layers.visible(n)&&(root===document||layers.encloses(root,n)))
       : find(root,selector);
-    return nodes.filter(n=>name(n)===spec.expect);
+  }
+  function results(){
+    return available('h1,h2,h3,h4,h5,h6,[role=heading],[role=status]').filter(n=>name(n)===spec.expect);
   }
   // A local navigation already has a structural locator. Check for an existing
   // result before resolving it, in the same synchronous turn as the final guards.
@@ -261,7 +262,7 @@ DOM = with_surfaces(r"""(spec => {
   } else if (control.selectors?.length && !spec.discover) {
     options=[...new Set(control.selectors.flatMap(selector=>find(root,selector)))];
   } else {
-    options=find(root,role).filter(matchesLabel);
+    options=available(role).filter(matchesLabel);
   }
   if (!options.length) return status('no_control');
   if (options.length!==1) return status('ambiguous_control');
@@ -275,18 +276,21 @@ DOM = with_surfaces(r"""(spec => {
   if (form && spec.effect==='navigate' && n.type==='submit') return status('effect_conflict');
   if (n.matches('a[href]') && (n.origin!==page.origin || n.hasAttribute('download'))) return status('link_scope_changed');
   const steps=[];
-  for(let v=n; v && v!==document.body; v=v.parentElement) {
-    const siblings=[...v.parentElement.children].filter(x=>x.localName===v.localName);
+  for(let v=n; v && v!==document.body; v=v.parentElement||v.getRootNode().host) {
+    const siblings=[...v.parentNode.children].filter(x=>x.localName===v.localName);
     steps.unshift(v.localName+':nth-of-type('+(1+siblings.indexOf(v))+')');
+    // Bind the check and press to the same host. A shadow path is not a
+    // document CSS selector and must not be replayed as one.
+    if(!v.parentElement)steps.unshift('#shadow');
   }
   const locator=steps.join('>');
   if (spec.mode==='act') {
-    if (spec.locator && find(root,role).filter(matchesLabel).length!==1)
+    if (spec.locator && available(role).filter(matchesLabel).length!==1)
       return status('ambiguous_control');
     if (results().length) return status('state_changed');
     if (locator!==spec.resolved) return status('document_changed');
     const b=n.getBoundingClientRect(), x=b.x+b.width/2, y=b.y+b.height/2;
-    const hit=document.elementFromPoint(x,y);
+    const hit=layers.point(n,x,y);
     // An offscreen link isn't an overlay. Reveal once, never scroll past a
     // failed in-viewport hit test, and never press in the scroll dispatch.
     const outside=b.bottom<=0 || b.top>=window.innerHeight;
