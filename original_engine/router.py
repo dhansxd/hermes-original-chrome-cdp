@@ -723,7 +723,10 @@ class Router:
                     return
             if external:
                 self.outstanding = key(target, vars(intent)), page, packages, spec
-            reply.update(self.engine.upstream(page, intent.cli))
+            if intent.effect == 'read':
+                reply.update(self.engine.upstream(page, intent.cli))
+            else:
+                reply.update(self.engine.upstream(page, intent.cli, preflight=dict(spec, mode='preflight')))
 
         if external:
             try:

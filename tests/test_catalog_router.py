@@ -522,7 +522,8 @@ class Cases(unittest.TestCase):
         engine.ui.side_effect = [page, page, dict(status='ready'), dict(status='verified')]
         engine.upstream.return_value = dict(status='dispatched')
         self.assertEqual(router.run(Intent.parse(args))['status'], 'verified')
-        engine.upstream.assert_called_once_with(self.page, call)
+        engine.upstream.assert_called_once_with(self.page, call, preflight=dict(
+            mode='preflight', page=self.page, area='', effect='interact', expect='Add', expect_role='button'))
         for bad in (dict(args, expect=''), dict(args, effect='navigate'), dict(args, cli=None)):
             with self.assertRaisesRegex(EngineError, 'invalid_intent'):
                 Intent.parse(bad)

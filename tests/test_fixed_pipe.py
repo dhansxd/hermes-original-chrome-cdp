@@ -66,6 +66,30 @@ class UpstreamArguments(unittest.TestCase):
         self.assertEqual(self.dispatch(lambda: b'abc', [], {}), {
             'status': 'dispatched', 'output': {'encoding': 'base64', 'data': 'YWJj'}})
 
+    def test_cli_checks_the_result_again_after_worker_startup(self):
+        page = {'origin': 'https://example.org', 'document': 'a'}
+        request = dict(operation='cli', target='task', page=page, call={'helper': 'advance'},
+                       preflight=dict(mode='preflight', page=page, expect='Ready', effect='interact'))
+        calls = []
+
+        def advance():
+            calls.append('advance')
+
+        def js(expression):
+            if expression.endswith('(' + json.dumps(request['preflight']) + ')'):
+                return observed
+            return dict(status='page', page=page)
+
+        for observed, outcome in [(dict(status='verified'), 'verified'),
+                                  (dict(status='dialog_pending'), 'dialog_pending'),
+                                  (dict(status='page', page=dict(page, document='b')), 'document_changed'),
+                                  (dict(status='page', page=page), 'dispatched')]:
+            worker = dict(request=request, json=json, print=lambda _: None, advance=advance,
+                          switch_tab=lambda target: None, current_tab=lambda: {'targetId': 'task'}, js=js)
+            exec(_CLIENT, worker)
+            self.assertEqual(worker['reply']['state']['status'], outcome)
+            self.assertEqual(len(calls), int(outcome == 'dispatched'))
+
     def test_type_error_inside_a_running_helper_is_not_a_binding_error(self):
         calls = []
 

@@ -435,8 +435,8 @@ class BrowserUse:
     def read_page(self, page, area):
         return dict(self.ui(dict(mode='read', page=page, frame='', area=area)), route='dom')
 
-    def upstream(self, page, call):
-        return self._call('cli', page=page, call=call)['state']
+    def upstream(self, page, call, *, preflight=None):
+        return self._call('cli', page=page, call=call, preflight=preflight)['state']
 
     def captcha_status(self, target, *, wait_for_change):
         return self._call(
@@ -489,8 +489,12 @@ if request['operation']=='cli':
     switch_tab(target)
     if current_tab()['targetId'] != target:
         raise RuntimeError('wrong task')
-    check=js(_OC_QUERY + "({mode:'page'})")
-    if check.get('status') != 'page' or check['page'] != request['page']:
+    # The page may have changed while this CLI process started, even without a navigation.
+    preflight=request.get('preflight')
+    check=js(_OC_QUERY + '(' + json.dumps(preflight or {'mode':'page'}) + ')')
+    if preflight and check.get('status') != 'page':
+        reply=dict(target=target,state=check)
+    elif check.get('status') != 'page' or check['page'] != request['page']:
         reply=dict(target=target,state={'status':'document_changed'})
     else:
         call=request['call']

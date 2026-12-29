@@ -188,6 +188,7 @@ DOM = with_surfaces(r"""(spec => {
     return {status:'origin_changed',origin:page.origin};
   if (page.origin!==origin || page.frame!==previous.frame || page.parent!==previous.parent) return status('origin_changed');
   if (spec.mode!=='proof' && Object.keys(page).some(k=>page[k]!==previous[k])) return status('document_changed');
+  if (spec.mode==='preflight' && Object.keys(previous).some(k=>!(k in page))) return status('document_changed');
   const name = n => (n.getAttribute('aria-label') || n.innerText || '').trim().replace(/\s+/g,' ');
   const control=spec.control || {};
   let root = front||document;
@@ -263,7 +264,7 @@ DOM = with_surfaces(r"""(spec => {
   }
   // A local navigation already has a structural locator. Check for an existing
   // result before resolving it, in the same synchronous turn as the final guards.
-  if (spec.mode==='proof' || (spec.mode==='act' && spec.locator)) {
+  if (spec.mode==='proof' || spec.mode==='preflight' || (spec.mode==='act' && spec.locator)) {
     const found=results();
     // Bind a public link destination to the very document that proved the result.
     // Never reconstruct an address by dropping parameters or a fragment.
@@ -272,6 +273,7 @@ DOM = with_surfaces(r"""(spec => {
        && location.href===page.origin+page.path)
       return {status:'verified',landing:location.href};
     if(found.length)return status(found.length>1?'ambiguous_result':'verified');
+    if(spec.mode==='preflight')return {status:'page',page};
     if(spec.mode==='proof')return {status:'ready',hidden:document.hidden};
   }
   if(spec.mode==='controls'){
