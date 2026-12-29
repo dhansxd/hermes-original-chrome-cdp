@@ -93,6 +93,8 @@ class ModeGuidanceTests(unittest.TestCase):
     def test_deferred_example_is_one_open_call_and_not_a_second_writer(self):
         self.assertIn('tool_describe', PROMPT)
         self.assertIn('tool_call', PROMPT)
+        self.assertLess(PROMPT.index('original_chrome'), PROMPT.index('tool_search'))
+        self.assertLess(PROMPT.index('tool_call'), PROMPT.index('tool_describe'))
         self.assertNotIn('browser_exec', PROMPT)
         calls, _ = json.JSONDecoder().raw_decode(PROMPT.split('calls=', 1)[1])
         self.assertEqual(len(calls), 1)

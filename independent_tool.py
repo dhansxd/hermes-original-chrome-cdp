@@ -50,11 +50,10 @@ NATIVE_GUIDE = (
 )
 PROMPT = (
     'Jelajahi situs dengan Original Chrome. Gunakan satu mesin browser untuk seluruh sesi. '
-    'Jika daftar fungsi memuat tool_search, langkah pertama adalah mencari alat ini: '
-    '{"name":"tool_search","arguments":{"queries":["original_chrome"]}}. '
-    'Lihat skema lewat tool_describe dengan names=["original_chrome"]. '
-    'Jalankan lewat tool_call dengan calls=[{"name":"original_chrome","arguments":{"action":"open","url":"https://docs.example/"}}]. '
-    'Jika alat terdaftar langsung, gunakan original_chrome. Jika tidak tersedia, berhenti dan laporkan. '
+    'Panggil original_chrome langsung bila tersedia sebagai fungsi. Bila ada di katalog, gunakan tool_call '
+    'dengan calls=[{"name":"original_chrome","arguments":{"action":"open","url":"https://docs.example/"}}]. '
+    'Gunakan tool_search bila nama alat belum terlihat, tool_describe bila parameternya belum diketahui. '
+    'Jika alat tidak tersedia, berhenti dan laporkan. '
     'Salin URL asli secara persis, jangan gunakan alamat contoh. Gunakan action=new_tab jika diminta tab lain. '
     'Langkah navigasi hanya menyertakan action dan url. Tunggu hasilnya. Tombol, laporan dan pencarian ditangani dalam panggilan berikutnya. '
     'Untuk menunggu bukti di tab aktif, kirim action=wait_for dan objek proof saja '

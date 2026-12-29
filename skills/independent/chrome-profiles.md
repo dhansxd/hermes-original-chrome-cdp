@@ -8,7 +8,7 @@ This is the independent mode guide, not permission to start a task. The page exe
 
 ## One writer per task
 
-- Use `original_chrome` directly if it is a function. For a catalog entry, resolve the name once. Do not loop on `tool_search`. Use `tool_describe` with `names=["original_chrome"]` for its schema. To invoke a deferred tool use `tool_call` with one entry in `calls`. For example, to inspect an already open page:
+- Use `original_chrome` directly if it is a function. For a catalog entry use `tool_call` with one entry in `calls`. Use `tool_search` once if the name is not listed and `tool_describe` with `names=["original_chrome"]` if the parameters are unknown. For example, to inspect an already open page:
 
 ```json
 {"calls":[{"name":"original_chrome","arguments":{"action":"inspect"}}]}
