@@ -267,7 +267,7 @@ DOM = with_surfaces(r"""(spec => {
     for(const n of available(links+','+buttons)){
       if(!publicControl(n))continue;
       const label=controlName(n);
-      if(label.toLowerCase().includes(query))
+      if(label && label.toLowerCase().includes(query))
         content.push({role:n.matches(links)?'link':'button',label});
     }
     return {status:'verified',content};

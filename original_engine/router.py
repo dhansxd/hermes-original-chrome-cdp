@@ -40,6 +40,11 @@ class Intent:
 
     @classmethod
     def parse(cls, values):
+        public_read = (isinstance(values, dict) and values.get('effect') == 'read'
+                       and (values.get('action') in ('read_controls', 'read_page') or values.get('cli'))
+                       and not any(values.get(k) for k in ('account', 'object', 'recipe', 'parameters')))
+        if public_read:
+            values = {'label': '', 'expect': 'ready', **values}
         try:
             item = cls(**values)
         except TypeError:
@@ -62,7 +67,8 @@ class Intent:
                 any(not isinstance(k, str) or k in ('cdp', 'account', 'target', 'profile_target')
                     for k in item.parameters)))
             or not safe_action(item.action)
-            or not all(v.strip() for v in (item.origin, item.label, item.expect))
+            or not item.origin.strip() or not item.expect.strip()
+            or (not public_read and not item.label.strip())
             or (
                 item.frame
                 and (not item.frame.strip() or item.effect != 'navigate' or item.account or item.object)

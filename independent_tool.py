@@ -65,8 +65,8 @@ PROMPT = (
     'Untuk halaman yang sudah terbuka gunakan inspect, lalu capabilities. Katalog tab aktif cukup '
     '{"action":"capabilities"}; jika sesi bernama, tambahkan session yang sama. Automations adalah deklarasi; '
     'cocokkan interactive_effects sebelum menjalankan otomasi. Gunakan otomasi atau kontrol yang cocok langsung. '
-    'Untuk mencari tombol atau tautan publik, gunakan act dengan intent.action=read_controls, effect=read, '
-    'expect=ready, origin dan label berisi kata yang dicari. Untuk klik navigasi lewat act, isi intent '
+    'Untuk melihat tombol dan tautan publik yang tampak, gunakan act dengan intent.action=read_controls, '
+    'effect=read dan origin. Tambahkan label untuk menyaring nama. Untuk klik navigasi lewat act, isi intent '
     'dengan origin, action, role (button atau link), label yang terlihat '
     'dan expect (judul atau status tujuan), tanpa selector atau helper. Bila hasilnya kontrol yang muncul, isi expect dengan nama persisnya '
     'dan expect_role dengan link atau button. Jika menu tampil di depan, baca kontrolnya tanpa mengeklik ulang. '
@@ -187,7 +187,7 @@ SCHEMA = {
             },
             'intent': {
                 'type': 'object',
-                'description': 'For act: a public, non-private site goal. Never supply credentials.',
+                'description': 'For act: supply label and expect, optional for public reads (read_controls, read_page or a CLI read). Never supply credentials.',
                 'properties': {
                     **{
                         k: {'type': 'string'}
@@ -229,7 +229,7 @@ SCHEMA = {
                         'description': 'For content or a reviewed package check use read; expect ready or verified. Draft, submit and transfer require account, object and original event ID.',
                     },
                 },
-                'required': ['origin', 'action', 'label', 'expect'],
+                'required': ['origin', 'action'],
                 'additionalProperties': False,
             },
             'catalog': {

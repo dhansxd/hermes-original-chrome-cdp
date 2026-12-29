@@ -338,6 +338,26 @@ class Cases(unittest.TestCase):
         engine.read_page.assert_called_once_with(self.page, '')
         engine.upstream.assert_not_called()
 
+    def test_public_read_does_not_require_guessing_a_label_or_receipt(self):
+        from original_engine.harness import EngineError
+        engine = Mock(target='tab')
+        router = Router(Identity(self.home, 'chat', 'read', 'local', 'Default'), engine)
+        args = dict(origin=self.origin, action='read_controls', effect='read')
+        page = dict(status='page', page=self.page)
+        controls = [dict(role='link', label='Reports'), dict(role='button', label='Open')]
+        engine.ui.side_effect = [page, dict(status='verified', content=controls), page]
+        self.assertEqual(router.run(Intent.parse(args))['content'], controls)
+        self.assertEqual(engine.ui.call_args_list[1].args[0],
+                         dict(mode='controls', page=self.page, label='', area=''))
+        engine.read_page.assert_not_called()
+        self.assertEqual(Intent.parse(dict(args, action='read_page')).expect, 'ready')
+        info = dict(helper='page_info')
+        self.assertEqual(Intent.parse(dict(args, action='info', cli=info)).cli, info)
+        for change in (dict(effect='navigate'), dict(effect='interact', cli=info),
+                       dict(account='team'), dict(action='reports'), dict(expect='Reports')):
+            with self.assertRaisesRegex(EngineError, 'invalid_intent'):
+                Intent.parse(args | change)
+
     def test_read_controls_uses_the_requested_label_not_the_whole_page(self):
         engine = Mock(target='tab')
         router = Router(Identity(self.home, 'chat', 'read', 'local', 'Default'), engine)
