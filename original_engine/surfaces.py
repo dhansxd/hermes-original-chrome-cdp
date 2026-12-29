@@ -290,7 +290,7 @@ _SURFACES = r"""((doc,identifyFrame=false)=>{
   }
   const privateControls=()=>nestedPrivate || hasPrivate(doc);
   const summary=()=>{
-    const state={ready:doc.readyState,elements:doc.querySelectorAll('button,a,input').length};
+    const state={ready:doc.readyState,elements:across('button,a,input').length};
     if(blocked)state.interruption='dialog_pending';
     else if(privateControls())state.interruption='private_or_verification';
     else if(doc.title)state.title=doc.title;
