@@ -258,6 +258,7 @@ DOM = with_surfaces(r"""(spec => {
     return publicText(n).join(' ')||name(n);
   }
   function results(){
+    if(!spec.expect)return [];
     if(spec.expect_role)
       return available(spec.expect_role==='link'?links:buttons).filter(n=>controlName(n)===spec.expect&&publicControl(n));
     return available('h1,h2,h3,h4,h5,h6,[role=heading],[role=status]').filter(n=>name(n)===spec.expect);

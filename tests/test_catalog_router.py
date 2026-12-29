@@ -432,6 +432,28 @@ class Cases(unittest.TestCase):
             self.assertFalse(focused)
             self.assertEqual(engine.relay.temporary_focus.call_count, int(hidden))
 
+    def test_explore_a_public_control_without_guessing_the_result(self):
+        from original_engine.harness import EngineError
+        engine = Mock(target='tab')
+        router = Router(Identity(self.home, 'chat', 'browse', 'local', 'Default'), engine)
+        args = dict(origin=self.origin, action='report', role='button', label='Report')
+        page = dict(status='page', page=self.page)
+        engine.ui.side_effect = [page, dict(status='ready'), dict(status='matched', locator=self.locator),
+                                 dict(status='dispatched'), dict(status='ready')]
+        intent = Intent.parse(args)
+        reply = router.run(intent)
+        self.assertEqual(reply, dict(status='unconfirmed', route='dom', dispatched=True))
+        self.assertEqual([c.args[0]['mode'] for c in engine.ui.call_args_list],
+                         ['page', 'proof', 'resolve', 'act', 'proof'])
+        self.assertFalse(self.catalog.list(self.origin))
+        for extra in (dict(expect_role='button'), dict(effect='submit'), dict(effect='interact'),
+                      dict(cli=dict(helper='click')), dict(account='a'), dict(action='dialog.choose')):
+            with self.assertRaisesRegex(EngineError, 'invalid_intent'):
+                Intent.parse(args | extra)
+        self.install()
+        engine.ui.side_effect = [page]
+        self.assertEqual(Router(router.identity, engine).run(intent)['status'], 'invalid_intent')
+
     def test_fresh_controls_allow_a_different_click_not_a_replay(self):
         relay = Mock(dialog_sessions=set())
         relay._inventory.return_value = [dict(type='page', targetId='tab')]

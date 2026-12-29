@@ -48,6 +48,11 @@ class Intent:
             values.get('action') in ('read_controls', 'read_page') or values.get('cli')
         )
         gesture = public and values.get('effect') == 'interact' and values.get('cli')
+        explore = (public and 'expect' not in values and values.get('effect', 'navigate') == 'navigate'
+                   and values.get('action') != 'dialog.choose'
+                   and not any(values.get(k) for k in ('cli', 'frame', 'expect_role', 'event')))
+        if explore:
+            values = {**values, 'expect': ''}
         if reading:
             values = {'expect': 'ready', **values}
         if reading or gesture:
@@ -74,7 +79,7 @@ class Intent:
                 any(not isinstance(k, str) or k in ('cdp', 'account', 'target', 'profile_target')
                     for k in item.parameters)))
             or not safe_action(item.action)
-            or not item.origin.strip() or not item.expect.strip()
+            or not item.origin.strip() or (not explore and not item.expect.strip())
             or (not (reading or gesture) and not item.label.strip())
             or (
                 item.frame
@@ -352,6 +357,9 @@ class Router:
         if len(controls) > 1:
             return {'status': 'conflict'}
         package, control = controls[0] if controls else (None, {})
+        if not intent.expect and (expected or package or any(
+                intent.action in p.get('automations', ()) for p in packages)):
+            return {'status': 'invalid_intent'}
         # Only locally reviewed, exact-scope workflows are eligible. No import on lookup.
         flows = [
             (p, self.automations[(p['id'], p['version'], intent.action, intent.effect)])
@@ -585,7 +593,7 @@ class Router:
                     focus = self.engine.relay.temporary_focus(lambda: {'targetId': self.engine.target})
                 with focus:
                     until = self.clock() + 1.5
-                    while status == 'ready' and self.clock() < until and active():
+                    while intent.expect and status == 'ready' and self.clock() < until and active():
                         time.sleep(0.08)
                         status = proof()['status']
                 # A site step can bring up a decision before it renders its receipt.
