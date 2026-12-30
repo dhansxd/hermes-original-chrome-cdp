@@ -74,6 +74,14 @@ class IndependentTests(unittest.TestCase):
         self.assertEqual(ctx.register_tool.call_args.kwargs['name'],'original_chrome')
         self.assertNotIn('override',ctx.register_tool.call_args.kwargs)
         ctx.register_system_prompt_section.assert_called_once()
+        ctx.register_sdk_button.assert_called_once_with(Cards.prefix, provider.private_cards.press)
+
+    def test_registration_without_sdk_buttons(self):
+        ctx = Mock()
+        del ctx.register_sdk_button
+        register_independent(ctx, Mock(), mode='independent')
+        self.assertEqual(ctx.register_tool.call_args.kwargs['name'], 'original_chrome')
+        ctx.register_telegram_handler.assert_called_once()
 
     def test_button_owner_dm_only_and_retire(self):
         cards = Cards()

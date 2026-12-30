@@ -843,5 +843,6 @@ def register_independent(ctx, provider, *, mode=None):
     )
 
     provider.private_cards = Cards()
-    ctx.register_sdk_button(Cards.prefix, provider.private_cards.press)
+    if hasattr(ctx, 'register_sdk_button'):
+        ctx.register_sdk_button(Cards.prefix, provider.private_cards.press)
     ctx.on_unload(provider.private_cards.close)
