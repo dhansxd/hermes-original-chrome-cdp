@@ -52,6 +52,7 @@ border-radius:12px;background:var(--card);color:var(--ink)}
 input,select,textarea{display:block;margin:6px 0 14px;min-height:50px;font-size:16px}
 input{letter-spacing:2px}
 textarea{resize:vertical;min-height:6em}
+textarea.secret{-webkit-text-security:disc}
 input.code{font-size:23px;letter-spacing:.22em}
 :focus-visible{outline:3px solid var(--accent);outline-offset:2px}
 button{font-size:15px;font-weight:600;cursor:pointer}
@@ -135,11 +136,12 @@ section{margin-top:16px}
  const form=document.querySelector('form');
  const group=form.querySelector('#fields');
  let field=document.querySelector('input');
+ let pasted=null;
  const blank=field.cloneNode(false);
  function resetField(){
    // Chrome's editor can redo an abandoned value after .value='' on a reused
    // control. Clear and retire that editor; never clone the edited node.
-   field.value='';field.disabled=true;
+   pasted=null;field.value='';field.disabled=true;
    for(const input of group.querySelectorAll('input,select,textarea')){input.value='';input.disabled=true}
    group.replaceChildren();
    const next=blank.cloneNode(false);
@@ -236,6 +238,25 @@ section{margin-top:16px}
    if(!['save','update','view','delete','copy'].includes(op)){clear();return}
    let active=true, busy=false, showing=false, revision=0, checking=false;
    const seconds=()=>Math.ceil(millis()/1000);
+   function pasteSecret(event){
+     // Password inputs strip line breaks. Keep the original paste until edited.
+     if(!active||hidden()||busy||event.currentTarget!==field)return;
+     const text=event.clipboardData?.getData('text/plain');
+     if(!text||!/[\\r\\n]/.test(text))return;
+     event.preventDefault();
+     const start=field.selectionStart, end=field.selectionEnd;
+     const value=field.value.slice(0,start)+text+field.value.slice(end);
+     if(value.length>field.maxLength){field.setCustomValidity('Isian terlalu panjang.');field.reportValidity();return}
+     const box=document.createElement('textarea');
+     box.className='secret';box.maxLength=field.maxLength;box.required=true;
+     box.autocomplete='off';box.autocapitalize='off';box.spellcheck=false;box.setAttribute('autocorrect','off');
+     box.value=value;pasted=box.value===value?null:value;
+     box.oninput=()=>{pasted=null;box.setCustomValidity('')};
+     box.onpaste=pasteSecret;
+     field.value='';field.replaceWith(box);field=box;box.focus();
+     const caret=start+text.replace(/\\r\\n/g,'\\n').length;
+     box.setSelectionRange(caret,caret);
+   }
    function offer(){
      if(hidden()||!active||busy||showing)return;
      heading.textContent=headingText;
@@ -257,6 +278,7 @@ section{margin-top:16px}
      label.textContent=op==='update'?fieldText+' baru':fieldText;
      go.textContent=headingText;go.className=op==='delete'?'danger':'primary';
      field.disabled=field.closest('label').hidden=!input;
+     if(input){field.onpaste=pasteSecret;field.oninput=()=>field.setCustomValidity('')}
      form.hidden=false;remaining(seconds());
    }
    function end(message,action){
@@ -307,7 +329,8 @@ section{margin-top:16px}
        name.reportValidity();return;
      }
      busy=true;revision++;
-     const response=send(op,name?{label:name.value,value:field.value}:input?field.value:undefined);
+     const value=pasted??field.value;
+     const response=send(op,name?{label:name.value,value}:input?value:undefined);
      conceal();scope.textContent='Memeriksa hasil…';
      try{
        let result=await response;

@@ -154,6 +154,20 @@ class Exchange(unittest.TestCase):
         self.assertNotEqual(a.ref, self.request('view', kind='different').ref)
         self.assertNotEqual(a.ref, self.request('view', provider='other').ref)
 
+    def test_multiline_item_keeps_blank_lines_and_trailing_newline_across_channels(self):
+        kind = 'kode pemulihan'
+        value = self.marker + '\r\n\r\n  ' + self.marker + '\n'
+        save = self.request('save', kind=kind)
+        self.assertEqual(save.receive('42', 'save', value), 'saved')
+        copy = self.request('copy', 'local:1', kind=kind, provider='other',
+                            source_provider='source', source_label='catatan')
+        self.assertEqual(copy.receive('local:1', 'copy'), 'saved')
+        view = self.request('view', kind=kind, provider='other')
+        self.assertEqual(view.reveal('42', lambda shown: shown == value), 'showing')
+        self.assertEqual(view.receive('42', 'done'), 'viewed')
+        for request in (save, copy, view):
+            self.assertNotIn(self.marker, json.dumps(request.describe()) + request.summary())
+
     def test_copy_never_deletes_or_replaces_and_no_other_store(self):
         self.request('save').receive('42', 'save', self.marker)
         args = dict(provider='other', source_provider='source', source_label='catatan')
