@@ -3,7 +3,7 @@
 import os
 import stat
 import time
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass, replace
 from pathlib import Path
 from threading import Lock, RLock
@@ -648,7 +648,8 @@ class Task:
                             raise EngineError('profile_target_unavailable')
                         return self._active(selected_child=True)
 
-                    result = self.router.run(request, active=active)
+                    with self._native_lease() if request.surface == 'chrome' else nullcontext():
+                        result = self.router.run(request, active=active)
                     if request.cli and result.get('route') == 'browser_use':
                         self._tabs.update(result.get('opened', ()))
                         closed = result.get('closed_targets', ())

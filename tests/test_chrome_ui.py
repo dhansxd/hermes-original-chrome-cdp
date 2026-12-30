@@ -1,0 +1,149 @@
+"""G2: window identity, current toolbar controls, and one delivery per request."""
+
+import sys
+import tempfile
+import unittest
+from contextlib import nullcontext
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from original_engine import chrome_ui as ui
+from original_engine.harness import EngineError
+from original_engine.router import Intent, Router
+from original_engine.task import Identity
+
+
+class AppControls(unittest.TestCase):
+    def setUp(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        identity = Identity(root, 'session', 'task', 'local', 'Default')
+        relay = SimpleNamespace(
+            identity={'pid': 89},
+            main_window=144,
+            desktop=None,
+            private_phase=False,
+            private_residue=False,
+        )
+        self.engine = Mock(target='tab', root=root, relay=relay, dispatch=nullcontext)
+        self.engine.surface.check.return_value = None
+        self.engine.upstream.return_value = {
+            'status': 'dispatched',
+            'output': 'visible',
+        }
+        self.router = Router(identity, self.engine)
+        self.frame = (100, 90, 850, 700)
+        self.win = {
+            'window_id': 700,
+            'bounds': {'x': 100, 'y': 90, 'width': 850, 'height': 700},
+        }
+        self.inventory = {
+            'target_application_info': {'pid': 89, 'bundle_id': 'com.google.Chrome'},
+            'windows': [self.win],
+        }
+        self.button = {
+            'id': 'toolbar',
+            'ax_role': 'AXButton',
+            'title': 'Reload',
+            'is_actionable': True,
+            'bounds': {'x': 200, 'y': 140, 'width': 30, 'height': 30},
+        }
+        self.snapshot = {
+            'snapshot_id': 'fresh-id',
+            'snapshot_reusable': True,
+            'ui_elements': [
+                self.button,
+                dict(
+                    self.button,
+                    id='site',
+                    value='PRIVATE',
+                    bounds=dict(self.button['bounds'], y=400),
+                ),
+            ],
+        }
+        self.enterContext(patch.object(ui.PeekabooRuntime, 'executable', return_value=root / 'peekaboo'))
+        self.enterContext(patch.object(ui, '_same_process', return_value=True))
+        self.enterContext(patch.object(ui.sys, 'platform', 'darwin'))
+        self.frame_read = self.enterContext(patch.object(ui, '_frame', return_value=(144, self.frame)))
+        self.enterContext(
+            patch.object(
+                ui,
+                '_toolbar',
+                return_value={('AXButton', (200, 140, 30, 30)): 'Reload'},
+            )
+        )
+        self.run_cli = self.enterContext(
+            patch.object(ui, '_run', side_effect=[self.inventory, self.snapshot, {}])
+        )
+
+    def invoke(self, action='press', label='Reload'):
+        return self.router.run(Intent.parse({'surface': 'chrome', 'action': action, 'label': label}))
+
+    def test_read_does_not_return_page_values_or_ids(self):
+        result = self.invoke('read_controls', '')
+        self.assertEqual(result['buttons'], ['Reload'])
+        self.assertNotIn('PRIVATE', repr(result))
+        self.assertNotIn('fresh-id', repr(result))
+        self.assertEqual(self.run_cli.call_count, 2)
+
+    def test_uses_window_server_id_not_cdp_and_never_claims_success_from_press(self):
+        result = self.invoke()
+        self.assertEqual(result['status'], 'executed')
+        self.assertFalse(result['verified'])
+        self.assertEqual(
+            self.run_cli.call_args.args[2:],
+            (
+                'click',
+                '--pid',
+                '89',
+                '--window-id',
+                '700',
+                '--snapshot',
+                'fresh-id',
+                '--on',
+                'toolbar',
+            ),
+        )
+        self.assertEqual(self.run_cli.call_count, 3)
+
+    def test_same_geometry_in_two_windows_is_not_ownership(self):
+        self.inventory['windows'].append(dict(self.win, window_id=701))
+        with self.assertRaisesRegex(EngineError, 'chrome_window_unconfirmed'):
+            self.invoke()
+        self.assertEqual(self.run_cli.call_count, 1)
+
+    def test_resize_before_press_needs_fresh_view(self):
+        self.frame_read.side_effect = [
+            (144, self.frame),
+            (144, self.frame),
+            (144, (0, 0, 1000, 900)),
+        ]
+        with self.assertRaisesRegex(EngineError, 'chrome_snapshot_changed'):
+            self.invoke()
+        self.assertEqual(self.run_cli.call_count, 2)
+
+    def test_background_tab_cannot_press_another_tabs_toolbar(self):
+        self.engine.upstream.return_value['output'] = 'hidden'
+        with self.assertRaisesRegex(EngineError, 'chrome_tab_not_visible'):
+            self.invoke()
+        self.assertEqual(self.run_cli.call_count, 2)
+
+    def test_unknown_effect_never_retries(self):
+        self.run_cli.side_effect = [
+            self.inventory,
+            self.snapshot,
+            EngineError('outcome_unknown'),
+        ]
+        with self.assertRaisesRegex(EngineError, 'outcome_unknown'):
+            self.invoke('menu', 'View > Reload')
+        self.assertEqual(self.run_cli.call_count, 3)
+
+    def test_no_mixed_page_command_or_external_window_selector(self):
+        for other in (
+            {'cli': {'code': 'print(1)'}},
+            {'target': 'other'},
+            {'window_id': 700},
+        ):
+            with self.assertRaisesRegex(EngineError, 'invalid_intent'):
+                Intent.parse(dict(surface='chrome', action='press', label='Reload', **other))

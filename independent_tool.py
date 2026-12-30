@@ -64,7 +64,10 @@ PROMPT = (
     'action=list_windows lalu pakai ID session hasilnya untuk original_chrome action=inspect saat melanjutkan '
     'atau chrome_profiles action=close_window bila diminta menutup. '
     'Gunakan inspect untuk memeriksa tab. Katalog tab aktif cukup '
-    '{"action":"capabilities"}. Pada capabilities dan act, target opsional untuk memastikan tab yang sama, bukan berpindah tab. '
+    '{"action":"capabilities"}. Untuk kontrol aplikasi Chrome (bukan halaman), gunakan act dengan '
+    'intent={"surface":"chrome","action":"read_controls"} pada sesi tugas. Gunakan press dengan label tombol '
+    'atau menu dengan label jalur menu aplikasi yang tepat. Periksa hasil di jendela yang sama. '
+    'Pada capabilities dan act, target opsional untuk memastikan tab yang sama, bukan berpindah tab. '
     'Jika sesi bernama, tambahkan session yang sama. Untuk baca publik langsung gunakan origin dari hasil terbaru '
     '(state.origin atau origin), atau capabilities jika belum ada. Setelah pengalihan, baca tujuan tanpa klik ulang. '
     'Automations adalah deklarasi; '
@@ -197,6 +200,10 @@ SCHEMA = {
                 'type': 'object',
                 'description': 'For named controls use origin, action and label. For Browser Use CLI, cli alone suffices. Optional expect checks an observable result. Never supply credentials.',
                 'properties': {
+                    'surface': {
+                        'type': 'string', 'enum': ['page', 'chrome'],
+                        'description': 'Default page. For Chrome application UI use chrome with action read_controls, press (exact label) or menu (exact menu path as label). Same session; no site origin.',
+                    },
                     **{
                         k: {'type': 'string'}
                         for k in (
@@ -394,11 +401,19 @@ def register_independent(ctx, provider, *, mode=None):
     def setup(parser):
         parser.add_argument('operation', choices=['install', 'update', 'status', 'rebuild', 'rollback'])
         parser.add_argument('engine_version', nargs='?', help='Upstream version for update (default: latest)')
+        parser.add_argument('--peekaboo', action='store_true', help='Manage only the macOS application UI CLI')
         parser.add_argument('--wheelhouse', type=Path, help='Offline pinned wheels only')
 
     def manage(args):
         try:
-            release = runtime(ctx)
+            if getattr(args, 'peekaboo', False):
+                if __package__:
+                    from .original_engine.peekaboo_runtime import PeekabooRuntime
+                else:
+                    from original_engine.peekaboo_runtime import PeekabooRuntime
+                release = PeekabooRuntime(ctx.state.data_dir / 'peekaboo')
+            else:
+                release = runtime(ctx)
             if args.operation == 'update':
                 status = release.install(version=args.engine_version or 'latest', offline=args.wheelhouse)
             elif args.engine_version is not None:

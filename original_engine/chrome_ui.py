@@ -1,0 +1,176 @@
+"""Chrome application controls in the existing task writer, not a second page driver."""
+
+import json
+import subprocess
+import sys
+import tempfile
+
+from .distribution import _environment
+from .harness import EngineError
+from .native_surface import _frame, _same_process
+from .peekaboo_runtime import PeekabooRuntime
+from .windows import _chrome_ax
+
+
+def _bounds(row):
+    return tuple(row['bounds'][key] for key in ('x', 'y', 'width', 'height'))
+
+
+def _window(inventory, pid, frame):
+    info = inventory['target_application_info']
+    if info['pid'] != pid or info['bundle_id'] != 'com.google.Chrome':
+        raise EngineError('chrome_process_changed')
+    matches = [w['window_id'] for w in inventory['windows'] if _bounds(w) == frame]
+    if len(matches) != 1 or type(matches[0]) is not int or matches[0] <= 0:
+        raise EngineError('chrome_window_unconfirmed')
+    return matches[0]
+
+
+def _toolbar(identity, frame):
+    # Peekaboo's table is flat. Match only controls actually descended from
+    # Chrome's toolbar, never a same-named button in the website or a tab.
+    with _chrome_ax(identity) as (ax, windows):
+        roots = [w for w in windows if ax.geometry(w) == frame]
+        if len(roots) != 1:
+            raise EngineError('chrome_window_unconfirmed')
+        pending = [(roots[0], False)]
+        controls = {}
+        while pending:
+            node, in_bar = pending.pop()
+            role = ax.text(node, 'AXRole')
+            if role in (
+                'AXWindow',
+                'AXGroup',
+                'AXSplitGroup',
+                'AXToolbar',
+                'AXUnknown',
+            ):
+                if ax.text(node, 'AXSubrole') == 'AXApplicationAlertDialog':
+                    continue
+                pending.extend((child, in_bar or role == 'AXToolbar') for child in ax.children(node))
+            elif in_bar and role in (
+                'AXButton',
+                'AXMenuButton',
+                'AXPopUpButton',
+                'AXCheckBox',
+            ):
+                title = ax.text(node, 'AXTitle') or ax.text(node, 'AXDescription')
+                if title:
+                    controls[role, ax.geometry(node)] = title
+        return controls
+
+
+def _buttons(snapshot, controls):
+    for row in snapshot['ui_elements']:
+        if not row.get('is_actionable') or row.get('is_enabled') is False:
+            continue
+        title = controls.get((row.get('ax_role'), _bounds(row)))
+        if title and title in (
+            row.get('title'),
+            row.get('label'),
+            row.get('description'),
+        ):
+            yield title, row['id']
+
+
+def _run(binary, root, *args, writer=False):
+    env = _environment(root)
+    env.update(
+        PEEKABOO_CONFIG_DIR=root,
+        PEEKABOO_CONFIG_DISABLE_MIGRATION='1',
+        CFFIXED_USER_HOME=root,
+    )
+    command = [binary, *args, '--no-remote', '--json']
+    try:
+        result = subprocess.run(
+            command,
+            cwd=root,
+            env=env,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            timeout=30,
+            check=False,
+        )
+        reply = json.loads(result.stdout)
+        if not result.returncode and reply.get('success') is True:
+            return reply['data']
+        if not writer or reply.get('mutation_dispatched') is False:
+            raise EngineError('peekaboo_' + args[0] + '_failed')
+    except (ValueError, KeyError, AttributeError, subprocess.TimeoutExpired):
+        if not writer:
+            raise EngineError('peekaboo_observation_failed') from None
+    except OSError:
+        raise EngineError('peekaboo_unavailable') from None
+    raise EngineError('outcome_unknown')
+
+
+def operate(identity, engine, intent, active):
+    relay, target = engine.relay, engine.target
+    if sys.platform != 'darwin' or getattr(relay, 'desktop', None) is not None:
+        raise EngineError('peekaboo_requires_macos')
+    binary = PeekabooRuntime(identity.workspace / 'peekaboo').executable()
+    chrome = dict(relay.identity)
+    pid = chrome['pid']
+
+    def binding():
+        if not active() or target != engine.target or relay.private_phase or relay.private_residue:
+            raise EngineError('chrome_target_changed')
+        if relay.identity != chrome or not _same_process(chrome):
+            raise EngineError('chrome_process_changed')
+        window, bounds = _frame(relay, target)
+        if window != relay.main_window:
+            raise EngineError('chrome_window_unconfirmed')
+        return bounds
+
+    with tempfile.TemporaryDirectory(dir=engine.root) as root:
+        frame = binding()
+        owner = ('--pid', str(pid))
+        inventory = _run(binary, root, 'window', 'list', *owner)
+        window_id = _window(inventory, pid, frame)
+        scope = (*owner, '--window-id', str(window_id))
+        snapshot = _run(binary, root, 'see', *scope, '--tree', '--no-screenshot', '--fresh')
+        if not snapshot.get('snapshot_reusable') or not snapshot.get('snapshot_id') or binding() != frame:
+            raise EngineError('chrome_snapshot_changed')
+        buttons = list(_buttons(snapshot, _toolbar(chrome, frame)))
+        menus = (snapshot.get('menu_bar') or {}).get('menus', [])
+        if intent.action == 'read_controls':
+            return {
+                'route': 'peekaboo',
+                'status': 'verified',
+                'target': target,
+                'buttons': [label for label, _ in buttons],
+                'menus': [m['title'] for m in menus],
+                'items': [i['title'] for m in menus if m['title'] == intent.label for i in m['items']],
+            }
+        if intent.action == 'press':
+            matches = [key for label, key in buttons if label == intent.label]
+            if len(matches) != 1:
+                raise EngineError('chrome_control_ambiguous' if matches else 'chrome_control_missing')
+            command = (
+                'click',
+                *scope,
+                '--snapshot',
+                snapshot['snapshot_id'],
+                '--on',
+                matches[0],
+            )
+        else:
+            command = ('menu', 'click', *scope, '--foreground', '--path', intent.label)
+
+        # Chrome's toolbar acts on its displayed tab, not necessarily the CLI's selected tab.
+        state = engine.upstream(None, {'helper': 'js', 'args': ['document.visibilityState']})
+        if state.get('output') != 'visible':
+            raise EngineError('chrome_tab_not_visible')
+        if binding() != frame or engine.surface.check(target):
+            raise EngineError('chrome_snapshot_changed')
+        with engine.dispatch():
+            result = _run(binary, root, *command, writer=True)
+        # Dispatch is not proof of the requested effect. Never retry a click here.
+        return {
+            'route': 'peekaboo',
+            'status': 'executed',
+            'target': target,
+            'dispatched': True,
+            'verified': result.get('effect') == 'confirmed',
+        }

@@ -38,9 +38,22 @@ class Intent:
     recipe: str = ''
     steps: list | None = None
     expect_role: str = ''
+    surface: str = 'page'
 
     @classmethod
     def parse(cls, values):
+        if isinstance(values, dict) and values.get('surface', 'page') != 'page':
+            action = values.get('action')
+            reading = action == 'read_controls'
+            label = values.get('label', '')
+            effect = 'read' if reading else 'interact'
+            if (values['surface'] != 'chrome' or action not in ('read_controls', 'press', 'menu')
+                    or set(values) - {'surface', 'action', 'label', 'effect'}
+                    or not isinstance(label, str) or (label and not label.isprintable())
+                    or (not reading and not label.strip())
+                    or values.get('effect', effect) != effect):
+                raise EngineError('invalid_intent')
+            return cls('', action, label.strip(), '', surface='chrome', effect=effect)
         public = isinstance(values, dict) and not any(
             values.get(k) for k in ('account', 'object', 'recipe', 'parameters')
         )
@@ -303,6 +316,10 @@ class Router:
             return self.dialog(intent, active)
         if not self.decisions.reconcile(self.engine, active):
             raise EngineError('dialog_outcome_pending')
+        if intent.surface == 'chrome':
+            from .chrome_ui import operate
+
+            return operate(self.identity, self.engine, intent, active)
         if (intent.cli and not intent.origin and not intent.action and not intent.expect
                 and intent.cli.get('helper') in ('new_tab', 'switch_tab', 'close_tab', 'activate_tab', 'list_tabs')):
             # A browser tab operation has no site contract. The relay checks ownership.

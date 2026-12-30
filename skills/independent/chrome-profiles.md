@@ -19,6 +19,12 @@ This is the independent mode guide, not permission to start a task. The page exe
 
 For Browser Use CLI use `act` with `intent.cli`. Supply either `helper` with its `args`/`kwargs` or `code` containing one or more Python steps with preloaded helpers. Use `print` for script results. No invented action name, label or expected heading is needed. `executed` means the CLI ran, not that the site accepted a change. Check the result before continuing. Keep the same task tab unless switching deliberately; switching does not require activating the tab.
 
+For the Chrome application's own UI on Mac, use the same task and `act` with
+`intent={"surface":"chrome","action":"read_controls"}`. For items under a menu, include its title as
+`label`. Use `press` with an exact toolbar label or `menu` with the application menu path in
+`label` (titles separated by `>`). Check the actual result; do not repeat an uncertain click.
+These are not page controls. Browser Use CLI still operates the page.
+
 ## Profiles and privacy
 
 - Use `chrome_profiles` for device, profile and window management. Keep the same alias across both tools. Retain with `keep_window` on request or while waiting for a manual step. Keeping a window sets no implicit deadline. Set a requested countdown with `window_timer` only for the specified window. Extend an existing timer if needed for new work or ask. Use `minimize_window` and `restore_window` as needed. Minimize is not cancellation; restore the same window if a step requires it.
