@@ -151,7 +151,7 @@ def _menu_paths(items, prefix=''):
         yield from _menu_paths(item.get('items') or [], path + ' > ')
 
 
-def operate(identity, engine, intent, active, catalog):
+def operate(identity, engine, intent, active, catalog, record_step):
     relay, target = engine.relay, engine.target
     if sys.platform != 'darwin' or getattr(relay, 'desktop', None) is not None:
         raise EngineError('peekaboo_requires_macos')
@@ -253,8 +253,16 @@ def operate(identity, engine, intent, active, catalog):
                 raise EngineError('chrome_snapshot_changed')
             if not intent.label and catalog.lookup(CHROME, variant) != prior:
                 raise EngineError('chrome_control_missing')
+            uncertain = False
             with engine.dispatch():
-                result = _run(binary, root, *command, writer=True)
+                try:
+                    result = _run(binary, root, *command, writer=True)
+                except EngineError as error:
+                    if str(error) != 'outcome_unknown' or not intent.expect:
+                        raise
+                    # Reconcile only by reading the same tab, never by sending the command again.
+                    result = {}
+                    uncertain = True
             # Chrome may still be queuing the menu operation when Peekaboo returns.
             # Moving focus before an effect is observed can redirect it to another window.
             if restore and target == engine.target and active():
@@ -281,8 +289,12 @@ def operate(identity, engine, intent, active, catalog):
                 proof = engine.ui(dict(mode='proof', page=page, destination=page['origin'] + page['path'],
                                        expect=intent.expect))
                 reply['verified'] = proof['status'] == 'verified'
+        if uncertain and not reply['verified']:
+            raise EngineError('outcome_unknown')
         if reply['verified'] and not paused and active() and target == engine.target:
             state = catalog.record(CHROME, variant, action, locator(label), before, generation)
             if state:
                 reply['learning'] = state
+                if intent.name:
+                    record_step(CHROME, action, variant, generation)
         return reply

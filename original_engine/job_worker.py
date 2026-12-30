@@ -179,7 +179,8 @@ class _ProfileCheck:
         self.initial = js(self.query, target_id=self.target)
 
     def current(self):
-        return bool(self.initial) and self.js(self.query, target_id=self.target) == self.initial
+        return (isinstance(self.initial, list) and len(self.initial) == 2 and self.initial[1] is True
+                and self.js(self.query, target_id=self.target) == self.initial)
 
     def __call__(self, expression, target_id=None):
         if target_id is None:
@@ -226,7 +227,7 @@ def _execute(request, helpers, view):
         if not active():
             raise jobs._Inactive()
         if inputs.get('profile_target'):
-            if request['effect'] != 'read':
+            if request['effect'] not in ('read', 'draft'):
                 raise jobs._Inactive()
             profile = _ProfileCheck(js, request)
             # Reconsult the editor after the profile and the grant after both browser reads.
@@ -240,7 +241,7 @@ def _execute(request, helpers, view):
             raise jobs._Inactive()
         if (
             profile and not profile.confirmed and isinstance(result, dict)
-            and result.get('status') in ('ready', 'verified')
+            and result.get('status') in ('ready', 'verified', 'prepared')
         ):
             raise jobs._Inactive()
         return result
@@ -285,6 +286,13 @@ def run(request, helpers):
     if not isinstance(value, dict):
         return {'status': 'unconfirmed'}
     status = value.get('status')
+    if request['mode'] == 'step' and (request.get('effect'), status) in (
+        ('draft', 'prepared'), ('transfer', 'attached')
+    ):
+        receipt = {'status': status}
+        if type(value.get('count')) is int and value['count'] >= 0:
+            receipt['count'] = value['count']
+        return receipt
     if request.get('effect') == 'read' and request['mode'] == 'step' and type(status) is str and status in (
         'account_required',
         'channel_required',

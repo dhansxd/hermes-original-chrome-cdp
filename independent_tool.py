@@ -222,7 +222,7 @@ SCHEMA = {
                     'name': {'type': 'string', 'description': 'Public account name for a two-tab check. On surface chrome only: stable action name for a toolbar or menu shortcut, without personal text. Supply the exact label first; after confirmation reuse the name without a label.'},
                     'profile_target': {
                         'type': 'string',
-                        'description': 'For a reviewed two-tab read, the separate same-site profile tab of this task. Include account and name.',
+                        'description': 'For a two-tab read or draft, the separate same-site profile tab of this task. Include account and name.',
                     },
                     'role': {'type': 'string', 'description': 'Use button or link with its visible label for direct navigation, even without a site package. For CLI use the upstream role.'},
                     'expect_role': {'enum': ['link', 'button'], 'type': 'string', 'description': 'Only for public navigation or interaction: expect names a visible control instead of a heading or status.'},
@@ -253,7 +253,11 @@ SCHEMA = {
                 'description': 'Manage local learning for this origin or application:chrome on explicit request.',
                 'properties': {
                     'origin': {'type': 'string'},
-                    'identifier': {'type': 'integer'},
+                    'identifier': {'type': 'integer', 'description': 'Control ID for restore, disable or forget. Omit for forget only when explicitly asked to forget the entire origin.'},
+                    'path': {'type': 'string', 'description': 'Local installed source directory or format 1 file for install_site.'},
+                    'package': {'type': 'string', 'description': 'Package ID for restore_site, disable_site or remove_site.'},
+                    'version': {'type': 'string', 'description': 'Previously installed version for restore_site.'},
+                    'origins': {'type': 'array', 'items': {'type': 'string'}, 'description': 'Requested origin subset for restore_site.'},
                     'operation': {
                         'type': 'string',
                         'enum': [
@@ -265,6 +269,11 @@ SCHEMA = {
                             'export',
                             'import',
                             'correction',
+                            'list_sites',
+                            'install_site',
+                            'restore_site',
+                            'disable_site',
+                            'remove_site',
                         ],
                     },
                     'suggestions': {
@@ -445,7 +454,7 @@ def register_independent(ctx, provider, *, mode=None):
         parser.add_argument('job')
         parser.add_argument('origin')
         parser.add_argument('path')
-        parser.add_argument('effect', choices=['navigate', 'draft', 'submit', 'read', 'scheduled', 'revoke'])
+        parser.add_argument('effect', choices=['navigate', 'draft', 'submit', 'read', 'transfer', 'scheduled', 'revoke'])
         parser.add_argument('--model-field', action='append', default=[])
 
     def scope_action(args):

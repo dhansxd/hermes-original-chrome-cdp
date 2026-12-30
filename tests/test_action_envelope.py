@@ -185,7 +185,7 @@ class EnvelopeTests(unittest.TestCase):
         from plugin import approve_browser_step
         for cli in (dict(helper='js'), dict(helper='cdp'), dict(code='print(list_tabs())')):
             self.assertIsNone(approve_browser_step(TOOL, dict(action='act', intent=dict(cli=cli))))
-        for operation in ('disable', 'forget'):
+        for operation in ('disable', 'forget', 'disable_site', 'remove_site'):
             reply = approve_browser_step(TOOL, dict(action='catalog', catalog=dict(operation=operation)))
             self.assertEqual(reply['action'], 'approve')
 

@@ -1292,7 +1292,7 @@ def approve_browser_step(tool_name, args, **kwargs):
     if tool_name != TOOL or not isinstance(args, dict):
         return
     catalog = args.get('catalog')
-    if isinstance(catalog, dict) and catalog.get('operation') in ('disable', 'forget'):
+    if isinstance(catalog, dict) and catalog.get('operation') in ('disable', 'forget', 'disable_site', 'remove_site'):
         message = 'Original Chrome: ' + json.dumps(catalog, ensure_ascii=False)
     else:
         return

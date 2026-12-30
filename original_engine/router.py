@@ -13,9 +13,9 @@ from .harness import EngineError, chrome_page
 from .jobs import reviewed, workflow
 
 if '.' in __package__:
-    from ..site_packages import PackageView
+    from ..site_packages import PackageView, disable_site, install_site, list_sites, remove_site, restore_site
 else:
-    from site_packages import PackageView
+    from site_packages import PackageView, disable_site, install_site, list_sites, remove_site, restore_site
 
 
 @dataclass(frozen=True)
@@ -42,6 +42,12 @@ class Intent:
 
     @classmethod
     def parse(cls, values):
+        if isinstance(values, dict) and values.get('surface') == 'chrome' and values.get('recipe'):
+            if (set(values) != {'surface', 'recipe', 'steps'} or not isinstance(values['recipe'], str)
+                    or not isinstance(values['steps'], list) or not values['steps']):
+                raise EngineError('invalid_intent')
+            return cls(CHROME, 'recipe', '', '', surface='chrome', effect='interact',
+                       recipe=values['recipe'], steps=values['steps'])
         if isinstance(values, dict) and values.get('surface', 'page') != 'page':
             action = values.get('action')
             reading = action == 'read_controls'
@@ -111,7 +117,7 @@ class Intent:
             or (
                 (item.profile_target or item.name)
                 and (
-                    item.effect != 'read'
+                    item.effect not in ('read', 'draft')
                     or not all(v.strip() for v in (item.profile_target, item.name, item.account))
                 )
             )
@@ -119,7 +125,7 @@ class Intent:
             or (item.expect_role and (item.expect_role not in ('button', 'link')
                 or item.effect not in ('navigate', 'interact') or item.account or item.object))
             or item.effect not in ('navigate', 'draft', 'submit', 'read', 'interact', 'transfer')
-            or (item.effect in ('interact', 'transfer') and not item.cli)
+            or (item.effect == 'interact' and not item.cli)
             or (item.effect == 'read' and item.expect not in ('ready', 'verified'))
         ):
             raise EngineError('invalid_intent')
@@ -219,16 +225,41 @@ class Router:
             ],
             learned=self.catalog.list(page['origin']),
             chrome_controls=self.catalog.list(CHROME),
+            chrome_recipes=[dict(id=code, steps=[s['action'] for s in steps])
+                            for code, steps in self.catalog.recipes(CHROME).items()],
             drafts=self.catalog.drafts(page['origin']),
             recipes=[dict(id=code, steps=[s['action'] for s in steps])
                      for code, steps in self.catalog.recipes(page['origin']).items()],
         )
 
-    def manage(self, operation, origin, identifier=None, suggestions=None):
-        if origin != CHROME and self.page()['origin'] != origin:
+    def manage(self, operation, origin, identifier=None, suggestions=None, *, path=None, package=None,
+               version=None, origins=None):
+        page = None if origin == CHROME else self.page()
+        if page and page['origin'] != origin:
             raise EngineError('origin_changed')
+        if operation in ('list_sites', 'install_site', 'restore_site', 'disable_site', 'remove_site'):
+            if not page:
+                raise EngineError('invalid_catalog_operation')
+
+            def js(expression):
+                return self.engine.upstream(page, dict(helper='js', args=[expression])).get('output')
+
+            with self.view.activate():
+                if operation == 'list_sites':
+                    return dict(status='available', packages=list_sites())
+                if operation == 'install_site' and path:
+                    change = install_site(js, path)
+                elif operation == 'restore_site' and package and version:
+                    change = restore_site(js, package, version, origins=origins)
+                elif operation == 'disable_site' and package:
+                    change = disable_site(package)
+                elif operation == 'remove_site' and package:
+                    change = remove_site(package)
+                else:
+                    raise EngineError('invalid_catalog_operation')
+            return dict(status='updated', **change)
         if operation in ('pause', 'resume', 'forget'):
-            self.catalog.configure(origin, operation)
+            self.catalog.configure(origin, operation, identifier)
             self._sequence.pop(origin, None)
         elif operation == 'export':
             return dict(status='exported', controls=self.catalog.export(origin))
@@ -329,7 +360,7 @@ class Router:
         if intent.surface == 'chrome':
             from .chrome_ui import operate
 
-            return operate(self.identity, self.engine, intent, active, self.catalog)
+            return operate(self.identity, self.engine, intent, active, self.catalog, self._record_step)
         if (intent.cli and not intent.origin and not intent.action and not intent.expect
                 and intent.cli.get('helper') in ('new_tab', 'switch_tab', 'close_tab', 'activate_tab', 'list_tabs')):
             # A browser tab operation has no site contract. The relay checks ownership.
@@ -367,19 +398,41 @@ class Router:
             result['decisions'] = result.get('decisions', 0) + count
         return result
 
+    def _record_step(self, site, action, variant, generation):
+        # Another task may have forgotten the site since our last step.
+        previous, tabs = self._sequence.get(site, (None, None))
+        if previous != generation:
+            tabs = {}
+            self._sequence[site] = (generation, tabs)
+        sequence = tabs.setdefault(self.engine.target, [])
+        sequence.append((action, variant))
+        self.catalog.sequence(site, self.identity.task, [n for n, v in sequence],
+                              variants=[v for n, v in sequence], generation=generation)
+
     def _recipe(self, intent, active):
         site = intent.origin
         plan = self.catalog.recipes(site).get(intent.recipe)
         if not plan or len(plan) != len(intent.steps):
             return {'status': 'inactive'}
         steps = [Intent.parse(values) for values in intent.steps]
-        if any(step.origin != site or step.action != saved['action'] or step.recipe or step.cli
-               or step.profile_target for step, saved in zip(steps, plan)):
+        if intent.surface == 'chrome':
+            if any(step.surface != 'chrome' or not step.name or step.label
+                   or step.action + '.' + step.name != saved['action']
+                   or key(saved['action'], '') != saved['variant'] for step, saved in zip(steps, plan)):
+                return {'status': 'recipe_mismatch'}
+        elif any(step.origin != site or step.action != saved['action'] or step.recipe or step.cli
+                 or step.profile_target for step, saved in zip(steps, plan)):
             return {'status': 'recipe_mismatch'}
         done = 0
         for step, saved in zip(steps, plan):
             if not active() or self.catalog.recipes(site).get(intent.recipe) != plan:
                 return dict(status='inactive', completed=done)
+            if intent.surface == 'chrome':
+                result = self.run(step, active=active)
+                if not result.get('verified'):
+                    return dict(result, status='unconfirmed', completed=done)
+                done += 1
+                continue
             if not self.decisions.reconcile(self.engine, active):
                 return dict(status='dialog_outcome_pending', completed=done)
             result = self._run_site(step, active, self.page(step.frame), expected=saved['variant'])
@@ -432,6 +485,8 @@ class Router:
         if expected and (reading or flows):
             return {'status': 'recipe_mismatch'}
         if intent.parameters and not flows:
+            return {'status': 'read_contract_required' if reading else 'automation_parameters_unmatched'}
+        if not flows and (intent.profile_target or (intent.effect == 'transfer' and not intent.cli)):
             return {'status': 'read_contract_required' if reading else 'automation_parameters_unmatched'}
         if reading and not flows and intent.action == 'read_site':
             matches = [p for p in packages if p['format'] == 1]
@@ -618,6 +673,11 @@ class Router:
                 p, flow = flows[0]
                 identity, source = self.view.step(site, page['path'], p['id'], intent.action)
                 last = flow(identity, source, intent, valid)
+                if isinstance(last, dict):
+                    result['evidence'] = last['status']
+                    if 'count' in last:
+                        result['count'] = last['count']
+                    last = 'dispatched'
             else:
                 step = dict(spec, mode='act')
                 if learn and intent.role == 'link' and not intent.frame:
@@ -661,6 +721,8 @@ class Router:
             dispatched = last == 'dispatched'
 
         def inspect():
+            if dispatched and result.get('evidence') == intent.expect:
+                return 'verified' if self.engine.target == target and valid() else 'inactive'
             if dispatched and intent.effect == 'navigate' and not active():
                 # A child may already be in front. Do not probe underneath
                 # it or treat the opener's heading as a completed login.
@@ -760,15 +822,7 @@ class Router:
             )
             if learned:
                 result['learning'] = learned
-                # Another task may have forgotten the site since our last step.
-                previous, tabs = self._sequence.get(site, (None, None))
-                if previous != generation:
-                    tabs = {}
-                    self._sequence[site] = (generation, tabs)
-                sequence = tabs.setdefault(self.engine.target, [])
-                sequence.append((intent.action, variant))
-                self.catalog.sequence(site, self.identity.task, [n for n, v in sequence],
-                                      variants=[v for n, v in sequence], generation=generation)
+                self._record_step(site, intent.action, variant, generation)
         return dict(result, status=status)
 
     def read_public(self, page, packages, active, area, label):

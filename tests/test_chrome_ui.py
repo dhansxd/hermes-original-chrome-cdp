@@ -136,6 +136,24 @@ class AppControls(unittest.TestCase):
         self.assertNotIn('learning', reply)
         self.assertEqual(self.run_cli.call_args.args[-1], 'View > Reload')
 
+    def test_repeated_chrome_steps_become_a_recipe_and_stop_at_an_uncertain_result(self):
+        steps = [dict(surface='chrome', action=a, name='reload') for a in ('press', 'menu')]
+        for task, doc in [('one', 1), ('two', 2)]:
+            identity = Identity(self.router.identity.workspace, 'chat', task, 'local', 'Default')
+            router = Router(identity, self.engine)
+            self.engine.upstream.return_value['output'] = doc
+            self.run_cli.side_effect = [self.inventory, self.snapshot, dict(effect='confirmed'),
+                                        self.inventory, dict(effect='confirmed')]
+            for step, label in zip(steps, ('Reload', 'View > Reload')):
+                router.run(Intent.parse(dict(step, label=label)))
+        self.engine.ui.return_value = dict(status='page', page=dict(origin='https://example.org', path='/', frame='main'))
+        recipe, = self.router.capabilities()['chrome_recipes']
+        self.assertEqual(recipe['steps'], ['press.reload', 'menu.reload'])
+        self.run_cli.side_effect = [self.inventory, self.snapshot, {}]
+        request = Intent.parse(dict(surface='chrome', recipe=recipe['id'], steps=steps))
+        result = self.router.run(request)
+        self.assertEqual((result['status'], result['completed']), ('unconfirmed', 0))
+
     def test_menu_navigation_requires_a_fresh_document_receipt(self):
         page = dict(origin='https://example.org', path='/', frame='main', document='1')
         request = Intent.parse(dict(surface='chrome', action='menu', label='View > Reload',
@@ -216,6 +234,21 @@ class AppControls(unittest.TestCase):
             self.run_cli.call_args.args[2:],
             ('menu', 'click', '--pid', '89', '--window-id', '700', '--foreground', '--path', 'View > Reload'),
         )
+
+    def test_lost_menu_reply_can_only_be_reconciled_by_fresh_evidence(self):
+        page = dict(origin='https://example.org', path='/', frame='main', document='1')
+        request = Intent.parse(dict(surface='chrome', action='menu', label='View > Reload',
+                                    name='refresh', expect='Example Domain'))
+        for status in ('ready', 'verified'):
+            self.run_cli.reset_mock()
+            self.run_cli.side_effect = [self.inventory, EngineError('outcome_unknown')]
+            self.engine.ui.side_effect = [dict(status='page', page=page), dict(status=status)]
+            if status == 'ready':
+                with self.assertRaisesRegex(EngineError, 'outcome_unknown'):
+                    self.router.run(request)
+            else:
+                self.assertTrue(self.router.run(request)['verified'])
+            self.assertEqual(self.run_cli.call_count, 2)
 
     def test_menu_rechecks_window_without_scanning_toolbar(self):
         self.frame_read.side_effect = [(144, self.frame), (144, (0, 0, 1000, 900))]

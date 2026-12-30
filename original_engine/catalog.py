@@ -83,10 +83,19 @@ class Catalog:
         with self.db() as db:
             return self._policy(db, site)
 
-    def configure(self, site, operation):
+    def configure(self, site, operation, identifier=None):
         with self.db() as db:
             paused, generation = self._policy(db, site)
-            if operation == 'forget':
+            if operation == 'forget' and identifier is not None:
+                row = db.execute('SELECT variant FROM controls WHERE site=? AND id=?', (site, identifier)).fetchone()
+                if not row:
+                    raise ValueError('Unknown control')
+                current = self._current(db, site, row['variant'])
+                if current and current['id'] == identifier:
+                    # Retain the choice, not the deleted data. Never select an older copy implicitly.
+                    self._choose(db, site, row['variant'], identifier)
+                db.execute('DELETE FROM controls WHERE site=? AND id=?', (site, identifier))
+            elif operation == 'forget':
                 db.execute('DELETE FROM control_choice WHERE site=?', (site,))
                 db.execute('DELETE FROM controls WHERE site=?', (site,))
                 db.execute('DELETE FROM recipes WHERE site=?', (site,))
@@ -104,8 +113,8 @@ class Catalog:
         # Existing catalogs without a choice retain their prior lookup order.
         return db.execute(
             "SELECT * FROM controls WHERE site=? AND variant=? AND state!='inactive' "
-            "ORDER BY id=(SELECT control_id FROM control_choice WHERE site=? AND variant=?) DESC, "
-            "state IN ('active','candidate') DESC, id DESC LIMIT 1",
+            "AND id=coalesce((SELECT control_id FROM control_choice WHERE site=? AND variant=?),id) "
+            "ORDER BY state IN ('active','candidate') DESC, id DESC LIMIT 1",
             (site, variant, site, variant),
         ).fetchone()
 

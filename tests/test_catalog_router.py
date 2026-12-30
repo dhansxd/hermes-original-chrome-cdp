@@ -76,6 +76,29 @@ class Cases(unittest.TestCase):
         self.assertNotIn('cli_helpers', self.page)
         engine.upstream.assert_not_called()
 
+    def test_site_management_reuses_installer_and_preserves_the_task_version(self):
+        self.install()
+        engine = Mock(target='tab')
+        engine.ui.return_value = dict(status='page', page=self.page)
+        engine.upstream.return_value = dict(status='dispatched', output=True)
+        owner = Identity(self.home, 'chat', 'manage', 'local', 'Default')
+        router = Router(owner, engine)
+        self.assertEqual(router.capabilities()['packages'][0]['version'], '1')
+        folder = self.home / 'src'
+        (folder / 'manifest.json').write_text(json.dumps(dict(self.package, version='2')))
+        update = router.manage('install_site', self.origin, path=str(folder))
+        self.assertEqual(update['version'], '2')
+        self.assertEqual(engine.upstream.call_args.args[1]['helper'], 'js')
+        self.assertEqual(router.capabilities()['packages'][0]['version'], '1')
+        self.assertEqual(Router(owner, engine).capabilities()['packages'][0]['version'], '2')
+        router.manage('restore_site', self.origin, package='app', version='1')
+        self.assertEqual(Router(owner, engine).capabilities()['packages'][0]['version'], '1')
+        router.manage('disable_site', self.origin, package='app')
+        self.assertFalse(any(p['enabled'] for p in router.manage('list_sites', self.origin)['packages']))
+        router.manage('remove_site', self.origin, package='app')
+        self.assertEqual(router.manage('list_sites', self.origin)['packages'], [])
+        self.assertFalse(self.marker.exists())
+
     def test_bound_view_pins_without_host_and_never_runs_on_lookup(self):
         self.install()
         self.assertFalse(self.view.packages(self.origin, '/other'))
@@ -162,6 +185,22 @@ class Cases(unittest.TestCase):
         self.assertEqual(self.catalog.list(self.other)[0]['state'], 'inactive')
         with self.assertRaises(ValueError):
             self.catalog.suggest(self.origin, [dict(exported[0], locator='button[data-secret]')])
+
+    def test_forget_one_control_neither_forgets_neighbors_nor_revives_an_older_locator(self):
+        engine = Mock()
+        engine.ui.return_value = dict(status='page', page=self.page)
+        router = Router(Identity(self.home, 'chat', 'edit', 'local', 'Default'), engine)
+        self.catalog.record(self.origin, self.variant, 'report', self.locator, 'a', 0)
+        old = self.catalog.lookup(self.origin, self.variant)
+        self.catalog.record(self.origin, self.variant, 'report', 'button:nth-of-type(4)', 'b', 0)
+        current = self.catalog.lookup(self.origin, self.variant)
+        self.catalog.record(self.origin, 'other', 'other', self.locator, 'a', 0)
+        router.manage('forget', self.origin, current['id'])
+        self.assertIsNone(self.catalog.lookup(self.origin, self.variant))
+        self.assertTrue(self.catalog.lookup(self.origin, 'other'))
+        self.assertEqual(self.catalog.policy(self.origin), (0, 1))
+        router.manage('restore', self.origin, old['id'])
+        self.assertEqual(self.catalog.lookup(self.origin, self.variant)['id'], old['id'])
 
     def test_forget_and_pause_beat_inflight_observation_not_effects(self):
         self.catalog.configure(self.origin, 'pause')
@@ -1147,15 +1186,50 @@ class Cases(unittest.TestCase):
         self.assertEqual(router.run(self.intent, active=lambda: False)['status'], 'inactive')
         self.assertFalse(self.marker.exists())
 
-    def test_profile_evidence_requires_a_complete_read_request(self):
+    def test_profile_evidence_requires_a_complete_read_or_draft_request(self):
         base = {**vars(self.intent), 'name': 'Studio', 'account': '/account', 'profile_target': 'profile'}
         self.assertEqual(Intent.parse({**base, 'effect': 'read', 'expect': 'ready'}).profile_target, 'profile')
         for missing in ('profile_target', 'account', 'name'):
             with self.assertRaisesRegex(RuntimeError, 'invalid_intent'):
                 Intent.parse({**base, 'effect': 'read', 'expect': 'ready', missing: ''})
-        for effect_scope in ('navigate', 'submit', 'draft'):
+        self.assertEqual(Intent.parse({**base, 'effect':'draft', 'event':'one', 'object':'row'}).name, 'Studio')
+        for effect_scope in ('navigate', 'submit'):
             with self.assertRaisesRegex(RuntimeError, 'invalid_intent'):
                 Intent.parse({**base, 'effect': effect_scope, 'event': 'one', 'object': 'row'})
+
+    def test_draft_and_attachment_receipts_stay_scoped_and_are_never_replayed(self):
+        from original_engine import jobs, job_worker
+
+        self.install(controls={})
+        engine = Mock(target='editor')
+        engine.ui.side_effect = lambda s: (dict(status='page', page=self.page)
+                                           if s['mode']=='page' else dict(status='ready'))
+        router = Router(Identity(self.home, 'chat', 'job', 'local', 'Default'), engine)
+
+        def js(expression, target_id=None):
+            if target_id:
+                return True if expression == 'check' else ['profile-doc', True]
+            return [self.origin, '/report', self.page['document']]
+
+        def invoke(source, package, version, job, context, inputs):
+            if effect_kind == 'draft':
+                self.assertTrue(context.js('check', target_id=inputs['profile_target']))
+            return dict(status=receipt, count=1, text='private draft')
+
+        for effect_kind, receipt in (('draft', 'prepared'), ('transfer', 'attached')):
+            jobs.review(self.home, self.origin, '/report', 'app', 'report', effect_kind)
+            args = dict(vars(self.intent), account='/account', object='post', event='one',
+                        expect=receipt, effect=effect_kind)
+            if effect_kind == 'draft':
+                args.update(name='Studio', profile_target='profile')
+            request = Intent.parse(args)
+            with patch.object(jobs, '_worker', side_effect=lambda engine, data: job_worker.run(
+                    data, {'js': js, 'cdp': Mock()})), patch.object(job_worker.jobs, '_invoke', side_effect=invoke) as step:
+                result = router.run(request)
+                self.assertEqual((result['status'], result['evidence'], result['count']), ('verified', receipt, 1))
+                self.assertNotIn('private draft', str(result))
+                self.assertEqual(router.run(request)['status'], 'verified')
+                step.assert_called_once()
 
     def test_secondary_tab_proof_cannot_follow_a_replacement_or_be_skipped(self):
         from original_engine import job_worker, jobs
