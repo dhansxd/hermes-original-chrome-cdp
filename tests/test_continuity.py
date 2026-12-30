@@ -195,6 +195,9 @@ class Controls(unittest.TestCase):
             token = cast.frame[0]
             self.assertEqual(cast.sample(selected=True), ('live', None))
             self.assertEqual(cast.frame[0], token)
+            cast.event('Page.screencastFrame', dict(sessionId=3, data='fresh'))
+            self.assertEqual(cast.sample(selected=True), ('live', None))
+            self.assertEqual(cast.frame[0], token)
             cast.event('Page.screencastFrame', dict(sessionId=4, data='stream'))
             self.assertEqual(cast.sample(selected=True), ('live', 'stream'))
             call.assert_called_with('Page.screencastFrameAck', sessionId=4)
@@ -217,6 +220,33 @@ class Controls(unittest.TestCase):
             self.assertEqual(cast.sample(selected=True), ('private', None))
             self.assertIsNone(cast.frame)
             self.assertIsNone(cast.sid)
+
+    def test_background_scroll_ignores_only_frames_from_a_past_visibility(self):
+        from original_engine.live import Cast
+
+        cast = Cast(self.task, 'tab')
+        cast.sid = 'viewer'
+        view = ('https://example.org', 'doc', '', 0, [800, 600, 1, 1, 0, 0, True, ''])
+        cast.document = view[:4]
+        cast.event('Page.screencastVisibilityChanged', dict(visible=False))
+
+        def capture(method, **params):
+            if method == 'Page.captureScreenshot':
+                cast.event('Page.screencastVisibilityChanged', dict(visible=True))
+                cast.event('Page.screencastFrame', dict(sessionId=7, data='old'))
+                cast.event('Page.screencastVisibilityChanged', dict(visible=False))
+                return {'data': 'current'}
+
+        with (patch.object(cast, 'owns', return_value=True), patch.object(cast, 'inspect', return_value=view),
+              patch.object(cast, 'call', side_effect=capture) as call):
+            self.assertEqual(cast.sample(selected=True), ('live', 'current'))
+            scroll = dict(action='scroll', frame=cast.frame[0], x=.5, y=.5, dx=0, dy=.25)
+            call.reset_mock()
+            self.assertTrue(cast.interact(scroll))
+            cast.event('Page.screencastFrame', dict(sessionId=8, data='new'))
+            self.assertFalse(cast.interact(scroll))
+            call.assert_called_once_with('Input.dispatchMouseEvent', type='mouseWheel',
+                                         x=400, y=300, deltaX=0, deltaY=150)
 
     def test_live_text_does_not_follow_focus_to_another_field(self):
         from original_engine.live import Cast

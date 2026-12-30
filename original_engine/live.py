@@ -170,7 +170,6 @@ class Cast:
                 if self.document != info[:4] or (self.frame and self.frame[2] != task._view_epoch):
                     self.stop()
                     return 'opening', None
-                digest = None
                 previous = self.frame
                 background = info[4][-2]
                 for _, picture in pictures:
@@ -187,7 +186,6 @@ class Cast:
                     if current != info:
                         self.stop()
                         return ('waiting' if current else 'private'), None
-                    digest = sha256(picture['data'].encode('ascii')).digest()
                 else:
                     if self.frame and self.frame[1] == info:
                         return 'live', None
@@ -196,6 +194,8 @@ class Cast:
                         or self.generation != info[3]):
                     self.stop()
                     return 'private', None
+                # The stream may echo the snapshot while a gesture is in progress.
+                digest = sha256(picture['data'].encode('ascii')).digest() if selected and background else None
                 with self.relay.lock:
                     if epoch != self.visibility_epoch or self.generation != info[3]:
                         return 'waiting', None
@@ -235,9 +235,14 @@ class Cast:
                 return False
             try:
                 if (not self.owns() or _private(task, self.relay) or task._view_epoch != epoch
-                        or self.inspect() != info or self.frame is not frame or task.phase != phase
-                        or (self.queue and not keyboard)):
+                        or self.inspect() != info or task.phase != phase):
                     return False
+                with self.relay.lock:
+                    # A discarded frame still needs a CDP ack, but it cannot
+                    # supersede a newer snapshot of the selected tab.
+                    newer = self.queue and self.queue[-1][0] == self.visibility_epoch
+                    if self.frame is not frame or (not keyboard and newer):
+                        return False
                 if action in ('tap', 'scroll'):
                     position = pointer(message, width, height)
                     if action == 'scroll':
