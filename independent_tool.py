@@ -89,6 +89,7 @@ PROMPT = (
     'Gunakan private_input hanya untuk kolom kosong yang diminta pada halaman HTTPS. '
     'Kolom terisi belum berarti berhasil masuk. Jangan masukkan nilai privat ke dalam argumen alat. '
     'Tanpa situs gunakan action=credential dengan credential.operation, provider, kind, label. '
+    'Saat menyimpan item baru tanpa label, biarkan pemilik mengisi label di formulir. '
     'Gunakan keychain untuk Keychain lokal bila dipilih. Jika tujuan, sumber atau label ambigu, tanyakan. '
     'Untuk memakai item tersimpan yang dipilih, isi private_input dengan source=stored, provider, kind dan label yang sama. '
     'Untuk isian manual jangan pakai source=stored. '
@@ -164,12 +165,12 @@ SCHEMA = {
             },
             'credential': {
                 'type': 'object',
-                'description': 'Private item without Chrome. Public metadata only. Copy takes source_provider and source_label. Never supply the secret.',
+                'description': 'Private item without Chrome. Label required except for save, where the owner may enter it privately. Copy takes source_provider and source_label. Never supply the secret.',
                 'properties': {
                     'operation': {'type': 'string', 'enum': ['save', 'view', 'update', 'delete', 'copy']},
                     **{k: {'type': 'string'} for k in ('kind', 'label', 'provider', 'source_provider', 'source_label')},
                 },
-                'required': ['operation', 'kind', 'provider', 'label'],
+                'required': ['operation', 'kind', 'provider'],
                 'additionalProperties': False,
             },
             'private': {

@@ -384,11 +384,16 @@ def _terminal_item(request, fd):
         finally:
             os.write(fd, b'\x1b[2J\x1b[H\x1b[?1049l')
     if d.operation in ('save', 'update'):
+        if not d.label:
+            os.write(fd, b'Label (empty cancels): ')
+            label = line()
+            if not label:
+                return request.receive(d.owner, 'cancel')
         os.write(fd, b'Private value (empty cancels): ')
         value = line()
         if not value:
             return request.receive(d.owner, 'cancel')
-        return request.receive(d.owner, d.operation, value)
+        return request.receive(d.owner, d.operation, value if d.label else dict(label=label, value=value))
     return request.receive(d.owner, d.operation)
 
 

@@ -241,6 +241,11 @@ section{margin-top:16px}
      heading.textContent=headingText;
      row('Sumber',d.source_provider);row('Label asal',d.source_label);
      row(op==='copy'?'Tujuan':'Penyimpanan',d.provider);row('Label',d.label);
+     if(op==='save'&&!d.label){
+       const line=document.createElement('label'),name=blank.cloneNode(false);
+       line.textContent='Label';name.type='text';name.disabled=false;name.maxLength=160;
+       name.className='';line.append(name);group.append(line);
+     }
      scope.textContent=({save:'Hanya disimpan di tujuan berikut.',update:'Mengganti isi yang tersimpan.',
        delete:'Menghapus dari penyimpanan berikut.',copy:'Salinan baru dibuat tanpa mengubah sumber.',
        view:'Hanya ditampilkan di sini, bukan di chat.'})[op];
@@ -291,7 +296,9 @@ section{margin-top:16px}
      if(event.submitter===cancel){end('Dibatalkan.','cancel');return}
      if(event.submitter!==go)return;
      busy=true;revision++;
-     const response=send(op,input?field.value:undefined);
+     const name=group.querySelector('input');
+     if(name&&!name.value.trim()){name.focus();return}
+     const response=send(op,name?{label:name.value,value:field.value}:input?field.value:undefined);
      conceal();scope.textContent='Memeriksa hasil…';
      try{
        let result=await response;
@@ -311,7 +318,8 @@ section{margin-top:16px}
        }
        end(({saved:fieldText+(op==='copy'?' disalin.':' tersimpan.'),updated:fieldText+' diperbarui.',
              deleted:fieldText+' dihapus.',not_found:'Item tidak ditemukan.',
-             label_exists:'Label sudah ada. Item lama tidak diubah.',locked:'Penyimpanan terkunci.',
+             label_exists:'Label sudah ada. Item lama tidak diubah.',invalid_label:'Label tidak valid.',
+             provider_operation_unavailable:'Penyimpanan tidak tersedia.',locked:'Penyimpanan terkunci.',
              expired:'Waktu habis.',cancelled:'Dibatalkan.'})[result]||'Hasil belum terkonfirmasi.');
      }catch{end('Hasil belum terkonfirmasi.','cancel')}
    };

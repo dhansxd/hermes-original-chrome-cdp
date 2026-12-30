@@ -74,7 +74,7 @@ class Item:
     operation: str
     provider: str
     kind: str
-    label: str
+    label: str = ''
     source_provider: str = ''
     source_label: str = ''
 
@@ -86,12 +86,18 @@ class ItemRequest:
             raise EngineError('invalid_credential_request')
         if spec['operation'] == 'copy':
             fields.update(('source_provider', 'source_label'))
+        if spec['operation'] == 'save' and 'label' not in spec:
+            fields.remove('label')
         if not owner or not task or set(spec) != fields or not all(
                 type(v) is str and v.strip() and v.isprintable() and len(v) <= 160 for v in spec.values()):
             raise EngineError('invalid_credential_request')
         self.destination = d = Item(owner, task, **spec)
         self._site_value = site_value
-        if site_value is None:
+        if not d.label and site_value is None:
+            if d.provider != 'keychain' and d.provider not in stores.backends:
+                raise EngineError('provider_unavailable')
+            self.stores = stores
+        elif site_value is None:
             self.store, self.ref = stores.resolve(d.provider, d.kind, d.label,
                                                  operation='save' if d.operation == 'copy' else d.operation)
         elif d.operation != 'view' or not callable(site_value):
@@ -188,7 +194,21 @@ class ItemRequest:
                 return self._finish('viewed')
             if action not in ('save', 'copy', 'update', 'delete') or not self._start(owner, action):
                 return 'inactive'
-        if action == 'delete':
+        if action == 'save' and not self.destination.label:
+            d = self.destination
+            try:
+                if type(value) is not dict or set(value) != {'label', 'value'}:
+                    raise ValueError()
+                label = value['label']
+                if type(label) is not str or not label.strip() or not label.isprintable() or len(label) > 160:
+                    raise ValueError()
+                store, ref = self.stores.resolve(d.provider, d.kind, label, operation='save')
+                result = store.save(ref, value['value'], admit=self._admit)
+            except ValueError:
+                result = 'invalid_label'
+            except EngineError:
+                result = 'provider_operation_unavailable'
+        elif action == 'delete':
             result = self.store.remove(self.ref, admit=self._admit)
         elif action == 'copy':
             outcome = None

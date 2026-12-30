@@ -86,6 +86,17 @@ class Exchange(unittest.TestCase):
         self.assertIsNone(channels._app)
         channels.post.assert_not_called()
 
+    def test_new_label_can_be_chosen_in_private_without_a_browser(self):
+        spec = dict(provider='source', kind=self.spec['kind'], operation='save')
+        for expected in ['saved', 'label_exists']:
+            req = ItemRequest(self.stores, '42', 'task', spec)
+            self.assertFalse(req.describe()['label'])
+            self.assertEqual(req.receive('42', 'save', dict(label='catatan', value=self.marker)), expected)
+            self.assertNotIn(self.marker, req.summary())
+        self.assertEqual(self.request('view').reveal('42', lambda v: v == self.marker), 'showing')
+        with self.assertRaisesRegex(EngineError,'invalid_credential_request'):
+            ItemRequest(self.stores,'42','task',dict(spec,operation='view'))
+
     def test_one_item_cross_channel_fresh_owner_no_site(self):
         a = self.request('save')
         self.assertNotIn('origin', a.describe())
