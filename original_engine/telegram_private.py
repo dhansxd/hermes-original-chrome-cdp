@@ -259,7 +259,7 @@ class TelegramButtons:
 
 
 class MiniApp:
-    """Disabled unless an explicit private network bind and TLS configuration are supplied."""
+    """HTTPS for the credential form, terminated here or by a configured local proxy."""
 
     def __init__(self, settings):
         self.launches = Launches(settings['bot_id'])
@@ -280,15 +280,26 @@ class MiniApp:
             or not re.fullmatch('[1-9][0-9]{3,18}', self.launches.bot_id)
         ):
             raise ValueError('invalid_private_endpoint')
-        cert = Path(settings['certificate'])
-        key = Path(settings['private_key'])
-        if not (cert.is_absolute() and key.is_absolute()) or key.is_symlink() or key.stat().st_mode & 0o077:
-            raise ValueError('invalid_certificate_files')
-        tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-        tls.minimum_version = ssl.TLSVersion.TLSv1_2
-        tls.load_cert_chain(cert, key, password=lambda: '')
-        self._server = _Server((str(bind), parsed.port or 443), MiniHandler)
-        self._server.tls = tls
+        port = settings.get('listen_port', parsed.port or 443)
+        termination = settings.get('tls_termination', 'local')
+        if type(port) is not int or not 1 <= port <= 65535 or termination not in ('local', 'proxy'):
+            raise ValueError('invalid_private_endpoint')
+        if termination == 'proxy':
+            # Only the loopback hop is HTTP. Host, Origin and Telegram's
+            # signed launch are verified exactly as for direct HTTPS.
+            if not bind.is_loopback:
+                raise ValueError('invalid_private_endpoint')
+            self._server = _PrivateHTTPServer((str(bind), port), MiniHandler)
+        else:
+            cert = Path(settings['certificate'])
+            key = Path(settings['private_key'])
+            if not (cert.is_absolute() and key.is_absolute()) or key.is_symlink() or key.stat().st_mode & 0o077:
+                raise ValueError('invalid_certificate_files')
+            tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            tls.minimum_version = ssl.TLSVersion.TLSv1_2
+            tls.load_cert_chain(cert, key, password=lambda: '')
+            self._server = _Server((str(bind), port), MiniHandler)
+            self._server.tls = tls
         self._server.form = self
         self._thread = threading.Thread(target=self._server.serve_forever, args=(0.1,), daemon=True)
         self._thread.start()

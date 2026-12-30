@@ -427,6 +427,32 @@ class PrivateIdentity(unittest.TestCase):
                 self.assertEqual(bool(get(query, symbol('kSecValueData'))), op == 'add')
                 self.assertEqual(bool(get(query, symbol('kSecReturnData'))), op == 'apply')
 
+    def test_https_provider_can_forward_to_its_own_loopback_port_only(self):
+        import http.client
+        import socket
+        from original_engine.telegram_private import MiniApp
+
+        with socket.socket() as probe:
+            probe.bind(('127.0.0.1', 0))
+            port = probe.getsockname()[1]
+        config = dict(bot_id='123456', bot_username='test_bot', origin='https://example.org',
+                      listen='127.0.0.1', listen_port=port, tls_termination='proxy')
+        for invalid in [dict(listen='192.168.1.2'), dict(origin='http://example.org'), dict(tls_termination='')]:
+            with self.assertRaisesRegex(ValueError, 'invalid_private_endpoint'):
+                MiniApp({**config, **invalid})
+        app = MiniApp(config)
+        self.addCleanup(app.close)
+        for host, status in [('example.org', 200), ('127.0.0.1', 404)]:
+            conn = http.client.HTTPConnection('127.0.0.1', port, timeout=3)
+            try:
+                conn.request('GET', '/private', headers={'Host': host})
+                reply = conn.getresponse()
+                self.assertEqual(reply.status, status)
+                self.assertEqual(reply.getheader('Cache-Control'), 'no-store')
+                reply.read()
+            finally:
+                conn.close()
+
     def test_private_https_transport_cancel_replay_and_forwarding(self):
         import http.client
         import socket
