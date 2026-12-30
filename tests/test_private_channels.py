@@ -209,12 +209,29 @@ class PrivateChannels(unittest.TestCase):
         self.assertEqual(r.status, 'cancelled')
         consume.assert_not_called()
 
+    def test_expiry_during_the_last_destination_check_releases_wait(self):
+        observed = []
+        consume = Mock(return_value=True)
+
+        def current():
+            self.now = request.deadline
+            observed.append((request.status, request.done.is_set()))
+            return self.d
+
+        request = Request(self.d, current, consume, clock=lambda: self.now)
+        late = request.receive('owner', 'use', self.marker)
+        self.assertEqual(observed, [('expired', True)])
+        self.assertEqual((late, request.status), ('inactive', 'expired'))
+        consume.assert_not_called()
+
     def test_cancellation_does_not_hide_an_already_dispatched_action(self):
         def consume(*args):
             self.assertEqual(r.receive('owner', 'cancel'), 'inactive')
+            self.now = r.deadline
+            self.assertEqual(r.status, 'processing')
             return True
 
-        r = Request(self.d, lambda: self.d, consume)
+        r = Request(self.d, lambda: self.d, consume, clock=lambda: self.now)
         self.assertEqual(r.receive('owner', 'use', self.marker), 'used')
 
     def test_late_probe_cannot_overwrite_a_delivery(self):

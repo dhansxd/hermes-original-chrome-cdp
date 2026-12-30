@@ -6,7 +6,9 @@ import os
 import secrets
 import sys
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from threading import Event
 from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -95,3 +97,31 @@ class DesktopWindowTests(unittest.TestCase):
             self.assertEqual(channels.desktop(self.request), 'cancelled')
             self.assertTrue(self.request.done.is_set())
             self.assertFalse(form.claimed)
+
+    def test_window_close_during_destination_check_cancels_before_delivery(self):
+        entered = Event()
+        deliver = Mock(return_value=True)
+
+        def check():
+            entered.set()
+            request.done.wait(2)
+            return request.destination
+
+        request = Request(self.request.destination, check, deliver)
+        form = LocalForm(request)
+        launch = form.launch
+        self.child.poll.return_value = 0
+
+        def opened(origin, ticket):
+            self.assertIsNotNone(form._claim(ticket.encode()))
+            pool.submit(request.receive, 'owner', 'use', secrets.token_urlsafe(15))
+            self.assertTrue(entered.wait(1))
+            return channels._open_window(origin, ticket)
+
+        with (
+            ThreadPoolExecutor(1) as pool,
+            patch.object(channels, 'LocalForm', return_value=form),
+            patch.object(form, 'launch', side_effect=lambda _: launch(opened)),
+        ):
+            self.assertEqual(channels.desktop(request), 'cancelled')
+        deliver.assert_not_called()

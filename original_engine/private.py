@@ -169,7 +169,8 @@ class Request:
     @property
     def status(self):
         with self._lock:
-            if self._status == 'waiting' and self.deadline <= self._clock():
+            checking = self._status == 'processing' and self._rechecking
+            if (self._status == 'waiting' or checking) and self.deadline <= self._clock():
                 self._finish('expired')
             return self._status
 

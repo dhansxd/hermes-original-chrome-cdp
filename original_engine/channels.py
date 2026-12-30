@@ -53,11 +53,10 @@ def desktop(request):
             with form.launch(_open_window) as child:
                 deadline = time.monotonic() + VIEW_START_SECONDS
                 while request.status in ('waiting', 'processing', 'showing') and not request.done.wait(0.2):
-                    if request.status == 'processing':
-                        continue
                     result = child.poll()
                     if result is None and (form.claimed or time.monotonic() < deadline):
-                        request.poll_site()
+                        if request.status != 'processing':
+                            request.poll_site()
                         continue
                     # Never turn a racing delivery into a failure or a second prompt.
                     if request.receive(request.destination.owner, 'cancel') == 'cancelled':
