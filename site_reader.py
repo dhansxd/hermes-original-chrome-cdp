@@ -142,7 +142,7 @@ _RESOLVE = """([origin, path, documentStart], spec, account, target, reveal) => 
 }"""
 
 
-def resolve_control(js, package, name, *, account=None, target=None, reveal=False):
+def resolve_control(js, package, name, *, account=None, target=None, after_reveal=None):
     """Resolve immediately before a native action. Never cache the returned point or selector."""
     page = js(_PAGE)
     candidates = [entry for entry in _controls(page) if package is None or entry[0] == package]
@@ -158,9 +158,11 @@ def resolve_control(js, package, name, *, account=None, target=None, reveal=Fals
                 return {'status': key + '_required'}
         elif value is not None:
             return {'status': 'unexpected_' + key}
-    args = json.dumps([page, control, account, target, reveal])
+    args = json.dumps([page, control, account, target, after_reveal is not None])
     result = js(f'({_RESOLVE})(...{args})')
     if result['status'] == 'revealed':
+        if not after_reveal or not after_reveal():
+            return {'status': 'obscured'}
         # Recheck the same document, account, selector and hit point after scrolling.
         args = json.dumps([page, control, account, target])
         result = js(f'({_RESOLVE})(...{args})')

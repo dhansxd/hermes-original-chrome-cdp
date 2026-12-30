@@ -46,6 +46,24 @@ class BoundJob(jobs._Context):
         _check(self.request)
         return active[0]
 
+    def _after_reveal(self):
+        # The DOM may have scrolled while Chrome still hit-tests the previous frame.
+        frame = """new Promise(done => {
+            const id = requestAnimationFrame(() => { clearTimeout(timer); done(true) });
+            const timer = setTimeout(() => { cancelAnimationFrame(id); done(false) }, 800);
+        })"""
+        js = self.helpers['js']
+        if js(frame):
+            return True
+        cdp = self.helpers['cdp']
+        target = self.helpers['current_tab']()['targetId']
+        window = cdp('Browser.getWindowForTarget', targetId=target)
+        if window['bounds']['windowState'] != 'minimized':
+            return False
+        self.check()
+        cdp('Browser.setWindowBounds', windowId=window['windowId'], bounds={'windowState': 'normal'})
+        return js(frame)
+
     def invoke(self, source, job, inputs):
         package, key, version = self.identity
         fields = set(self.helpers) | {
@@ -90,7 +108,7 @@ class BoundJob(jobs._Context):
             inputs=binding['inputs'],
             visit=visit,
             list_controls=list_controls,
-            resolve_control=partial(resolve_control, reveal=True),
+            resolve_control=partial(resolve_control, after_reveal=self._after_reveal),
             effect=partial(jobs._effect, *self.identity),
         )
         result = function(namespace)

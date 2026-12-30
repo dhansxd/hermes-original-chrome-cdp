@@ -29,6 +29,25 @@ class InstalledSteps(unittest.TestCase):
         )
         self.ctx.check = Mock(return_value={'url': 'https://example.test/'})
 
+    def test_job_only_restores_its_minimized_window_when_reveal_stalls(self):
+        cdp = Mock(return_value={'windowId': 7, 'bounds': {'windowState': 'minimized'}})
+        self.ctx.helpers.update(cdp=cdp, current_tab=lambda: {'targetId': 'job'})
+        self.js.side_effect = [True, False, True]
+        self.assertTrue(self.ctx._after_reveal())
+        cdp.assert_not_called()
+        self.assertTrue(self.ctx._after_reveal())
+        self.ctx.check.assert_called_once()
+        self.assertEqual(cdp.call_count, 2)
+        self.assertEqual(cdp.call_args_list[0].kwargs, {'targetId': 'job'})
+        cdp.assert_called_with('Browser.setWindowBounds', windowId=7, bounds={'windowState': 'normal'})
+
+    def test_stalled_background_tab_does_not_take_focus(self):
+        cdp = Mock(return_value={'bounds': {'windowState': 'normal'}})
+        self.ctx.helpers.update(cdp=cdp, current_tab=lambda: {'targetId': 'job'})
+        self.js.return_value = False
+        self.assertFalse(self.ctx._after_reveal())
+        cdp.assert_called_once_with('Browser.getWindowForTarget', targetId='job')
+
     def test_same_profile_different_binding_stops_before_callback(self):
         self.page.return_value['account'] = 'another'
         with self.assertRaises(job_worker.jobs._Inactive):
