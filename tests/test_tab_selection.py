@@ -81,6 +81,31 @@ class TabSelection(unittest.TestCase):
         relay._open_owned_tab.assert_not_called()
         fresh.navigate.assert_not_called()
 
+    def test_disconnected_cli_can_check_the_result_after_inspecting_the_original_tab(self):
+        relay, fresh = self.recovery()
+        relay.owned_pages = {'active', 'own'}
+        self.engine.surface.check = Mock(return_value=None)
+
+        def lost(*args, **kwargs):
+            relay.disconnected = True
+            raise EngineError('outcome_unknown')
+
+        self.task.router.run = Mock(side_effect=lost)
+        draft = dict(cli=dict(helper='fill_input', args=['textarea', 'draft']))
+        result = self.task.perform('act', intent=draft)
+        self.assertEqual(result['error'], 'outcome_unknown')
+        relay.reconnect_active.return_value = [self.current, self.other]
+        fresh.target, fresh.relay = 'active', relay
+        fresh.inspect.return_value = dict(target='active', state=dict(ready='complete'))
+        self.task.recover_page()
+        relay.disconnected = False
+        with self.assertRaisesRegex(EngineError, 'task_unconfirmed'):
+            self.task.perform('act', intent=draft)
+        self.assertEqual(self.task.perform('inspect')['previous'], 'unconfirmed')
+        self.assertEqual(self.task.phase, 'active')
+        self.task.router.run.assert_called_once()
+        fresh.navigate.assert_not_called()
+
     def test_disconnected_selected_popup_is_inspected_without_opening_it_again(self):
         relay, fresh = self.recovery(True)
         self.engine.target = 'child'

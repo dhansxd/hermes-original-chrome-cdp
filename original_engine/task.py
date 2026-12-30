@@ -648,8 +648,18 @@ class Task:
                             raise EngineError('profile_target_unavailable')
                         return self._active(selected_child=True)
 
-                    with self._native_lease() if request.surface == 'chrome' else nullcontext():
-                        result = self.router.run(request, active=active)
+                    before = self.engine.target
+                    try:
+                        with self._native_lease() if request.surface == 'chrome' else nullcontext():
+                            result = self.router.run(request, active=active)
+                    except EngineError as error:
+                        # Lost CLI reply: inspect the original tab before continuing.
+                        # A tracked write still needs its own receipt via _reconcile.
+                        if (str(error) != 'outcome_unknown' or not request.cli
+                                or not self.engine.relay.disconnected or self.router.outstanding):
+                            raise
+                        self._uncertain(awaiting_read=before)
+                        return dict(success=False, executor='independent', error=str(error), target=before)
                     if request.cli and result.get('route') == 'browser_use':
                         self._tabs.update(result.get('opened', ()))
                         closed = result.get('closed_targets', ())
