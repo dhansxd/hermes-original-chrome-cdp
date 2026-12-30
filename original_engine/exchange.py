@@ -80,7 +80,7 @@ class Item:
 
 
 class ItemRequest:
-    def __init__(self, stores, owner, task, spec, *, clock=time.monotonic, site_value=None):
+    def __init__(self, stores, owner, task, spec, *, clock=time.monotonic, site_value=None, site=None):
         fields = {'operation', 'provider', 'kind', 'label'}
         if type(spec) is not dict or spec.get('operation') not in ('save', 'view', 'update', 'delete', 'copy'):
             raise EngineError('invalid_credential_request')
@@ -93,6 +93,7 @@ class ItemRequest:
             raise EngineError('invalid_credential_request')
         self.destination = d = Item(owner, task, **spec)
         self._site_value = site_value
+        self.site = site or {}
         if not d.label and site_value is None:
             if d.provider != 'keychain' and d.provider not in stores.backends:
                 raise EngineError('provider_unavailable')
@@ -115,11 +116,12 @@ class ItemRequest:
 
     def summary(self):
         d = self.destination
-        return ' · '.join(filter(None, (d.operation, d.kind, d.source_provider, d.source_label, d.provider, d.label)))
+        return ' · '.join(filter(None, (d.operation, d.kind, d.source_provider, d.source_label,
+                                        d.provider, *self.site.values(), d.label)))
 
     def describe(self):
         d = self.destination
-        return dict(**wording(d), operation=d.operation, kind=d.kind, label=d.label, provider=d.provider,
+        return dict(**wording(d), **self.site, operation=d.operation, kind=d.kind, label=d.label, provider=d.provider,
                     source_provider=d.source_provider, source_label=d.source_label,
                     remaining_ms=max(0, int((self.deadline - self.clock()) * 1000)))
 

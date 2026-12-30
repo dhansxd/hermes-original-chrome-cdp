@@ -240,7 +240,12 @@ section{margin-top:16px}
      if(hidden()||!active||busy||showing)return;
      heading.textContent=headingText;
      row('Sumber',d.source_provider);row('Label asal',d.source_label);
-     row(op==='copy'?'Tujuan':'Penyimpanan',d.provider);row('Label',d.label);
+     if(d.project){
+       row('Situs',d.provider);row('Profil Chrome',d.profile);row('Akun',d.account_hint);
+       row('Proyek',d.project);row('Kolom',d.label);
+     }else{
+       row(op==='copy'?'Tujuan':'Penyimpanan',d.provider);row('Label',d.label);
+     }
      if(op==='save'&&!d.label){
        const line=document.createElement('label'),name=blank.cloneNode(false);
        line.textContent='Label';name.type='text';name.disabled=false;name.maxLength=160;
@@ -295,9 +300,13 @@ section{margin-top:16px}
      if(showing){end('Tampilan ditutup.','done');return}
      if(event.submitter===cancel){end('Dibatalkan.','cancel');return}
      if(event.submitter!==go)return;
-     busy=true;revision++;
      const name=group.querySelector('input');
-     if(name&&!name.value.trim()){name.focus();return}
+     if(name&&!name.value.trim()){
+       name.setCustomValidity('Isi label untuk item ini.');
+       name.oninput=()=>name.setCustomValidity('');
+       name.reportValidity();return;
+     }
+     busy=true;revision++;
      const response=send(op,name?{label:name.value,value:field.value}:input?field.value:undefined);
      conceal();scope.textContent='Memeriksa hasil…';
      try{

@@ -644,7 +644,7 @@ def register_independent(ctx, provider, *, mode=None):
                 import sys
                 if not sys.stdin or not sys.stdin.isatty():
                     raise EngineError('interactive_terminal_required')
-            destination['display'] = lambda value: channels.show_result(order, value, task, route, context)
+            destination['display'] = lambda reveal: channels.show_result(order, reveal, task, route, context)
         else:
             store, item = channels.stores.resolve(spec['provider'], order.kind, order.label, operation='save')
             destination.update(vault=store, item=item)

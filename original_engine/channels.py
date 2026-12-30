@@ -13,7 +13,7 @@ from tempfile import TemporaryDirectory
 from .continuity import wait_for
 from .exchange import ItemRequest, Stores
 from .harness import EngineError
-from .private import LocalForm, terminal
+from .private import LocalForm, account_hint, terminal
 from .private_session import prompt
 from .telegram_private import MiniApp
 
@@ -162,12 +162,13 @@ class Channels:
         request = ItemRequest(self.stores, owner, task_id, spec)
         return self._present(request, route, context, config)
 
-    def show_result(self, order, value, task, route, context):
+    def show_result(self, order, reveal, task, route, context):
         owner, config = self.principal(**context)
         if owner != order.owner:
             return False
         spec = dict(operation='view', provider=order.origin, label=order.field, kind=order.kind)
-        request = ItemRequest(self.stores, owner, task.identity.task, spec, site_value=lambda display: display(value))
+        site = dict(profile=task.identity.profile, project=order.project, account_hint=account_hint(order.account))
+        request = ItemRequest(self.stores, owner, task.identity.task, spec, site_value=reveal, site=site)
         with task._state:
             if task.phase != 'active' or task.pending is not None:
                 return False

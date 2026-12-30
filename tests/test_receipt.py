@@ -314,6 +314,53 @@ class Receipts(unittest.TestCase):
         self.assertEqual(issuer.calls, 1)
         self.assertEqual(displayed, [True])
 
+    def test_delayed_private_view_rechecks_document_before_display(self):
+        from original_engine.channels import Channels
+
+        channels = Channels(lambda: None, None, workspace=self.root)
+        self.addCleanup(channels.close)
+        ctx = dict(platform='desktop', actor='', chat_id='', chat_type='')
+        owner, _ = channels.principal(**ctx)
+        task = Mock(identity=replace(self.identity, conversation=owner), _state=RLock(), pending=None,
+                    phase='active', _phase='active', pause_epoch=0, _private_binding=None)
+        task.engine.target = 'tab'
+        relay = Mock(lock=RLock(), private_phase=True)
+        for changed in (False, True):
+            order = replace(self.order, owner=owner, event=str(changed))
+            issuer = Issuer()
+            seen = []
+            metadata = []
+
+            def render(value):
+                seen.append(value == issuer.marker)
+                return True
+
+            def open_view(request):
+                metadata.append((request.describe(), request.summary()))
+                if changed:
+                    status.return_value = ('verified', ('new-doc',))
+                result = request.reveal(owner, render)
+                return request.receive(owner, 'done') if result == 'showing' else result
+
+            def show(reveal):
+                return channels.show_result(order, reveal, task, 'route', ctx)
+
+            with (
+                patch('original_engine.private_session.private_page', return_value=nullcontext((relay, 's', 'tab'))),
+                patch('original_engine.continuity.page_status', return_value=('verified', ('doc',))) as status,
+                patch('original_engine.channels.desktop', side_effect=open_view) as presenter,
+            ):
+                result = provision(task, order, issuer, display=show, from_tool=True)
+            presenter.assert_called_once()
+            details, summary = metadata[0]
+            self.assertEqual((details['profile'], details['project'], details['account_hint']),
+                             ('test', order.project, 'a•••t'))
+            self.assertNotIn(issuer.marker, str(details) + summary)
+            self.assertEqual(seen, [] if changed else [True])
+            self.assertEqual(result['display'], 'unconfirmed' if changed else 'viewed')
+            self.assertEqual((issuer.calls, result['storage'], task.pending), (1, 'not_requested', None))
+            self.assertNotIn(issuer.marker, str(result))
+
     def test_site_result_saved_to_write_only_item_never_requests_its_contents(self):
         from original_engine.exchange import Stores
 

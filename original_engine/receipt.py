@@ -263,5 +263,11 @@ def provision(task, order, source, *, vault=None, item=None, display=None, from_
             from .private_session import _protect
             _protect(task, relay, target, dict(spec, field=order.field))
 
+        def private_view(value):
+            # The owner may open the form long after the site issued the result.
+            # Check the original document and task when they actually press View.
+            return display(lambda show: matches() and show(value))
+
         return receive_new(task.identity, target, key(*document), order, source, active=matches, vault=vault,
-                           item=item, display=display, before_issue=protect_result if from_tool else None)
+                           item=item, display=private_view if from_tool and display is not None else display,
+                           before_issue=protect_result if from_tool else None)

@@ -42,6 +42,13 @@ class Destination:
             raise ValueError('invalid_private_origin')
 
 
+def account_hint(account):
+    # Hints distinguish accounts in the private UI. They are never proof.
+    if account:
+        name = account.partition('@')[0]
+        return name[:1] + '•••' + (name[-1:] if len(name) > 3 else '')
+
+
 class Request:
     def __init__(
         self,
@@ -104,11 +111,7 @@ class Request:
         self.field = field
         self.fields = fields
         self.project = project
-        # Hints help distinguish accounts but are never used as proof.
-        self.hint = None
-        if account:
-            name = account.partition('@')[0]
-            self.hint = name[:1] + '•••' + (name[-1:] if len(name) > 3 else '')
+        self.hint = account_hint(account)
 
     def summary(self):
         d = self.destination
