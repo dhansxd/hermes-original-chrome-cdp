@@ -617,8 +617,8 @@ def register_independent(ctx, provider, *, mode=None):
         if get_session_env('HERMES_SESSION_ID', '') != session_id or task.phase != 'active':
             raise EngineError('task_not_admitted')
         context = channel_context(get_session_env, session_id)
-        owner, config = channels.principal(**context)
         operation = spec.get('operation')
+        owner, config = channels.principal(**context, direct=operation == 'save')
         fields = {'operation', 'origin', 'account', 'project', 'event', 'field', 'kind'}
         if operation == 'save':
             fields.update(('provider', 'label'))

@@ -86,6 +86,17 @@ class Exchange(unittest.TestCase):
         self.assertIsNone(channels._app)
         channels.post.assert_not_called()
 
+    def test_direct_storage_needs_host_identity_not_a_form_endpoint(self):
+        channels = Channels(lambda: {}, Mock(), workspace=self.root)
+        for channel in ('telegram', 'whatsapp'):
+            ctx = dict(platform=channel, actor='42', chat_id='42', chat_type='dm')
+            self.assertTrue(channels.principal(**ctx, direct=True)[0])
+            with self.assertRaises(EngineError):
+                channels.principal(**ctx)
+            with self.assertRaises(EngineError):
+                channels.principal(**dict(ctx, actor=''), direct=True)
+        self.assertIsNone(channels._app)
+
     def test_new_label_can_be_chosen_in_private_without_a_browser(self):
         spec = dict(provider='source', kind=self.spec['kind'], operation='save')
         for expected in ['saved', 'label_exists']:
