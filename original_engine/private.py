@@ -58,6 +58,7 @@ class Request:
         device='local',
         label=None,
         field=None,
+        fields=None,
         account=None,
         project=None,
         settled=None,
@@ -101,6 +102,7 @@ class Request:
             if text is not None and (not isinstance(text, str) or not text.isprintable() or len(text) > 160):
                 raise ValueError('invalid_description')
         self.field = field
+        self.fields = fields
         self.project = project
         # Hints help distinguish accounts but are never used as proof.
         self.hint = None
@@ -139,6 +141,7 @@ class Request:
             kind=d.kind,
             purpose=d.purpose,
             field=self.field,
+            fields=self.fields,
             project=self.project,
             account_hint=self.hint,
             profile=d.profile,
@@ -243,6 +246,17 @@ class Request:
                 return refusal
             return self._finish(error) if error else 'waiting'
 
+    def _valid_fields(self, values):
+        if not isinstance(values, list) or len(values) != len(self.fields) or not any(values):
+            return False
+        for item, value in zip(self.fields, values):
+            if not isinstance(value, str) or len(value) > 8192 or (item['required'] and not value):
+                return False
+            if value and item['type'] == 'select-one':
+                if value not in (str(i) for i in range(1, len(item['choices']) + 1)):
+                    return False
+        return True
+
     def receive(self, owner, action, value=''):
         if action == 'resume_input':
             return self._resume_input(owner, value)
@@ -290,6 +304,9 @@ class Request:
                 return 'invalid_action'
             elif action == 'save' and not self.allow_save:
                 return 'invalid_action'
+            elif self.fields:
+                if action != 'use' or not self._valid_fields(value):
+                    return 'invalid_value'
             elif not isinstance(value, str) or not 1 <= len(value) <= 8192:
                 return 'invalid_value'
             self._status = 'processing'
@@ -394,6 +411,24 @@ def _terminal(request, *, fd=None, save=False):
         from .exchange import ItemRequest
         if isinstance(request, ItemRequest):
             return _terminal_item(request, fd)
+        if request.fields:
+            os.write(fd, (request.summary() + '\n').encode())
+            values = []
+            for item in request.fields:
+                for i, choice in enumerate(item['choices'], 1):
+                    text = ''.join(c if c.isprintable() else ' ' for c in choice)
+                    os.write(fd, f'{i}. {text}\n'.encode())
+                hint = 'required' if item['required'] else 'optional'
+                os.write(fd, f"{item['field']} ({hint}): ".encode())
+                while request.status == 'waiting' and not select.select([fd], [], [], 0.1)[0]:
+                    pass
+                if request.status != 'waiting':
+                    return request.status
+                line = os.read(fd, 8193)
+                if not line.endswith(b'\n') or any(byte in line for byte in (0, 3, 4, 27)):
+                    return request.receive(request.destination.owner, 'cancel')
+                values.append(line[:-1].decode('utf8'))
+            return request.receive(request.destination.owner, 'use', values)
         can_save = request.manager or request.allow_save
         if request.manager or (request.label and (can_save or request.describe()['stored'])):
             choices = '1 use once; 2 use and save; 0 cancel' if can_save else '1 use once; 0 cancel'

@@ -196,8 +196,16 @@ SCHEMA = {
                         'type': 'string',
                         'description': 'Requested use, e.g. login, signup, verification, document or settings.',
                     },
+                    'fields': {
+                        'type': 'array', 'minItems': 1,
+                        'description': 'For manual entry together on the current form, instead of field and kind. '
+                                       'Only requested fields, exact labels and type names. Never values.',
+                        'items': {'type': 'object', 'required': ['field', 'kind'], 'additionalProperties': False,
+                                  'properties': {'field': {'type': 'string'}, 'kind': {'type': 'string'}}},
+                    },
                 },
-                'required': ['origin', 'field', 'kind', 'purpose'],
+                'required': ['origin', 'purpose'],
+                'oneOf': [{'required': ['field', 'kind']}, {'required': ['fields']}],
                 'additionalProperties': False,
             },
             'intent': {

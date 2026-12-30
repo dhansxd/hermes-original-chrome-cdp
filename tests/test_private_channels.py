@@ -264,6 +264,25 @@ class PrivateChannels(unittest.TestCase):
         form.open_private(urls.append)
         return urls[0].split('#')[1]
 
+    def test_one_stage_keeps_field_order_and_consumes_only_one_complete_answer(self):
+        fields = [dict(field='Email or phone',kind='identity',type='text',required=True,choices=[]),
+                  dict(field='Region',kind='region',type='select-one',required=False,choices=['A', 'B']),
+                  dict(field='Code',kind='otp',type='text',required=True,choices=[])]
+        values = [self.marker, '2', secrets.token_hex(9)]
+        sent = []
+        req = Request(self.d, lambda: self.current, lambda _, v, save: sent.append(v) is None and not save,
+                      fields=fields)
+        with LocalForm(req) as form:
+            _, body = self.post(form, self.launch(form), dict(action='describe'))
+            meta = json.loads(body)
+            self.assertEqual(meta['fields'], fields)
+            for wrong in [values[0], values[:2], ['', '1', values[2]], [values[0], '3', values[2]]]:
+                self.assertEqual(self.post(form, meta['access'], dict(action='use', value=wrong)), (200, 'invalid_value'))
+            self.assertFalse(sent)
+            for outcome in ['used', 'inactive']:
+                self.assertEqual(self.post(form, meta['access'], dict(action='use', value=values)), (200, outcome))
+            self.assertTrue(sent == [values])
+
     def test_local_form_no_secret_in_response_or_cache(self):
         with LocalForm(self.r) as form:
             key = self.launch(form)

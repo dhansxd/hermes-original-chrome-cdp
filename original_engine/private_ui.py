@@ -6,7 +6,7 @@ def wording(destination):
     kind = destination.kind
     name = {'password': 'sandi', 'passphrase': 'frasa sandi', 'otp': 'kode sekali pakai',
             'pin': 'PIN', 'token': 'token', 'api_key': 'API key', 'totp_secret': 'secret 2FA',
-            '2fa_secret': 'secret 2FA'}.get(kind, kind)
+            '2fa_secret': 'secret 2FA', 'form': 'formulir'}.get(kind, kind)
     operation = getattr(destination, 'operation', None)
     if operation:
         verb = {'save': 'Simpan', 'update': 'Perbarui', 'view': 'Lihat',
@@ -47,9 +47,11 @@ dl>div+div{margin-top:5px}
 dt{color:var(--muted)}
 dd{margin:0;text-align:right;font-weight:550;unicode-bidi:isolate}
 label{font-size:14px;font-weight:600}
-button,input{font:inherit;width:100%;min-height:46px;padding:10px 13px;border:1px solid var(--edge);
+button,input,select,textarea{font:inherit;width:100%;min-height:46px;padding:10px 13px;border:1px solid var(--edge);
 border-radius:12px;background:var(--card);color:var(--ink)}
-input{display:block;margin:6px 0 14px;min-height:50px;font-size:16px;letter-spacing:2px}
+input,select,textarea{display:block;margin:6px 0 14px;min-height:50px;font-size:16px}
+input{letter-spacing:2px}
+textarea{resize:vertical;min-height:6em}
 input.code{font-size:23px;letter-spacing:.22em}
 :focus-visible{outline:3px solid var(--accent);outline-offset:2px}
 button{font-size:15px;font-weight:600;cursor:pointer}
@@ -77,6 +79,7 @@ section{margin-top:16px}
 <h1 hidden></h1><p id="scope" role="status">Memeriksa permintaan…</p>
 <dl hidden></dl>
 <form hidden autocomplete="off" method="post">
+<div id="fields"></div>
 <label><span id="label"></span>
 <input type="password" autocomplete="off" spellcheck="false" autocapitalize="off"
  autocorrect="off" maxlength="8192" disabled required></label>
@@ -130,12 +133,15 @@ section{margin-top:16px}
  // Only the visibility holds live as long as the containing document.
  async function render(key,buttonId){
  const form=document.querySelector('form');
+ const group=form.querySelector('#fields');
  let field=document.querySelector('input');
  const blank=field.cloneNode(false);
  function resetField(){
    // Chrome's editor can redo an abandoned value after .value='' on a reused
    // control. Clear and retire that editor; never clone the edited node.
    field.value='';field.disabled=true;
+   for(const input of group.querySelectorAll('input,select,textarea')){input.value='';input.disabled=true}
+   group.replaceChildren();
    const next=blank.cloneNode(false);
    field.replaceWith(next);field=next;
  }
@@ -314,6 +320,25 @@ section{margin-top:16px}
  const first=['use',...['save','stored','generate','manage'].filter(a=>d[a])];
  if(['google_save','google_update'].includes(d.manager))first.push(d.manager);
  let stage='input',changing=false;
+ function addField(item){
+   const line=document.createElement('label');
+   line.textContent=item.field+(item.required?'':' (opsional)');
+   let input=blank.cloneNode(false);
+   if(item.type==='select-one'){
+     input=document.createElement('select');
+     input.add(new Option('Pilih…',''));
+     item.choices.forEach((name,i)=>input.add(new Option(name,String(i+1))));
+   }else if(item.type==='textarea'){
+     input=document.createElement('textarea');
+     input.spellcheck=false;input.maxLength=8192;input.autocapitalize='off';
+   }else{
+     input.classList.toggle('code',item.kind==='otp');
+     if(['email','tel','url','number'].includes(item.type))input.inputMode=item.type==='number'?'decimal':item.type;
+   }
+   input.autocomplete='off';input.disabled=false;input.required=item.required;
+   input.oninput=()=>group.querySelector('input,select,textarea').setCustomValidity('');
+   line.append(input);group.append(line);
+ }
  function show(where){
    disarm();stage=where;
    const actions=where==='input'?first:
@@ -322,9 +347,10 @@ section{margin-top:16px}
      el.disabled=el.hidden=el.value!=='cancel'&&!actions.includes(el.value);
    }
    resetField();
-   field.disabled=field.closest('label').hidden=!['input','update'].includes(where);
+   field.disabled=field.closest('label').hidden=!!d.fields||!['input','update'].includes(where);
+   if(d.fields)d.fields.forEach(addField);
    label.textContent=where==='update'?fieldText+' baru':d.field||fieldText;
-   button('use').textContent='Isi '+fieldText+' sekali';
+   button('use').textContent=d.fields?'Isi kolom di situs':'Isi '+fieldText+' sekali';
    heading.textContent=({manage:'Kelola item lokal',update:'Perbarui item ini?',delete:'Hapus item ini?'})[where]||headingText;
    scope.textContent=where==='input'?scopeText:
      where==='delete'?'Item dengan label di bawah akan dihapus dari Keychain Mac. Situs tidak diubah.':
@@ -426,7 +452,12 @@ section{margin-top:16px}
    const action=event.submitter?.value||'use';
    if(action!=='cancel'&&(changing||button(action)?.disabled||
        (stage!=='input'&&(action!==stage||!approval))))return;
-   const data=action==='update'?{confirmation:approval,replacement:field.value}:
+   const inputs=Array.from(group.querySelectorAll('input,select,textarea'));
+   if(action==='use'&&d.fields&&!inputs.some(n=>n.value)){
+     inputs[0].setCustomValidity('Isi sedikitnya satu kolom.');inputs[0].reportValidity();return;
+   }
+   const data=action==='use'&&d.fields?inputs.map(n=>n.value):
+      action==='update'?{confirmation:approval,replacement:field.value}:
       action==='delete'?{confirmation:approval}:['use','save','google_save','google_update'].includes(action)?field.value:undefined;
    const response=send(action,data);
    close('Memeriksa hasil…');

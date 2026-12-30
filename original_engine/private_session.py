@@ -1,4 +1,4 @@
-"""A single HTTPS field in a verified document. No general-purpose requests or raw reads."""
+"""Requested fields in a verified HTTPS document. No general-purpose requests or raw reads."""
 
 import json
 import secrets
@@ -44,6 +44,7 @@ def _protect(task, relay, target, spec):
         previous = task._private_binding
         labels = set(previous.labels) if previous else set()
         labels.update(spec[k] for k in ('field', 'confirmation') if k in spec)
+        labels.update(item['field'] for item in spec.get('fields', ()))
         task._private_binding = _PrivateBinding(
             target, spec['origin'], key(spec['account']) if 'account' in spec else None, tuple(sorted(labels))
         )
@@ -261,6 +262,12 @@ class BoundField:
     def check(self, value=None):
         return self._invoke('apply', value) is True
 
+    def empty_fields(self):
+        result = self._invoke('fields')
+        if not isinstance(result, list):
+            raise EngineError('private_field_unavailable')
+        return result
+
     def initial_status(self):
         result = self._invoke('apply')
         if result is True:
@@ -292,9 +299,23 @@ class BoundField:
 def prompt(task, owner, spec, present, *, vault=None, stores=None, proof=None, announce=None):
     from .continuity import page_status, validate_proof, observe_attached
 
+    fields = None
+    if isinstance(spec, dict) and 'fields' in spec:
+        spec = spec.copy()
+        fields = spec.pop('fields')
+        if (set(spec) - {'origin', 'purpose', 'account', 'project'}
+                or not isinstance(fields, list) or not fields
+                or any(not isinstance(item, dict) or set(item) != {'field', 'kind'}
+                       or not all(isinstance(v, str) and v.strip() and len(v) <= 160 and v.isprintable()
+                                  for v in item.values()) for item in fields)
+                or len({item['field'] for item in fields}) != len(fields)):
+            raise EngineError('invalid_private_request')
+        spec.update(field=fields[0]['field'], kind='form')
+    has_code = any(item.get('kind') == 'otp' for item in fields) if fields else (
+        isinstance(spec, dict) and spec.get('kind') == 'otp')
     # An account named only in an OTP result check is still the intended
     # recipient. Bind it before opening the form, not just after delivery.
-    if (isinstance(spec, dict) and spec.get('kind') == 'otp' and 'account' not in spec
+    if (has_code and 'account' not in spec
             and isinstance(proof, dict) and 'account' in proof):
         spec = dict(spec, account=proof['account'])
     if (
@@ -326,6 +347,8 @@ def prompt(task, owner, spec, present, *, vault=None, stores=None, proof=None, a
             or (spec['purpose'] in ('login', 'signup') and not spec.get('account'))
         ):
             raise EngineError('private_proof_mismatch')
+    if fields:
+        spec['fields'] = fields
     storage = 'not_requested'
     attempted = False
     managing = False
@@ -359,6 +382,9 @@ def prompt(task, owner, spec, present, *, vault=None, stores=None, proof=None, a
                 return True
 
         field = BoundField(relay, sid, target, spec, admit_value=admit_value)
+        context = [spec.get('account', ''), fields or spec['field']]
+        if 'project' in spec:
+            context.append(spec['project'])
         d = Destination(
             owner,
             task.identity.task,
@@ -368,11 +394,10 @@ def prompt(task, owner, spec, present, *, vault=None, stores=None, proof=None, a
             spec['origin'],
             spec['purpose'],
             spec['kind'],
-            key(spec['account'], spec['field'], spec['project'])
-            if 'project' in spec
-            else key(spec.get('account', ''), spec['field']),
+            key(*context),
         )
-        if field.initial_status() == 'already_filled':
+        requested = field.empty_fields() if fields else None
+        if requested == [] or field.initial_status() == 'already_filled':
             return dict(success=False, executor='independent', error='private_field_unavailable',
                         input_status='already_filled', site_result='not_verified', storage=storage, submits=0)
         label = spec.get('label')
@@ -475,7 +500,7 @@ def prompt(task, owner, spec, present, *, vault=None, stores=None, proof=None, a
             d,
             current,
             consume,
-            ttl=90 if spec['kind'] == 'otp' else 300,
+            ttl=90 if has_code else 300,
             allow_save=allow_save,
             allow_stored=allow_stored,
             manager=manager,
@@ -484,7 +509,8 @@ def prompt(task, owner, spec, present, *, vault=None, stores=None, proof=None, a
             provider=spec.get('provider'),
             device=task.identity.device,
             label=label,
-            field=spec['field'],
+            field=None if fields else spec['field'],
+            fields=requested,
             project=spec.get('project'),
             account=spec.get('account'),
             settled=settled
@@ -600,7 +626,7 @@ _BIND = with_surfaces(r"""spec => {
       && !n.closest('[inert],[hidden],[aria-hidden=true],[aria-disabled=true]');
   const tagged=(n,token)=>n.autocomplete.toLowerCase().split(/\s+/).includes(token);
   const byName=label=>{
-    const hits=Array.from(document.querySelectorAll('input,textarea')).filter(n=>visible(n) &&
+    const hits=Array.from(document.querySelectorAll(spec.fields?'input,textarea,select':'input,textarea')).filter(n=>visible(n) &&
       (n.getAttribute('aria-label')===label || Array.from(n.labels||[]).some(l=>l.textContent.trim()===label)));
     // Shared labels are common on adjacent sign-in and registration forms. Do not
     // use presentation order, proximity, or a random username as a tie breaker.
@@ -609,11 +635,21 @@ _BIND = with_surfaces(r"""spec => {
         tagged(n,'new-password')!==tagged(n,'current-password')))return hits;
     return hits.filter(n=>tagged(n,spec.purpose==='signup'?'new-password':'current-password'));
   };
-  const fields=spec.confirmation?[spec.field,spec.confirmation]:[spec.field];
+  const fields=spec.fields?spec.fields.map(f=>f.field):spec.confirmation?[spec.field,spec.confirmation]:[spec.field];
   const nodes=fields.map(label=>{const all=byName(label);return all.length===1?all[0]:null});
   const first=nodes[0];
   if(!first || nodes.some(n=>!n || n.form!==first.form) || new Set(nodes).size!==fields.length) return null;
   const form=first.form;
+  // Only the isolated world retains pre-filled values and select option values.
+  // The private UI gets the labels of empty fields in the current document order.
+  const order=()=>nodes.slice().sort((a,b)=>a===b?0:a.compareDocumentPosition(b)&4?-1:1);
+  const original=spec.fields && order();
+  const before=spec.fields && nodes.map(n=>n.value);
+  const choices=n=>Array.from(n.options||[]).filter(o=>o.value&&!o.matches(':disabled')&&!o.hidden);
+  const shape=n=>({type:n.type,required:n.required||n.getAttribute('aria-required')==='true',
+    autocomplete:n.autocomplete,choices:choices(n).map(o=>[o.label,o.value])});
+  const shapes=spec.fields && nodes.map(shape);
+  const pending=spec.fields && original.filter(n=>n.value==='');
   const endpoint=form?.action;
   // A form can reuse the same labelled nodes for different POST parameters.
   const formKeys=form && nodes.map(n=>n.name);
@@ -655,7 +691,7 @@ _BIND = with_surfaces(r"""spec => {
       if(!current || current.size!==declared.size || [...current].some(path=>!declared.has(path)))return false;
     }
     const associated=Array.from(document.querySelectorAll('input')).filter(n=>n.form===form);
-    if(spec.purpose==='signup' && !spec.confirmation &&
+    if(!spec.fields && spec.purpose==='signup' && !spec.confirmation &&
        (!form || !tagged(first,'new-password') ||
         associated.some(n=>n!==first && n.type==='password' && visible(n))))return false;
     const layers=__SURFACES__(document);
@@ -672,8 +708,9 @@ _BIND = with_surfaces(r"""spec => {
        if(projects.length!==1 || accounts.length!==1 || accounts[0].innerText.trim()!==spec.account)return false;
     } else if(spec.account) {
        const accounts=associated.filter(n=>tagged(n,'username')||n.type==='email');
-       if(accounts.length && (accounts.length!==1 || accounts[0].value!==spec.account))return false;
-       if(!accounts.length || spec.kind==='otp') {
+       if(accounts.length && (accounts.length!==1 || (accounts[0].value!==spec.account &&
+          !pending?.includes(accounts[0]))))return false;
+       if(!accounts.length || spec.kind==='otp' || spec.fields?.some(item=>item.kind==='otp')) {
          // A stale (often hidden) username cannot override a changed challenge.
          const current=layers.accounts().filter(n=>n!==accounts[0]&&layers.visible(n)&&visible(n));
          if(current.length>1 || (!current.length && (!accounts.length || hadAccountText)) ||
@@ -695,6 +732,7 @@ _BIND = with_surfaces(r"""spec => {
          hadAccountText=shown;
        }
     }
+    if(spec.fields && order().some((n,i)=>n!==original[i]))return false;
     return nodes.every((n,i)=>{
        const same=byName(fields[i]);
        if(!n.isConnected || n.ownerDocument!==document || same.length!==1 || same[0]!==n ||
@@ -702,7 +740,13 @@ _BIND = with_surfaces(r"""spec => {
           n.matches(':disabled') || n.readOnly || !visible(n)) return false;
        const box=n.getBoundingClientRect();
        if(!box.width || !box.height || document.elementFromPoint(box.x+box.width/2,box.y+box.height/2)!==n)return false;
-       if(spec.kind==='otp') return tagged(n,'one-time-code') && ['text','tel','password'].includes(n.type);
+       if(spec.fields && (n.value!==before[i] || JSON.stringify(shape(n))!==JSON.stringify(shapes[i])))return false;
+       const kind=spec.fields?spec.fields[i].kind:spec.kind;
+       if(kind==='otp') return tagged(n,'one-time-code') && ['text','tel','password'].includes(n.type);
+       if(spec.fields && n.type!=='password'){
+         return kind!=='password' && !tagged(n,'one-time-code') &&
+           ['text','email','tel','url','number','textarea','select-one'].includes(n.type);
+       }
        if(!['login','signup'].includes(spec.purpose) && ['text','textarea'].includes(n.type))
          return !['one-time-code','new-password','current-password','username'].some(t=>tagged(n,t));
        if(n.type!=='password' || tagged(n,'one-time-code'))return false;
@@ -716,7 +760,11 @@ _BIND = with_surfaces(r"""spec => {
     if(wrote || !safe())return false;
     // Only the isolated binder can distinguish an already filled login.
     // Never return the value, infer its source or authorize a write over it.
-    if(nodes.some(n=>n.value!=='')){
+    if(spec.fields && mode==='fields')return pending.map(n=>{
+      const i=nodes.indexOf(n), {type,required,choices}=shapes[i];
+      return {...spec.fields[i],type,required,choices:choices.map(([label])=>label)};
+    });
+    if(!spec.fields && nodes.some(n=>n.value!=='')){
       return mode==='apply' && value===undefined && spec.purpose==='login' ? 'already_filled' : false;
     }
     if(mode==='length'){
@@ -724,7 +772,7 @@ _BIND = with_surfaces(r"""spec => {
       const min=Math.max(12,...nodes.map(n=>n.minLength));
       return min<=max?Math.min(max,Math.max(min,36)):0;
     }
-    if(mode==='validate' || (mode==='apply' && value!==undefined && spec.purpose==='signup')){
+    if(!spec.fields && (mode==='validate' || (mode==='apply' && value!==undefined && spec.purpose==='signup'))){
       const valid=nodes.every(n=>{
         const clone=n.cloneNode(false);
         clone.value=value;
@@ -735,23 +783,44 @@ _BIND = with_surfaces(r"""spec => {
     }
     if(mode!=='apply')return false;
     if(value===undefined)return true;
-    if(typeof value!=='string'||!value.length || nodes.some(n=>n.maxLength>=0 && value.length>n.maxLength))return false;
+    const writes=new Map();
+    if(spec.fields){
+      if(!Array.isArray(value)||value.length!==pending.length)return false;
+      for(const [i,n] of pending.entries()){
+        let v=value[i];
+        const {required,type,choices}=shapes[nodes.indexOf(n)];
+        if(!v&&!required)continue;
+        if(type==='select-one')v=choices[Number(v)-1]?.[1];
+        if(typeof v!=='string'||!v)return false;
+        if(spec.account && (tagged(n,'username')||type==='email') && v!==spec.account)return false;
+        const copy=n.cloneNode(true);
+        copy.value=v;
+        if(copy.value!==v || !copy.validity.valid || v.length<n.minLength ||
+           (n.maxLength>=0 && v.length>n.maxLength))return false;
+        writes.set(n,v);
+      }
+      if(!writes.size)return false;
+    }else{
+      if(typeof value!=='string'||!value.length || nodes.some(n=>n.maxLength>=0 && value.length>n.maxLength))return false;
+      for(const n of nodes)writes.set(n,value);
+    }
     wrote=true;
     hadError=error();
-    for(const n of nodes){
-      const proto=n instanceof HTMLTextAreaElement?HTMLTextAreaElement.prototype:HTMLInputElement.prototype;
-      Object.getOwnPropertyDescriptor(proto,'value').set.call(n,value);
+    for(const [n,v] of writes){
+      const proto=n instanceof HTMLSelectElement?HTMLSelectElement.prototype:
+        n instanceof HTMLTextAreaElement?HTMLTextAreaElement.prototype:HTMLInputElement.prototype;
+      Object.getOwnPropertyDescriptor(proto,'value').set.call(n,v);
     }
     let submitted=false;
     const record=event=>{if(event.target===form)submitted=true};
     if(form)document.addEventListener('submit',record,true);
     try {
-      for(const n of nodes) for(const name of ['input','change']){
+      for(const [n,v] of writes) for(const name of ['input','change']){
         if(submitted)return true;
-        if(!n.isConnected || n.form!==form || location.href!==href || n.value!==value)return false;
+        if(!n.isConnected || n.form!==form || location.href!==href || n.value!==v)return false;
         n.dispatchEvent(new Event(name,{bubbles:true}));
       }
-      return submitted || nodes.every(n=>n.isConnected && n.value===value);
+      return submitted || [...writes].every(([n,v])=>n.isConnected && n.value===v);
     } finally {
       if(form)document.removeEventListener('submit',record,true);
     }
