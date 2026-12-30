@@ -182,6 +182,27 @@ class AppControls(unittest.TestCase):
             self.invoke('menu', 'View > Reload')
         self.assertEqual(self.run_cli.call_count, 1)
 
+    def test_menu_returns_temporary_focus_only_if_still_on_task(self):
+        self.inventory['windows'].append(dict(self.win, window_id=701, bounds=dict(self.win['bounds'], x=125)))
+        for after, minimized, restore in [('task', False, True), ('other', False, False), ('task', True, False)]:
+            with self.subTest(after=after, minimized=minimized):
+                ax = Mock()
+                ax.c.c_void_p.in_dll.side_effect = lambda _, key: key == 'kCFBooleanTrue'
+                ax.cf.CFEqual.side_effect = lambda a, b: a == b
+                ax.geometry.side_effect = lambda w: self.frame if w == 'task' else (125, 90, 850, 700)
+                focus = iter(['previous', after])
+                ax.attr.side_effect = lambda w, k: next(focus) if k == 'AXFocusedWindow' else {
+                    'AXFrontmost': True, 'AXMinimized': minimized,
+                }[k]
+                ax.string.side_effect = str
+                self.run_cli.side_effect = [self.inventory, {}]
+                with patch.object(ui, '_chrome_ax', return_value=nullcontext((ax, ['task', 'previous']))):
+                    self.assertTrue(self.invoke('menu', 'View > Reload')['dispatched'])
+                if restore:
+                    ax.ax.AXUIElementPerformAction.assert_called_once_with('previous', 'AXRaise')
+                else:
+                    ax.ax.AXUIElementPerformAction.assert_not_called()
+
     def test_no_mixed_page_command_or_external_window_selector(self):
         for other in (
             {'cli': {'code': 'print(1)'}},

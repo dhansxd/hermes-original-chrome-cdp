@@ -4,6 +4,7 @@ import json
 import subprocess
 import sys
 import tempfile
+from contextlib import contextmanager, nullcontext, suppress
 
 from .distribution import _environment
 from .harness import EngineError
@@ -105,6 +106,40 @@ def _run(binary, root, *args, writer=False):
     raise EngineError('outcome_unknown')
 
 
+@contextmanager
+def _menu_focus(chrome, frame):
+    # Peekaboo needs the task window in front for a window-specific menu command.
+    with _chrome_ax(chrome) as (ax, windows):
+        app = ax.ax.AXUIElementCreateApplication(chrome['pid'])
+        ax.refs.append(app)
+        yes = ax.c.c_void_p.in_dll(ax.cf, 'kCFBooleanTrue')
+        no = ax.c.c_void_p.in_dll(ax.cf, 'kCFBooleanFalse')
+
+        def focused_window():
+            front = ax.attr(app, 'AXFrontmost')
+            if front and ax.cf.CFEqual(front, yes):
+                return ax.attr(app, 'AXFocusedWindow')
+
+        previous = None
+        with suppress(RuntimeError):
+            focused = focused_window()
+            targets = [w for w in windows if ax.geometry(w) == frame]
+            if (focused and len(targets) == 1 and not ax.cf.CFEqual(focused, targets[0])
+                    and any(ax.cf.CFEqual(focused, w) for w in windows)):
+                previous = focused
+        try:
+            yield
+        finally:
+            if previous:
+                # Never override a focus change, or reopen a closed/minimized window.
+                with suppress(RuntimeError):
+                    minimized = ax.attr(previous, 'AXMinimized')
+                    current = focused_window()
+                    if (minimized is not None and ax.cf.CFEqual(minimized, no)
+                            and current and ax.cf.CFEqual(current, targets[0])):
+                        ax.ax.AXUIElementPerformAction(previous, ax.string('AXRaise'))
+
+
 def operate(identity, engine, intent, active):
     relay, target = engine.relay, engine.target
     if sys.platform != 'darwin' or getattr(relay, 'desktop', None) is not None:
@@ -176,7 +211,8 @@ def operate(identity, engine, intent, active):
             raise EngineError('chrome_tab_not_visible')
         if binding() != frame or engine.surface.check(target):
             raise EngineError('chrome_snapshot_changed')
-        with engine.dispatch():
+        menu_focus = intent.action == 'menu' and len(inventory['windows']) > 1
+        with engine.dispatch(), _menu_focus(chrome, frame) if menu_focus else nullcontext():
             result = _run(binary, root, *command, writer=True)
         # Dispatch is not proof of the requested effect. Never retry a click here.
         return {
