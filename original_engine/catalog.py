@@ -12,6 +12,13 @@ _LOCATOR = re.compile(
     r'(?:[a-z]{1,18}:nth-of-type\([1-9][0-9]{0,3}\)>){0,16}[a-z]{1,18}:nth-of-type\([1-9][0-9]{0,3}\)'
 )
 _ACTION = re.compile(r'[a-z][a-z_.-]{1,47}')
+CHROME = 'application:chrome'
+
+
+def _locator(site, value):
+    if site == CHROME:
+        return re.fullmatch(r'(press|menu):[a-f0-9]{64}', value)
+    return _LOCATOR.fullmatch(value)
 
 
 def safe_action(name):
@@ -109,7 +116,7 @@ class Catalog:
     def lookup(self, site, variant):
         with self.db() as db:
             row = self._current(db, site, variant)
-            if row and row['state'] in ('active', 'candidate') and _LOCATOR.fullmatch(row['locator']):
+            if row and row['state'] in ('active', 'candidate') and _locator(site, row['locator']):
                 return dict(row)
 
     @staticmethod
@@ -158,7 +165,7 @@ class Catalog:
     def restore(self, site, identifier):
         with self.db() as db:
             prior = db.execute('SELECT * FROM controls WHERE site=? AND id=?', (site, identifier)).fetchone()
-            if not prior or not _LOCATOR.fullmatch(prior['locator']):
+            if not prior or not _locator(site, prior['locator']):
                 raise ValueError('Unknown control')
             # Revalidate the selected version in-page without demoting its siblings.
             db.execute(
@@ -173,7 +180,7 @@ class Catalog:
             )
 
     def record(self, site, variant, action, locator, document, generation):
-        if not safe_action(action) or not isinstance(locator, str) or not _LOCATOR.fullmatch(locator):
+        if not safe_action(action) or not isinstance(locator, str) or not _locator(site, locator):
             return
         with self.db() as db:
             if self._policy(db, site) != (0, generation):
@@ -237,7 +244,7 @@ class Catalog:
                     or set(item) != {'variant', 'action', 'locator'}
                     or not safe_action(item['action'])
                     or not re.fullmatch('[a-f0-9]{64}', item['variant'])
-                    or not _LOCATOR.fullmatch(item['locator'])
+                    or not _locator(site, item['locator'])
                 ):
                     raise ValueError('Invalid suggestion')
                 db.execute(

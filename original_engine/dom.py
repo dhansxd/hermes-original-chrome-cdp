@@ -274,7 +274,7 @@ DOM = with_surfaces(r"""(spec => {
        && location.href===page.origin+page.path)
       return {status:'verified',landing:location.href};
     if(found.length)return status(found.length>1?'ambiguous_result':'verified');
-    if(spec.mode==='preflight')return {status:'page',page};
+    if(spec.mode==='preflight'&&!control.selectors)return {status:'page',page};
     if(spec.mode==='proof')return {status:'ready',hidden:document.hidden};
   }
   if(spec.mode==='controls'){
@@ -305,12 +305,31 @@ DOM = with_surfaces(r"""(spec => {
     options=candidate && root.contains(candidate) && visible(candidate) ? [candidate] : [];
   } else if (control.selectors?.length && !spec.discover) {
     options=[...new Set(control.selectors.flatMap(selector=>find(root,selector)))];
+    if(control.target&&spec.mode!=='match')
+      options=options.filter(n=>n.parentElement?.closest(control.target.selector)===root);
   } else {
     options=available(role).filter(matchesLabel);
   }
   if (!options.length) return status('no_control');
   if (options.length!==1) return status('ambiguous_control');
+  if (spec.mode==='match') return status('matched');
   const n=options[0];
+  if(spec.mode==='preflight'){
+    if(n.closest(':disabled,[aria-disabled=true],[inert]'))return status('disabled');
+    if(spec.point){
+      const b=n.getBoundingClientRect();
+      const x=(Math.max(0,b.left)+Math.min(innerWidth,b.right))/2;
+      const y=(Math.max(0,b.top)+Math.min(window.innerHeight,b.bottom))/2;
+      if(x<=0||y<=0||x>=innerWidth||y>=window.innerHeight)return status('offscreen');
+      if(!n.contains(layers.point(n,x,y)))return status('obscured');
+      return {status:'page',page,point:[x,y]};
+    }
+    for(const selector of control.selectors){
+      const nodes=document.querySelectorAll(selector);
+      if(nodes.length===1&&nodes[0]===n)return {status:'page',page,selector};
+    }
+    return status('ambiguous_control');
+  }
   if (!n.matches(role) || !matchesLabel(n))
     return status(spec.locator?'stale':'semantic_conflict');
   if (layers.inside(n,'[hidden],[aria-hidden=true],[inert],:disabled,[aria-disabled=true],[contenteditable=true]'))

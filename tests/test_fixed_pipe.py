@@ -102,6 +102,28 @@ class UpstreamArguments(unittest.TestCase):
         self.assertEqual(self.dispatch(lambda: b'abc', [], {}), {
             'status': 'dispatched', 'output': {'encoding': 'base64', 'data': 'YWJj'}})
 
+    def test_named_helper_uses_only_the_current_unique_control(self):
+        page = {'origin': 'https://example.org', 'document': 'a'}
+        check = dict(mode='preflight', page=page, control={'selectors': ['.field']})
+        for name, helper in [('fill_input', lambda selector, text: [selector, text]),
+                             ('upload_file', lambda target, path: [target, path])]:
+            request = dict(operation='cli', target='task', page=page, preflight=check,
+                           call=dict(helper=name, args=['value']))
+            worker = dict(request=request, json=json, print=lambda _: None, switch_tab=lambda _: None,
+                          current_tab=lambda: {'targetId': 'task'}, js=lambda _: observed)
+            worker[name] = helper
+            observed = dict(status='page', page=page, selector='.field')
+            exec(_CLIENT, worker)
+            self.assertEqual(worker['reply']['state'], dict(status='dispatched', output=['.field', 'value']))
+            observed = dict(status='ambiguous_control')
+            exec(_CLIENT, worker)
+            self.assertEqual(worker['reply']['state'], dict(status='ambiguous_control', not_dispatched=True))
+        request['call'] = dict(helper='click_at_xy')
+        worker['click_at_xy'] = lambda x, y: [x, y]
+        observed = dict(status='page', page=page, point=[34, 95])
+        exec(_CLIENT, worker)
+        self.assertEqual(worker['reply']['state'], dict(status='dispatched', output=[34, 95]))
+
     def test_cli_checks_the_result_again_after_worker_startup(self):
         page = {'origin': 'https://example.org', 'document': 'a'}
         request = dict(operation='cli', target='task', page=page, call={'helper': 'advance'},

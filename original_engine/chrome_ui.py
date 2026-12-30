@@ -6,7 +6,9 @@ import sys
 import tempfile
 from contextlib import contextmanager, nullcontext, suppress
 
+from .catalog import CHROME
 from .distribution import _environment
+from .effects import key
 from .harness import EngineError
 from .native_surface import _frame, _same_process
 from .peekaboo_runtime import PeekabooRuntime
@@ -140,7 +142,16 @@ def _menu_focus(chrome, frame):
         yield restore if previous else None
 
 
-def operate(identity, engine, intent, active):
+def _menu_paths(items, prefix=''):
+    for item in items:
+        if not item.get('title') or item.get('separator'):
+            continue
+        path = prefix + item['title']
+        yield path
+        yield from _menu_paths(item.get('items') or [], path + ' > ')
+
+
+def operate(identity, engine, intent, active, catalog):
     relay, target = engine.relay, engine.target
     if sys.platform != 'darwin' or getattr(relay, 'desktop', None) is not None:
         raise EngineError('peekaboo_requires_macos')
@@ -173,12 +184,13 @@ def operate(identity, engine, intent, active):
             if not snapshot.get('snapshot_reusable') or not snapshot.get('snapshot_id') or binding() != frame:
                 raise EngineError('chrome_snapshot_changed')
             buttons = list(_buttons(snapshot, _toolbar(chrome, frame)))
-        if intent.action == 'read_controls':
+        if intent.action == 'read_controls' or (intent.action == 'menu' and not intent.label):
             # The window AX tree can omit the application's menu bar.
             menu = _run(binary, root, 'menu', 'list', *scope)
             if menu.get('bundle_id') != 'com.google.Chrome' or binding() != frame:
                 raise EngineError('chrome_snapshot_changed')
             menus = menu['menu_structure']
+        if intent.action == 'read_controls':
             return {
                 'route': 'peekaboo',
                 'status': 'verified',
@@ -190,8 +202,26 @@ def operate(identity, engine, intent, active):
                     for i in m.get('items') or [] if i.get('title') and not i.get('separator')
                 ],
             }
+        # Resolve a shortcut against this window now. Keep no AX IDs, menu text or coordinates.
+        def locator(label):
+            parts = [s.strip() for s in label.split('>')] if intent.action == 'menu' else [label]
+            return intent.action + ':' + key(*parts)
+
+        action = intent.action + ('.' + intent.name if intent.name else '')
+        variant = key(action, '' if intent.name else locator(intent.label))
+        paused, generation = catalog.policy(CHROME)
+        prior = catalog.lookup(CHROME, variant)
+        label = intent.label
+        if not label:
+            if not prior:
+                raise EngineError('chrome_control_missing')
+            labels = (s for s, _ in buttons) if intent.action == 'press' else _menu_paths(menus)
+            found = [s for s in labels if locator(s) == prior['locator']]
+            if len(found) != 1:
+                raise EngineError('chrome_control_ambiguous' if found else 'chrome_control_missing')
+            label = found[0]
         if intent.action == 'press':
-            matches = [key for label, key in buttons if label == intent.label]
+            matches = [node for title, node in buttons if title == label]
             if len(matches) != 1:
                 raise EngineError('chrome_control_ambiguous' if matches else 'chrome_control_missing')
             command = (
@@ -203,7 +233,7 @@ def operate(identity, engine, intent, active):
                 matches[0],
             )
         else:
-            command = ('menu', 'click', *scope, '--foreground', '--path', intent.label)
+            command = ('menu', 'click', *scope, '--foreground', '--path', label)
 
         # Chrome's toolbar acts on its displayed tab, not necessarily the CLI's selected tab.
         def visible_document():
@@ -213,10 +243,16 @@ def operate(identity, engine, intent, active):
         before = visible_document()
         if type(before) not in (float, int):
             raise EngineError('chrome_tab_not_visible')
+        if intent.expect:
+            page = engine.ui({'mode': 'page'}).get('page')
+            if not page or float(page['document']) != before:
+                raise EngineError('chrome_snapshot_changed')
         menu_focus = intent.action == 'menu' and len(inventory['windows']) > 1
         with _menu_focus(chrome, frame) if menu_focus else nullcontext() as restore:
             if binding() != frame or engine.surface.check(target):
                 raise EngineError('chrome_snapshot_changed')
+            if not intent.label and catalog.lookup(CHROME, variant) != prior:
+                raise EngineError('chrome_control_missing')
             with engine.dispatch():
                 result = _run(binary, root, *command, writer=True)
             # Chrome may still be queuing the menu operation when Peekaboo returns.
@@ -230,10 +266,23 @@ def operate(identity, engine, intent, active):
                         if type(after) in (float, int) and after != before:
                             restore()
         # Dispatch is not proof of the requested effect. Never retry a click here.
-        return {
+        reply = {
             'route': 'peekaboo',
             'status': 'executed',
             'target': target,
             'dispatched': True,
-            'verified': result.get('effect') == 'confirmed',
+            'verified': not intent.expect and result.get('effect') == 'confirmed',
         }
+        if prior and prior['locator'] == locator(label):
+            reply['control'] = action
+        if intent.expect and active() and target == engine.target:
+            # A heading on the original document cannot prove that navigation happened.
+            with suppress(EngineError):
+                proof = engine.ui(dict(mode='proof', page=page, destination=page['origin'] + page['path'],
+                                       expect=intent.expect))
+                reply['verified'] = proof['status'] == 'verified'
+        if reply['verified'] and not paused and active() and target == engine.target:
+            state = catalog.record(CHROME, variant, action, locator(label), before, generation)
+            if state:
+                reply['learning'] = state
+        return reply

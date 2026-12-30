@@ -6,7 +6,7 @@ import re
 import secrets
 import time
 
-from .catalog import Catalog, scope
+from .catalog import CHROME, Catalog, safe_action, scope
 from .decisions import Decisions
 from .effects import NOT_DISPATCHED, confirm_existing, effect, key
 from .harness import EngineError, chrome_page
@@ -46,19 +46,24 @@ class Intent:
             action = values.get('action')
             reading = action == 'read_controls'
             label = values.get('label', '')
+            name = values.get('name', '')
+            expect = values.get('expect', '')
             effect = 'read' if reading else 'interact'
             if (values['surface'] != 'chrome' or action not in ('read_controls', 'press', 'menu')
-                    or set(values) - {'surface', 'action', 'label', 'effect'}
+                    or set(values) - {'surface', 'action', 'label', 'effect', 'name', 'expect'}
                     or not isinstance(label, str) or (label and not label.isprintable())
-                    or (not reading and not label.strip())
+                    or not isinstance(expect, str) or (expect and (reading or not expect.isprintable()))
+                    or not isinstance(name, str) or (name and (reading or not safe_action(action + '.' + name)))
+                    or (not reading and not (label.strip() or name))
                     or values.get('effect', effect) != effect):
                 raise EngineError('invalid_intent')
-            return cls('', action, label.strip(), '', surface='chrome', effect=effect)
+            return cls('', action, label.strip(), expect.strip(), surface='chrome', effect=effect, name=name)
         public = isinstance(values, dict) and not any(
             values.get(k) for k in ('account', 'object', 'recipe', 'parameters')
         )
-        reading = public and values.get('effect') == 'read' and (
-            values.get('action') in ('read_controls', 'read_page') or values.get('cli')
+        reading = isinstance(values, dict) and values.get('effect') == 'read' and (
+            values.get('action') == 'read_site' or values.get('cli')
+            or public and values.get('action') in ('read_controls', 'read_page')
         )
         cli = values.get('cli') if isinstance(values, dict) else None
         if cli is not None:
@@ -203,19 +208,24 @@ class Router:
                     version=p['version'],
                     format=p['format'],
                     controls=list(p.get('controls', {})),
+                    requires={'read_site': ['account', 'target']} if p['format'] == 1 else {
+                        name: [field for field in ('account', 'target') if field in control]
+                        for name, control in p.get('controls', {}).items()
+                    },
                     automations=p.get('automations', []),
                     interactive_effects=interactive_effects(p),
                 )
                 for p in entries
             ],
             learned=self.catalog.list(page['origin']),
+            chrome_controls=self.catalog.list(CHROME),
             drafts=self.catalog.drafts(page['origin']),
             recipes=[dict(id=code, steps=[s['action'] for s in steps])
                      for code, steps in self.catalog.recipes(page['origin']).items()],
         )
 
     def manage(self, operation, origin, identifier=None, suggestions=None):
-        if self.page()['origin'] != origin:
+        if origin != CHROME and self.page()['origin'] != origin:
             raise EngineError('origin_changed')
         if operation in ('pause', 'resume', 'forget'):
             self.catalog.configure(origin, operation)
@@ -319,7 +329,7 @@ class Router:
         if intent.surface == 'chrome':
             from .chrome_ui import operate
 
-            return operate(self.identity, self.engine, intent, active)
+            return operate(self.identity, self.engine, intent, active, self.catalog)
         if (intent.cli and not intent.origin and not intent.action and not intent.expect
                 and intent.cli.get('helper') in ('new_tab', 'switch_tab', 'close_tab', 'activate_tab', 'list_tabs')):
             # A browser tab operation has no site contract. The relay checks ownership.
@@ -394,9 +404,6 @@ class Router:
         if len(controls) > 1:
             return {'status': 'conflict'}
         package, control = controls[0] if controls else (None, {})
-        if not intent.expect and (expected or package or any(
-                intent.action in p.get('automations', ()) for p in packages)):
-            return {'status': 'invalid_intent'}
         # Only locally reviewed, exact-scope workflows are eligible. No import on lookup.
         flows = [
             (p, self.automations[(p['id'], p['version'], intent.action, intent.effect)])
@@ -413,6 +420,8 @@ class Router:
                     flows.append((item, run))
         if len(flows) > 1 or (flows and package and flows[0][0] != package):
             return {'status': 'conflict'}
+        if not intent.expect and (expected or flows):
+            return {'status': 'invalid_intent'}
         reading = intent.effect == 'read'
         if page.get('front'):
             # Keep public controls and links separate from reviewed dialog reads.
@@ -424,11 +433,42 @@ class Router:
             return {'status': 'recipe_mismatch'}
         if intent.parameters and not flows:
             return {'status': 'read_contract_required' if reading else 'automation_parameters_unmatched'}
+        if reading and not flows and intent.action == 'read_site':
+            matches = [p for p in packages if p['format'] == 1]
+            if len(matches) != 1:
+                return {'status': 'conflict' if matches else 'no_package'}
+            for field, value in (('account', intent.account), ('target', intent.object)):
+                if not value.strip():
+                    return {'status': field + '_required'}
+            package = matches[0]
+            catalog = package['catalog']
+            control = dict(account=catalog['account'], target=catalog['item'], selectors=[catalog['control']])
+            if not active():
+                return {'status': 'inactive'}
+            target = self.engine.target
+            match = self.engine.ui(dict(mode='match', page=page, control=control,
+                                        account=intent.account, object=intent.object))
+            if match['status'] != 'matched':
+                return match
+            status = self._read_status(active, target, page, packages)
+            if status != 'verified':
+                return {'status': status}
+            return dict(route='control', package=package['id'], version=package['version'],
+                        status=status, evidence='matched')
         if intent.cli and not flows and not control:
             # A learned navigation cannot substitute a read, editor operation or transfer.
             if intent.effect != 'navigate' or self.catalog.lookup(
                     page['origin'], scope(page, intent.action, intent.role, intent.label, intent.area)) is None:
                 return self._cli(intent, page, packages, active)
+        if control or not (flows or reading):
+            for field, value in (('account', intent.account), ('target', intent.object)):
+                if bool(value.strip()) != (field in control):
+                    return {'status': field + '_scope_mismatch'}
+        if control and not flows and intent.cli and intent.effect != 'navigate':
+            if 'code' in intent.cli:
+                return self._cli(intent, page, packages, active)
+            reply = self._cli(intent, page, packages, active, control=control)
+            return dict(reply, package=package['id'], version=package['version'], control=intent.action)
         if reading and not flows:
             # A public content read must never turn a missing inspector into
             # a click, an account assertion or a claim of editor readiness.
@@ -439,10 +479,6 @@ class Router:
             return self.read_public(page, packages, active, intent.area, label)
         if not flows and intent.effect in ('draft', 'submit') and not ('account' in control and 'target' in control):
             return {'status': 'unverified_scope'}
-        if control or not flows:
-            for field, value in (('account', intent.account), ('target', intent.object)):
-                if bool(value) != (field in control):
-                    return {'status': field + '_scope_mismatch'}
         site = page['origin']
         variant = scope(page, intent.action, intent.role, intent.label, intent.area)
         learn = not flows
@@ -536,7 +572,9 @@ class Router:
             return dict(result, status=outcome)
 
         target = self.engine.target
-        public = intent.effect == 'navigate' and not (flows or control or intent.frame or expected)
+        public = intent.effect == 'navigate' and not (
+            flows or intent.frame or expected or intent.account or intent.object
+        )
         press = (site, page['document'], page['path'], intent.area, intent.role, intent.label)
         if public and self._unconfirmed_press.get(target) == press:
             # Renaming a request is not permission to repeat a click.
@@ -760,10 +798,12 @@ class Router:
             return 'inactive'
         return 'verified' if observed == page else 'unconfirmed'
 
-    def _cli(self, intent, page, packages, active):
-        """General upstream capability on a real miss, never after a failed site action."""
+    def _cli(self, intent, page, packages, active, *, control=None):
+        """Call the upstream helper directly or with the package's live target."""
         target = self.engine.target
         spec = dict(mode='proof', page=page, area=intent.area, expect=intent.expect)
+        if control:
+            spec.update(control=control, account=intent.account, object=intent.object)
         if intent.effect in ('navigate', 'interact') and not (intent.account or intent.object):
             spec['effect'] = intent.effect
             if intent.expect_role:
@@ -790,11 +830,17 @@ class Router:
                     return
             if external:
                 self.outstanding = key(target, vars(intent)), page, packages, spec
-            if intent.effect == 'read' or not intent.expect:
+            if not control and (intent.effect == 'read' or not intent.expect):
                 reply.update(self.engine.upstream(page, intent.cli))
             else:
-                reply.update(self.engine.upstream(page, intent.cli, preflight=dict(spec, mode='preflight')))
-                if reply.get('status') in ('helper_unavailable', 'helper_arguments_mismatch'):
+                check = dict(spec, mode='preflight')
+                if control and intent.cli['helper'] == 'click_at_xy':
+                    check['point'] = True
+                if intent.effect == 'read':
+                    check['expect'] = ''
+                reply.update(self.engine.upstream(page, intent.cli, preflight=check))
+                if (reply.pop('not_dispatched', False)
+                        or reply.get('status') in ('helper_unavailable', 'helper_arguments_mismatch')):
                     return NOT_DISPATCHED
 
         if external:

@@ -487,7 +487,7 @@ if request['operation']=='cli':
     if request['page'] is not None:
         check=js(_OC_QUERY + '(' + json.dumps(preflight or {'mode':'page'}) + ')')
     if preflight and check.get('status') != 'page':
-        reply=dict(target=target,state=check)
+        reply=dict(target=target,state=dict(check,not_dispatched=True) if preflight.get('control') else check)
     elif check.get('status') != 'page' or check['page'] != request['page']:
         reply=dict(target=target,state={'status':'document_changed'})
     elif 'code' in request['call']:
@@ -514,6 +514,16 @@ if request['operation']=='cli':
             args,kwargs=call.get('args',[]),call.get('kwargs',{})
             signature=_oc_signature(helper)
             try:
+                if preflight and preflight.get('control'):
+                    # Bind a named package control in this dispatch only, never from a prior snapshot.
+                    first=next(iter(signature.parameters),None) if signature else None
+                    if call['helper']=='click_at_xy' and check.get('point'):
+                        args=[*check['point'],*args]
+                    elif check.get('selector') and (first=='selector' or
+                            (first=='target' and call['helper']=='upload_file')):
+                        args=[check['selector'],*args]
+                    else:
+                        raise TypeError
                 if signature is not None:
                     signature.bind(*args,**kwargs)
             except TypeError:

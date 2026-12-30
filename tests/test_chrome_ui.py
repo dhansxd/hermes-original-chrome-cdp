@@ -107,6 +107,47 @@ class AppControls(unittest.TestCase):
     def test_only_requested_menu_items_are_returned(self):
         self.assertEqual(self.invoke('read_controls', 'View')['items'], ['Reload'])
 
+    def test_confirmed_shortcut_resolves_fresh_toolbar_ids_and_stays_separate_from_menu(self):
+        args = dict(surface='chrome', action='press', name='reload')
+        self.run_cli.side_effect = [self.inventory, self.snapshot, dict(effect='confirmed')]
+        first = self.router.run(Intent.parse(dict(args, label='Reload')))
+        self.assertEqual(first['learning'], 'candidate')
+        self.engine.upstream.return_value['output'] = 2
+        self.button['id'] = 'new-node'
+        self.run_cli.side_effect = [self.inventory, self.snapshot, dict(effect='confirmed')]
+        again = self.router.run(Intent.parse(args))
+        self.assertEqual((again['control'], again['learning']), ('press.reload', 'active'))
+        self.assertEqual(self.run_cli.call_args.args[-1], 'new-node')
+        data = self.router.manage('export', 'application:chrome')['controls']
+        self.assertEqual(len(data), 1)
+        self.assertNotIn('new-node', repr(data))
+        self.assertNotIn('Reload', repr(data))
+        self.run_cli.side_effect = [self.inventory, self.menu]
+        with self.assertRaisesRegex(EngineError, 'chrome_control_missing'):
+            self.router.run(Intent.parse(dict(args, action='menu')))
+
+    def test_confirmed_menu_shortcut_uses_current_menu_path_only(self):
+        args = dict(surface='chrome', action='menu', name='reload')
+        self.run_cli.side_effect = [self.inventory, dict(effect='confirmed')]
+        self.router.run(Intent.parse(dict(args, label='View>Reload')))
+        self.run_cli.side_effect = [self.inventory, self.menu, {}]
+        reply = self.router.run(Intent.parse(args))
+        self.assertEqual(reply['control'], 'menu.reload')
+        self.assertNotIn('learning', reply)
+        self.assertEqual(self.run_cli.call_args.args[-1], 'View > Reload')
+
+    def test_menu_navigation_requires_a_fresh_document_receipt(self):
+        page = dict(origin='https://example.org', path='/', frame='main', document='1')
+        request = Intent.parse(dict(surface='chrome', action='menu', label='View > Reload',
+                                    name='refresh', expect='Example Domain'))
+        for status in ('ready', 'verified'):
+            self.run_cli.side_effect = [self.inventory, dict(effect='confirmed')]
+            self.engine.ui.side_effect = [dict(status='page', page=page), dict(status=status)]
+            reply = self.router.run(request)
+            self.engine.ui.assert_called_with(dict(mode='proof', page=page, destination='https://example.org/',
+                                                   expect='Example Domain'))
+            self.assertEqual('learning' in reply, status == 'verified')
+
     def test_menu_must_belong_to_chrome(self):
         self.menu['bundle_id'] = 'other.app'
         with self.assertRaisesRegex(EngineError, 'chrome_snapshot_changed'):

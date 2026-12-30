@@ -89,6 +89,37 @@ class Cases(unittest.TestCase):
         self.assertFalse((self.home / 'wrong').exists())
         self.assertFalse(self.marker.exists())
 
+    def test_read_site_matches_the_pinned_legacy_account_and_item_without_a_click(self):
+        catalog = dict(account=dict(selector='header', attribute='data-account'),
+                       item=dict(selector='article', attribute='data-id'), control='input')
+        source = self.home / 'mail.json'
+        source.write_text(json.dumps(dict(format=1, id='mail', version='1',
+                                          origins=[self.origin], catalog=catalog)))
+        with self.view.activate():
+            install_site(lambda _: True, source)
+        engine = Mock(target='tab')
+        router = Router(Identity(self.home, 'chat', 'read', 'local', 'Default'), engine)
+        page = dict(status='page', page=self.page)
+        engine.ui.return_value = page
+        info = router.capabilities()['packages'][0]
+        self.assertEqual(info['requires'], {'read_site': ['account', 'target']})
+        self.assertNotIn('catalog', info)
+        args = dict(origin=self.origin, action='read_site', effect='read', account='shop')
+        self.assertEqual(router.run(Intent.parse(args))['status'], 'target_required')
+        intent = Intent.parse(dict(args, object='new'))
+        engine.ui.side_effect = [page, dict(status='matched'), page]
+        self.assertEqual(router.run(intent), dict(route='control', package='mail', version='1',
+                                                  status='verified', evidence='matched'))
+        query = engine.ui.call_args_list[-2].args[0]
+        self.assertEqual(query, dict(mode='match', page=self.page, account='shop', object='new',
+                                     control=dict(account=catalog['account'], target=catalog['item'],
+                                                  selectors=['input'])))
+        for status in ('account_mismatch', 'ambiguous_target', 'missing_target', 'no_control'):
+            engine.ui.side_effect = [page, dict(status=status)]
+            self.assertEqual(router.run(intent), dict(status=status))
+        engine.read_page.assert_not_called()
+        engine.upstream.assert_not_called()
+
     def test_restore_never_adds_origins_or_reactivates_stale_view(self):
         self.install()
         self.view.packages(self.origin, '/report')
@@ -451,8 +482,12 @@ class Cases(unittest.TestCase):
             with self.assertRaisesRegex(EngineError, 'invalid_intent'):
                 Intent.parse(args | extra)
         self.install()
-        engine.ui.side_effect = [page]
-        self.assertEqual(Router(router.identity, engine).run(intent)['status'], 'invalid_intent')
+        router = Router(router.identity, engine)
+        engine.ui.side_effect = [page, dict(status='ready'), dict(status='matched', locator=self.locator),
+                                 dict(status='dispatched'), dict(status='ready'), page, dict(status='ready')]
+        self.assertEqual(router.run(intent), dict(status='unconfirmed', route='control', dispatched=True,
+                                                  package='app', version='1'))
+        self.assertEqual(router.run(intent)['status'], 'already_dispatched')
 
     def test_fresh_controls_allow_a_different_click_not_a_replay(self):
         relay = Mock(dialog_sessions=set())
@@ -544,7 +579,8 @@ class Cases(unittest.TestCase):
 
     def test_capabilities_separate_declared_scheduled_and_interactive_without_execution(self):
         from original_engine import jobs
-        self.install()
+        self.install(controls=dict(report=dict(selectors=['#show'],
+                                               account=dict(selector='header', attribute='data-account'))))
         engine = Mock()
         engine.ui.return_value = dict(status='page', page=self.page)
         router = Router(Identity(self.home, 'chat', 'read', 'local', 'Default'), engine)
@@ -555,9 +591,28 @@ class Cases(unittest.TestCase):
                 jobs.review(*args, effect)
             package = router.capabilities()['packages'][0]
             self.assertEqual(package['automations'], ['report'])
+            self.assertEqual(package['controls'], ['report'])
+            self.assertEqual(package['requires'], {'report': ['account']})
             self.assertEqual(package['interactive_effects'], expected)
             self.assertFalse(self.marker.exists())
         engine.upstream.assert_not_called()
+
+    def test_named_editor_uses_the_cli_helper_instead_of_a_button_press(self):
+        control = {'selectors': ['[contenteditable]']}
+        self.install(controls={'editor': control})
+        engine = Mock(target='tab')
+        engine.ui.return_value = dict(status='page', page=self.page)
+        engine.upstream.return_value = dict(status='dispatched')
+        router = Router(Identity(self.home, 'chat', 'edit', 'local', 'Default'), engine)
+        call = dict(helper='fill_input', args=['draft'])
+        intent = Intent.parse(dict(origin=self.origin, action='editor', effect='interact', cli=call))
+        result = router.run(intent)
+        self.assertEqual(result['control'], 'editor')
+        self.assertEqual(result['status'], 'dispatched')
+        engine.upstream.assert_called_once_with(self.page, call, preflight=dict(
+            mode='preflight', page=self.page, area='', effect='interact', expect='',
+            control=control, account='', object=''))
+        self.assertFalse(any(c.args[0]['mode']=='act' for c in engine.ui.call_args_list))
 
     def test_public_interaction_checks_completion_in_same_document(self):
         engine = Mock(target='tab')

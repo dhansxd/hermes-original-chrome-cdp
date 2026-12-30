@@ -219,7 +219,7 @@ SCHEMA = {
                             'frame',
                         )
                     },
-                    'name': {'type': 'string', 'description': 'Public account name for a two-tab read.'},
+                    'name': {'type': 'string', 'description': 'Public account name for a two-tab check. On surface chrome only: stable action name for a toolbar or menu shortcut, without personal text. Supply the exact label first; after confirmation reuse the name without a label.'},
                     'profile_target': {
                         'type': 'string',
                         'description': 'For a reviewed two-tab read, the separate same-site profile tab of this task. Include account and name.',
@@ -250,7 +250,7 @@ SCHEMA = {
             },
             'catalog': {
                 'type': 'object',
-                'description': 'Manage local learning for this origin only on explicit request.',
+                'description': 'Manage local learning for this origin or application:chrome on explicit request.',
                 'properties': {
                     'origin': {'type': 'string'},
                     'identifier': {'type': 'integer'},
