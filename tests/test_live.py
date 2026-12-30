@@ -10,11 +10,22 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from original_engine.live import Cast, pointer
+from original_engine.live import Cast, live_tasks, pointer
 from original_engine.live_telegram import Gallery, LiveApp
 
 
 class Live(unittest.IsolatedAsyncioTestCase):
+    def test_picker_follows_task_order_not_random_chrome_ids(self):
+        ledger = SimpleNamespace(live_tabs=lambda relay: ('a', 'b', 'c', 'z'))
+        relay = SimpleNamespace(ledger=ledger, window_key='w', manual_window=False, closed=False,
+                                disconnected=False, wire=None, main_window=1)
+        task = SimpleNamespace(engine=SimpleNamespace(relay=relay), phase='active',
+                               _tabs={'z', 'a', 'b', 'gone'}, _origins=dict.fromkeys(('gone', 'z', 'a', 'c')))
+        provider = SimpleNamespace(lock=threading.Lock(), independent={'task': task}, unloading=False)
+        with patch('original_engine.live.window_id', return_value=1) as lookup:
+            self.assertEqual(live_tasks(provider)['w'][1], ('z', 'a', 'b'))
+        self.assertEqual(lookup.call_count, 3)
+
     async def test_slow_viewer_receives_both_windows_without_reordering_gallery(self):
         relay = SimpleNamespace(wire=None, window_key='w', private_phase=False,
                                 private_residue=False, dialog_sessions=set(), live_casts={})

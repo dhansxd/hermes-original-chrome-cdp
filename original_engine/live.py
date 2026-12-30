@@ -39,7 +39,10 @@ def live_tasks(provider):
             continue
         try:
             owned = relay.ledger.live_tabs(relay)
-            tabs = tuple(t for t in owned if t in task._tabs and window_id(relay.wire, t) == relay.main_window)
+            # The ledger sorts opaque Chrome IDs, not the order Dyra opened the tabs.
+            order = {target: i for i, target in enumerate(task._origins)}
+            tabs = tuple(t for t in sorted(owned, key=lambda t: order.get(t, len(order)))
+                         if t in task._tabs and window_id(relay.wire, t) == relay.main_window)
             if tabs:
                 result[relay.window_key] = task, tabs
         except Exception:
