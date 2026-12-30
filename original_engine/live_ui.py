@@ -145,6 +145,8 @@ function receive(event){
    const r=rows.get(m.window);if(!r)return;
    r.meta=m;
    if(m.size){incoming={...m,raw:''};return}
+   if(m.status==='live'&&m.frame&&r.frame!==m.frame)
+     send({action:'refresh',window:m.window,tab:m.tab,frame:m.frame});
    paint(r);
  }else if(m.event==='changed'&&active?.window===m.window){
    reset();$('note').textContent='Halaman berubah. Menunggu gambar baru…';

@@ -77,8 +77,16 @@ class Gallery:
                 self.selected = (key, tab)
                 return
             cast = self.casts.get(key)
-            if (self.busy or self.selected != (key, tab) or not cast or cast.task is not task
-                    or cast.target != tab):
+            if not cast or cast.task is not task or cast.target != tab:
+                return
+            if action == 'refresh':
+                # The WebView cleared its image while hidden. A static page may
+                # never emit another frame. Restart only this viewer's capture.
+                frame = cast.frame
+                if frame and msg.get('frame') == frame[0]:
+                    await asyncio.to_thread(cast.stop)
+                return
+            if self.busy or self.selected != (key, tab):
                 return
             self.busy = True
             try:
@@ -116,6 +124,8 @@ class Gallery:
                     if self.channel.bufferedAmount > 256 * 1024 and not _private(task, cast.relay):
                         continue
                     status, image = await asyncio.to_thread(cast.sample)
+                    if not self.visible:
+                        break
                     frame = cast.frame
                     if _private(task, cast.relay):
                         status, image = 'private', None
