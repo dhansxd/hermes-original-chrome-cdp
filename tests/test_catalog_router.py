@@ -51,6 +51,27 @@ class Cases(unittest.TestCase):
         with PackageView(self.home).activate():
             install_site(lambda _: True, source)
 
+    def test_job_selection_reuses_launchers_without_importing_or_scheduling(self):
+        self.install()
+        engine = Mock(target='tab')
+        engine.ui.return_value = dict(status='page', page=self.page)
+        router = Router(Identity(self.home, 'chat', 'jobs', 'local', 'Default'), engine)
+        router.profile_list = Mock(return_value=[Mock(id='Default'), Mock(id='Profile 1')])
+        job = dict(origin=self.origin, package='app', job='report', inputs={'range': 'week'})
+        change = router.manage('set_automation_profiles', **job, profiles='all')
+        router.profile_list.assert_called_once_with('local')
+        scripts = change['active']
+        self.assertEqual(set(scripts), {'Default', 'Profile 1'})
+        for script in scripts.values():
+            self.assertTrue((Path(os.environ['HERMES_HOME']) / 'scripts' / script).is_file())
+        change = router.manage('set_automation_profiles', **job, profiles=['Default'])
+        self.assertEqual(change['active'], {'Default': scripts['Default']})
+        self.assertEqual(change['paused'], [scripts['Profile 1']])
+        rows = router.manage('list_automation_profiles', **job)['profiles']
+        self.assertEqual({r['profile']: r['enabled'] for r in rows}, {'Default': True, 'Profile 1': False})
+        self.assertFalse(self.marker.exists())
+        self.assertFalse(engine.upstream.called)
+
     def test_chrome_ui_uses_browser_use_without_web_packages(self):
         engine = Mock(target='tab')
         page = dict(self.page, origin='chrome://settings', path='/manageProfile')

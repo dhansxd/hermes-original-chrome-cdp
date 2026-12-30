@@ -2,6 +2,7 @@
 
 from contextlib import nullcontext
 from dataclasses import dataclass, replace
+import os
 import re
 import secrets
 import time
@@ -14,8 +15,10 @@ from .jobs import reviewed, workflow
 
 if '.' in __package__:
     from ..site_packages import PackageView, disable_site, install_site, list_sites, remove_site, restore_site
+    from ..site_runner import bind_monitor, list_automation_profiles, set_automation_profiles
 else:
     from site_packages import PackageView, disable_site, install_site, list_sites, remove_site, restore_site
+    from site_runner import bind_monitor, list_automation_profiles, set_automation_profiles
 
 
 @dataclass(frozen=True)
@@ -142,6 +145,7 @@ class Router:
         self.identity = identity
         self.engine = engine
         self.view = PackageView(identity.workspace)
+        self.profile_list = None
         self.catalog = Catalog(identity.workspace)
         self.clock = clock
         self.admit_navigation = admit_navigation
@@ -234,10 +238,32 @@ class Router:
         )
 
     def manage(self, operation, origin, identifier=None, suggestions=None, *, path=None, package=None,
-               version=None, origins=None):
+               version=None, origins=None, job=None, url=None, inputs=None, profiles=None, accounts=None, account=None):
         page = None if origin == CHROME else self.page()
         if page and page['origin'] != origin:
             raise EngineError('origin_changed')
+        if operation in ('bind_monitor', 'list_automation_profiles', 'set_automation_profiles'):
+            if not page or not package or not job or not os.environ.get('HERMES_HOME'):
+                raise EngineError('invalid_catalog_operation')
+            url = url or origin + page['path']
+            if url != origin and not url.startswith(origin + '/'):
+                raise EngineError('origin_changed')
+            device = self.identity.device
+            # Keep the existing binding files in plugin data and the launchers in this Hermes home.
+            with PackageView(self.identity.workspace, binding_home=os.environ['HERMES_HOME']).activate():
+                if operation == 'bind_monitor':
+                    script = bind_monitor(package, job, url=url, account=account, device=device,
+                                          profile=self.identity.profile)
+                    return dict(status='updated', script=script)
+                if operation == 'list_automation_profiles':
+                    rows = list_automation_profiles(package, job, url=url, device=device, inputs=inputs)
+                    return dict(status='available', profiles=rows)
+                if self.profile_list is None:
+                    raise EngineError('profile_list_unavailable')
+                inventory = dict(success=True, device=device, profiles=[dict(id=p.id) for p in self.profile_list(device)])
+                result = set_automation_profiles(package, job, url=url, inventory=inventory,
+                                                 profiles=profiles, accounts=accounts, inputs=inputs)
+                return dict(status='updated', **result)
         if operation in ('list_sites', 'install_site', 'restore_site', 'disable_site', 'remove_site'):
             if not page:
                 raise EngineError('invalid_catalog_operation')

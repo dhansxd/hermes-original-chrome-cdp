@@ -1,7 +1,10 @@
 """Explicit, read-only site lookup for native browser_exec on the experimental branch."""
 import json
 
-from site_packages import packages, site_manifests
+if __package__:
+    from .site_packages import packages, site_manifests
+else:
+    from site_packages import packages, site_manifests
 
 
 _LOOKUP = """(origin, account, target, [accountSelector, accountKey, items, itemKey, control], pathname) => {

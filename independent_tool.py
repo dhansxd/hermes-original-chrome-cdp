@@ -255,7 +255,14 @@ SCHEMA = {
                     'origin': {'type': 'string'},
                     'identifier': {'type': 'integer', 'description': 'Control ID for restore, disable or forget. Omit for forget only when explicitly asked to forget the entire origin.'},
                     'path': {'type': 'string', 'description': 'Local installed source directory or format 1 file for install_site.'},
-                    'package': {'type': 'string', 'description': 'Package ID for restore_site, disable_site or remove_site.'},
+                    'package': {'type': 'string', 'description': 'Site package ID for management or job bindings.'},
+                    'job': {'type': 'string', 'description': 'Installed automation name or requested monitor name.'},
+                    'url': {'type': 'string', 'description': 'Start URL on this origin. Defaults to the current path.'},
+                    'account': {'type': 'string', 'description': 'Account for bind_monitor in this Chrome profile.'},
+                    'inputs': {'type': 'object', 'description': 'Non-secret job parameters; use the same inputs for list and set.'},
+                    'profiles': {'description': 'Complete selection of Chrome profile IDs, all, or [] to pause.',
+                                 'oneOf': [{'type': 'array', 'items': {'type': 'string'}}, {'enum': ['all']}]},
+                    'accounts': {'type': 'object', 'additionalProperties': {'type': 'string'}},
                     'version': {'type': 'string', 'description': 'Previously installed version for restore_site.'},
                     'origins': {'type': 'array', 'items': {'type': 'string'}, 'description': 'Requested origin subset for restore_site.'},
                     'operation': {
@@ -274,6 +281,9 @@ SCHEMA = {
                             'restore_site',
                             'disable_site',
                             'remove_site',
+                            'bind_monitor',
+                            'list_automation_profiles',
+                            'set_automation_profiles',
                         ],
                     },
                     'suggestions': {
@@ -662,6 +672,7 @@ def register_independent(ctx, provider, *, mode=None):
                     )
                     session = provider.allocate_independent(choice)
                     task = Task(identity, python, session, admit_navigation=lambda request: admission_error(request, provider))
+                    task.router.profile_list = provider.profile_list
                     if choice.attachment:
                         record = choice.attachment
                         try:

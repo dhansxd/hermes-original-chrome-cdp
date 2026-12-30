@@ -11,11 +11,18 @@ from pathlib import Path
 from types import SimpleNamespace
 from urllib.parse import urlsplit
 
-from package_lifecycle import PLUGIN_ID
-from site_observer import _HISTORY_SQL, _collect, _commit, _key
-from site_packages import (_scope_view, _change, _digest, _identifier, _index, _job_files, _step_active,
-                           _origin, _publish, _sites, packages, site_manifests)
-from site_reader import resolve_site
+if __package__:
+    from .package_lifecycle import PLUGIN_ID
+    from .site_observer import _HISTORY_SQL, _collect, _commit, _key
+    from .site_packages import (_scope_view, _change, _digest, _identifier, _index, _job_files, _step_active,
+                                _origin, _publish, _sites, packages, site_manifests)
+    from .site_reader import resolve_site
+else:
+    from package_lifecycle import PLUGIN_ID
+    from site_observer import _HISTORY_SQL, _collect, _commit, _key
+    from site_packages import (_scope_view, _change, _digest, _identifier, _index, _job_files, _step_active,
+                               _origin, _publish, _sites, packages, site_manifests)
+    from site_reader import resolve_site
 
 
 def _home():

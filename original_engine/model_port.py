@@ -42,7 +42,9 @@ class ModelPort:
                 or not isinstance(instructions, str)
                 or not instructions.strip()
                 or len(instructions) > 8192
-                or not all(isinstance(v, (str, int, float, bool)) for v in data.values())
+                or not all(isinstance(v, (str, int, float, bool))
+                           or (isinstance(v, list) and all(isinstance(text, str) for text in v))
+                           for v in data.values())
             ):
                 return {'status': 'invalid_step'}
             try:

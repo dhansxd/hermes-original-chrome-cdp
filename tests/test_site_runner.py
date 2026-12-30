@@ -56,6 +56,21 @@ class MonitorTests(unittest.TestCase):
             return rows if isinstance(rows, dict) else {'rows': rows, 'next': None}
         return scan_monitor(js, visit or (lambda url: None), 'sample', monitor_id or self.monitor_id, os.urandom(16).hex())
 
+    def test_independent_monitor_uses_current_device_and_profile(self):
+        from original_engine.router import Router
+        from original_engine.task import Identity
+        page = dict(origin=self.origin, path='/list', frame='main')
+        engine = SimpleNamespace(ui=lambda _: dict(status='page', page=page))
+        owner = Identity(_sites().parent, 'chat', 'monitor', 'local', 'Profile 2')
+        result = Router(owner, engine).manage('bind_monitor', self.origin, package='sample',
+                                             job='count', account=self.account)
+        launcher = self.home / 'scripts' / result['script']
+        self.assertTrue(launcher.is_file())
+        key = launcher.stem.split('-')[-1]
+        saved = json.loads((_sites() / 'sample' / 'monitors' / (key + '.json')).read_text())
+        self.assertEqual((saved['device'], saved['profile'], saved['url']),
+                         ('local', 'Profile 2', self.origin + '/list'))
+
     def test_scope_and_no_action_authority(self):
         peer = self.bind('another')
         for monitor_id in (self.monitor_id, peer):

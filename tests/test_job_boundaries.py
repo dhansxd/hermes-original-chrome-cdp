@@ -4,7 +4,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from original_engine.effects import effect
@@ -84,6 +84,26 @@ effect(root,'https://app.example','owner','draft','report','one',active=lambda:T
         now[0] = 121
         self.assertEqual(port.process(dict(request, nonce=port.nonce))['status'], 'invalid_ticket')
         complete.assert_called_once()
+
+    def test_declared_message_batch_keeps_order_and_previous_reply(self):
+        complete = Mock(return_value='answer')
+        port = ModelPort('task', ['incoming', 'previous_reply'], complete, lambda: True)
+        data = dict(incoming=['first', 'second'], previous_reply='previous')
+        result = port.process(dict(owner='task', nonce=port.nonce, instructions='reply', data=data))
+        self.assertEqual(result['status'], 'completed')
+        self.assertEqual(json.loads(complete.call_args.args[0][1]['content']), data)
+        complete.assert_called_once()
+
+    def test_launcher_checks_registered_mode_instead_of_a_second_config_path(self):
+        from scripts import site_monitor_host as host
+        with patch.object(host, '_provider') as load, patch.object(host, 'open_task') as start:
+            provider = load.return_value
+            provider.get_setting.return_value = 'native'
+            self.assertIsNone(host.dispatch_job('automation', 'feed', 'id', {}))
+            provider.get_setting.assert_called_with('execution_mode')
+            provider.get_setting.return_value = 'unavailable'
+            self.assertEqual(host.dispatch_job('automation', 'feed', 'id', {})['status'], 'unknown_mode')
+            start.assert_not_called()
 
     def test_no_empty_draft_or_provider_exception_output(self):
         for fn in (Mock(return_value='  '), Mock(side_effect=RuntimeError('sensitive-marker'))):
