@@ -30,7 +30,7 @@ class Live(unittest.IsolatedAsyncioTestCase):
         relay = SimpleNamespace(wire=None, window_key='w', private_phase=False,
                                 private_residue=False, dialog_sessions=set(), live_casts={})
         tasks = {tab: (SimpleNamespace(engine=SimpleNamespace(relay=relay, target=tab),
-                                       _private_binding=None, pending=None), (tab,)) for tab in ('a', 'b')}
+                                       _private_binding=None, pending=None, _view_epoch=0), (tab,)) for tab in ('a', 'b')}
         orders, pages = [], []
 
         def send(data):
@@ -47,7 +47,7 @@ class Live(unittest.IsolatedAsyncioTestCase):
                 pages.append(message['tab'])
 
         def sample(cast, *, selected=False):
-            cast.frame = ('frame', ('https://example.org', None, None, None, ['']))
+            cast.frame = ('frame', ('https://example.org', None, None, None, ['']), 0)
             return 'live', 'A' * (256 * 1024 + 1)
 
         channel = SimpleNamespace(readyState='open', send=send)
@@ -72,7 +72,7 @@ class Live(unittest.IsolatedAsyncioTestCase):
         relay = SimpleNamespace(wire=None, window_key='w', private_phase=False,
                                 private_residue=False, dialog_sessions=set())
         task = SimpleNamespace(engine=SimpleNamespace(relay=relay, target='tab'),
-                               _private_binding=None, pending=None)
+                               _private_binding=None, pending=None, _view_epoch=0)
         sent = []
         channel = SimpleNamespace(readyState='open', bufferedAmount=0)
         gallery = Gallery(None, channel)
@@ -85,7 +85,7 @@ class Live(unittest.IsolatedAsyncioTestCase):
                 for seq, visible in enumerate((False, True), 1):
                     event = json.dumps(dict(action='visibility', sequence=seq, visible=visible))
                     asyncio.run_coroutine_threadsafe(gallery.message(event), loop).result(2)
-            cast.frame = ('frame', ('https://example.org', None, None, None, ['']))
+            cast.frame = ('frame', ('https://example.org', None, None, None, ['']), 0)
             return 'live', 'before' if len(captures) == 1 else 'after'
 
         def send(data):
@@ -107,7 +107,7 @@ class Live(unittest.IsolatedAsyncioTestCase):
         relay = SimpleNamespace(wire=object(), window_key='w', private_phase=False,
                                 private_residue=False, dialog_sessions=set())
         task = SimpleNamespace(engine=SimpleNamespace(relay=relay, target='a'),
-                               _private_binding=None, pending=None)
+                               _private_binding=None, pending=None, _view_epoch=0)
         captures, images = [], []
         channel = SimpleNamespace(readyState='open', bufferedAmount=0)
 
@@ -115,7 +115,7 @@ class Live(unittest.IsolatedAsyncioTestCase):
             captures.append(cast)
             if len(captures) == 1:
                 relay.wire = object()  # Same window and target after a quick CDP reconnect.
-            cast.frame = ('frame', ('https://example.org', None, None, None, ['']))
+            cast.frame = ('frame', ('https://example.org', None, None, None, ['']), 0)
             return 'live', 'new' if cast.wire is relay.wire else 'old'
 
         def send(data):
@@ -131,11 +131,40 @@ class Live(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(images, [b'new'])
         self.assertIsNot(captures[0], captures[1])
 
+    async def test_new_agent_action_between_sampling_and_sending_retires_image(self):
+        relay = SimpleNamespace(wire=None, window_key='w', private_phase=False,
+                                private_residue=False, dialog_sessions=set())
+        task = SimpleNamespace(engine=SimpleNamespace(relay=relay, target='a'),
+                               _private_binding=None, pending=None, _view_epoch=0)
+        channel = SimpleNamespace(readyState='open', bufferedAmount=0)
+        images, pages = [], []
+
+        def sample(cast, *, selected=False):
+            epoch = task._view_epoch
+            cast.frame = ('frame', ('https://example.org', None, None, None, ['']), epoch)
+            task._view_epoch = 1
+            return 'live', 'new' if epoch else 'old'
+
+        def send(data):
+            if isinstance(data, bytes):
+                images.append(data)
+                if data == b'new':
+                    channel.readyState = 'closed'
+            elif (msg := json.loads(data))['event'] == 'page':
+                pages.append((msg['status'], msg['origin'], msg['size']))
+
+        channel.send = send
+        with (patch('original_engine.live_telegram.live_tasks', return_value={'w': (task, ('a',))}),
+              patch.object(Cast, 'sample', sample)):
+            await asyncio.wait_for(Gallery(None, channel).run(), 3)
+        self.assertEqual(images, [b'new'])
+        self.assertEqual(pages, [('waiting', '', 0), ('live', 'https://example.org', 3)])
+
     async def test_delayed_image_does_not_outlive_its_selection(self):
         relay = SimpleNamespace(wire=None, window_key='w', private_phase=False,
                                 private_residue=False, dialog_sessions=set())
         task = SimpleNamespace(engine=SimpleNamespace(relay=relay, target='a'),
-                               _private_binding=None, pending=None)
+                               _private_binding=None, pending=None, _view_epoch=0)
         sent = []
         channel = SimpleNamespace(readyState='open', bufferedAmount=0)
         gallery = Gallery(None, channel)
@@ -155,7 +184,7 @@ class Live(unittest.IsolatedAsyncioTestCase):
                 for seq, tab in enumerate(('b', 'a'), 1):
                     event = dict(action='select', sequence=seq, window=gallery.selected[0], tab=tab)
                     asyncio.run_coroutine_threadsafe(gallery.message(json.dumps(event)), loop).result(2)
-            cast.frame = ('frame', ('https://example.org', None, None, None, ['']))
+            cast.frame = ('frame', ('https://example.org', None, None, None, ['']), 0)
             return 'live', 'old' if old else 'new'
 
         channel.send = send

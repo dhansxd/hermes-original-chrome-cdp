@@ -159,8 +159,9 @@ class Gallery:
                     frame = cast.frame
                     if _private(task, cast.relay):
                         status, image = 'private', None
-                    elif cast.wire is not task.engine.relay.wire:
-                        # CDP can reconnect during sample() without changing the tab ID.
+                    elif (cast.wire is not task.engine.relay.wire
+                          or (status == 'live' and (not frame or frame[2] != task._view_epoch))):
+                        # A reconnect or agent action can overtake sample() before send.
                         status, image = 'waiting', None
                     live = status == 'live' and frame is not None
                     if not live:
