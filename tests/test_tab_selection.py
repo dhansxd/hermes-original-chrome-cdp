@@ -613,6 +613,50 @@ class TabSelection(unittest.TestCase):
         self.engine.surface.check.assert_called_once_with('active')
         self.assertEqual(self.engine._fixed_call.call_count, 2)
 
+    def test_popup_closing_during_a_read_leaves_its_opener_inspectable(self):
+        self.task._tabs = {'active', 'own'}
+        relay = self.engine.relay
+        relay.context = 'profile'
+        relay.private_phase = relay.private_residue = False
+        self.engine.surface.check = Mock(side_effect=lambda t: None if t in relay.owned_pages
+                                         else 'native_surface_unverified')
+        del self.engine._fixed_call
+        self.engine.fixed = Mock()
+        self.engine.fixed.process.poll.return_value = None
+
+        def reply(worker, body, timeout):
+            if self.engine.target == 'child':
+                relay.owned_pages.remove('child')
+                relay.children.clear()
+                pages.pop()
+                return b'{"target":"child","state":{}}'
+            return b'{"target":"active","state":{"ready":"complete"}}'
+
+        self.engine._exchange = Mock(side_effect=reply)
+        for action in ('inspect', 'capabilities'):
+            self.engine.target = 'child'
+            self.task._popup_chain = ['child', 'active']
+            relay.children = {'child': 'active'}
+            relay.owned_pages = {'active', 'own', 'child'}
+            pages = [self.current, self.other, dict(type='page', targetId='child', openerId='active',
+                                                   browserContextId='profile')]
+            relay._inventory.return_value = pages
+            with self.assertRaisesRegex(EngineError, '^target_lost$'):
+                self.task.perform(action, target='child')
+            self.assertEqual(self.task.phase, 'active')
+            self.assertEqual(self.engine.target, 'child')
+            result = self.task.perform('inspect', target='active')
+            self.assertEqual(result['target'], 'active')
+            self.assertNotIn('site_result', result)
+
+        # The same loss during a write must still hold the task.
+        self.engine.target = 'child'
+        self.task._popup_chain = ['child', 'active']
+        with self.assertRaisesRegex(EngineError, '^target_lost$'):
+            with self.task.writer():
+                raise EngineError('target_lost')
+        self.assertEqual(self.task.phase, 'unconfirmed')
+
     def test_nested_popups_close_before_inspection_of_the_original_tab(self):
         self.task._tabs = {'active', 'own'}
         relay = self.engine.relay

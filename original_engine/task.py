@@ -282,6 +282,10 @@ class Task:
             # The requested inspection never ran; keep the existing phase unchanged.
             raise
         except EngineError as error:
+            # A popup can close between a read and its reply. Discard that
+            # reply, but keep the same path to its opener as before the read.
+            if current_read and str(error) == 'target_lost' and self._surviving_opener(self._inspection_target):
+                raise
             if str(error) in (
                 'invalid_engine_reply',
                 'outcome_unknown',
