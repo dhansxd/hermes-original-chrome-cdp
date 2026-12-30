@@ -127,17 +127,17 @@ def _menu_focus(chrome, frame):
             if (focused and len(targets) == 1 and not ax.cf.CFEqual(focused, targets[0])
                     and any(ax.cf.CFEqual(focused, w) for w in windows)):
                 previous = focused
-        try:
-            yield
-        finally:
-            if previous:
-                # Never override a focus change, or reopen a closed/minimized window.
-                with suppress(RuntimeError):
-                    minimized = ax.attr(previous, 'AXMinimized')
-                    current = focused_window()
-                    if (minimized is not None and ax.cf.CFEqual(minimized, no)
-                            and current and ax.cf.CFEqual(current, targets[0])):
-                        ax.ax.AXUIElementPerformAction(previous, ax.string('AXRaise'))
+
+        def restore():
+            # Never override a focus change, or reopen a closed/minimized window.
+            with suppress(RuntimeError):
+                minimized = ax.attr(previous, 'AXMinimized')
+                current = focused_window()
+                if (minimized is not None and ax.cf.CFEqual(minimized, no)
+                        and current and ax.cf.CFEqual(current, targets[0])):
+                    ax.ax.AXUIElementPerformAction(previous, ax.string('AXRaise'))
+
+        yield restore if previous else None
 
 
 def operate(identity, engine, intent, active):
@@ -206,14 +206,29 @@ def operate(identity, engine, intent, active):
             command = ('menu', 'click', *scope, '--foreground', '--path', intent.label)
 
         # Chrome's toolbar acts on its displayed tab, not necessarily the CLI's selected tab.
-        state = engine.upstream(None, {'helper': 'js', 'args': ['document.visibilityState']})
-        if state.get('output') != 'visible':
+        def visible_document():
+            check = 'document.visibilityState === "visible" ? performance.timeOrigin : null'
+            return engine.upstream(None, {'helper': 'js', 'args': [check]}).get('output')
+
+        before = visible_document()
+        if type(before) not in (float, int):
             raise EngineError('chrome_tab_not_visible')
-        if binding() != frame or engine.surface.check(target):
-            raise EngineError('chrome_snapshot_changed')
         menu_focus = intent.action == 'menu' and len(inventory['windows']) > 1
-        with engine.dispatch(), _menu_focus(chrome, frame) if menu_focus else nullcontext():
-            result = _run(binary, root, *command, writer=True)
+        with _menu_focus(chrome, frame) if menu_focus else nullcontext() as restore:
+            if binding() != frame or engine.surface.check(target):
+                raise EngineError('chrome_snapshot_changed')
+            with engine.dispatch():
+                result = _run(binary, root, *command, writer=True)
+            # Chrome may still be queuing the menu operation when Peekaboo returns.
+            # Moving focus before an effect is observed can redirect it to another window.
+            if restore and target == engine.target and active():
+                if result.get('effect') == 'confirmed':
+                    restore()
+                else:
+                    with suppress(EngineError):
+                        after = visible_document()
+                        if type(after) in (float, int) and after != before:
+                            restore()
         # Dispatch is not proof of the requested effect. Never retry a click here.
         return {
             'route': 'peekaboo',

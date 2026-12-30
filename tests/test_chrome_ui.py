@@ -37,7 +37,7 @@ class AppControls(unittest.TestCase):
         self.engine.surface.check.return_value = None
         self.engine.upstream.return_value = {
             'status': 'dispatched',
-            'output': 'visible',
+            'output': 1,
         }
         self.router = Router(identity, self.engine)
         self.frame = (100, 90, 850, 700)
@@ -157,7 +157,7 @@ class AppControls(unittest.TestCase):
         self.assertEqual(self.run_cli.call_count, 3)
 
     def test_background_tab_cannot_press_another_tabs_toolbar(self):
-        self.engine.upstream.return_value['output'] = 'hidden'
+        self.engine.upstream.return_value['output'] = None
         with self.assertRaisesRegex(EngineError, 'chrome_tab_not_visible'):
             self.invoke()
         self.engine.relay.wire.call.assert_called_once_with('Browser.getWindowForTarget', {'targetId': 'tab'})
@@ -184,8 +184,11 @@ class AppControls(unittest.TestCase):
 
     def test_menu_returns_temporary_focus_only_if_still_on_task(self):
         self.inventory['windows'].append(dict(self.win, window_id=701, bounds=dict(self.win['bounds'], x=125)))
-        for after, minimized, restore in [('task', False, True), ('other', False, False), ('task', True, False)]:
-            with self.subTest(after=after, minimized=minimized):
+        for after, minimized, document, restore in [
+            ('task', False, 2, True), ('other', False, 2, False),
+            ('task', True, 2, False), ('task', False, 1, False),
+        ]:
+            with self.subTest(after=after, minimized=minimized, document=document):
                 ax = Mock()
                 ax.c.c_void_p.in_dll.side_effect = lambda _, key: key == 'kCFBooleanTrue'
                 ax.cf.CFEqual.side_effect = lambda a, b: a == b
@@ -196,6 +199,7 @@ class AppControls(unittest.TestCase):
                 }[k]
                 ax.string.side_effect = str
                 self.run_cli.side_effect = [self.inventory, {}]
+                self.engine.upstream.side_effect = [{'output': 1}, {'output': document}]
                 with patch.object(ui, '_chrome_ax', return_value=nullcontext((ax, ['task', 'previous']))):
                     self.assertTrue(self.invoke('menu', 'View > Reload')['dispatched'])
                 if restore:
