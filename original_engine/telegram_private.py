@@ -190,7 +190,8 @@ class MiniHandler(_Handler):
         if self.headers.get_all('Host') != [form.host] or self.path not in ('/', '/private'):
             return self._reply(404)
         nonce = secrets.token_urlsafe(24)
-        self._reply(200, MINI_PAGE.replace('NONCE', nonce), nonce)
+        page = MINI_PAGE.replace('NONCE', nonce).replace('__INLINE_LAUNCH__', form.inline)
+        self._reply(200, page, nonce)
 
     def do_POST(self):
         form = self.server.form
@@ -200,7 +201,12 @@ class MiniHandler(_Handler):
         try:
             body = self._input()
             if body['action'] == 'describe' and isinstance(body.get('value'), str):
-                return self._reply(200, json.dumps(form.launches.claim(access, button=body['value'])))
+                button = body['value']
+                if button == 'inline':
+                    return self._reply(403)
+                if button == form.inline:
+                    button = 'inline'
+                return self._reply(200, json.dumps(form.launches.claim(access, button=button)))
             request = form.launches.request(access)
             if request is None:
                 return self._reply(403)
@@ -316,6 +322,9 @@ class HttpsApp:
 
 class MiniApp(HttpsApp):
     def __init__(self, settings):
+        # A waiting WebView from before a restart must not claim a new task
+        # at the same origin. This identifies the page generation, not the owner.
+        self.inline = 'inline.' + secrets.token_urlsafe(12)
         self.launches = Launches(settings['bot_id'])
         super().__init__(settings, MiniHandler)
 

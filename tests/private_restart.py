@@ -7,10 +7,12 @@ import http.client
 import json
 import multiprocessing
 import os
+import re
 import secrets
 import socket
 import ssl
 import time
+from contextlib import closing
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
@@ -24,7 +26,7 @@ from original_engine.telegram_private import MiniApp, verify
 def _worker(pipe, config, public):
     with patch(
         'original_engine.telegram_private.verify',
-        side_effect=lambda s, b, n: verify(s, b, n, public_key=public),
+        side_effect=lambda s, b, n, **kw: verify(s, b, n, public_key=public, **kw),
     ):
         server = MiniApp(config)
         target = Destination(
@@ -98,15 +100,20 @@ def run():
                     auth.now = int(time.time())
                     marker = secrets.token_urlsafe(26)
                     markers.append(marker)
-                    for raw, session in old:
+                    with closing(http.client.HTTPSConnection('127.0.0.1', port, context=tls, timeout=4)) as conn:
+                        conn.request('GET', '/private')
+                        page = conn.getresponse().read().decode()
+                    button = re.search(r"render\(raw,'([^']+)'\)", page)[1]
+                    for raw, prior_button, session in old:
                         assert post(raw, 'describe')[0] == 403
+                        assert post(raw, 'describe', prior_button)[0] == 403
                         if session:
                             assert post(session, 'use', marker)[0] == 403
                     assert not pipe.poll(0.1)
-                    launch = auth.launch()
+                    launch = auth.launch(inline=True, query_id=point)
                     session = None
                     if point != 'before_claim':
-                        status, data = post(launch, 'describe')
+                        status, data = post(launch, 'describe', button)
                         assert status == 200
                         session = json.loads(data)['access']
                     if point == 'after_delivery':
@@ -116,7 +123,7 @@ def run():
                     if point == 'clean':
                         assert post(session, 'cancel') == (200, 'cancelled')
                     assert not pipe.poll(0.1)
-                    old.append((launch, session))
+                    old.append((launch, button, session))
                     if point == 'clean':
                         pipe.send('stop')
                     else:

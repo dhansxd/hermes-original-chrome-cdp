@@ -559,7 +559,7 @@ function openMini(){
  }catch{}
  retire();
  document.querySelector('main').replaceWith(pristine.cloneNode(true));
- render(raw,'inline');
+ render(raw,'__INLINE_LAUNCH__');
 }
 // Retire even on an empty launch. Ignore queued changes superseded by a
 // newer navigation; never retire a fresh grant for an earlier event.
