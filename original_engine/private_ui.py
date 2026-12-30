@@ -204,6 +204,8 @@ section{margin-top:16px}
  if(d.choices&&!departed){
    scope.textContent='Pilih permintaan privat.';
    const list=document.createElement('section');
+   visibility=()=>{disarm();list.hidden=hidden()};
+   visibility();
    details.after(list);
    for(const item of d.choices){
      const choice=document.createElement('button');
