@@ -141,7 +141,8 @@ class Gallery:
                     if tab not in tabs:
                         tab = tabs[0]
                     cast = self.casts.get(key)
-                    if not cast or cast.task is not task or cast.target != tab:
+                    if (not cast or cast.task is not task or cast.target != tab
+                            or cast.wire is not task.engine.relay.wire):
                         if cast:
                             await asyncio.to_thread(cast.stop)
                         self.casts[key] = cast = Cast(task, tab)
@@ -158,6 +159,9 @@ class Gallery:
                     frame = cast.frame
                     if _private(task, cast.relay):
                         status, image = 'private', None
+                    elif cast.wire is not task.engine.relay.wire:
+                        # CDP can reconnect during sample() without changing the tab ID.
+                        status, image = 'waiting', None
                     live = status == 'live' and frame is not None
                     if not live:
                         image = None

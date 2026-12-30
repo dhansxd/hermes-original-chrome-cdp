@@ -103,6 +103,34 @@ class Live(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(sent, [2, b'after'])
         self.assertIsNot(captures[0], captures[1])
 
+    async def test_reconnected_task_replaces_capture_without_replaying_old_frame(self):
+        relay = SimpleNamespace(wire=object(), window_key='w', private_phase=False,
+                                private_residue=False, dialog_sessions=set())
+        task = SimpleNamespace(engine=SimpleNamespace(relay=relay, target='a'),
+                               _private_binding=None, pending=None)
+        captures, images = [], []
+        channel = SimpleNamespace(readyState='open', bufferedAmount=0)
+
+        def sample(cast, *, selected=False):
+            captures.append(cast)
+            if len(captures) == 1:
+                relay.wire = object()  # Same window and target after a quick CDP reconnect.
+            cast.frame = ('frame', ('https://example.org', None, None, None, ['']))
+            return 'live', 'new' if cast.wire is relay.wire else 'old'
+
+        def send(data):
+            if isinstance(data, bytes):
+                images.append(data)
+            if len(captures) == 2:
+                channel.readyState = 'closed'
+
+        channel.send = send
+        with (patch('original_engine.live_telegram.live_tasks', return_value={'w': (task, ('a',))}),
+              patch.object(Cast, 'sample', sample)):
+            await asyncio.wait_for(Gallery(None, channel).run(), 3)
+        self.assertEqual(images, [b'new'])
+        self.assertIsNot(captures[0], captures[1])
+
     async def test_delayed_image_does_not_outlive_its_selection(self):
         relay = SimpleNamespace(wire=None, window_key='w', private_phase=False,
                                 private_residue=False, dialog_sessions=set())
