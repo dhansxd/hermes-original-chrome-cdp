@@ -47,8 +47,9 @@ nav button{color:var(--accent);font-weight:600;padding:7px}
 (()=>{
 'use strict';
 const $=id=>document.getElementById(id), status=$('status'), page=$('page'), tabs=$('tabs');
-let peer, channel, seq=0, active=null, next=0, start=null, incoming=null, last=0, hidden=false;
+let peer, channel, seq=0, active=null, start=null, incoming=null, last=0, hidden=false;
 let awaitingView=-1;
+const windowNumbers=new Map();
 const rows=new Map(), states={opening:'Menghubungkan…',live:'Langsung',private:'Tampilan privat',
  waiting:'Gambar terhenti',closed:'Jendela ditutup'};
 function theme(params){
@@ -89,7 +90,8 @@ function select(key,tab){
  paint(row);
 }
 function make(key){
- const no=++next,tile=document.createElement('button'),rail=document.createElement('button');
+ if(!windowNumbers.has(key))windowNumbers.set(key,windowNumbers.size+1);
+ const no=windowNumbers.get(key),tile=document.createElement('button'),rail=document.createElement('button');
  tile.className='tile';
  tile.innerHTML='<span class="picture"><span></span><img hidden alt=""></span><span class="caption"><b></b><small></small></span>';
  const thumb=tile.querySelector('img'),mini=document.createElement('img');
