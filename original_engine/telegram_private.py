@@ -228,6 +228,10 @@ class TelegramButtons:
         self.binding = (application, asyncio.get_running_loop())
 
     def deliver(self, app, request, text, start):
+        return self.web_app(app.launches.bot_id, app.bot, request.destination.owner, text,
+                            wording(request.destination)['title'], app.origin + '/private')
+
+    def web_app(self, bot_id, username, owner, text, title, url):
         from telegram import InlineKeyboardButton, InlineKeyboardMarkup, WebAppInfo
 
         if not self.binding:
@@ -236,14 +240,14 @@ class TelegramButtons:
         bot = application.bot
         if (
             not application.running or not loop.is_running()
-            or str(bot.id) != app.launches.bot_id or bot.username.lower() != app.bot.lower()
+            or str(bot.id) != bot_id or bot.username.lower() != username.lower()
         ):
             return False
-        button = InlineKeyboardButton(wording(request.destination)['title'], web_app=WebAppInfo(app.origin + '/private'))
+        button = InlineKeyboardButton(title, web_app=WebAppInfo(url))
         receipt = self.post(text)
         if not receipt.ok or not receipt.message_id:
             return False
-        chat, message = int(request.destination.owner), int(receipt.message_id)
+        chat, message = int(owner), int(receipt.message_id)
 
         def replace(markup):
             if not application.running or not loop.is_running():
@@ -258,11 +262,11 @@ class TelegramButtons:
         return lambda: replace(None)
 
 
-class MiniApp:
-    """HTTPS for the credential form, terminated here or by a configured local proxy."""
+class HttpsApp:
+    """Each Telegram app has its own origin, listener and handler."""
 
-    def __init__(self, settings):
-        self.launches = Launches(settings['bot_id'])
+    def __init__(self, settings, handler):
+        self.bot_id = str(settings['bot_id'])
         self.origin = settings['origin']
         parsed = urlsplit(self.origin)
         self.host = parsed.netloc
@@ -277,7 +281,7 @@ class MiniApp:
             or parsed.username is not None
             or self.origin != 'https://' + self.host
             or not re.fullmatch('[a-zA-Z0-9_]{5,32}', self.bot)
-            or not re.fullmatch('[1-9][0-9]{3,18}', self.launches.bot_id)
+            or not re.fullmatch('[1-9][0-9]{3,18}', self.bot_id)
         ):
             raise ValueError('invalid_private_endpoint')
         port = settings.get('listen_port', parsed.port or 443)
@@ -289,7 +293,7 @@ class MiniApp:
             # signed launch are verified exactly as for direct HTTPS.
             if not bind.is_loopback:
                 raise ValueError('invalid_private_endpoint')
-            self._server = _PrivateHTTPServer((str(bind), port), MiniHandler)
+            self._server = _PrivateHTTPServer((str(bind), port), handler)
         else:
             cert = Path(settings['certificate'])
             key = Path(settings['private_key'])
@@ -298,11 +302,22 @@ class MiniApp:
             tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
             tls.minimum_version = ssl.TLSVersion.TLSv1_2
             tls.load_cert_chain(cert, key, password=lambda: '')
-            self._server = _Server((str(bind), port), MiniHandler)
+            self._server = _Server((str(bind), port), handler)
             self._server.tls = tls
         self._server.form = self
         self._thread = threading.Thread(target=self._server.serve_forever, args=(0.1,), daemon=True)
         self._thread.start()
+
+    def close(self):
+        self._server.shutdown()
+        self._server.server_close()
+        self._thread.join()
+
+
+class MiniApp(HttpsApp):
+    def __init__(self, settings):
+        self.launches = Launches(settings['bot_id'])
+        super().__init__(settings, MiniHandler)
 
     def announce(self, request, post):
         try:
@@ -340,6 +355,4 @@ class MiniApp:
 
     def close(self):
         self.launches.close()
-        self._server.shutdown()
-        self._server.server_close()
-        self._thread.join()
+        super().close()

@@ -46,6 +46,10 @@ config_schema:
     type: dict
     default: {}
     description: Optional owner DM and private HTTPS Mini App settings. Disabled unless configured.
+  live_telegram:
+    type: dict
+    default: {}
+    description: Optional Telegram Live Browser HTTPS and WebRTC settings. Separate from credential forms.
   default_device:
     type: str
     default: local

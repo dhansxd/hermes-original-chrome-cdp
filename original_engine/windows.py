@@ -277,6 +277,24 @@ class Windows:
                 raise RuntimeError('Chrome window lease changed.')
             row['operation'] = operation
 
+    def live_tabs(self, relay):
+        """Do not claim, renew, wake up or clean up a window to observe it."""
+        from contextlib import closing
+
+        if not relay.window_key or relay.manual_window or relay.closed or relay.disconnected:
+            return ()
+        name, writer = relay.window_key
+        path = self.root / 'windows.db'
+        with closing(sqlite3.connect(path.as_uri() + '?mode=ro', uri=True, timeout=1)) as db:
+            result = db.execute('SELECT data FROM windows WHERE id=?', (name,)).fetchone()
+        row = json.loads(result[0]) if result else None
+        if (not row or row['manual'] or not writer or row['writer'] != writer
+                or row['window'] != relay.main_window or row['context'] != relay.context):
+            return ()
+        with relay.lock:
+            tabs = relay.owned_pages.difference(relay.borrowed_pages, row.get('borrowed', ()))
+        return tuple(t for t in row['tabs'] if t in tabs)
+
     def retained(self, relay, *, public_checkpoint=False):
         # The timer holds the same transaction through physical closure. CDP
         # destruction events can still be queued on the owner's connection.

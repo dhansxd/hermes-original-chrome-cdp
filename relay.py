@@ -227,6 +227,7 @@ class ChromeSession:
         self.cleanup_complete = False
         self.cleanup_file = None
         self.clients = {}
+        self.live_casts = {}
         self.accepted_client = False
         self.private_phase = False
         self.private_residue = False
@@ -642,6 +643,12 @@ class ChromeSession:
         info = params.get('targetInfo', {})
         target = info.get('targetId') or params.get('targetId')
         with self.lock:
+            # A viewer has its own flattened session. Never forward its
+            # JPEGs to a Browser Use client or wait for a reply on this reader.
+            cast = getattr(self, 'live_casts', {}).get(sid)
+            if cast is not None:
+                cast.event(method, params)
+                return
             if self.ledger and method == 'Page.windowOpen':
                 parent = next((tabs[sid] for tabs in self.clients.values() if sid in tabs), None)
                 if parent in self.owned_pages:

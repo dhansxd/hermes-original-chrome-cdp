@@ -435,7 +435,7 @@ class ChromeProvider(BrowserProvider):
             kwargs['config'] = config
             if tool_name == TOOL and (error := admission_error(args, self)):
                 return {'action': 'block', 'message': error}
-            if tool_name == TOOL and args['action'] == 'credential':
+            if tool_name == TOOL and args['action'] in ('credential', 'live_browser'):
                 return None
         if tool_name == PROFILE_TOOL and args.get('action') in WINDOW_ACTIONS + INDEPENDENT_WINDOWS:
             if args['action'] == 'auth_prompt':

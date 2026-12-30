@@ -93,6 +93,7 @@ PROMPT = (
     'Gunakan keychain untuk Keychain lokal bila dipilih. Jika tujuan, sumber atau label ambigu, tanyakan. '
     'Untuk memakai item tersimpan yang dipilih, isi private_input dengan source=stored, provider, kind dan label yang sama. '
     'Untuk isian manual jangan pakai source=stored. '
+    'Jika diminta melihat jendela agent di Telegram, gunakan action=live_browser. Ini bukan isian kredensial. '
     'Untuk hasil baru situs yang diminta gunakan private_result dengan akun, proyek, dan event tetap. '
     'Pilih view untuk tampilan privat saja atau save ke provider dan label yang diminta. Jangan ulang pembuatan. '
     'Untuk memicu tombol "Sign in with a passkey" gunakan action=passkey_prompt dengan target tab asal sekali. '
@@ -121,6 +122,7 @@ SCHEMA = {
                     'act',
                     'catalog',
                     'credential',
+                    'live_browser',
                     'private_result',
                     'private_input',
                     'wait_for',
@@ -659,12 +661,15 @@ def register_independent(ctx, provider, *, mode=None):
         try:
             if error := admission_error(args, provider):
                 raise EngineError(error)
-            if args['action'] == 'credential':
+            if args['action'] in ('credential', 'live_browser'):
                 from gateway.session_context import get_session_env
 
                 if (not task_id or not session_id or provider.unloading
                         or get_session_env('HERMES_SESSION_ID', '') != session_id):
                     raise EngineError('task_not_admitted')
+                if args['action'] == 'live_browser':
+                    return json.dumps(channels.live(provider, ctx.get_config('live_telegram'),
+                                                    **channel_context(get_session_env, session_id)))
                 return json.dumps(channels.exchange(
                     args['credential'], task_id, get_session_env('HERMES_SESSION_KEY', '') or session_id,
                     **channel_context(get_session_env, session_id),

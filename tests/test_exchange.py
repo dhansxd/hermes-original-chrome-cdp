@@ -233,6 +233,8 @@ class Exchange(unittest.TestCase):
         args = dict(action='credential', credential=spec)
         config = {'browser':{'cloud_provider': NAME}}
         self.assertIsNone(provider.prepare_call(TOOL,args,'t','s',config=config))
+        self.assertIsNone(provider.prepare_call(TOOL,dict(action='live_browser'),'t','s',config=config))
+        self.assertIsNotNone(action_error(dict(action='live_browser',target='manual')))
         self.assertIsNotNone(action_error(dict(action='monitor')))
         self.assertIsNotNone(action_error(dict(args, value=self.marker)))
         def present(request):

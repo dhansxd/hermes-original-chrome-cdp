@@ -83,8 +83,11 @@ def private_page(task, *, destination=None, recheck=False, leave=False):
             if relay.private_phase or relay.dialog_sessions or relay.closed:
                 raise EngineError('private_unavailable')
             relay.private_phase = True
+            casts = list(getattr(relay, 'live_casts', {}).values())
         sid = None
         try:
+            for cast in casts:
+                cast.stop()
             old.close()
             deadline = time.monotonic() + 2
             while relay.clients and time.monotonic() < deadline:

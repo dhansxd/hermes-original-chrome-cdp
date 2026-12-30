@@ -23,6 +23,17 @@ class WindowState(unittest.TestCase):
         self.owner = ('owner', 'session', 'chat')
         self.book.claim(self.relay, 'first', self.owner, 'reading')
 
+    def test_live_tabs_exclude_borrowed_and_manual_tabs_and_lost_leases(self):
+        self.relay.manual_window = False
+        self.relay.borrowed_pages = {'manual'}
+        self.relay.owned_pages.add('manual')
+        self.assertEqual(self.book.live_tabs(self.relay), ('agent',))
+        self.relay.manual_window = True
+        self.assertEqual(self.book.live_tabs(self.relay), ())
+        self.relay.manual_window = False
+        self.relay.window_key = ('first', 'other')
+        self.assertEqual(self.book.live_tabs(self.relay), ())
+
     def test_resume_only_same_interrupted_conversation_after_owner_exit(self):
         self.book.checkpoint(self.relay, progress='inspect')
         self.book.mark(self.relay, 'pending')
