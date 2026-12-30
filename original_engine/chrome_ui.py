@@ -132,10 +132,12 @@ def operate(identity, engine, intent, active):
         inventory = _run(binary, root, 'window', 'list', *owner)
         window_id = _window(inventory, pid, frame)
         scope = (*owner, '--window-id', str(window_id))
-        snapshot = _run(binary, root, 'see', *scope, '--tree', '--no-screenshot', '--fresh')
-        if not snapshot.get('snapshot_reusable') or not snapshot.get('snapshot_id') or binding() != frame:
-            raise EngineError('chrome_snapshot_changed')
-        buttons = list(_buttons(snapshot, _toolbar(chrome, frame)))
+        # Menu commands resolve their path directly; only toolbar controls need a snapshot.
+        if intent.action != 'menu':
+            snapshot = _run(binary, root, 'see', *scope, '--tree', '--no-screenshot', '--fresh')
+            if not snapshot.get('snapshot_reusable') or not snapshot.get('snapshot_id') or binding() != frame:
+                raise EngineError('chrome_snapshot_changed')
+            buttons = list(_buttons(snapshot, _toolbar(chrome, frame)))
         if intent.action == 'read_controls':
             # The window AX tree can omit the application's menu bar.
             menu = _run(binary, root, 'menu', 'list', *scope)

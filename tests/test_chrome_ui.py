@@ -166,12 +166,21 @@ class AppControls(unittest.TestCase):
     def test_unknown_effect_never_retries(self):
         self.run_cli.side_effect = [
             self.inventory,
-            self.snapshot,
             EngineError('outcome_unknown'),
         ]
         with self.assertRaisesRegex(EngineError, 'outcome_unknown'):
             self.invoke('menu', 'View > Reload')
-        self.assertEqual(self.run_cli.call_count, 3)
+        self.assertEqual(self.run_cli.call_count, 2)
+        self.assertEqual(
+            self.run_cli.call_args.args[2:],
+            ('menu', 'click', '--pid', '89', '--window-id', '700', '--foreground', '--path', 'View > Reload'),
+        )
+
+    def test_menu_rechecks_window_without_scanning_toolbar(self):
+        self.frame_read.side_effect = [(144, self.frame), (144, (0, 0, 1000, 900))]
+        with self.assertRaisesRegex(EngineError, 'chrome_snapshot_changed'):
+            self.invoke('menu', 'View > Reload')
+        self.assertEqual(self.run_cli.call_count, 1)
 
     def test_no_mixed_page_command_or_external_window_selector(self):
         for other in (
