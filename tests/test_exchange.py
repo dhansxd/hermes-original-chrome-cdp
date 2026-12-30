@@ -58,6 +58,34 @@ class Exchange(unittest.TestCase):
         return ItemRequest(self.stores, owner, 'task', dict(self.spec, operation=op, **kwargs),
                            clock=lambda: self.now)
 
+    def test_explicit_stored_item_goes_to_the_bound_field_once_without_a_ui(self):
+        from contextlib import nullcontext
+        from threading import RLock
+        from original_engine.task import Identity, Task
+
+        self.assertEqual(self.request('save').receive('42', 'save', self.marker), 'saved')
+        channels = Channels(lambda: None, Mock(), workspace=self.root)
+        channels.stores = self.stores
+        spec = dict(self.spec, source='stored', origin='https://example.org', field='Value', purpose='document')
+        relay = Mock(lock=RLock(), private_observer='sid', private_phase=True, clients=set(),
+                     closed=False, disconnected=False, owned_pages={'tab'}, dialog_sessions=set())
+        task = Task(Identity(self.root, 'chat', 'job', 'local', 'Default'), sys.executable, relay)
+        task.engine.target = 'tab'
+        task.guard = Mock()
+        relay.wire.call.side_effect = [
+            dict(frameTree=dict(frame=dict(id='tab', loaderId='doc'))),
+            dict(executionContextId=1), dict(result=dict(objectId='field')),
+            *[dict(result=dict(value=True))] * 3,
+        ]
+        with patch('original_engine.private_session.private_page', return_value=nullcontext((relay, 'sid', 'tab'))):
+            result = channels.run(task, spec, platform='telegram', actor='42', chat_id='42', chat_type='dm')
+        self.assertEqual((result['status'], result['storage']), ('filled', 'used'))
+        self.assertNotIn(self.marker, json.dumps(result))
+        self.assertTrue(relay.private_residue)
+        self.assertEqual(sum(self.marker in str(call) for call in relay.wire.call.call_args_list), 1)
+        self.assertIsNone(channels._app)
+        channels.post.assert_not_called()
+
     def test_one_item_cross_channel_fresh_owner_no_site(self):
         a = self.request('save')
         self.assertNotIn('origin', a.describe())

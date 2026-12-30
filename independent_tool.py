@@ -90,7 +90,8 @@ PROMPT = (
     'Kolom terisi belum berarti berhasil masuk. Jangan masukkan nilai privat ke dalam argumen alat. '
     'Tanpa situs gunakan action=credential dengan credential.operation, provider, kind, label. '
     'Gunakan keychain untuk Keychain lokal bila dipilih. Jika tujuan, sumber atau label ambigu, tanyakan. '
-    'Untuk memakai item tersebut di situs sebutkan provider, kind, label yang sama pada private_input. '
+    'Untuk memakai item tersimpan yang dipilih, isi private_input dengan source=stored, provider, kind dan label yang sama. '
+    'Untuk isian manual jangan pakai source=stored. '
     'Untuk hasil baru situs yang diminta gunakan private_result dengan akun, proyek, dan event tetap. '
     'Pilih view untuk tampilan privat saja atau save ke provider dan label yang diminta. Jangan ulang pembuatan. '
     'Untuk memicu tombol "Sign in with a passkey" gunakan action=passkey_prompt dengan target tab asal sekali. '
@@ -175,6 +176,8 @@ SCHEMA = {
                 'type': 'object',
                 'description': 'Public destination metadata only. Never put a secret value here.',
                 'properties': {
+                    'source': {'type': 'string', 'enum': ['stored'],
+                               'description': 'Use the selected stored item directly on the requested field. Omit for manual input.'},
                     'manager': {
                         'type': 'string',
                         'enum': ['google_save', 'google_update'],

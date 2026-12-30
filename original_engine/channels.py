@@ -88,13 +88,15 @@ class Channels:
                 self._app.close()
                 self._app = None
 
-    def principal(self, *, platform, actor, chat_id, chat_type):
+    def principal(self, *, platform, actor, chat_id, chat_type, direct=False):
         """Owner namespace comes from the host's channel, not a site request."""
         if self.closed:
             raise EngineError('channel_offline')
         if platform == 'telegram':
             config = self.settings()
-            if not config or not isinstance(config, dict):
+            if direct and config is None:
+                config = {}
+            if not isinstance(config, dict) or (not direct and not config):
                 raise EngineError('channel_offline')
             if (
                 not actor or not actor.isdecimal()
@@ -106,6 +108,8 @@ class Channels:
             return actor, config
         if platform in ('cli', 'tui', 'desktop'):
             return 'local:' + str(os.getuid()), None
+        if direct and platform and actor and chat_type in ('dm', 'private'):
+            return platform + ':' + actor, None
         raise EngineError('unsupported_channel')
 
     def _telegram(self, config):
@@ -174,7 +178,11 @@ class Channels:
             raise EngineError('channel_offline')
         if observe:
             return wait_for(task, spec)
-        owner, config = self.principal(platform=platform, actor=actor, chat_id=chat_id, chat_type=chat_type)
+        direct = isinstance(spec, dict) and spec.get('source') == 'stored'
+        owner, config = self.principal(platform=platform, actor=actor, chat_id=chat_id,
+                                       chat_type=chat_type, direct=direct)
+        if direct:
+            return prompt(task, owner, spec, None, proof=proof, stores=self.stores)
         if platform == 'telegram':
             app = self._telegram(config)
             return prompt(task, owner, spec, lambda r: app.present(r, self.post), proof=proof, stores=self.stores)

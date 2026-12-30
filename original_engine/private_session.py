@@ -299,14 +299,16 @@ def prompt(task, owner, spec, present, *, vault=None, stores=None, proof=None, a
         spec = dict(spec, account=proof['account'])
     if (
         not isinstance(spec, dict)
-        or set(spec) - {'origin', 'kind', 'purpose', 'field', 'confirmation', 'label', 'account', 'project', 'manager', 'provider'}
+        or set(spec) - {'origin', 'kind', 'purpose', 'field', 'confirmation', 'label', 'account', 'project', 'manager', 'provider', 'source'}
         or not all(isinstance(s, str) and 0 < len(s) <= 160 and s.isprintable() for s in spec.values())
         or not {'origin', 'kind', 'purpose', 'field'} <= spec.keys()
         or not all(v.strip() for v in spec.values())
         or ('provider' in spec and 'label' not in spec)
+        or ('source' in spec and (spec['source'] != 'stored' or 'label' not in spec))
         or ('confirmation' in spec and (spec['purpose'] != 'signup' or spec['field'] == spec['confirmation']))
         or ('project' in spec and (spec['purpose'] != 'settings' or 'account' not in spec))
-        or (spec['kind'] == 'otp' and 'label' in spec)
+        or (spec['kind'] == 'otp' and 'label' in spec and not (
+            spec.get('source') == 'stored' and 'provider' in spec))
     ):
         raise EngineError('invalid_private_request')
     manager = spec.get('manager')
@@ -385,6 +387,8 @@ def prompt(task, owner, spec, present, *, vault=None, stores=None, proof=None, a
                 ref = vault.reference(d, task.identity.device, label)
             if vault.workspace != task.identity.workspace.resolve():
                 raise EngineError('invalid_storage_scope')
+            if spec.get('source') == 'stored' and not allow_stored:
+                raise EngineError('provider_operation_unavailable')
 
         def bound():
             with task._state:
@@ -494,7 +498,9 @@ def prompt(task, owner, spec, present, *, vault=None, stores=None, proof=None, a
         returned = False
         retryable = False
         try:
-            channel_status = present(request)
+            # Same one-use destination, expiry and delivery checks, without opening a form.
+            channel_status = (request.receive(owner, 'stored') if spec.get('source') == 'stored'
+                              else present(request))
             returned = True
             if request.status == 'waiting':
                 request.receive(owner, 'cancel')
