@@ -235,6 +235,45 @@ class Exchange(unittest.TestCase):
         self.assertEqual(display.receive('42', 'expire'), 'expired')
         self.assertEqual(display.receive('42', 'done'), 'inactive')
 
+    def test_cancel_or_expiry_ends_a_pending_read_before_the_provider_replies(self):
+        self.assertEqual(self.request('save').receive('42', 'save', self.marker), 'saved')
+        read = self.source.perform
+        for event, reason in (('cancel', 'cancelled'), ('expire', 'expired'), ('timeout', 'expired')):
+            for op in ('view', 'copy'):
+                with self.subTest(event=event, op=op):
+                    req = (self.request('view') if op == 'view' else
+                           self.request('copy', provider='other', source_provider='source', source_label='catatan'))
+                    observed = []
+
+                    def delayed(*args, **kwargs):
+                        if event == 'timeout':
+                            self.now = req.deadline
+                        else:
+                            req.receive('42', event)
+                        observed.append((req.status, req.done.is_set()))
+                        return read(*args, **kwargs)
+
+                    display = Mock(return_value=True)
+                    with patch.object(self.source, 'perform', delayed):
+                        result = req.reveal('42', display) if op == 'view' else req.receive('42', 'copy')
+                    self.assertEqual(observed, [(reason, True)])
+                    self.assertEqual((result, req.status), (reason, reason))
+                    display.assert_not_called()
+                    self.assertFalse(self.other.values)
+
+    def test_stop_does_not_hide_a_write_already_sent_to_the_provider(self):
+        req = self.request('save')
+        save = self.source.perform
+
+        def writing(*args, **kwargs):
+            req.receive('42', 'cancel')
+            self.now = req.deadline
+            return save(*args, **kwargs)
+
+        with patch.object(self.source, 'perform', writing):
+            self.assertEqual(req.receive('42', 'save', self.marker), 'saved')
+        self.assertEqual((req.status, len(self.source.values)), ('saved', 1))
+
     def test_timeout_stop_and_failure_return_only_status(self):
         a = self.request('save')
         self.now += 301

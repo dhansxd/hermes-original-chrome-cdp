@@ -121,6 +121,7 @@ class ItemRequest:
         self.lock = threading.RLock()
         self._status = 'waiting'
         self.cancelled = False
+        self._dispatched = False
 
     def summary(self):
         d = self.destination
@@ -134,15 +135,22 @@ class ItemRequest:
                     remaining_ms=max(0, int((self.deadline - self.clock()) * 1000)))
 
     def _finish(self, result):
+        if self.done.is_set():
+            return self._status
         self._site_value = None
         self._status = result
         self.done.set()
         return result
 
+    def _cancellable(self):
+        # A provider can still be reading the source. Only a write or display
+        # already dispatched must wait for its actual outcome.
+        return self._status in ('waiting', 'showing') or (self._status == 'processing' and not self._dispatched)
+
     @property
     def status(self):
         with self.lock:
-            if self._status in ('waiting', 'showing') and self.clock() >= self.deadline:
+            if self._cancellable() and self.clock() >= self.deadline:
                 self._finish('expired')
             return self._status
 
@@ -152,7 +160,10 @@ class ItemRequest:
 
     def _admit(self):
         with self.lock:
-            return self._status == 'processing' and not self.cancelled and self.clock() < self.deadline
+            if self.status != 'processing' or self.cancelled:
+                return False
+            self._dispatched = True
+            return True
 
     def _start(self, owner, operation):
         with self.lock:
@@ -163,6 +174,7 @@ class ItemRequest:
 
     def reveal(self, owner, display):
         """Only an authenticated presenter can provide this sink, never a tool result."""
+        site_value = self._site_value
         if not self._start(owner, 'view'):
             return 'inactive'
         shown = False
@@ -174,9 +186,9 @@ class ItemRequest:
             shown = display(value) is True
             return shown
 
-        if self._site_value is not None:
+        if site_value is not None:
             try:
-                result = 'used' if self._site_value(present) else 'unconfirmed'
+                result = 'used' if site_value(present) else 'unconfirmed'
             except Exception:
                 result = 'unconfirmed'
             finally:
@@ -184,7 +196,7 @@ class ItemRequest:
         else:
             result = self.store.apply(self.ref, present)
         with self.lock:
-            if result == 'used' and shown and self._admit():
+            if result == 'used' and shown and not self.cancelled and self.clock() < self.deadline:
                 self._status = 'showing'
                 return self._status
             return self._finish('unconfirmed' if shown else result)
@@ -199,7 +211,7 @@ class ItemRequest:
             if action in ('cancel', 'expire'):
                 self.cancelled = True
                 reason = 'expired' if action == 'expire' else 'cancelled'
-                return self._finish(reason) if state in ('waiting', 'showing') else state
+                return self._finish(reason) if self._cancellable() else state
             if state == 'showing' and action == 'done':
                 return self._finish('viewed')
             if action not in ('save', 'copy', 'update', 'delete') or not self._start(owner, action):
