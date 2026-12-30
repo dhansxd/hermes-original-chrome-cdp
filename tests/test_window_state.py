@@ -355,6 +355,19 @@ class WindowState(unittest.TestCase):
         self.assertEqual([row['state'] for row in result], ['parked'])
         self.wire.close.assert_called_once()
 
+    def test_isolated_worker_uses_gateway_packages_without_inheriting_pythonpath(self):
+        import subprocess
+        from original_engine.window_wire import worker_args
+
+        with tempfile.TemporaryDirectory() as folder:
+            script = Path(folder) / 'worker.py'
+            script.write_text('import psutil, sys, websockets.sync.client\n'
+                              'assert sys.flags.isolated and sys.argv[1:] == ["cdp"]\n'
+                              'assert "/unrelated" not in sys.path\n')
+            command = worker_args(script, 'cdp')
+            command.insert(1, '-S')  # no site-packages on the isolated interpreter
+            subprocess.run(command, env={'PYTHONPATH': '/unrelated'}, check=True)
+
     def test_local_window_wire_can_queue_a_query_in_both_directions(self):
         import json
         import socket

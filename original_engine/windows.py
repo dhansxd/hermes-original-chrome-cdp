@@ -745,8 +745,8 @@ class Windows:
                 # A timed window can outlive a CLI turn or a gateway restart.
                 # The child rechecks the current deadline under the same lock.
                 subprocess.Popen(
-                    [sys.executable, '-I', '-B', str(Path(__file__).resolve()), str(self.root),
-                     str(data), name, str(row['window']), json.dumps(row['chrome'])],
+                    window_wire.worker_args(__file__, str(self.root), str(data), name,
+                                            str(row['window']), json.dumps(row['chrome'])),
                     start_new_session=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                     stderr=subprocess.DEVNULL, close_fds=True,
                 )

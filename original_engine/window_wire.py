@@ -62,10 +62,22 @@ def join_existing(channel):
             return None
 
 
+def worker_args(script, *args):
+    # Hermes Main can load its venv through PYTHONPATH. Keep -I and pass only
+    # the package roots used by the transport and process identity checks.
+    import psutil
+    import websockets
+
+    roots = list(dict.fromkeys(str(Path(m.__file__).resolve().parents[1]) for m in (websockets, psutil)))
+    boot = ('import json,runpy,sys; sys.path.extend(json.loads(sys.argv.pop(1))); '
+            'runpy.run_path(sys.argv.pop(1), run_name="__main__")')
+    return [sys.executable, '-I', '-B', '-c', boot, json.dumps(roots), str(Path(script).resolve()), *args]
+
+
 def start(root, data, identity):
     """Called under the relay's consent_guard, through handshake completion."""
     child = subprocess.Popen(
-        [sys.executable, '-I', '-B', str(Path(__file__).resolve())],
+        worker_args(__file__),
         stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
         close_fds=True, start_new_session=True, text=True,
         env={k: os.environ[k] for k in ('HOME', 'LANG', 'LC_ALL', 'TMPDIR', 'PATH') if k in os.environ},
@@ -187,7 +199,7 @@ def supervise(root, data, identity, channel):
                     return
                 Path(channel).unlink(missing_ok=True)
             child = subprocess.Popen(
-                [sys.executable, '-I', '-B', __file__, channel],
+                worker_args(__file__, channel),
                 stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
             )
             with child.stdin, child.stdout:
