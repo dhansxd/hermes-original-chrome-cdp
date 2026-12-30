@@ -226,6 +226,16 @@ class NamedControlsTests(unittest.TestCase):
         self.assertNotIn(target, expression)
         self.assertNotIn('a.latest', expression)
 
+    def test_job_rechecks_the_original_document_after_revealing_a_link_once(self):
+        self.install()
+        for status in ('document_changed', 'account_mismatch', 'obscured', 'matched'):
+            js = Mock(side_effect=[self.page, {'status': 'revealed'}, {'status': status}])
+            result = site_reader.resolve_control(js, 'research', 'latest', reveal=True)
+            self.assertEqual(result['status'], status)
+            first, second = (json.loads(c.args[0].rsplit(')(...', 1)[1][:-1]) for c in js.call_args_list[1:])
+            self.assertEqual(first, [*second, True])
+            self.assertEqual(len(second), 4)
+
     def test_disabling_during_dom_inspection_revokes_the_match(self):
         self.install()
 

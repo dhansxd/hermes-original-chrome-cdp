@@ -90,7 +90,7 @@ class BoundJob(jobs._Context):
             inputs=binding['inputs'],
             visit=visit,
             list_controls=list_controls,
-            resolve_control=resolve_control,
+            resolve_control=partial(resolve_control, reveal=True),
             effect=partial(jobs._effect, *self.identity),
         )
         result = function(namespace)

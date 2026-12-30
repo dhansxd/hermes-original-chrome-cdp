@@ -79,7 +79,7 @@ def list_controls(js):
             for package, _, name, control in _controls(js(_PAGE))]
 
 
-_RESOLVE = """([origin, path, documentStart], spec, account, target) => {
+_RESOLVE = """([origin, path, documentStart], spec, account, target, reveal) => {
     if (location.origin !== origin) return {status: 'origin_changed'};
     if (location.pathname !== path) return {status: 'route_changed'};
     if (performance.timeOrigin !== documentStart) return {status: 'document_changed'};
@@ -114,7 +114,21 @@ _RESOLVE = """([origin, path, documentStart], spec, account, target) => {
     const x = (Math.max(0, r.left) + Math.min(innerWidth, r.right)) / 2;
     const y = (Math.max(0, r.top) + Math.min(innerHeight, r.bottom)) / 2;
     if (x <= 0 || x >= innerWidth || y <= 0 || y >= innerHeight) return {status: 'offscreen'};
-    if (!el.contains(document.elementFromPoint(x, y))) return {status: 'obscured'};
+    if (!el.contains(document.elementFromPoint(x, y))) {
+        // A neighbouring column can cover a link clipped by its own scroll container.
+        // Reveal only a fully clipped link, never click through an overlay.
+        if (reveal && el.matches('a[href]') && !document.querySelector(':modal,[aria-modal=true]')) {
+            for (let p = el.parentElement; p && p !== document.body; p = p.parentElement) {
+                if (p.scrollWidth <= p.clientWidth || !['auto','scroll','hidden'].includes(getComputedStyle(p).overflowX)) continue;
+                const left = p.getBoundingClientRect().left + p.clientLeft;
+                if (r.left >= left + p.clientWidth || r.right <= left) {
+                    el.scrollIntoView({behavior:'instant', block:'nearest', inline:'nearest', container:'nearest'});
+                    return {status:'revealed'};
+                }
+            }
+        }
+        return {status: 'obscured'};
+    }
     const result = {status: 'matched', point: [x, y]};
     // A native helper such as fill_input uses document.querySelector, not the row scope.
     for (const selector of spec.selectors) {
@@ -128,7 +142,7 @@ _RESOLVE = """([origin, path, documentStart], spec, account, target) => {
 }"""
 
 
-def resolve_control(js, package, name, *, account=None, target=None):
+def resolve_control(js, package, name, *, account=None, target=None, reveal=False):
     """Resolve immediately before a native action. Never cache the returned point or selector."""
     page = js(_PAGE)
     candidates = [entry for entry in _controls(page) if package is None or entry[0] == package]
@@ -144,8 +158,12 @@ def resolve_control(js, package, name, *, account=None, target=None):
                 return {'status': key + '_required'}
         elif value is not None:
             return {'status': 'unexpected_' + key}
-    args = json.dumps([page, control, account, target])
+    args = json.dumps([page, control, account, target, reveal])
     result = js(f'({_RESOLVE})(...{args})')
+    if result['status'] == 'revealed':
+        # Recheck the same document, account, selector and hit point after scrolling.
+        args = json.dumps([page, control, account, target])
+        result = js(f'({_RESOLVE})(...{args})')
     if result['status'] != 'matched':
         return {'status': result['status']}
     # A concurrent disable or removal during the browser round trip revokes the reference.
