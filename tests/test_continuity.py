@@ -147,6 +147,35 @@ class Controls(unittest.TestCase):
             self.assertIsNone(cast.frame)
             self.assertFalse(cast.queue)
 
+    def test_live_first_image_cannot_outlive_an_agent_action_on_the_same_document(self):
+        from original_engine.live import Cast
+
+        for moment in ('queued', 'Page.screencastFrameAck', 'Page.captureScreenshot'):
+            with self.subTest(moment=moment):
+                cast = Cast(self.task, 'tab')
+                background = moment == 'Page.captureScreenshot'
+                view = ('https://example.org', 'doc', '', 0, [800, 600, 1, 1, 0, 0, background, ''])
+
+                def step(method, **params):
+                    if method == moment:
+                        with self.task.writer():
+                            pass  # A click need not change the URL, dimensions or scroll offset.
+                    return dict(data='old')
+
+                with (patch.object(cast, 'owns', return_value=True), patch.object(cast, 'inspect', return_value=view),
+                      patch.object(cast, 'call', side_effect=step) as dispatch):
+                    self.assertEqual(cast.sample(), ('opening', None))
+                    if not background:
+                        cast.event('Page.screencastFrame', dict(sessionId=1, data='old'))
+                    step('queued')
+                    self.assertEqual(cast.sample(selected=True), ('opening', None))
+                    self.assertIsNone(cast.frame)
+                    dispatch.side_effect = None
+                    self.assertEqual(cast.sample(), ('opening', None))
+                    cast.event('Page.screencastFrame', dict(sessionId=2, data='new'))
+                    self.assertEqual(cast.sample(), ('live', 'new'))
+                    self.assertTrue(cast.interact(dict(action='tap', frame=cast.frame[0], x=.5, y=.5)))
+
     def test_live_hidden_page_drops_old_image_and_waits_for_a_new_one(self):
         from original_engine.live import Cast
 

@@ -87,7 +87,7 @@ class Cast:
     def event(self, method, params):
         # Runs under relay.lock on the CDP reader. No blocking I/O here.
         if method == 'Page.screencastFrame':
-            self.queue.append((self.visibility_epoch, params))
+            self.queue.append((self.visibility_epoch, self.task._view_epoch, params))
         elif method == 'Page.screencastVisibilityChanged' and self.visible != params['visible']:
             # Neither switching away nor returning makes an old frame current.
             self.visible = params['visible']
@@ -161,6 +161,7 @@ class Cast:
                     self.call('Page.enable')
                 # A frame received during inspection belongs to the next check.
                 with self.relay.lock:
+                    view_epoch = task._view_epoch
                     pictures = list(self.queue)
                     self.queue.clear()
                 info = self.inspect()
@@ -176,10 +177,10 @@ class Cast:
                     return 'opening', None
                 previous = self.frame
                 background = info[4][-2]
-                for _, picture in pictures:
+                for _, _, picture in pictures:
                     self.call('Page.screencastFrameAck', sessionId=picture['sessionId'])
                 if pictures and pictures[-1][0] == self.visibility_epoch:
-                    epoch, picture = pictures[-1]
+                    epoch, view_epoch, picture = pictures[-1]
                 elif selected and background:
                     # A screenshot can briefly wake Chrome's compositor. Check
                     # the actual document (including document.hidden) on both sides.
@@ -201,6 +202,10 @@ class Cast:
                         or self.generation != info[3]):
                     self.stop()
                     return 'private', None
+                # Do not stamp a delayed image with the epoch of a newer agent action.
+                if task._view_epoch != view_epoch:
+                    self.stop()
+                    return 'opening', None
                 # The stream may echo the snapshot while a gesture is in progress.
                 digest = _digest(picture) if selected and background else None
                 with self.relay.lock:
@@ -210,7 +215,7 @@ class Cast:
                         self.frame = previous
                         return 'live', None
                     self.image_digest = digest
-                    self.frame = (secrets.token_urlsafe(12), info, task._view_epoch)
+                    self.frame = (secrets.token_urlsafe(12), info, view_epoch)
                     return 'live', picture['data']
         except Exception:
             self.stop()
@@ -252,7 +257,7 @@ class Cast:
                     # Apply the same image check before and after a stream echo is acked.
                     if not keyboard and any(
                         not self.image_digest or _digest(picture) != self.image_digest
-                        for version, picture in self.queue if version == self.visibility_epoch
+                        for version, _, picture in self.queue if version == self.visibility_epoch
                     ):
                         return False
                 if current is not None and not current():
