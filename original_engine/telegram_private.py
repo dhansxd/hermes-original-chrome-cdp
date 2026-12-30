@@ -14,7 +14,7 @@ from pathlib import Path
 from urllib.parse import parse_qsl, urlsplit
 
 from .private import Request, _Handler, _PrivateHTTPServer
-from .private_ui import MINI_PAGE
+from .private_ui import MINI_PAGE, wording
 from .harness import EngineError
 
 # https://core.telegram.org/bots/webapps#validating-data-for-third-party-use
@@ -239,7 +239,7 @@ class TelegramButtons:
             or str(bot.id) != app.launches.bot_id or bot.username.lower() != app.bot.lower()
         ):
             return False
-        button = InlineKeyboardButton('Buka input privat', web_app=WebAppInfo(app.origin + '/private'))
+        button = InlineKeyboardButton(wording(request.destination)['title'], web_app=WebAppInfo(app.origin + '/private'))
         receipt = self.post(text)
         if not receipt.ok or not receipt.message_id:
             return False
@@ -300,7 +300,7 @@ class MiniApp:
             request.receive(request.destination.owner, 'cancel')
             raise
         try:
-            text = 'Original Chrome · Permintaan privat. Jangan kirim nilainya ke chat.'
+            text = 'Original Chrome · ' + wording(request.destination)['title'] + '. Gunakan tombol di bawah, bukan balasan chat.'
             sent = not self.launches.closed and post.deliver(self, request, text, start)
         except Exception:
             sent = False

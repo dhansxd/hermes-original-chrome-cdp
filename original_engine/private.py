@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
 
-from .private_ui import LOCAL_PAGE
+from .private_ui import LOCAL_PAGE, wording
 
 
 @dataclass(frozen=True)
@@ -134,6 +134,7 @@ class Request:
         d = self.destination
         remaining = max(0, int(1000 * (self.deadline - self._clock())))
         return dict(
+            **wording(d),
             origin=d.origin,
             kind=d.kind,
             purpose=d.purpose,

@@ -1,31 +1,47 @@
 """Local and Mini App UI. Only trusted static markup; private context is rendered via textContent."""
 
+
+def wording(destination):
+    """Only public operation/type metadata, never an account, label, site or value."""
+    kind = destination.kind
+    name = {'password': 'sandi', 'passphrase': 'frasa sandi', 'otp': 'kode sekali pakai',
+            'pin': 'PIN', 'token': 'token', 'api_key': 'API key', 'totp_secret': 'secret 2FA',
+            '2fa_secret': 'secret 2FA'}.get(kind, kind)
+    operation = getattr(destination, 'operation', None)
+    if operation:
+        verb = {'save': 'Simpan', 'update': 'Perbarui', 'view': 'Lihat',
+                'delete': 'Hapus', 'copy': 'Salin'}[operation]
+        title = f'{verb} {name}'
+    else:
+        title = {'login': 'Masuk', 'signup': 'Daftar', 'verification': 'Verifikasi',
+                 'document': 'Buka dokumen', 'settings': 'Pengaturan'}.get(destination.purpose, f'Isi {name}')
+    return dict(title=title, type_name=name[:1].upper() + name[1:])
+
+
 _SHELL = """<!doctype html>
 <html lang="id"><head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>Original Chrome · Privat</title>
 <style nonce="NONCE">
-:root{color-scheme:light dark;--bg:#eff4f2;--card:white;--ink:#132f2a;--muted:#506963;
---edge:#d3dfda;--accent:#006b55;--fg:white;--light:#e2f4ed;--danger:#a33822}
-@media(prefers-color-scheme:dark){:root{--bg:#101c1b;--card:#182a26;--ink:#f1f6f4;--muted:#abc6bd;
---edge:#38534b;--accent:#8ce5c3;--fg:#132f2a;--light:#1c4034;--danger:#ffac98}}
+:root{color-scheme:light dark;--bg:#f5f7fa;--card:white;--ink:#152238;--muted:#53627a;
+--edge:#d1dae7;--accent:#1754b4;--fg:white;--danger:#a33822}
+@media(prefers-color-scheme:dark){:root{--bg:#111923;--card:#1a2533;--ink:#edf3fa;--muted:#b2c1d3;
+--edge:#42546a;--accent:#86bfff;--fg:#111923;--danger:#ffac98}}
 *{box-sizing:border-box}
 [hidden]{display:none!important}
 body{margin:0;min-height:100vh;min-height:100dvh;padding: max(16px,env(safe-area-inset-top)) 14px
 max(18px,env(safe-area-inset-bottom));display:flex;align-items:safe center;justify-content:center;
 font:16px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;color:var(--ink);background:var(--bg)}
-main{width:min(100%,434px);padding:clamp(18px,5vw,28px);background:var(--card);border-radius:22px;
-border:1px solid var(--edge);box-shadow:0 8px 26px #143c3210;overflow-wrap:anywhere}
+main{width:min(100%,472px);padding:clamp(18px,5vw,30px);background:var(--card);border-radius:18px;
+border:1px solid var(--edge);overflow-wrap:anywhere}
 header,dl>div{display:flex;align-items:center;justify-content:space-between;gap:10px}
-header{font-size:14px;font-weight:650}
-svg{vertical-align:middle;margin:-3px 6px 0 0;color:var(--accent)}
-time{font-variant-numeric:tabular-nums;background:var(--light);padding:4px 10px;
-color:var(--accent);border-radius:20px}
+header{font-size:13px;font-weight:600;color:var(--muted)}
+time{font-variant-numeric:tabular-nums}
 time.urgent,button.danger{color:var(--danger)}
 h1{margin:19px 0 5px;font-size:25px;line-height:1.18;letter-spacing:-.6px}
 p{font-size:14px;color:var(--muted);margin:6px 0 0}
-dl{background:var(--bg);padding:13px 14px;border-radius:14px;margin:18px 0}
+dl{padding:12px 0;border-block:1px solid var(--edge);margin:18px 0}
 dl>div{align-items:baseline;font-size:14px}
 dl>div+div{margin-top:5px}
 dt{color:var(--muted)}
@@ -33,12 +49,13 @@ dd{margin:0;text-align:right;font-weight:550;unicode-bidi:isolate}
 label{font-size:14px;font-weight:600}
 button,input{font:inherit;width:100%;min-height:46px;padding:10px 13px;border:1px solid var(--edge);
 border-radius:12px;background:var(--card);color:var(--ink)}
-input{display:block;margin:6px 0 14px;min-height:50px;letter-spacing:2px}
+input{display:block;margin:6px 0 14px;min-height:50px;font-size:16px;letter-spacing:2px}
+input.code{font-size:23px;letter-spacing:.22em}
 :focus-visible{outline:3px solid var(--accent);outline-offset:2px}
 button{font-size:15px;font-weight:600;cursor:pointer}
 button:active{transform:translateY(1px)}
 button.primary{background:var(--accent);color:var(--fg);border-color:var(--accent)}
-button.selected{color:var(--accent);background:var(--light);border-color:var(--accent)}
+button.selected{color:var(--accent);background:var(--bg);border-color:var(--accent)}
 button.cancel{color:var(--muted);border:none}
 .actions,section{display:grid;gap:8px}
 @media(min-width:420px){
@@ -55,14 +72,12 @@ body.desktop{padding:12px}
 section{margin-top:16px}
 </style></head>
 <body><main>
-<header><span><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-stroke-width="2" aria-hidden="true"><rect x="4" y="10" width="16" height="12" rx="3"/>
-<path d="M7 10V7a5 5 0 0 1 10 0v3M12 15v3"/></svg>Original Chrome</span>
+<header><span>Original Chrome</span>
 <time aria-label="Sisa waktu" hidden></time></header>
-<h1>Input privat</h1><p id="scope" role="status">Memeriksa permintaan…</p>
+<h1 hidden></h1><p id="scope" role="status">Memeriksa permintaan…</p>
 <dl hidden></dl>
 <form hidden autocomplete="off" method="post">
-<label><span id="label">Nilai privat</span>
+<label><span id="label"></span>
 <input type="password" autocomplete="off" spellcheck="false" autocapitalize="off"
  autocorrect="off" maxlength="8192" disabled required></label>
 <div class="actions">
@@ -204,29 +219,27 @@ stroke-width="2" aria-hidden="true"><rect x="4" y="10" width="16" height="12" rx
  // the server's budget. Visibility changes never restart either clock.
  const millis=()=>d.remaining_ms-Math.max(performance.now()-requested,Date.now()-wallStart);
  if(!d.remaining_ms){clear();scope.textContent='Waktu habis.';return}
- const names={password:'Kata sandi',passphrase:'Frasa sandi',otp:'Kode sekali pakai',
-              pin:'PIN',token:'Token',api_key:'Kunci API'};
- const purpose={login:'Masuk',signup:'Pendaftaran',verification:'Verifikasi',
-                document:'Buka dokumen',settings:'Pengaturan'};
- const headingText=purpose[d.purpose]||'Input privat',scopeText='Periksa tujuan. Nilai tidak dikirim ke chat.';
- const label=document.getElementById('label'),fieldText=names[d.kind]||'Nilai privat';
+ const headingText=d.title,scopeText='Periksa tujuan sebelum mengisi. Hasil situs diperiksa terpisah.';
+ const label=document.getElementById('label'),fieldText=d.type_name;
+ blank.classList.toggle('code',d.kind==='otp');
+ heading.hidden=false;
  const button=name=>form.querySelector('[value='+name+']');
  if(d.operation){
-   const titles={save:'Simpan',update:'Perbarui',view:'Lihat',delete:'Hapus',copy:'Salin'};
-   const op=d.operation, title=titles[op], input=op==='save'||op==='update';
+   const op=d.operation, input=op==='save'||op==='update';
    const go=button('use'), cancel=button('cancel');
-   if(!title){clear();return}
+   if(!['save','update','view','delete','copy'].includes(op)){clear();return}
    let active=true, busy=false, showing=false, revision=0, checking=false;
    const seconds=()=>Math.ceil(millis()/1000);
    function offer(){
      if(hidden()||!active||busy||showing)return;
-     heading.textContent=title+' item privat';
-     row('Jenis',d.kind);
+     heading.textContent=headingText;
      row('Sumber',d.source_provider);row('Label asal',d.source_label);
      row(op==='copy'?'Tujuan':'Penyimpanan',d.provider);row('Label',d.label);
-     scope.textContent='Hanya untuk permintaan ini. Nilai tidak dikirim ke chat.';
-     label.textContent=op==='update'?'Nilai pengganti':'Nilai privat';
-     go.textContent=title;go.className=op==='delete'?'danger':'primary';
+     scope.textContent=({save:'Hanya disimpan di tujuan berikut.',update:'Mengganti isi yang tersimpan.',
+       delete:'Menghapus dari penyimpanan berikut.',copy:'Salinan baru dibuat tanpa mengubah sumber.',
+       view:'Hanya ditampilkan di sini, bukan di chat.'})[op];
+     label.textContent=op==='update'?fieldText+' baru':fieldText;
+     go.textContent=headingText;go.className=op==='delete'?'danger':'primary';
      field.disabled=field.closest('label').hidden=!input;
      form.hidden=false;remaining(seconds());
    }
@@ -281,7 +294,7 @@ stroke-width="2" aria-hidden="true"><rect x="4" y="10" width="16" height="12" rx
          const reply=JSON.parse(result);
          if(typeof reply.display==='string'){
            showing=true;busy=false;revision++;
-           row('Item',d.label);row('Nilai privat',reply.display);
+           row('Label',d.label);row(fieldText,reply.display);
            details.style.whiteSpace='pre-wrap';
            scope.textContent='Tutup setelah selesai.';
            go.hidden=go.disabled=true;
@@ -290,7 +303,8 @@ stroke-width="2" aria-hidden="true"><rect x="4" y="10" width="16" height="12" rx
          }
          result=reply.status;
        }
-       end(({saved:'Tersimpan.',updated:'Diperbarui.',deleted:'Dihapus.',not_found:'Item tidak ditemukan.',
+       end(({saved:fieldText+(op==='copy'?' disalin.':' tersimpan.'),updated:fieldText+' diperbarui.',
+             deleted:fieldText+' dihapus.',not_found:'Item tidak ditemukan.',
              label_exists:'Label sudah ada. Item lama tidak diubah.',locked:'Penyimpanan terkunci.',
              expired:'Waktu habis.',cancelled:'Dibatalkan.'})[result]||'Hasil belum terkonfirmasi.');
      }catch{end('Hasil belum terkonfirmasi.','cancel')}
@@ -309,7 +323,8 @@ stroke-width="2" aria-hidden="true"><rect x="4" y="10" width="16" height="12" rx
    }
    resetField();
    field.disabled=field.closest('label').hidden=!['input','update'].includes(where);
-   label.textContent=where==='update'?'Nilai baru untuk item lokal':fieldText;
+   label.textContent=where==='update'?fieldText+' baru':d.field||fieldText;
+   button('use').textContent='Isi '+fieldText+' sekali';
    heading.textContent=({manage:'Kelola item lokal',update:'Perbarui item ini?',delete:'Hapus item ini?'})[where]||headingText;
    scope.textContent=where==='input'?scopeText:
      where==='delete'?'Item dengan label di bawah akan dihapus dari Keychain Mac. Situs tidak diubah.':
@@ -334,13 +349,13 @@ stroke-width="2" aria-hidden="true"><rect x="4" y="10" width="16" height="12" rx
    row('Situs',d.origin);row('Perangkat',d.device==='local'?'Mac ini':d.device);
    row('Profil Chrome',d.profile);row('Akun',d.account_hint);
    row('Penyimpanan',d.storage_location);
-   row('Proyek',d.project);row('Kolom',d.field);row('Label',d.label);
+   row('Proyek',d.project);row('Label',d.label);
    show('input');remaining(left());form.hidden=false;
  }
  function suspend(){
    if(!active)return;
    revision++;suspended=true;conceal();
-   heading.textContent='Input privat';scope.textContent='Memeriksa kembali permintaan…';
+   heading.textContent='';scope.textContent='Memeriksa kembali permintaan…';
  }
  async function restore(){
    if(!active||!suspended||hidden()||changing)return;
@@ -435,9 +450,19 @@ stroke-width="2" aria-hidden="true"><rect x="4" y="10" width="16" height="12" rx
 </script></body></html>"""
 
 _MINI_LAUNCH = """const pristine=document.querySelector('main').cloneNode(true);
-pristine.querySelector('h1').textContent='Input privat';
-// Native Mini App callbacks carry only visibility here, never actions or identity.
+function theme(params){
+ const colors={secondary_bg_color:'bg',bg_color:'card',text_color:'ink',hint_color:'muted',
+               button_color:'accent',button_text_color:'fg',section_separator_color:'edge',
+               destructive_text_color:'danger'};
+ for(const [key,role] of Object.entries(colors)){
+   const color=params?.[key];
+   if(typeof color==='string'&&/^#[0-9a-f]{6}$/i.test(color))
+     document.documentElement.style.setProperty('--'+role,color);
+ }
+}
+// Native Mini App callbacks carry only visibility and colors, never actions or identity.
 function hostEvent(type,data){
+ if(type==='theme_changed'){theme(data?.theme_params);return}
  if(type!=='visibility_changed'||typeof data?.is_visible!=='boolean')return;
  if(hostHidden===!data.is_visible)return;
  hostHidden=!data.is_visible;
@@ -457,6 +482,7 @@ function openMini(){
       !fragment.has('tgWebAppStartParam')&&data.length===1;
    history.replaceState(null,'','/');
    if(inline)raw=data[0];
+   if(fragment.has('tgWebAppThemeParams'))theme(JSON.parse(fragment.get('tgWebAppThemeParams')));
  }catch{}
  retire();
  document.querySelector('main').replaceWith(pristine.cloneNode(true));

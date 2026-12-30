@@ -249,6 +249,15 @@ class Exchange(unittest.TestCase):
             self.assertEqual(post(access,'done'),(200,'viewed'))
             self.assertEqual(req.status,'viewed')
 
+    def test_private_wording_uses_the_operation_and_type_not_an_item_or_account(self):
+        for op, kind, title in [('save','api_key','Simpan API key'), ('view','password','Lihat sandi'),
+                                ('save','totp_secret','Simpan secret 2FA'), ('save','otp','Simpan kode sekali pakai'),
+                                ('update','kunci arsip','Perbarui kunci arsip')]:
+            self.assertEqual(self.request(op, kind=kind, label=self.marker).describe()['title'],title)
+        dest = Destination('42','task','profile','tab','doc','https://example.org','login','password')
+        request = Request(dest,lambda:dest,lambda *_: False,account=self.marker)
+        self.assertEqual(request.describe()['title'],'Masuk')
+
     def test_telegram_inline_has_no_monitor_and_cannot_reuse_query(self):
         tickets = Launches('123456', clock=lambda:self.now)
         owner = self.request('save')
@@ -293,6 +302,8 @@ class Exchange(unittest.TestCase):
             self.assertEqual(app.present(owner, buttons), 'cancelled')
         self.assertEqual(len(observed), 2)
         self.assertEqual(len(observed[0][1]), 2)
+        self.assertEqual(observed[0][0]['reply_markup'].inline_keyboard[0][0].text, 'Simpan arsip tertentu')
+        self.assertNotIn(self.spec['label'], ctx.post_message.call_args.args[0])
         self.assertEqual(observed[0][0]['reply_markup'].inline_keyboard[0][0].web_app.url, app.origin + '/private')
         self.assertEqual(observed[1], (dict(chat_id=42, message_id=77, reply_markup=None), {other}))
         ctx.post_message.assert_called_once()

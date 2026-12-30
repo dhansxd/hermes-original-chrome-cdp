@@ -5,6 +5,7 @@ import time
 from dataclasses import dataclass
 
 from .harness import EngineError
+from .private_ui import wording
 from .vault import Vault
 
 
@@ -112,7 +113,7 @@ class ItemRequest:
 
     def describe(self):
         d = self.destination
-        return dict(operation=d.operation, kind=d.kind, label=d.label, provider=d.provider,
+        return dict(**wording(d), operation=d.operation, kind=d.kind, label=d.label, provider=d.provider,
                     source_provider=d.source_provider, source_label=d.source_label,
                     remaining_ms=max(0, int((self.deadline - self.clock()) * 1000)))
 
