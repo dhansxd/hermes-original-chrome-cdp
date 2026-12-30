@@ -21,8 +21,11 @@ from .harness import EngineError
 _PRODUCTION = bytes.fromhex('e7bf03a2fa4602af4580703d88dda5bb59f32ed8b02a56c187fe7d34caed242d')
 
 
+_LAUNCH_TTL = 90
+
+
 def _fresh(issued, now):
-    return -5 <= now - issued <= 90
+    return -5 <= now - issued <= _LAUNCH_TTL
 
 
 def verify(raw, bot_id, now, *, public_key=_PRODUCTION, inline=False):
@@ -104,7 +107,7 @@ class Launches:
                 # A refresh can shrink the list, not claim a newer task or pick
                 # the remaining option on the user's behalf.
                 now = self.clock()
-                self.offers = {q: offer for q, offer in self.offers.items() if offer[0] >= now - 90}
+                self.offers = {q: offer for q, offer in self.offers.items() if offer[0] >= now - _LAUNCH_TTL}
                 if not _fresh(issued, now):
                     raise ValueError('unavailable')
                 if query not in self.offers:
@@ -119,7 +122,10 @@ class Launches:
                     raise ValueError('unavailable')
                 if button == 'inline':
                     if len(ids) > 1:
-                        choices = [dict(id=key, text=item.request.summary()) for key in ids
+                        launch_ms = int((issued + _LAUNCH_TTL - now) * 1000)
+                        choices = [dict(id=key, text=item.request.summary(),
+                                        remaining_ms=min(launch_ms, item.request.describe()['remaining_ms']))
+                                   for key in ids
                                    if (item := self.pending.get(key)) and item.session is None
                                    and item.request.destination.owner == user and item.request.status == 'waiting']
                         if not choices:

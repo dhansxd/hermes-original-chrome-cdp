@@ -193,6 +193,7 @@ section{margin-top:16px}
  if(!key){clear();scope.textContent='Permintaan tidak tersedia.';return}
  // A delayed reply must not give the form a new lifetime on arrival.
  const requested=performance.now(), wallStart=Date.now();
+ const elapsed=()=>Math.max(performance.now()-requested,Date.now()-wallStart);
  try{d=JSON.parse(await send('describe',buttonId))}
  catch(error){
    clear();
@@ -204,20 +205,36 @@ section{margin-top:16px}
  if(d.choices&&!departed){
    scope.textContent='Pilih permintaan privat.';
    const list=document.createElement('section');
-   visibility=()=>{disarm();list.hidden=hidden()};
-   visibility();
    details.after(list);
+   let timer;
+   leave=()=>{clearTimeout(timer);list.remove()};
+   function refresh(){
+     if(departed)return;
+     clearTimeout(timer);
+     const now=elapsed();
+     let next=Infinity;
+     for(const choice of Array.from(list.children)){
+       const left=Number(choice.dataset.remaining)-now;
+       if(left<=0)choice.remove();else next=Math.min(next,left);
+     }
+     if(!list.childElementCount){retire();scope.textContent='Waktu habis.';return}
+     timer=setTimeout(refresh,next);
+     list.hidden=hidden();
+   }
+   visibility=()=>{disarm();refresh()};
    for(const item of d.choices){
      const choice=document.createElement('button');
      choice.textContent=item.text;
+     choice.dataset.remaining=item.remaining_ms;
      choice.onclick=()=>{
        if(hidden()||departed)return;
+       if(elapsed()>=item.remaining_ms){refresh();return}
        const grant=key;
-       retire();list.remove();render(grant,item.id);
+       retire();render(grant,item.id);
      };
      list.append(choice);
    }
-   leave=()=>list.remove();
+   visibility();
    return;
  }
  if(!d.access){clear();scope.textContent='Permintaan tidak tersedia.';return}
@@ -227,7 +244,7 @@ section{margin-top:16px}
  }
  // Keep the wall clock for sleep, but a clock rollback cannot extend
  // the server's budget. Visibility changes never restart either clock.
- const millis=()=>d.remaining_ms-Math.max(performance.now()-requested,Date.now()-wallStart);
+ const millis=()=>d.remaining_ms-elapsed();
  if(!d.remaining_ms){clear();scope.textContent='Waktu habis.';return}
  const headingText=d.title,scopeText='Periksa tujuan sebelum mengisi. Hasil situs diperiksa terpisah.';
  const label=document.getElementById('label'),fieldText=d.type_name;

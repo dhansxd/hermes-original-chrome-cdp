@@ -92,6 +92,20 @@ class PrivateIdentity(unittest.TestCase):
             other = self.launches.claim(fresh, button='inline')
             self.assertIs(self.launches.request(other['access']), self.launches.pending[replacement].request)
 
+    def test_choice_deadlines_follow_both_the_request_and_the_signed_launch(self):
+        self.r._clock = lambda: self.r.deadline - 2
+        second = self.launches.add(Request(self.d, lambda: self.d, lambda *_: True))
+        raw = self.launch(inline=True)
+        self.now += 85
+        with patch('original_engine.telegram_private.verify',
+                   side_effect=lambda s, b, n, **kw: verify(s, b, n, public_key=self.public, **kw)):
+            choices = self.launches.claim(raw, button='inline')['choices']
+            self.assertEqual({c['id']: c['remaining_ms'] for c in choices}, {self.start: 2000, second: 5000})
+            self.now += 6
+            with self.assertRaises(ValueError):
+                self.launches.claim(raw, button=second)
+            self.assertEqual(self.launches.pending[second].request.status, 'waiting')
+
     def test_inline_two_choices_racing_grant_only_one_session(self):
         second = self.launches.add(Request(self.d, lambda: self.d, lambda *_: True))
         raw = self.launch(inline=True)
