@@ -133,15 +133,22 @@ def operate(identity, engine, intent, active):
         if not snapshot.get('snapshot_reusable') or not snapshot.get('snapshot_id') or binding() != frame:
             raise EngineError('chrome_snapshot_changed')
         buttons = list(_buttons(snapshot, _toolbar(chrome, frame)))
-        menus = (snapshot.get('menu_bar') or {}).get('menus', [])
         if intent.action == 'read_controls':
+            # The window AX tree can omit the application's menu bar.
+            menu = _run(binary, root, 'menu', 'list', *scope)
+            if menu.get('bundle_id') != 'com.google.Chrome' or binding() != frame:
+                raise EngineError('chrome_snapshot_changed')
+            menus = menu['menu_structure']
             return {
                 'route': 'peekaboo',
                 'status': 'verified',
                 'target': target,
                 'buttons': [label for label, _ in buttons],
                 'menus': [m['title'] for m in menus],
-                'items': [i['title'] for m in menus if m['title'] == intent.label for i in m['items']],
+                'items': [
+                    i['title'] for m in menus if m['title'] == intent.label
+                    for i in m.get('items') or [] if i.get('title') and not i.get('separator')
+                ],
             }
         if intent.action == 'press':
             matches = [key for label, key in buttons if label == intent.label]

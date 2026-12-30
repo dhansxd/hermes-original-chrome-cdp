@@ -73,19 +73,36 @@ class AppControls(unittest.TestCase):
                 return_value={('AXButton', (200, 140, 30, 30)): 'Reload'},
             )
         )
-        self.run_cli = self.enterContext(
-            patch.object(ui, '_run', side_effect=[self.inventory, self.snapshot, {}])
-        )
+        self.menu = {
+            'bundle_id': 'com.google.Chrome',
+            'menu_structure': [
+                {'title': 'View', 'items': [{'title': 'Reload'}, {'separator': True}]},
+                {'title': 'Window', 'items': [{'title': 'PRIVATE'}]},
+            ],
+        }
+        self.run_cli = self.enterContext(patch.object(ui, '_run', side_effect=[self.inventory, self.snapshot, {}]))
 
     def invoke(self, action='press', label='Reload'):
+        if action == 'read_controls':
+            self.run_cli.side_effect = [self.inventory, self.snapshot, self.menu]
         return self.router.run(Intent.parse({'surface': 'chrome', 'action': action, 'label': label}))
 
     def test_read_does_not_return_page_values_or_ids(self):
         result = self.invoke('read_controls', '')
         self.assertEqual(result['buttons'], ['Reload'])
+        self.assertEqual(result['menus'], ['View', 'Window'])
+        self.assertEqual(result['items'], [])
         self.assertNotIn('PRIVATE', repr(result))
         self.assertNotIn('fresh-id', repr(result))
-        self.assertEqual(self.run_cli.call_count, 2)
+        self.assertEqual(self.run_cli.call_args.args[2:], ('menu', 'list', '--pid', '89', '--window-id', '700'))
+
+    def test_only_requested_menu_items_are_returned(self):
+        self.assertEqual(self.invoke('read_controls', 'View')['items'], ['Reload'])
+
+    def test_menu_must_belong_to_chrome(self):
+        self.menu['bundle_id'] = 'other.app'
+        with self.assertRaisesRegex(EngineError, 'chrome_snapshot_changed'):
+            self.invoke('read_controls', 'View')
 
     def test_uses_window_server_id_not_cdp_and_never_claims_success_from_press(self):
         result = self.invoke()
