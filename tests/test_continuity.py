@@ -169,6 +169,46 @@ class Controls(unittest.TestCase):
             self.assertEqual(cast.sample(), ('live', 'new'))
             self.assertEqual([c.kwargs['sessionId'] for c in call.call_args_list], [1, 2])
 
+    def test_selected_background_tab_refreshes_only_its_viewport_when_stream_is_quiet(self):
+        from original_engine.live import Cast
+
+        cast = Cast(self.task, 'tab')
+        cast.sid = 'viewer'
+        view = ('https://example.org', 'doc', '', 0, [800, 600, 1, 1, 0, 0, ''])
+        cast.document = view[:4]
+        cast.event('Page.screencastVisibilityChanged', dict(visible=False))
+        with (patch.object(cast, 'owns', return_value=True), patch.object(cast, 'inspect', return_value=view),
+              patch.object(cast, 'call', return_value={'data': 'fresh'}) as call):
+            self.assertEqual(cast.sample(), ('waiting', None))
+            call.assert_not_called()
+            self.assertEqual(cast.sample(selected=True), ('live', 'fresh'))
+            call.assert_called_once_with('Page.captureScreenshot', format='jpeg', quality=72,
+                                         fromSurface=True, captureBeyondViewport=False)
+            token = cast.frame[0]
+            self.assertEqual(cast.sample(selected=True), ('live', None))
+            self.assertEqual(cast.frame[0], token)
+            cast.event('Page.screencastFrame', dict(sessionId=4, data='stream'))
+            self.assertEqual(cast.sample(selected=True), ('live', 'stream'))
+            call.assert_called_with('Page.screencastFrameAck', sessionId=4)
+            cast.event('Page.screencastVisibilityChanged', dict(visible=True))
+            call.reset_mock()
+            self.assertEqual(cast.sample(selected=True), ('waiting', None))
+            call.assert_not_called()
+
+    def test_background_image_is_discarded_when_page_becomes_private_during_capture(self):
+        from original_engine.live import Cast
+
+        cast = Cast(self.task, 'tab')
+        cast.sid = 'viewer'
+        view = ('https://example.org', 'doc', '', 0, [800, 600, 1, 1, 0, 0, ''])
+        cast.document = view[:4]
+        cast.event('Page.screencastVisibilityChanged', dict(visible=False))
+        with (patch.object(cast, 'owns', return_value=True), patch.object(cast, 'inspect', side_effect=[view, None]),
+              patch.object(cast, 'call', return_value={'data': 'not for display'})):
+            self.assertEqual(cast.sample(selected=True), ('private', None))
+            self.assertIsNone(cast.frame)
+            self.assertIsNone(cast.sid)
+
     def test_live_text_does_not_follow_focus_to_another_field(self):
         from original_engine.live import Cast
 

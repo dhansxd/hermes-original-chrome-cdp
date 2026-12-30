@@ -46,7 +46,7 @@ class Live(unittest.IsolatedAsyncioTestCase):
             else:
                 pages.append(message['tab'])
 
-        def sample(cast):
+        def sample(cast, *, selected=False):
             cast.frame = ('frame', ('https://example.org', None, None, None, ['']))
             return 'live', 'A' * (256 * 1024 + 1)
 

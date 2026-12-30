@@ -2,6 +2,7 @@
 
 from collections import deque
 from contextlib import suppress
+from hashlib import sha256
 import math
 import secrets
 import threading
@@ -76,14 +77,16 @@ class Cast:
         self.lock = threading.RLock()
         self.generation = 0
         self.visibility_epoch = 0
+        self.visible = True
+        self.image_digest = None
 
     def event(self, method, params):
         # Runs under relay.lock on the CDP reader. No blocking I/O here.
         if method == 'Page.screencastFrame':
             self.queue.append((self.visibility_epoch, params))
-        elif method == 'Page.screencastVisibilityChanged' and not params['visible']:
-            # Invalidate even a frame being acknowledged. Showing the tab again
-            # is not a fresh picture; a new frame can resume the view on its own.
+        elif method == 'Page.screencastVisibilityChanged' and self.visible != params['visible']:
+            # Neither switching away nor returning makes an old frame current.
+            self.visible = params['visible']
             self.visibility_epoch += 1
             self.frame = None
         elif method in ('Page.frameNavigated', 'Page.navigatedWithinDocument', 'Page.frameDetached',
@@ -101,6 +104,8 @@ class Cast:
             with self.relay.lock:
                 self.relay.live_casts.pop(sid, None)
                 self.visibility_epoch = 0
+                self.visible = True
+                self.image_digest = None
             self.queue.clear()
             with suppress(Exception):
                 self.wire.call('Page.stopScreencast', {}, sid, timeout=1)
@@ -132,7 +137,7 @@ class Cast:
             return None
         return origin, frame['loaderId'], frame['url'], self.generation, state
 
-    def sample(self):
+    def sample(self, *, selected=False):
         task = self.task
         if not task._viewer.acquire(False):
             return 'waiting', None
@@ -165,20 +170,36 @@ class Cast:
                 if self.document != info[:4] or (self.frame and self.frame[2] != task._view_epoch):
                     self.stop()
                     return 'opening', None
-                if not pictures:
+                digest = None
+                if pictures:
+                    for _, picture in pictures:
+                        self.call('Page.screencastFrameAck', sessionId=picture['sessionId'])
+                    epoch, picture = pictures[-1]
+                elif selected and not self.visible:
+                    # A background tab may stop streaming. Read its own current
+                    # viewport on this same attachment, never activate or resize it.
+                    epoch = self.visibility_epoch
+                    picture = self.call('Page.captureScreenshot', format='jpeg', quality=72,
+                                        fromSurface=True, captureBeyondViewport=False)
+                    current = None if _private(task, self.relay) else self.inspect()
+                    if current != info:
+                        self.stop()
+                        return ('waiting' if current else 'private'), None
+                    digest = sha256(picture['data'].encode('ascii')).digest()
+                else:
                     if self.frame and self.frame[1] == info:
                         return 'live', None
                     return ('waiting' if self.frame or self.visibility_epoch else 'opening'), None
-                for _, picture in pictures:
-                    self.call('Page.screencastFrameAck', sessionId=picture['sessionId'])
                 if (not self.owns() or _private(task, self.relay) or info[:4] != self.document
                         or self.generation != info[3]):
                     self.stop()
                     return 'private', None
                 with self.relay.lock:
-                    epoch, picture = pictures[-1]
                     if epoch != self.visibility_epoch or self.generation != info[3]:
                         return 'waiting', None
+                    if digest and digest == self.image_digest and self.frame and self.frame[1] == info:
+                        return 'live', None
+                    self.image_digest = digest
                     self.frame = (secrets.token_urlsafe(12), info, task._view_epoch)
                     return 'live', picture['data']
         except Exception:
