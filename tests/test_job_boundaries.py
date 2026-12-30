@@ -112,6 +112,18 @@ effect(root,'https://app.example','owner','draft','report','one',active=lambda:T
             reply = port.process(dict(nonce=port.nonce, owner='a', instructions='summary', data={'count': 2}))
             self.assertEqual(reply, {'status': 'model_unavailable'})
 
+    def test_partial_job_preserves_list_progress_but_not_messages_or_drafts(self):
+        request = dict(mode='automation', workspace=self.root, binding_home=self.root)
+        report = dict(status='partial', inbox=dict(status='ok', observed=2, changed=0, baseline=True),
+                      requests=dict(status='obscured'), drafts=dict(created=0, held=1), unresolved=1)
+        raw = dict(report, inbox=dict(report['inbox'], events=['private']),
+                   drafts=dict(report['drafts'], text='private', failed='private'),
+                   conversations={'messages': ['private']}, ticket='private')
+        with patch.object(job_worker, '_execute', return_value=raw):
+            self.assertEqual(job_worker.run(request, {}), report)
+            raw['requests'] = dict(status='private', changed=True)
+            self.assertNotIn('requests', job_worker.run(request, {}))
+
     def test_updated_code_job_reuses_binding_without_inheriting_model_fields(self):
         from contextlib import nullcontext
         from site_runner import _automation

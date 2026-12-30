@@ -308,6 +308,11 @@ def run(request, helpers):
     ):
         # These are outcomes of an inspection, not an uncertain change to the site.
         return {'status': status}
+    job_states = (
+        'ok', 'partial', 'unconfirmed', 'blocked', 'obscured', 'disabled', 'no_control',
+        'ambiguous_control', 'offscreen', 'no_package', 'account_required', 'account_mismatch',
+        'account_ambiguous', 'account_unconfirmed', 'document_changed', 'origin_changed', 'route_changed',
+    ) if request['mode'] == 'automation' else ()
     if status not in (
         'verified',
         'completed',
@@ -325,13 +330,29 @@ def run(request, helpers):
         'baseline',
         'partial',
         'missing_state',
-    ):
+    ) + job_states:
         status = 'reported' if 'new' in value else 'unconfirmed'
-    return dict(
-        status=status,
-        **{
-            k: value[k]
-            for k in ('new', 'own', 'duplicates', 'pages', 'count')
-            if type(value.get(k)) is int and 0 <= value[k] < 10**8
-        },
-    )
+
+    def counters(data, names):
+        return {k: data[k] for k in names if type(data.get(k)) is int and 0 <= data[k] < 10**8}
+
+    report = dict(status=status, **counters(value, ('new', 'own', 'duplicates', 'pages', 'count')))
+    if job_states:
+        # A partial scan can still have committed progress for one list.
+        # Keep the package's counters, never its event IDs, messages or drafts.
+        report.update(counters(value, ('accepted', 'held', 'unresolved')))
+        for section in ('inbox', 'requests', 'hidden', 'conversations', 'drafts', 'replies'):
+            part = value.get(section)
+            if not isinstance(part, dict):
+                continue
+            counts = counters(part, (
+                'observed', 'changed', 'incoming_last', 'outgoing_last', 'reply_candidates',
+                'unresolved', 'created', 'skipped', 'failed', 'stale', 'held', 'manual_draft', 'sent',
+            ))
+            if type(part.get('baseline')) is bool:
+                counts['baseline'] = part['baseline']
+            if type(part.get('status')) is str and part['status'] in job_states:
+                counts['status'] = part['status']
+            if counts:
+                report[section] = counts
+    return report
