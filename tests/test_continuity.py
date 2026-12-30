@@ -524,6 +524,31 @@ class Controls(unittest.TestCase):
         bind.return_value.check.assert_not_called()
         self.assertIsNone(self.task.pending)
 
+    def test_manual_completion_before_first_poll_leaves_reusable_field_empty(self):
+        from contextlib import nullcontext
+        from original_engine.private_session import prompt
+
+        spec = dict(origin='https://example.org', purpose='document', field='Note', kind='note')
+        proof = dict(origin=spec['origin'], expect='Done')
+        self.relay.private_phase = True
+        self.task.guard = Mock()
+        self.task.engine.surface.check = Mock(return_value=None)
+        with (
+            patch('original_engine.private_session.private_page',
+                  return_value=nullcontext((self.relay, 'sid', 'tab'))),
+            patch('original_engine.private_session.BoundField') as bind,
+            patch('original_engine.continuity.page_status', side_effect=[
+                ('not_ready', 'form'), *[('verified', 'form')] * 4,
+            ]),
+        ):
+            field = bind.return_value
+            field.document = 'form'
+            field.check.return_value = True  # Same empty control, even after the user's action.
+            result = prompt(self.task, 'owner', spec, lambda r: r.receive('owner', 'use', 'late'), proof=proof)
+        self.assertFalse(any(call.args for call in field.check.call_args_list))
+        self.assertEqual((result['input_status'], result['site_result'], result['submits']),
+                         ('not_used', 'verified', 0))
+
     def test_channel_passes_proof_through_without_chat_fallback(self):
         from original_engine.channels import Channels, desktop
 

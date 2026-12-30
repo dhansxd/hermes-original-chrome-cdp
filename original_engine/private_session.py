@@ -455,6 +455,13 @@ def prompt(task, owner, spec, present, *, vault=None, stores=None, proof=None, a
             state, document = page_status(task, relay, sid, waiting_proof)
             return bool(document) and state in ('verified', 'account_mismatch', 'ambiguous')
 
+        def reply_target():
+            # A form can clear and reuse the same field after a manual submission
+            # between polls. Let the existing site-change path verify the outcome.
+            if waiting_proof and 'protectedLabels' in waiting_proof and settled():
+                return None
+            return current()
+
         def use(value):
             if attempted or not can_dispatch():
                 return False
@@ -516,7 +523,7 @@ def prompt(task, owner, spec, present, *, vault=None, stores=None, proof=None, a
 
         request = Request(
             d,
-            current,
+            reply_target,
             consume,
             ttl=90 if has_code else 300,
             allow_save=allow_save,

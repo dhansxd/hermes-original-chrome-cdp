@@ -192,6 +192,9 @@ class Cast:
                         return ('waiting' if current else 'private'), None
                 else:
                     if self.frame and self.frame[1] == info:
+                        if not self.owns():
+                            self.stop()
+                            return 'closed', None
                         return 'live', None
                     return ('waiting' if self.frame or self.visibility_epoch else 'opening'), None
                 if (not self.owns() or _private(task, self.relay) or info[:4] != self.document
@@ -238,8 +241,10 @@ class Cast:
             if not guard.acquire(False):
                 return False
             try:
+                # Moving a tab to a personal window does not change its document.
                 if (not self.owns() or _private(task, self.relay) or task._view_epoch != epoch
-                        or self.inspect() != info or task.phase != phase):
+                        or self.inspect() != info or not self.owns() or _private(task, self.relay)
+                        or task.phase != phase):
                     return False
                 with self.relay.lock:
                     if self.frame is not frame:

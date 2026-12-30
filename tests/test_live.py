@@ -152,6 +152,25 @@ class Live(unittest.IsolatedAsyncioTestCase):
             gesture.assert_not_called()
             self.assertEqual(replies, [])
 
+    def test_tab_moved_during_inspection_cannot_keep_a_preview_or_receive_input(self):
+        relay = SimpleNamespace(wire=None, window_key='w', private_phase=False, private_residue=False,
+                                dialog_sessions=set(), lock=threading.RLock(), live_casts={})
+        task = SimpleNamespace(engine=SimpleNamespace(relay=relay), phase='active', lock=threading.Lock(),
+                               _private_binding=None, pending=None, _view_epoch=0, _viewer=threading.Lock())
+        info = ('https://example.org', 'doc', '', 0, [800, 600, 1, 1, 0, 0, False, ''])
+        for action in ('tap', 'preview'):
+            with self.subTest(action=action):
+                cast = Cast(task, 'tab')
+                cast.sid, cast.document, cast.frame = 'sid', info[:4], ('frame', info, 0)
+                with (patch.object(cast, 'owns', side_effect=[True, False]),
+                      patch.object(cast, 'inspect', return_value=info), patch.object(cast, 'call') as dispatch):
+                    if action == 'tap':
+                        self.assertFalse(cast.interact(dict(action='tap', frame='frame', x=.5, y=.5)))
+                    else:
+                        self.assertEqual(cast.sample(), ('closed', None))
+                        self.assertIsNone(cast.frame)
+                    dispatch.assert_not_called()
+
     def test_coordinates_belong_to_the_image(self):
         self.assertEqual(pointer(dict(x=.25, y=.75), 1200, 800), dict(x=300, y=600))
         for x in [-.1, 1, float('nan'), False]:
