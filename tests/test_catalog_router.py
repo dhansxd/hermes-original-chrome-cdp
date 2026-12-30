@@ -1149,6 +1149,16 @@ class Cases(unittest.TestCase):
         engine.ui.side_effect = lambda spec: (dict(status='page', page=self.page) if spec['mode'] == 'page'
                                                else dict(status='verified'))
         self.assertEqual(router.run(intent), dict(status='verified', completed=2, route='recipe'))
+        # Site recipes can be called with just the site, ID and fresh steps.
+        compact = dict(origin=self.origin, recipe=code, steps=[
+            dict(action=s.action, origin=s.origin, label=s.label, expect=s.expect)
+            for s in (self.intent, next_step)
+        ])
+        self.assertEqual(router.run(Intent.parse(compact)), dict(status='verified', completed=2, route='recipe'))
+        engine.ui.reset_mock()
+        wrong = [compact['steps'][0], dict(compact['steps'][1], origin=self.other)]
+        self.assertEqual(router.run(Intent.parse(dict(compact, steps=wrong)))['status'], 'recipe_mismatch')
+        engine.ui.assert_not_called()
         self.assertNotIn(b'Current public marker', self.catalog.path.read_bytes())
         self.page['language'] = 'en'
         self.assertEqual(router.run(intent)['status'], 'recipe_mismatch')

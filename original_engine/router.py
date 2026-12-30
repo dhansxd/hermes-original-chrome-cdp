@@ -96,6 +96,9 @@ class Intent:
             values = {'expect': '', **values}
         if reading:
             values = {'expect': 'ready', 'label': '', **values}
+        if isinstance(values, dict) and values.get('recipe'):
+            # The controls and their proofs belong to the individual steps.
+            values = {'action': 'recipe', 'label': '', 'expect': '', **values}
         try:
             item = cls(**values)
         except TypeError:
@@ -113,8 +116,8 @@ class Intent:
                 any(not isinstance(k, str) or k in ('cdp', 'account', 'target', 'profile_target')
                     for k in item.parameters)))
             or (not cli and (not item.action.strip() or not item.origin.strip()))
-            or (not explore and not item.expect.strip())
-            or (not (reading or cli) and not item.label.strip())
+            or (not (explore or item.recipe) and not item.expect.strip())
+            or (not (reading or cli or item.recipe) and not item.label.strip())
             or (
                 item.frame
                 and (not item.frame.strip() or (item.effect != 'navigate' and not frame_read)
