@@ -621,7 +621,7 @@ class Task:
 
                 if not current():
                     raise EngineError('task_unconfirmed')
-                page = self.router.page(front=True)
+                page = self.router.page(request.frame, front=not request.frame)
                 if page['origin'] != request.origin:
                     raise EngineError('origin_changed')
                 label = request.label if request.action == 'read_controls' else None

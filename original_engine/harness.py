@@ -439,7 +439,8 @@ class BrowserUse:
         return self._call('inspect', target=target)
 
     def read_page(self, page, area):
-        return dict(self.ui(dict(mode='read', page=page, frame='', area=area)), route='dom')
+        frame = page['frame'].partition(':')[2]
+        return dict(self.ui(dict(mode='read', page=page, frame=frame, area=area)), route='dom')
 
     def upstream(self, page, call, *, preflight=None):
         return self._call('cli', page=page, call=call, preflight=preflight)['state']

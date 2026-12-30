@@ -73,6 +73,17 @@ result=read()
         self.assertEqual(self.ctx.invoke(source, 'run', {}), (4, 'demo', 'binding', 'test'))
         self.js.assert_called_once_with('name')
 
+    def test_installed_fragment_keeps_native_prelude_dependencies(self):
+        source = b"""
+def run(context, inputs):
+    return context.browser('''
+read = partial(js, os.path.basename(str(Path('public') / 'count')))
+result = json.loads(json.dumps([read(), sys.version_info.major, callable(time.time)]))
+''')
+"""
+        self.assertEqual(self.ctx.invoke(source, 'run', {}), [4, 3, True])
+        self.js.assert_called_once_with('count')
+
     def test_explicit_callback_not_exposed_to_worker_request(self):
         source = b"""
 def count(page):

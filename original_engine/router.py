@@ -67,10 +67,10 @@ class Intent:
         public = isinstance(values, dict) and not any(
             values.get(k) for k in ('account', 'object', 'recipe', 'parameters')
         )
-        reading = isinstance(values, dict) and values.get('effect') == 'read' and (
-            values.get('action') == 'read_site' or values.get('cli')
-            or public and values.get('action') in ('read_controls', 'read_page')
-        )
+        frame_read = (public and values.get('effect') == 'read' and not values.get('cli')
+                      and values.get('action') in ('read_controls', 'read_page'))
+        reading = frame_read or (isinstance(values, dict) and values.get('effect') == 'read'
+                                 and (values.get('action') == 'read_site' or values.get('cli')))
         cli = values.get('cli') if isinstance(values, dict) else None
         if cli is not None:
             if not isinstance(cli, dict):
@@ -112,7 +112,8 @@ class Intent:
             or (not (reading or cli) and not item.label.strip())
             or (
                 item.frame
-                and (not item.frame.strip() or item.effect != 'navigate' or item.account or item.object)
+                and (not item.frame.strip() or (item.effect != 'navigate' and not frame_read)
+                     or item.account or item.object)
             )
             or (
                 (item.profile_target or item.name)
@@ -449,6 +450,9 @@ class Router:
             return dict(route='browser_use', **self.engine.upstream(page, intent.cli))
         packages = self._packages(page)
         # Existing package contracts describe top-level routes, not embedded documents.
+        if intent.frame and intent.effect == 'read':
+            label = intent.label if intent.action == 'read_controls' else None
+            return self.read_public(page, packages, active, intent.area, label)
         if intent.frame and packages:
             return {'status': 'frame_contract_required'}
         controls = [
@@ -833,6 +837,8 @@ class Router:
             reply = self.engine.read_page(page, area)
         else:
             query = dict(mode='controls', page=page, area=area, label=label)
+            if page['frame'] != 'main':
+                query['frame'] = page['frame'].removeprefix('same:')
             reply = dict(self.engine.ui(query), route='dom')
         if reply['status'] == 'verified':
             status = self._read_status(active, target, page, packages)
@@ -847,7 +853,7 @@ class Router:
         # A read may finish after a tab switch, including during the final page probe.
         if not active() or self.engine.target != target:
             return 'inactive'
-        observed = self.page(front=bool(page.get('front')))
+        observed = self.page(page['frame'].partition(':')[2], front=bool(page.get('front')))
         if not active() or self.engine.target != target or self._packages(page) != packages:
             return 'inactive'
         return 'verified' if observed == page else 'unconfirmed'

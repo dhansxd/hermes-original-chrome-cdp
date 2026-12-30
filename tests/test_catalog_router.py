@@ -62,6 +62,19 @@ class Cases(unittest.TestCase):
         self.assertEqual(router.run(intent)['status'], 'verified')
         engine.upstream.assert_called_once_with(page, intent.cli)
 
+    def test_reading_frame_controls_stays_in_the_same_frame_with_a_top_level_package(self):
+        self.install()
+        engine = Mock(target='tab')
+        page = dict(self.page, frame='same:Report', parent='/')
+        engine.ui.side_effect = [dict(status='page', page=page), dict(status='verified', content=[]),
+                                 dict(status='page', page=page)]
+        router = Router(Identity(self.home, 'chat', 'read', 'local', 'Default'), engine)
+        intent = Intent.parse(dict(origin=self.origin, action='read_controls', effect='read', frame='Report'))
+        self.assertEqual(router.run(intent)['status'], 'verified')
+        self.assertEqual([(c.args[0]['mode'], c.args[0]['frame']) for c in engine.ui.call_args_list],
+                         [('page', 'Report'), ('controls', 'Report'), ('page', 'Report')])
+        self.assertFalse(self.marker.exists())
+
     def test_capabilities_include_cli_names_without_a_second_command(self):
         engine = Mock(target='tab')
         engine.ui.return_value = dict(status='page', page=self.page, cli_helpers=['js', 'page_info'],

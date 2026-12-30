@@ -1,6 +1,8 @@
 """Inside Harness only. Load installed, digest-checked code, never a program from a tool argument."""
 
 import json
+import os
+import sys
 import time
 from functools import partial
 from pathlib import Path
@@ -33,6 +35,8 @@ class BoundJob(jobs._Context):
             for name, value in helpers.items()
             if not name.startswith('_') and name not in ('request', 'reply', 'installed')
         }
+        # Match the imports in site_runner's native _PRELUDE and _JOB for installed fragments.
+        self.helpers.update(json=json, os=os, sys=sys, time=time, Path=Path, partial=partial)
         self.request = request
 
     def check(self):
@@ -55,9 +59,6 @@ class BoundJob(jobs._Context):
             'list_controls',
             'resolve_control',
             'effect',
-            'time',
-            'json',
-            'Path',
         }
         prepared = installed_steps.link(source, fields)
         self.check()
@@ -91,9 +92,6 @@ class BoundJob(jobs._Context):
             list_controls=list_controls,
             resolve_control=resolve_control,
             effect=partial(jobs._effect, *self.identity),
-            time=time,
-            json=json,
-            Path=Path,
         )
         result = function(namespace)
         self.check()
