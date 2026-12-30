@@ -210,7 +210,8 @@ def _execute(request, helpers, view):
             _check(request)
             # Selection in the adapter precedes IPC. Verify the same grant in
             # the browser worker, before loading code and on each activity check.
-            rule = reviewed(view, request['origin'], request['path'], name, version, job)
+            rule = reviewed(view, request['origin'], request['path'], name, version, job,
+                            direct=request['effect'] if request['grant'] == 'installed' else None)
             return (
                 rule is not None
                 and rule['effect'] == request['effect']

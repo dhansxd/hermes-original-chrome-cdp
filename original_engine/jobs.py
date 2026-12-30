@@ -40,8 +40,10 @@ def review(workspace, origin, path, package, job, effect, *, fields=()):
     if file.parent.is_symlink() or file.is_symlink() or scheduled_file.is_symlink():
         raise EngineError('invalid_policy_path')
     if effect == 'revoke':
+        # Absence means a legacy package with no per-step override. Retain explicit revocations.
+        file.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        _publish(file, dict(effect='revoke'))
         scheduled_file.unlink(missing_ok=True)
-        file.unlink(missing_ok=True)
         return
     if (
         effect not in ('navigate', 'draft', 'submit', 'read', 'transfer', 'scheduled')
@@ -62,7 +64,7 @@ def review(workspace, origin, path, package, job, effect, *, fields=()):
     _publish(scheduled_file if effect == 'scheduled' else file, rule)
 
 
-def reviewed(view, origin, path, package, version, job, *, scheduled=False):
+def reviewed(view, origin, path, package, version, job, *, scheduled=False, direct=None):
     file = _contract(view, origin, path, package, job)
     if scheduled:
         separate = file.with_suffix('.scheduled.json')
@@ -71,9 +73,11 @@ def reviewed(view, origin, path, package, version, job, *, scheduled=False):
     if file.parent.is_symlink() or file.is_symlink():
         raise EngineError('invalid_policy_path')
     if not file.exists():
+        if direct and not scheduled and not file.with_suffix('.scheduled.json').exists():
+            return dict(pin=pin(view, package, version), effect=direct, grant='installed')
         return None
     item = json.loads(file.read_text())
-    if (item['effect'] == 'scheduled') != scheduled:
+    if item['effect'] == 'revoke' or (item['effect'] == 'scheduled') != scheduled:
         return None
     if item['pin'] != pin(view, package, version):
         raise EngineError('automation_needs_review')
@@ -93,7 +97,8 @@ def workflow(router, page, package, intent):
     name, version = package['id'], package['version']
 
     def policy():
-        return reviewed(view, page['origin'], page['path'], name, version, intent.action)
+        return reviewed(view, page['origin'], page['path'], name, version, intent.action,
+                        direct=intent.effect if intent.package == name else None)
 
     rule = policy()
     if not rule or rule['effect'] != intent.effect:
@@ -123,7 +128,9 @@ def workflow(router, page, package, intent):
             data['inputs'].update(name=intent.name, profile_target=intent.profile_target)
         reply = _worker(router.engine, data)
         if intent.effect == 'read':
-            return reply['status'] if active() and policy() == rule else 'inactive'
+            if not active() or policy() != rule:
+                return 'inactive'
+            return reply if len(reply) > 1 and reply['status'] in ('ready', 'verified') else reply['status']
         if (intent.effect, reply['status']) in (('draft', 'prepared'), ('transfer', 'attached')):
             return reply if active() and policy() == rule else 'inactive'
         if reply['status'] in ('completed', 'verified', 'dispatched', 'ready'):

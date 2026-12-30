@@ -42,6 +42,7 @@ class Intent:
     steps: list | None = None
     expect_role: str = ''
     surface: str = 'page'
+    package: str = ''
 
     @classmethod
     def parse(cls, values):
@@ -68,12 +69,12 @@ class Intent:
                 raise EngineError('invalid_intent')
             return cls('', action, label.strip(), expect.strip(), surface='chrome', effect=effect, name=name)
         public = isinstance(values, dict) and not any(
-            values.get(k) for k in ('account', 'object', 'recipe', 'parameters')
+            values.get(k) for k in ('account', 'object', 'recipe', 'parameters', 'package')
         )
         frame_read = (public and values.get('effect') == 'read' and not values.get('cli')
                       and values.get('action') in ('read_controls', 'read_page'))
         reading = frame_read or (isinstance(values, dict) and values.get('effect') == 'read'
-                                 and (values.get('action') == 'read_site' or values.get('cli')))
+                                 and (values.get('action') == 'read_site' or values.get('cli') or values.get('package')))
         cli = values.get('cli') if isinstance(values, dict) else None
         if cli is not None:
             if not isinstance(cli, dict):
@@ -105,6 +106,7 @@ class Intent:
                 for k, v in vars(item).items() if k not in ('parameters', 'cli', 'steps')
             )
             or (bool(item.recipe) != (item.steps is not None))
+            or (item.package and (item.recipe or item.frame or item.cli or item.action == 'dialog.choose'))
             or (item.recipe and (not isinstance(item.steps, list) or not item.steps or item.cli))
             or (item.parameters is not None and (
                 not isinstance(item.parameters, dict) or
@@ -487,7 +489,8 @@ class Router:
         if len(controls) > 1:
             return {'status': 'conflict'}
         package, control = controls[0] if controls else (None, {})
-        # Only locally reviewed, exact-scope workflows are eligible. No import on lookup.
+        # An explicit Site Extensions call names the installed package and job.
+        # It must never fall through to a similarly named button.
         flows = [
             (p, self.automations[(p['id'], p['version'], intent.action, intent.effect)])
             for p in packages
@@ -503,6 +506,8 @@ class Router:
                     flows.append((item, run))
         if len(flows) > 1 or (flows and package and flows[0][0] != package):
             return {'status': 'conflict'}
+        if intent.package and (not flows or flows[0][0]['id'] != intent.package):
+            return {'status': 'inactive'}
         if not intent.expect and (expected or flows):
             return {'status': 'invalid_intent'}
         reading = intent.effect == 'read'
@@ -650,6 +655,11 @@ class Router:
                     return dict(result, status=state)
             identity, source = self.view.step(site, page['path'], item['id'], intent.action)
             outcome = read(identity, source, intent, current)
+            if isinstance(outcome, dict):
+                for field in ('new', 'own', 'duplicates', 'pages', 'count'):
+                    if type(outcome.get(field)) is int:
+                        result[field] = outcome[field]
+                outcome = outcome['status']
             if outcome == intent.expect and outcome in ('ready', 'verified'):
                 return dict(result, status='verified', evidence=outcome)
             if outcome in ('ready', 'verified', 'completed', 'dispatched'):

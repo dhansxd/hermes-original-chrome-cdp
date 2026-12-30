@@ -237,6 +237,7 @@ SCHEMA = {
                         },
                         'additionalProperties': False,
                     },
+                    'package': {'type': 'string', 'description': 'Explicit installed site step: package ID from capabilities, action is its declared function. Supply the actual effect.'},
                     'parameters': {'type': 'object', 'description': 'Requested public arguments of an installed workflow, such as file paths. Never include credentials. Do not attach files for readiness checks.'},
                     'recipe': {'type': 'string', 'description': 'Reusable recipe ID from capabilities matching the requested sequence.'},
                     'steps': {'type': 'array', 'items': {'type': 'object'}, 'description': 'For a matching recipe, fresh complete intent arguments per step in order. No CLI code or nested recipes.'},

@@ -120,6 +120,16 @@ B = "result = dict(value=ref)"
         self.assertEqual(self.ctx.invoke(source, 'run', dict(ref='abc-24', first=True)), 4)
         self.js.assert_called_once_with('abc-24')
 
+    def test_incremental_package_fragments_reuse_the_cli_namespace(self):
+        source = b"""
+def run(context, inputs):
+    step = "value = js('count')\\n"
+    step += "result = value + 1" if inputs['more'] else "result = value"
+    return context.browser(step)
+"""
+        self.assertEqual(self.ctx.invoke(source, 'run', {'more': True}), 5)
+        self.assertEqual(self.ctx.invoke(source, 'run', {'more': False}), 4)
+
     def test_static_variants_and_revocation_before_step(self):
         source = b"""
 def run(context, inputs):

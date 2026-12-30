@@ -68,6 +68,9 @@ def _definitions(nodes, outer):
     for node in nodes:
         if isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name):
             names[node.targets[0].id] = _choices(node.value, names)
+        elif isinstance(node, ast.AugAssign) and isinstance(node.target, ast.Name):
+            # Installed packages can assemble a step incrementally, just like a + b.
+            names[node.target.id] = _choices(ast.BinOp(node.target, node.op, node.value), names)
     return names
 
 
@@ -102,7 +105,7 @@ def link(source, helpers):
         receivers = {arg.arg for arg in fn.args.posonlyargs + fn.args.args + fn.args.kwonlyargs}
         if not receivers:
             continue
-        local = sorted((n for n in ast.walk(fn) if isinstance(n, ast.Assign)), key=lambda n: n.lineno)
+        local = sorted((n for n in ast.walk(fn) if isinstance(n, (ast.Assign, ast.AugAssign))), key=lambda n: n.lineno)
         for call in list(ast.walk(fn)):
             if not (
                 isinstance(call, ast.Call)

@@ -1155,6 +1155,35 @@ class Cases(unittest.TestCase):
         self.catalog.mark(self.origin, self.catalog.lookup(self.origin, variants[0])['id'], 'disabled')
         self.assertFalse(self.catalog.recipes(self.origin))
 
+    def test_installed_step_keeps_parameters_and_honors_revocation_without_a_second_setup(self):
+        from original_engine import job_worker, jobs
+
+        self.install(controls={})
+        source = self.home / 'src'
+        (source / 'manifest.json').write_text(json.dumps(dict(self.package, controls={}, version='2')))
+        (source / 'automation.py').write_text(
+            "def report(context, inputs):\n"
+            "    assert context.active() and inputs['period'] == 'week'\n"
+            "    return {'status': 'verified', 'count': 2, 'text': 'not public'}\n"
+        )
+        with self.view.activate():
+            install_site(lambda _: True, source)
+        engine = Mock(target='tab')
+        engine.ui.return_value = {'status': 'page', 'page': self.page}
+        router = Router(Identity(self.home, 'chat', 'step', 'local', 'Default'), engine)
+        args = dict(origin=self.origin, package='app', action='report', effect='read', expect='verified',
+                    parameters={'period': 'week'})
+        helpers = {'js': Mock(return_value=[self.origin, '/report', '1']), 'cdp': Mock()}
+        with patch.object(jobs, '_worker', side_effect=lambda engine, data: job_worker.run(data, helpers)) as run:
+            result = router.run(Intent.parse(args))
+            self.assertEqual((result['status'], result['route'], result['version']), ('verified', 'automation', '2'))
+            self.assertEqual(result['count'], 2)
+            self.assertNotIn('not public', str(result))
+            self.assertEqual(router.run(Intent.parse(dict(args, package='other')))['status'], 'inactive')
+            jobs.review(self.home, self.origin, '/report', 'app', 'report', 'revoke')
+            self.assertEqual(router.run(Intent.parse(args))['status'], 'inactive')
+            run.assert_called_once()
+
     def test_scheduled_and_interactive_reviews_do_not_replace_one_another(self):
         from original_engine import jobs
         self.install()
