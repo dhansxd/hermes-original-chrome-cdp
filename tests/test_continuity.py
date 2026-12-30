@@ -104,6 +104,50 @@ class Controls(unittest.TestCase):
         self.assertEqual(self.task.phase, 'unconfirmed')
         self.assertTrue(self.relay.private_residue)
 
+    def test_live_image_received_during_inspection_needs_its_own_privacy_check(self):
+        from original_engine.live import Cast
+
+        cast = Cast(self.task, 'tab')
+        cast.sid = 'viewer'
+        view = ('https://example.org', 'doc', '', 0, [800, 600, 1, 1, 0, 0, False])
+        cast.document = view[:4]
+
+        def inspect():
+            if cast.frame:
+                return None
+            cast.event('Page.screencastFrame', dict(sessionId=2, data='private'))
+            return view
+
+        cast.event('Page.screencastFrame', dict(sessionId=1, data='public'))
+        with (patch.object(cast, 'owns', return_value=True), patch.object(cast, 'inspect', side_effect=inspect),
+              patch.object(cast, 'call')):
+            self.assertEqual(cast.sample(), ('live', 'public'))
+            self.assertEqual(cast.sample(), ('private', None))
+            self.assertIsNone(cast.frame)
+            self.assertFalse(cast.queue)
+
+    def test_live_hidden_page_drops_old_image_and_waits_for_a_new_one(self):
+        from original_engine.live import Cast
+
+        cast = Cast(self.task, 'tab')
+        cast.sid = 'viewer'
+        view = ('https://example.org', 'doc', '', 0, [800, 600, 1, 1, 0, 0, False])
+        cast.document = view[:4]
+        cast.frame = ('one', view, self.task._view_epoch)
+        with (patch.object(cast, 'owns', return_value=True), patch.object(cast, 'inspect', return_value=view),
+              patch.object(cast, 'call') as call):
+            self.assertEqual(cast.sample(), ('live', None))  # A static page is still live.
+            cast.event('Page.screencastFrame', dict(sessionId=1, data='old'))
+            cast.event('Page.screencastVisibilityChanged', dict(visible=False))
+            self.assertIsNone(cast.frame)
+            self.assertEqual(cast.sample(), ('waiting', None))
+            cast.event('Page.screencastVisibilityChanged', dict(visible=True))
+            self.assertEqual(cast.sample(), ('waiting', None))
+            self.assertFalse(cast.interact(dict(action='tap', frame='one', x=.5, y=.5)))
+            cast.event('Page.screencastFrame', dict(sessionId=2, data='new'))
+            self.assertEqual(cast.sample(), ('live', 'new'))
+            self.assertEqual([c.kwargs['sessionId'] for c in call.call_args_list], [1, 2])
+
     def test_live_interaction_during_public_wait_only(self):
         from original_engine.live import Cast, _private
 

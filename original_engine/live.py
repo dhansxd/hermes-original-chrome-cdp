@@ -67,11 +67,17 @@ class Cast:
         self.queue = deque()
         self.lock = threading.RLock()
         self.generation = 0
+        self.visibility_epoch = 0
 
     def event(self, method, params):
         # Runs under relay.lock on the CDP reader. No blocking I/O here.
         if method == 'Page.screencastFrame':
-            self.queue.append(params)  # Chrome waits for an ACK before continuing.
+            self.queue.append((self.visibility_epoch, params))
+        elif method == 'Page.screencastVisibilityChanged' and not params['visible']:
+            # Invalidate even a frame being acknowledged. Showing the tab again
+            # is not a fresh picture; a new frame can resume the view on its own.
+            self.visibility_epoch += 1
+            self.frame = None
         elif method in ('Page.frameNavigated', 'Page.navigatedWithinDocument', 'Page.frameDetached',
                         'Page.javascriptDialogOpening', 'Inspector.detached'):
             self.generation += 1
@@ -86,6 +92,7 @@ class Cast:
                 return
             with self.relay.lock:
                 self.relay.live_casts.pop(sid, None)
+                self.visibility_epoch = 0
             self.queue.clear()
             with suppress(Exception):
                 self.wire.call('Page.stopScreencast', {}, sid, timeout=1)
@@ -135,6 +142,10 @@ class Cast:
                     with self.relay.lock:
                         self.relay.live_casts[self.sid] = self
                     self.call('Page.enable')
+                # A frame received during inspection belongs to the next check.
+                with self.relay.lock:
+                    pictures = list(self.queue)
+                    self.queue.clear()
                 info = self.inspect()
                 if not info or _private(task, self.relay):
                     self.stop()
@@ -146,21 +157,22 @@ class Cast:
                 if self.document != info[:4] or (self.frame and self.frame[2] != task._view_epoch):
                     self.stop()
                     return 'opening', None
-                if not self.queue:
+                if not pictures:
                     if self.frame and self.frame[1] == info:
                         return 'live', None
-                    return ('waiting' if self.frame else 'opening'), None
-                with self.relay.lock:
-                    pictures = list(self.queue)
-                    self.queue.clear()
-                for picture in pictures:
+                    return ('waiting' if self.frame or self.visibility_epoch else 'opening'), None
+                for _, picture in pictures:
                     self.call('Page.screencastFrameAck', sessionId=picture['sessionId'])
                 if (not self.owns() or _private(task, self.relay) or info[:4] != self.document
                         or self.generation != info[3]):
                     self.stop()
                     return 'private', None
-                self.frame = (secrets.token_urlsafe(12), info, task._view_epoch)
-                return 'live', pictures[-1]['data']
+                with self.relay.lock:
+                    epoch, picture = pictures[-1]
+                    if epoch != self.visibility_epoch or self.generation != info[3]:
+                        return 'waiting', None
+                    self.frame = (secrets.token_urlsafe(12), info, task._view_epoch)
+                    return 'live', picture['data']
         except Exception:
             self.stop()
             return 'waiting', None
