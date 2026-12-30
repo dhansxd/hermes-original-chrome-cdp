@@ -82,6 +82,7 @@ PROMPT = (
     'Cek kondisi terkini, lewati langkah yang sudah selesai. Untuk membaca isi publik: act dengan intent.effect=read, '
     'expect=ready, action=read_page. Untuk kemampuan umum yang belum tercakup, gunakan intent.cli '
     'dengan helper dan argumen atau intent.cli.code berisi Python Browser Use CLI (print hasil). '
+    'Jika argumen helper belum jelas, lihat cli_parameters dari capabilities sebelum memanggilnya. '
     'CLI tidak perlu label, prediksi hasil atau nama aksi buatan. executed berarti kode berjalan, bukan bukti hasil situs. '
     'Gunakan tab tugas tanpa rahasia. Jangan menebak kontrol, mengulangi aksi yang belum pasti '
     'atau beralih alat saat gagal. Tangani dialog terlebih dahulu sesuai preferensi pengguna. '
@@ -230,7 +231,7 @@ SCHEMA = {
                         'description': 'On this task tab use either code or a helper call. Supply only non-private arguments. Never replay uncertain actions.',
                         'properties': {
                             'code': {'type': 'string', 'description': 'Python as accepted by Browser Use CLI. Helpers are preloaded. Use print for output.'},
-                            'helper': {'type': 'string', 'description': 'Upstream helper name, e.g. scroll, fill_input, press_key, js, upload_file.'},
+                            'helper': {'type': 'string', 'description': 'Upstream helper name, e.g. scroll, fill_input, press_key, js, upload_file. Check cli_parameters from capabilities for the installed signature.'},
                             'args': {'type': 'array', 'items': {}},
                             'kwargs': {'type': 'object'},
                         },
