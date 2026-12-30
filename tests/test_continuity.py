@@ -148,6 +148,22 @@ class Controls(unittest.TestCase):
             self.assertEqual(cast.sample(), ('live', 'new'))
             self.assertEqual([c.kwargs['sessionId'] for c in call.call_args_list], [1, 2])
 
+    def test_live_text_does_not_follow_focus_to_another_field(self):
+        from original_engine.live import Cast
+
+        cast = Cast(self.task, 'tab')
+        cast.sid = 'viewer'
+        view = ('https://example.org', 'doc', '', 0, [800, 600, 1, 1, 0, 0, 'first'])
+        cast.frame = ('one', view, self.task._view_epoch)
+        changed = (*view[:4], [*view[4][:-1], 'second'])
+        message = dict(action='text', frame='one', text='G4D')
+        with (patch.object(cast, 'owns', return_value=True), patch.object(cast, 'call') as call,
+              patch.object(cast, 'inspect', side_effect=[changed, view])):
+            self.assertFalse(cast.interact(message))
+            call.assert_not_called()
+            self.assertTrue(cast.interact(message))
+            call.assert_called_once_with('Input.insertText', text='G4D')
+
     def test_live_interaction_during_public_wait_only(self):
         from original_engine.live import Cast, _private
 

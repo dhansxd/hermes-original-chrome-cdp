@@ -119,8 +119,10 @@ function paint(r){
    tabs.replaceChildren(...m.tabs.map((t,i)=>new Option('Tab '+(i+1),t)));
  }
  tabs.value=m.tab;
- if(!ok){reset();$('note').textContent=label}
+ if(!ok||page.dataset.focus!==m.focus)reset();
+ if(!ok){$('note').textContent=label}
  else if(page.dataset.frame!==r.frame){
+   page.dataset.focus=m.focus;
    $('note').textContent='';page.dataset.frame=r.frame;page.src=r.thumb.src;page.hidden=false;
  }
  $('type').disabled=!ok;$('health').textContent=label;

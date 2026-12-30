@@ -136,6 +136,7 @@ class Gallery:
                         image = None
                     self.send(dict(event='page', window=key, tabs=tabs, tab=tab, status=status,
                                    origin=frame[1][0] if live else '', frame=frame[0] if live else '',
+                                   focus=frame[1][4][-1] if live else '',
                                    size=len(image) if image else 0))
                     if image:
                         # Bound every SCTP message, even on a full-size HiDPI display.

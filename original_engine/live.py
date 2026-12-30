@@ -17,9 +17,14 @@ _VIEW = with_surfaces(r"""(()=>{
  const layers=__SURFACES__(document);
  if(self!==top||document.prerendering||!document.body||
     layers.privateControls())return null;
- const a=document.activeElement;
+ let a=document.activeElement;
+ while(a?.shadowRoot?.activeElement)a=a.shadowRoot.activeElement;
+ const editable=a&&(a.isContentEditable||a.matches('textarea,input:not([type=password])'));
+ // Bind typing to the actual field, without reading it or marking the site's DOM.
+ const fields=globalThis.liveFields??=new WeakMap();
+ if(editable&&!fields.has(a))fields.set(a,crypto.getRandomValues(new Uint32Array(4)).join('-'));
  return [innerWidth,innerHeight,devicePixelRatio,visualViewport.scale,
-         scrollX,scrollY,!!a&&(a.isContentEditable||a.matches('textarea,input:not([type=password])'))];
+         scrollX,scrollY,editable?fields.get(a):''];
 })()""")
 
 
