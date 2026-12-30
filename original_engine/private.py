@@ -173,11 +173,11 @@ class Request:
                 self._finish('expired')
             return self._status
 
-    def _refusal(self, owner):
+    def _refusal(self, owner, *, cancel=False):
         # Called with the request lock, including after a slow browser check.
         if owner != self.destination.owner:
             return 'not_authorized'
-        if self._status != 'waiting':
+        if self._status != 'waiting' and not (cancel and self._status == 'processing' and self._rechecking):
             return 'inactive'
         if self.deadline <= self._clock():
             return self._finish('expired')
@@ -264,7 +264,7 @@ class Request:
         if action == 'resume_input':
             return self._resume_input(owner, value)
         with self._lock:
-            if refusal := self._refusal(owner):
+            if refusal := self._refusal(owner, cancel=action == 'cancel'):
                 return refusal
             if action == 'status':
                 return self._status
@@ -313,8 +313,15 @@ class Request:
             elif not isinstance(value, str) or not 1 <= len(value) <= 8192:
                 return 'invalid_value'
             self._status = 'processing'
+            self._rechecking = True
         try:
-            if error := self._destination_error(management=action in ('update', 'delete')):
+            # Checking the destination reserves the reply, not the action itself.
+            error = self._destination_error(management=action in ('update', 'delete'))
+            with self._lock:
+                self._rechecking = False
+                if self._status != 'processing':
+                    return 'inactive'
+            if error:
                 outcome = error
             elif self.deadline <= self._clock():
                 outcome = 'expired'

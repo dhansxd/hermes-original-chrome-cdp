@@ -187,6 +187,36 @@ class PrivateChannels(unittest.TestCase):
         race('expired')
         race('cancelled')
 
+    def test_owner_can_cancel_delivery_during_the_last_destination_check(self):
+        started, release = Event(), Event()
+        consume = Mock(return_value=True)
+
+        def current():
+            started.set()
+            release.wait(3)
+            return self.d
+
+        r = Request(self.d, current, consume)
+        with ThreadPoolExecutor(1) as pool:
+            delivery = pool.submit(r.receive, 'owner', 'use', self.marker)
+            try:
+                self.assertTrue(started.wait(1))
+                self.assertEqual(r.receive('other', 'cancel'), 'not_authorized')
+                self.assertEqual(r.receive('owner', 'cancel'), 'cancelled')
+            finally:
+                release.set()
+            self.assertEqual(delivery.result(2), 'inactive')
+        self.assertEqual(r.status, 'cancelled')
+        consume.assert_not_called()
+
+    def test_cancellation_does_not_hide_an_already_dispatched_action(self):
+        def consume(*args):
+            self.assertEqual(r.receive('owner', 'cancel'), 'inactive')
+            return True
+
+        r = Request(self.d, lambda: self.d, consume)
+        self.assertEqual(r.receive('owner', 'use', self.marker), 'used')
+
     def test_late_probe_cannot_overwrite_a_delivery(self):
         start, release = Event(), Event()
 
