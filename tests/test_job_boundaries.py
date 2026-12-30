@@ -112,6 +112,16 @@ effect(root,'https://app.example','owner','draft','report','one',active=lambda:T
             reply = port.process(dict(nonce=port.nonce, owner='a', instructions='summary', data={'count': 2}))
             self.assertEqual(reply, {'status': 'model_unavailable'})
 
+    def test_closed_job_model_port_reports_unavailable_without_calling_provider(self):
+        provider = Mock()
+        port = ModelPort('job', ['count'], provider, lambda: True)
+        with tempfile.TemporaryDirectory(prefix='oc-', dir='/tmp') as root:
+            with port.listen(Path(root)) as ticket:
+                job = job_worker.BoundJob(('feed', 'id', '1'), {}, dict(port=ticket))
+            with patch.object(job, 'check'), self.assertRaisesRegex(RuntimeError, '^model_unavailable$'):
+                job.complete('summary', {'count': 1})
+        provider.assert_not_called()
+
     def test_partial_job_preserves_list_progress_but_not_messages_or_drafts(self):
         request = dict(mode='automation', workspace=self.root, binding_home=self.root)
         report = dict(status='partial', inbox=dict(status='ok', observed=2, changed=0, baseline=True),

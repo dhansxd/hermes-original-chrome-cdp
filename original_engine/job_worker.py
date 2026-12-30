@@ -117,7 +117,10 @@ class BoundJob(jobs._Context):
 
     def complete(self, instructions, data):
         self.check()
-        text = complete(self.request.get('port'), instructions, data)
+        try:
+            text = complete(self.request.get('port'), instructions, data)
+        except (OSError, json.JSONDecodeError):
+            raise RuntimeError('model_unavailable') from None
         self.check()
         return text
 
