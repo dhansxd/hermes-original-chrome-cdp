@@ -221,7 +221,7 @@ class Controls(unittest.TestCase):
             self.assertIsNone(cast.frame)
             self.assertIsNone(cast.sid)
 
-    def test_background_scroll_ignores_only_frames_from_a_past_visibility(self):
+    def test_background_scroll_ignores_discarded_and_identical_pending_frames(self):
         from original_engine.live import Cast
 
         cast = Cast(self.task, 'tab')
@@ -243,7 +243,11 @@ class Controls(unittest.TestCase):
             scroll = dict(action='scroll', frame=cast.frame[0], x=.5, y=.5, dx=0, dy=.25)
             call.reset_mock()
             self.assertTrue(cast.interact(scroll))
-            cast.event('Page.screencastFrame', dict(sessionId=8, data='new'))
+            call.assert_called_once()
+            call.reset_mock()
+            cast.event('Page.screencastFrame', dict(sessionId=8, data='current'))
+            self.assertTrue(cast.interact(scroll))
+            cast.event('Page.screencastFrame', dict(sessionId=9, data='new'))
             self.assertFalse(cast.interact(scroll))
             call.assert_called_once_with('Input.dispatchMouseEvent', type='mouseWheel',
                                          x=400, y=300, deltaX=0, deltaY=150)

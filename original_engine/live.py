@@ -57,6 +57,10 @@ def _private(task, relay):
             or relay.private_residue or relay.dialog_sessions)
 
 
+def _digest(picture):
+    return sha256(picture['data'].encode('ascii')).digest()
+
+
 def pointer(message, width, height):
     x, y = message['x'], message['y']
     if any(type(v) not in (int, float) or not 0 <= v < 1 for v in (x, y)):
@@ -195,7 +199,7 @@ class Cast:
                     self.stop()
                     return 'private', None
                 # The stream may echo the snapshot while a gesture is in progress.
-                digest = sha256(picture['data'].encode('ascii')).digest() if selected and background else None
+                digest = _digest(picture) if selected and background else None
                 with self.relay.lock:
                     if epoch != self.visibility_epoch or self.generation != info[3]:
                         return 'waiting', None
@@ -238,10 +242,13 @@ class Cast:
                         or self.inspect() != info or task.phase != phase):
                     return False
                 with self.relay.lock:
-                    # A discarded frame still needs a CDP ack, but it cannot
-                    # supersede a newer snapshot of the selected tab.
-                    newer = self.queue and self.queue[-1][0] == self.visibility_epoch
-                    if self.frame is not frame or (not keyboard and newer):
+                    if self.frame is not frame:
+                        return False
+                    # Apply the same image check before and after a stream echo is acked.
+                    if not keyboard and any(
+                        not self.image_digest or _digest(picture) != self.image_digest
+                        for version, picture in self.queue if version == self.visibility_epoch
+                    ):
                         return False
                 if action in ('tap', 'scroll'):
                     position = pointer(message, width, height)
