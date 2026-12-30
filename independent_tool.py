@@ -177,7 +177,7 @@ SCHEMA = {
             },
             'private': {
                 'type': 'object',
-                'description': 'Public destination metadata only. Never put a secret value here.',
+                'description': 'Public destination metadata only. An optional top-level target must match the current tab. Never put a secret value here.',
                 'properties': {
                     'source': {'type': 'string', 'enum': ['stored'],
                                'description': 'Use the selected stored item directly on the requested field. Omit for manual input.'},
@@ -352,7 +352,7 @@ def action_error(args):
         if 'target' not in args or type(args.get('wait_for_change', False)) is not bool:
             return 'invalid_browser_arguments'
     if action == 'private_input':
-        allowed.add('proof')
+        allowed.update(('proof', 'target'))
         if 'proof' in args and not isinstance(args['proof'], dict):
             return 'invalid_private_request'
     if set(args) - allowed or ('session' in args and not isinstance(args['session'], str)):
@@ -723,6 +723,9 @@ def register_independent(ctx, provider, *, mode=None):
             if task.phase == 'waiting' and not provider.resume_waiter(task):
                 raise EngineError('task_waiting')
             relay = task.engine.relay
+            if (args['action'] == 'private_input' and 'target' in args
+                    and args['target'] != task.engine.target):
+                raise EngineError('private_destination_changed')
             if (provider.windows and relay.window_key and choice.device == 'local'
                     and args['action'] in ('private_input', 'private_result')):
                 provider.windows.mark(relay, 'private')
@@ -737,7 +740,7 @@ def register_independent(ctx, provider, *, mode=None):
 
                 observe = args['action'] == 'wait_for'
                 field = 'proof' if observe else 'private'
-                if set(args) - {'action', field, 'session', 'proof'} or (
+                if set(args) - {'action', field, 'session', 'proof', 'target'} or (
                     'proof' in args and not isinstance(args['proof'], dict)
                 ):
                     raise EngineError('invalid_private_request')
@@ -751,6 +754,7 @@ def register_independent(ctx, provider, *, mode=None):
                         proof if observe else args.get(field),
                         observe=observe,
                         proof=None if observe else proof,
+                        expected_target=args.get('target'),
                         **channel_context(get_session_env, session_id),
                     )
                     interrupted_read = (observe and task.engine.target

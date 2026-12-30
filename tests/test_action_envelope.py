@@ -299,8 +299,15 @@ class EnvelopeTests(unittest.TestCase):
         try:
             for action in (dict(action='act', intent=intent), dict(action='capabilities')):
                 self.assertEqual(dispatch(**action, target='other')['error'], 'target_lost')
+            private = dict(action='private_input', private=dict(origin='https://example.org',
+                           purpose='document', fields=[dict(field='Text Editor', kind='note')]))
+            self.assertFalse(can_start_task(dict(private, target='other')))
+            self.assertEqual(dispatch(**private, target='other')['error'], 'private_destination_changed')
             task.recover_page.assert_not_called()
             provider.windows.mark.assert_not_called()
+            with patch('independent_tool.Channels.run', return_value={'status': 'filled'}) as fill:
+                self.assertEqual(dispatch(**private, target='replacement')['status'], 'filled')
+            self.assertEqual(fill.call_args.kwargs['expected_target'], 'replacement')
             task.engine.target = 'original'
             changed = dispatch(action='act', intent=intent, target='original')
             self.assertEqual(changed['status'], 'not_dispatched')

@@ -201,7 +201,8 @@ class Channels:
             with self.lock:
                 self.pending.pop(request, None)
 
-    def run(self, task, spec, *, platform, actor, chat_id, chat_type, observe=False, proof=None):
+    def run(self, task, spec, *, platform, actor, chat_id, chat_type, observe=False, proof=None,
+            expected_target=None):
         if self.closed:
             raise EngineError('channel_offline')
         if observe:
@@ -210,10 +211,11 @@ class Channels:
         owner, config = self.principal(platform=platform, actor=actor, chat_id=chat_id,
                                        chat_type=chat_type, direct=direct)
         if direct:
-            return prompt(task, owner, spec, None, proof=proof, stores=self.stores)
+            return prompt(task, owner, spec, None, proof=proof, stores=self.stores, expected_target=expected_target)
         if platform == 'telegram':
             app = self._telegram(config)
-            return prompt(task, owner, spec, lambda r: app.present(r, self.post), proof=proof, stores=self.stores)
+            return prompt(task, owner, spec, lambda r: app.present(r, self.post), proof=proof,
+                          stores=self.stores, expected_target=expected_target)
         if platform != 'desktop' and (not sys.stdin or not sys.stdin.isatty()):
             raise EngineError('interactive_terminal_required')
         return prompt(
@@ -223,4 +225,5 @@ class Channels:
             desktop if platform == 'desktop' else terminal,
             proof=proof,
             stores=self.stores,
+            expected_target=expected_target,
         )

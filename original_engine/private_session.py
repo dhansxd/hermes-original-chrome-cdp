@@ -60,9 +60,11 @@ def clear_protection(task, relay):
 
 
 @contextmanager
-def private_page(task, *, destination=None, recheck=False, leave=False):
+def private_page(task, *, destination=None, recheck=False, leave=False, expected_target=None):
     """Drain the general executor and deny every relay client until the field binding is released."""
     with task.writer(read=recheck, private=True):
+        if expected_target is not None and task.engine.target != expected_target:
+            raise EngineError('private_destination_changed')
         if recheck and not task._private_binding:
             raise EngineError('private_destination_changed')
         if (
@@ -301,7 +303,8 @@ class BoundField:
         return self._invoke('rejected') is True
 
 
-def prompt(task, owner, spec, present, *, vault=None, stores=None, proof=None, announce=None):
+def prompt(task, owner, spec, present, *, vault=None, stores=None, proof=None, announce=None,
+           expected_target=None):
     from .continuity import page_status, validate_proof, observe_attached
 
     fields = None
@@ -358,7 +361,7 @@ def prompt(task, owner, spec, present, *, vault=None, stores=None, proof=None, a
     attempted = False
     managing = False
     offer_epoch = None
-    with private_page(task, destination=spec) as (relay, sid, target):
+    with private_page(task, destination=spec, expected_target=expected_target) as (relay, sid, target):
         task.guard()
         if proof is not None:
             state, _ = page_status(task, relay, sid, proof)

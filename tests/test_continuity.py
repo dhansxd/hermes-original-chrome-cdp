@@ -396,6 +396,18 @@ class Controls(unittest.TestCase):
         present.assert_not_called()
         self.relay._inventory.assert_not_called()
 
+    def test_private_target_rechecked_under_writer_before_opening_form(self):
+        from original_engine.channels import Channels
+
+        channels = Channels(lambda: {}, Mock())
+        spec = dict(origin='https://example.org', purpose='document', field='Note', kind='note')
+        with self.assertRaisesRegex(EngineError, 'private_destination_changed'):
+            channels.run(self.task, spec, platform='desktop', actor='', chat_id='', chat_type='',
+                         expected_target='previous')
+        self.relay.wire.call.assert_not_called()
+        self.assertEqual(self.task.engine.target, 'tab')
+        self.assertEqual(self.task.phase, 'active')
+
     def test_channel_passes_proof_through_without_chat_fallback(self):
         from original_engine.channels import Channels, desktop
 
