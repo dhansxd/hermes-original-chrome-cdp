@@ -2,16 +2,22 @@
 
 ## Active plan · PRD 1.3.1
 
+Implement one feature at a time. Verify normal use, fix observed failures and move on. Keep untested cases distinct from passes. Do not rerun the full matrix at every step.
+
+Dyra should use real Chrome as a person would, from start to finish. Use matching automations or controls directly. Read the current page and continue from what remains. Examples do not define special rules or limit the scope of Chrome's capabilities.
+
 Continue on `dev/prd-1.3` from the existing Site Extensions work. Follow the [mode contract](docs/prd-1.3/CONTRACT.md) and the approved checklist, one stage at a time. Retain matching evidence with its revision. Do not treat a plan, example, prior result or skipped test as acceptance.
+
+At every stage, preserve Site Extensions behavior and approved local improvements, including capabilities not individually listed here. Changing the executor does not authorize a narrower feature, a new manual step or any other regression. R08 remains frozen.
 
 | Stage | Required outcome |
 |---|---|
 | G0 | Reconcile the two [baselines](docs/prd-1.3/G0.md), preserve data and distinguish active guidance from past results. |
 | G1 | Trace a real Hermes Main request through `original_chrome`, upstream Browser Use CLI and the Site Extensions relay to the correct Chrome tab. Separately identify native execution. |
-| G2 | Update and roll back Browser Use CLI independently of the installed plugin and Hermes. Preserve the original profile, per-agent windows, popups, background operation, shared human work, retention and recovery. R08 stays frozen. |
+| G2 | Update and roll back Browser Use CLI independently of the installed plugin and Hermes. Preserve the original profile, per-agent windows, popups, background operation, shared human work, retention and recovery. Keep Chrome CDP connected across turns and channels while a window is retained. Recover unexpected disconnects and skip work already completed by the user. Verify the target and relevant account again before acting. A particular site’s account switch is not a gate. Check A01–A11, W01–W14, J01–J10 and core CLI access S01–S03 against b445451. Record comparable performance per step, not just overall success. R08 stays frozen. |
 | G3 | Resolve automation → named control → CLI/DOM. Learn and repair from verified use; ask before disabling or deleting. Preserve packages, jobs and schedules. |
 | G4 | Exchange any secret privately with or without a site. Keep Kredensial and Live Browser separate, optional and independently configurable. Do not restore the old Telegram panel. |
-| G5 | Verify the installed candidate and recovery in an isolated Hermes Main profile. Stop before daily installation or activation. |
+| G5 | Record verification results without making the test matrix a release gate. Publish the requested branch and install its exact commit in daily Hermes when explicitly requested. |
 
 ## Stable provider and historical checks
 

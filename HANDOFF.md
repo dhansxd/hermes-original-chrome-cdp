@@ -4,7 +4,7 @@
 
 Lanjutkan dari `dev/prd-1.3` sesuai [kontrak](docs/prd-1.3/CONTRACT.md) dan checklist yang telah disetujui. Gunakan kembali [bukti awal](docs/prd-1.3/G0.md) sesuai revisinya. Registrasi provider bukan bukti jalur mandiri. Bedakan hasil `browser_exec` dari `original_chrome` → Browser Use CLI resmi → relay Site Extensions → Chrome asli.
 
-Pertahankan otomatisasi, profil, data dan jendela tiap agent. Bekukan R08 beserta pemanggilnya. Dua Mini App opsional, Kredensial dan Live Browser, punya tombol, fungsi dan konfigurasi jaringan masing-masing. Bukti panel lama tidak membuktikan keduanya. V35 masih gagal. Jangan menyentuh instalasi harian.
+Pertahankan otomatisasi, profil, data dan jendela tiap agent. Bekukan R08 beserta pemanggilnya. Dua Mini App opsional, Kredensial dan Live Browser, punya tombol, fungsi dan konfigurasi jaringan masing-masing. Bukti panel lama tidak membuktikan keduanya. V35 masih gagal. Pemasangan harian atas permintaan pemilik tidak berarti seluruh pengujian lulus.
 
 ## Arsip Site Extensions
 
