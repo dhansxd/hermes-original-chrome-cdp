@@ -102,6 +102,7 @@ class Gallery:
 
     async def run(self):
         ids = {}
+        deferred = None
         try:
             while self.channel.readyState == 'open':
                 tasks = await asyncio.to_thread(live_tasks, self.provider) if self.visible else {}
@@ -113,8 +114,13 @@ class Gallery:
                     self.selected = None
                 for key in self.casts.keys() - self.windows.keys():
                     await asyncio.to_thread(self.casts.pop(key).stop)
-                self.send(dict(event='windows', ids=list(self.windows)))
-                for key, (task, tabs) in self.windows.items():
+                keys = list(self.windows)
+                self.send(dict(event='windows', ids=keys))
+                # Resume at the first skipped window without moving its gallery tile.
+                start = keys.index(deferred) if deferred in self.windows else 0
+                deferred = None
+                for key in keys[start:] + keys[:start]:
+                    task, tabs = self.windows[key]
                     tab = self.selected[1] if self.selected and self.selected[0] == key else task.engine.target
                     if tab not in tabs:
                         tab = tabs[0]
@@ -124,6 +130,7 @@ class Gallery:
                             await asyncio.to_thread(cast.stop)
                         self.casts[key] = cast = Cast(task, tab)
                     if self.channel.bufferedAmount > 256 * 1024 and not _private(task, cast.relay):
+                        deferred = deferred or key
                         continue
                     status, image = await asyncio.to_thread(cast.sample)
                     if not self.visible:

@@ -150,7 +150,7 @@ function receive(event){
    if(incoming.raw.length<incoming.size)return;
    const m=incoming;incoming=null;
    const r=rows.get(m.window);if(!r||m.raw.length!==m.size)return;
-   r.frame=m.frame;
+   r.frame=m.frame;r.last=last;
    r.thumb.src=r.mini.src='data:image/jpeg;base64,'+m.raw;
    r.thumb.hidden=r.mini.hidden=false;paint(r);return;
  }
@@ -165,7 +165,7 @@ function receive(event){
    $('rail').hidden=rows.size<2;
  }else if(m.event==='page'){
    const r=rows.get(m.window);if(!r)return;
-   r.meta=m;
+   r.meta=m;r.last=last;
    if(m.size){incoming={...m,raw:''};return}
    if(m.status==='live'&&m.frame&&r.frame!==m.frame)
      send({action:'refresh',window:m.window,tab:m.tab,frame:m.frame});
@@ -174,8 +174,11 @@ function receive(event){
    reset();$('note').textContent='Halaman berubah. Menunggu gambar baru…';
  }
 }
+// Activity on a different window cannot keep a stalled preview live.
+function fresh(row){return row?.meta?.status==='live'&&Date.now()-row.last<=5000}
 function input(data){
- if(active&&!page.hidden&&page.complete&&page.naturalWidth&&page.dataset.frame&&!hidden&&!document.hidden)
+ if(!active||!fresh(rows.get(active.window)))return;
+ if(!page.hidden&&page.complete&&page.naturalWidth&&page.dataset.frame&&!hidden&&!document.hidden)
     return send({...data,...active,frame:page.dataset.frame,focus:page.dataset.focus});
 }
 function position(e){
@@ -260,8 +263,8 @@ async function open(){
  await signal('answer',{claim,sdp:peer.localDescription.sdp});
 }
 setInterval(()=>{
- if(last&&Date.now()-last>5000){
-   for(const r of rows.values())if(r.meta){r.meta.status='waiting';paint(r)}
+ for(const r of rows.values())if(r.meta?.status==='live'&&!fresh(r)){
+   r.meta.status='waiting';paint(r);
  }
 },1000);
 open().catch(()=>{peer?.close();disconnect('Live Browser tidak terhubung. Buka dari tombol di chat.')});

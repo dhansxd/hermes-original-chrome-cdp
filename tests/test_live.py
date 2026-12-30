@@ -7,6 +7,7 @@ import threading
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from original_engine.live import Cast, pointer
@@ -14,6 +15,36 @@ from original_engine.live_telegram import Gallery, LiveApp
 
 
 class Live(unittest.IsolatedAsyncioTestCase):
+    async def test_slow_viewer_receives_both_windows_without_reordering_gallery(self):
+        relay = SimpleNamespace(wire=None, window_key='w', private_phase=False,
+                                private_residue=False, dialog_sessions=set(), live_casts={})
+        tasks = {tab: (SimpleNamespace(engine=SimpleNamespace(relay=relay, target=tab),
+                                       _private_binding=None, pending=None), (tab,)) for tab in ('a', 'b')}
+        orders, pages = [], []
+
+        def send(data):
+            if isinstance(data, bytes):
+                channel.bufferedAmount += len(data)
+                if len(pages) == 2:
+                    channel.readyState = 'closed'
+                return
+            message = json.loads(data)
+            if message['event'] == 'windows':
+                orders.append(message['ids'])
+                channel.bufferedAmount = 0  # One large frame drains between updates.
+            else:
+                pages.append(message['tab'])
+
+        def sample(cast):
+            cast.frame = ('frame', ('https://example.org', None, None, None, ['']))
+            return 'live', 'A' * (256 * 1024 + 1)
+
+        channel = SimpleNamespace(readyState='open', send=send)
+        with patch('original_engine.live_telegram.live_tasks', return_value=tasks), patch.object(Cast, 'sample', sample):
+            await asyncio.wait_for(Gallery(None, channel).run(), 3)
+        self.assertEqual(pages, ['a', 'b'])
+        self.assertEqual(orders[0], orders[1])
+
     async def test_missing_static_preview_refreshes_only_the_matching_frame(self):
         gallery = Gallery(None, SimpleNamespace(readyState='open'))
         task = SimpleNamespace(engine=SimpleNamespace(relay=SimpleNamespace(wire=None, window_key='w')))
