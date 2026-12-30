@@ -65,6 +65,27 @@ class Controls(unittest.TestCase):
                 self.fail()
         self.assertIsNone(self.task.engine.proc)
 
+    def test_private_form_and_result_share_the_same_isolated_world(self):
+        from original_engine.continuity import page_status
+        from original_engine.private_session import BoundField
+
+        proof = self.protect()
+        self.task.engine.surface.check = Mock(return_value=None)
+        self.relay.private_observer = 'sid'
+        frame = dict(frameTree=dict(frame=dict(id='tab', loaderId='doc')))
+        wire = self.relay.wire
+        wire.call.side_effect = [
+            frame, dict(executionContextId=5), dict(result=dict(objectId='field')),
+            frame, dict(executionContextId=5), dict(result=dict(value='verification_pending')),
+        ]
+        BoundField(self.relay, 'sid', 'tab', {}, admit_value=lambda _: False)
+        status, _ = page_status(self.task, self.relay, 'sid', proof)
+        self.assertEqual(status, 'verification_pending')
+        bind, check = [call.args[1] for call in wire.call.call_args_list
+                       if call.args[0] == 'Page.createIsolatedWorld']
+        self.assertTrue(bind.get('worldName'))
+        self.assertEqual(bind, check)
+
     def test_incomplete_proof_or_different_account_does_not_release_private_hold(self):
         from original_engine.continuity import observe_attached
 

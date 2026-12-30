@@ -13,6 +13,8 @@ from .private import Destination, Request
 from .vault import Vault
 from .surfaces import with_surfaces
 
+PRIVATE_WORLD = 'original-chrome-outcome'
+
 @dataclass(frozen=True, repr=False)
 class _PrivateBinding:
     target: str
@@ -211,7 +213,7 @@ _FRESH = with_surfaces(r"""(()=>{
  if(self!==top||document.readyState!=='complete'||document.prerendering||
     !['https:','http:'].includes(location.protocol)||document.wasDiscarded)return null;
  const layers=__SURFACES__(document);
- if([...document.querySelectorAll(layers.privateInputs)].some(n=>n.value.length))return null;
+ if(layers.across(layers.privateInputs).some(n=>n.value.length))return null;
  return layers.summary();
 })()""")
 
@@ -221,7 +223,7 @@ class BoundField:
         self.relay, self.sid, self.target = relay, sid, target
         self._admit_value = admit_value
         frame = self._call('Page.getFrameTree')['frameTree']['frame']
-        world = self._call('Page.createIsolatedWorld', dict(frameId=frame['id']))
+        world = self._call('Page.createIsolatedWorld', dict(frameId=frame['id'], worldName=PRIVATE_WORLD))
         self.document = key(frame['id'], frame['loaderId'], world['executionContextId'])
         query = '(' + _BIND + ')(' + json.dumps(spec, allow_nan=False) + ')'
         result = self._call('Runtime.evaluate', dict(expression=query, contextId=world['executionContextId']))
@@ -628,9 +630,12 @@ _BIND = with_surfaces(r"""spec => {
   const href=location.href, visible=n=>n.checkVisibility({opacityProperty:true,visibilityProperty:true})
       && !n.closest('[inert],[hidden],[aria-hidden=true],[aria-disabled=true]');
   const tagged=(n,token)=>n.autocomplete.toLowerCase().split(/\s+/).includes(token);
+  const surfaces=__SURFACES__;
+  const {referenced}=surfaces(document);
   const byName=label=>{
     const hits=Array.from(document.querySelectorAll(spec.fields?'input,textarea,select':'input,textarea')).filter(n=>visible(n) &&
-      (n.getAttribute('aria-label')===label || Array.from(n.labels||[]).some(l=>l.textContent.trim()===label)));
+      (n.getAttribute('aria-label')===label || referenced(n)===label ||
+       Array.from(n.labels||[]).some(l=>l.textContent.trim()===label)));
     // Shared labels are common on adjacent sign-in and registration forms. Do not
     // use presentation order, proximity, or a random username as a tie breaker.
     if(hits.length<2 || !['login','signup'].includes(spec.purpose) ||
@@ -697,7 +702,7 @@ _BIND = with_surfaces(r"""spec => {
     if(!spec.fields && spec.purpose==='signup' && !spec.confirmation &&
        (!form || !tagged(first,'new-password') ||
         associated.some(n=>n!==first && n.type==='password' && visible(n))))return false;
-    const layers=__SURFACES__(document);
+    const layers=surfaces(document);
     if(layers.nestedPrivate)return false;
     if(layers.blocked){
       const modal=layers.front();
@@ -809,7 +814,10 @@ _BIND = with_surfaces(r"""spec => {
     }
     wrote=true;
     hadError=error();
+    // Track the actual nodes in the isolated document even if the site renames them.
+    const filled=globalThis[Symbol.for('privateFields')]??=new WeakSet();
     for(const [n,v] of writes){
+      filled.add(n);
       const proto=n instanceof HTMLSelectElement?HTMLSelectElement.prototype:
         n instanceof HTMLTextAreaElement?HTMLTextAreaElement.prototype:HTMLInputElement.prototype;
       Object.getOwnPropertyDescriptor(proto,'value').set.call(n,v);

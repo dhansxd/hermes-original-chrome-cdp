@@ -7,7 +7,7 @@ from urllib.parse import urlsplit
 
 from .harness import EngineError
 from .dialog_events import dialog_events
-from .private_session import private_page, same_destination, clear_protection
+from .private_session import PRIVATE_WORLD, private_page, same_destination, clear_protection
 from .surfaces import with_surfaces
 
 
@@ -30,7 +30,7 @@ def page_status(task, relay, sid, spec):
         return relay.wire.call(method, params or {}, sid, timeout=2)
 
     frame = call('Page.getFrameTree')['frameTree']['frame']
-    world = call('Page.createIsolatedWorld', dict(frameId=frame['id'], worldName='original-chrome-outcome'))
+    world = call('Page.createIsolatedWorld', dict(frameId=frame['id'], worldName=PRIVATE_WORLD))
     if task._private_binding:
         spec = dict(spec, protectedLabels=task._private_binding.labels)
     reply = call(
@@ -288,12 +288,13 @@ _PROOF = with_surfaces(r"""spec=>{
  const layers=__SURFACES__(document);
  if(layers.blocked)return 'dialog_pending';
  if(layers.privateControls())return 'verification_pending';
- // Showing a filled password as text does not make the document public.
- if(spec.protectedLabels && [...document.querySelectorAll('input')].some(n=>n.value.length &&
-   (spec.protectedLabels.includes(n.getAttribute('aria-label')) ||
+ // Check the filled nodes and replacements rendered under the same field labels.
+ if(spec.protectedLabels && layers.across('input,textarea,select').some(n=>n.value.length &&
+   (globalThis[Symbol.for('privateFields')]?.has(n) || spec.protectedLabels.includes(n.getAttribute('aria-label')) ||
+    spec.protectedLabels.includes(layers.referenced(n)) ||
     [...(n.labels||[])].some(label=>spec.protectedLabels.includes(label.textContent.trim())))))
    return 'verification_pending';
- if([...document.querySelectorAll(layers.privateInputs)].some(n=>n.value.length))
+ if(layers.across(layers.privateInputs).some(n=>n.value.length))
     return 'verification_pending';
  const hits=visible('h1,h2,h3,h4,h5,h6,[role=heading],[role=status]').filter(n=>
     !n.closest('form,[contenteditable=true]') && n.innerText.trim()===spec.expect);
