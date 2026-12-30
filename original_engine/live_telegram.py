@@ -63,6 +63,8 @@ class Gallery:
             if action == 'visibility':
                 self.visible = msg['visible'] is True
                 self.selected = None
+                if self.visible:
+                    self.send(dict(event='visibility', sequence=number))
                 return
             if not self.visible:
                 return

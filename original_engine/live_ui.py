@@ -48,6 +48,7 @@ nav button{color:var(--accent);font-weight:600;padding:7px}
 'use strict';
 const $=id=>document.getElementById(id), status=$('status'), page=$('page'), tabs=$('tabs');
 let peer, channel, seq=0, active=null, next=0, start=null, incoming=null, last=0, hidden=false;
+let awaitingView=-1;
 const rows=new Map(), states={opening:'Menghubungkan…',live:'Langsung',private:'Tampilan privat',
  waiting:'Gambar terhenti',closed:'Jendela ditutup'};
 function theme(params){
@@ -58,8 +59,9 @@ function theme(params){
  }
 }
 function send(data){
- if(channel?.readyState!=='open')return;
+ if(peer?.connectionState!=='connected'||channel?.readyState!=='open')return;
  channel.send(JSON.stringify({...data,sequence:++seq}));
+ return seq;
 }
 function telegram(event,data={}){
  try{window.TelegramWebviewProxy?.postEvent(event,JSON.stringify(data))}catch{}
@@ -123,12 +125,20 @@ function paint(r){
 }
 function disconnect(message='Koneksi terputus.'){
  if(active)gallery();
- incoming=null;last=0;
+ incoming=null;last=0;awaitingView=-1;
  for(const r of rows.values()){wipe(r);r.tile.remove();r.rail.remove()}
  rows.clear();status.textContent=message;
 }
 function receive(event){
- if(hidden||document.hidden)return;
+ if(hidden||document.hidden||peer.connectionState!=='connected')return;
+ // Ignore frames buffered before the user returned, including partial images.
+ if(awaitingView){
+   if(typeof event.data==='string'){
+     const m=JSON.parse(event.data);
+     if(m.event==='visibility'&&m.sequence===awaitingView)awaitingView=0;
+   }
+   return;
+ }
  last=Date.now();
  if(typeof event.data!=='string'){
    if(!incoming)return;
@@ -191,7 +201,8 @@ $('erase').onclick=()=>input({action:'key',key:'Backspace'});
 function visibility(){
  const visible=!document.hidden&&!hidden;
  if(!visible)disconnect('Tampilan dijeda.');
- send({action:'visibility',visible});
+ else if(last)return;
+ awaitingView=send({action:'visibility',visible})||-1;
 }
 document.addEventListener('visibilitychange',visibility);
 addEventListener('pagehide',()=>{peer?.close();disconnect()});
@@ -227,8 +238,9 @@ async function open(){
  const {claim,offer,iceServers}=await signal('open',params.get('tgWebAppData'));
  peer=new RTCPeerConnection({iceServers});
  peer.onconnectionstatechange=()=>{
+   if(peer.connectionState==='connected')visibility();
    if(['failed','closed','disconnected'].includes(peer.connectionState)){
-     if(peer.connectionState!=='closed')peer.close();
+     if(peer.connectionState==='failed')peer.close();
      disconnect();
    }
  };

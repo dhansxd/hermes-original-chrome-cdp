@@ -47,6 +47,7 @@ class Live(unittest.IsolatedAsyncioTestCase):
         @peer.on('datachannel')
         def connected(channel):
             channel.on('message', gallery.put_nowait)
+            self.viewer = channel
 
         try:
             offer = await app.offer()
@@ -56,6 +57,12 @@ class Live(unittest.IsolatedAsyncioTestCase):
             response = dict(claim=offer['claim'], sdp=peer.localDescription.sdp)
             await app.answer(response)
             self.assertEqual(json.loads(await asyncio.wait_for(gallery.get(), 6)),dict(event='windows',ids=[]))
+            # A returning viewer must distinguish new samples from buffered ones.
+            self.viewer.send(json.dumps(dict(action='visibility', visible=True, sequence=3)))
+            async with asyncio.timeout(3):
+                while (event := json.loads(await gallery.get()))['event'] == 'windows':
+                    pass
+            self.assertEqual(event, dict(event='visibility', sequence=3))
             with self.assertRaises(KeyError):
                 await app.answer(response)
         finally:
