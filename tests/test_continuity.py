@@ -22,8 +22,12 @@ class Controls(unittest.TestCase):
             closed=False,
             disconnected=False,
             private_phase=False,
+            private_residue=False,
+            live_casts={},
+            clients={},
             lock=threading.RLock(),
         )
+        self.relay.wire.call.return_value = {'sessionId': 'sid'}
         self.relay._inventory.return_value = [dict(targetId='tab', type='page')]
         self.now = 0
         self.task = Task(
@@ -100,17 +104,41 @@ class Controls(unittest.TestCase):
         self.assertEqual(self.task.phase, 'unconfirmed')
         self.assertTrue(self.relay.private_residue)
 
-    def test_wait_success_requires_two_checks_of_same_document(self):
-        @contextmanager
-        def scope(task):
-            yield self.relay, 'sid', 'tab'
+    def test_live_interaction_during_public_wait_only(self):
+        from original_engine.live import Cast, _private
 
+        cast = Cast(self.task, 'tab')
+        cast.sid = 'viewer'
+        view = ('https://example.com', 'doc', '', 0, [800, 600, 1, 1, 0, 0, False])
+        message = dict(action='tap', frame='one', x=.5, y=.5)
+        seen = []
+
+        def probe(*args):
+            self.now = 3
+            seen.append((bool(_private(self.task, self.relay)), self.task.lock.locked()))
+            cast.frame = ('one', view, self.task._view_epoch)
+            seen.append(cast.interact(message))
+            self.relay.private_phase = True
+            try:
+                seen.append(cast.interact(message))
+            finally:
+                self.relay.private_phase = False
+            return 'not_ready', None
+
+        engine = self.task.engine
+        with (patch.object(cast, 'owns', return_value=True), patch.object(cast, 'inspect', return_value=view),
+              patch.object(cast, 'call') as gesture, patch('original_engine.continuity.page_status', side_effect=probe)):
+            result = wait_for(self.task, dict(origin=view[0], expect='Ready', seconds=2))
+        self.assertEqual(result['status'], 'expired')
+        self.assertEqual(seen, [(False, True), True, False])
+        self.assertEqual([c.kwargs['type'] for c in gesture.call_args_list], ['mousePressed', 'mouseReleased'])
+        self.assertIs(self.task.engine, engine)
+        self.assertIsNone(self.relay.private_observer)
+
+    def test_wait_success_requires_two_checks_of_same_document(self):
         results = [('not_ready', None), ('verified', 'one'), ('verified', 'two'), ('verified', 'two')]
         notify = Mock()
-        with (
-            patch('original_engine.continuity.private_page', scope),
-            patch('original_engine.continuity.page_status', side_effect=results) as check,
-        ):
+        with patch('original_engine.continuity.page_status', side_effect=results) as check:
             out = wait_for(
                 self.task, dict(origin='https://example.com', expect='Ready'), announce=notify, interval=0.001
             )
@@ -158,18 +186,11 @@ class Controls(unittest.TestCase):
         self.assertEqual(self.task.phase, 'unconfirmed')
 
     def test_wait_expiry_never_replays(self):
-        @contextmanager
-        def scope(task):
-            yield self.relay, 'sid', 'tab'
-
         def expire(*args):
             self.now = 601
             return 'verified', 'tab'
 
-        with (
-            patch('original_engine.continuity.private_page', scope),
-            patch('original_engine.continuity.page_status', side_effect=expire),
-        ):
+        with patch('original_engine.continuity.page_status', side_effect=expire):
             out = wait_for(self.task, dict(origin='https://example.com', expect='Ready'))
         self.assertEqual(out['status'], 'expired')
         self.assertEqual(self.task.phase, 'unconfirmed')
@@ -177,18 +198,13 @@ class Controls(unittest.TestCase):
             self.fail()
 
     def expire_public_wait(self):
-        @contextmanager
-        def scope(task):
-            yield self.relay, 'sid', 'tab'
-
         def expire(*args):
             self.now += 10
             return 'not_ready', None
 
         self.relay.private_residue = False
         self.relay.kept_target = 'tab'
-        with (patch('original_engine.continuity.private_page', scope),
-              patch('original_engine.continuity.page_status', side_effect=expire)):
+        with patch('original_engine.continuity.page_status', side_effect=expire):
             result = wait_for(self.task, dict(origin='https://example.com', expect='Ready', seconds=2))
         self.assertEqual(result['status'], 'expired')
         self.assertFalse(result['success'])
@@ -219,7 +235,7 @@ class Controls(unittest.TestCase):
         self.expire_public_wait()
         origin = 'https://example.com'
         self.task.engine.surface.check = Mock(return_value=None)
-        self.task.router.page = Mock(return_value=dict(origin=origin))
+        self.task.router.page = Mock(return_value=dict(origin=origin, frame='main'))
         self.task.router._packages = Mock(return_value=[])
         self.task.engine.read_page = Mock(return_value=dict(status='verified', content='Example'))
         read = self.task.perform('act', intent=dict(origin=origin, action='read_page', effect='read'))

@@ -2,6 +2,7 @@
 
 import json
 import time
+from contextlib import contextmanager, suppress
 from urllib.parse import urlsplit
 
 from .harness import EngineError
@@ -94,10 +95,39 @@ def validate_proof(spec):
         raise EngineError('invalid_wait')
 
 
+@contextmanager
+def public_observer(task):
+    """Reserve the agent's turn, not the user's view or the CLI connection."""
+    with task.writer():
+        target, relay = task.engine.target, task.engine.relay
+        if not target:
+            raise EngineError('open_site_first')
+        if task.router.decisions.pending:
+            raise EngineError('dialog_outcome_pending')
+        task.engine._check(target)
+        if relay.private_phase or relay.private_residue or relay.dialog_sessions:
+            raise EngineError('private_unavailable')
+        if target not in relay.owned_pages:
+            raise EngineError('target_lost')
+        sid = relay.wire.call('Target.attachToTarget', dict(targetId=target, flatten=True), timeout=2)['sessionId']
+        try:
+            # The relay tracks modal events for this attachment outside its CLI clients.
+            with relay.lock:
+                relay.private_observer = sid
+            relay.wire.call('Page.enable', {}, sid, timeout=2)
+            yield relay, sid, target
+        finally:
+            with suppress(Exception):
+                relay.wire.call('Target.detachFromTarget', dict(sessionId=sid), timeout=2)
+            with relay.lock:
+                relay.private_observer = None
+                relay.dialog_sessions.discard(sid)
+
+
 def wait_for(task, spec, *, announce=None, interval=0.35):
     validate_proof(spec)
     held = task._private_binding is not None
-    scope = private_page(task, destination=spec, recheck=True) if held else private_page(task)
+    scope = private_page(task, destination=spec, recheck=True) if held else public_observer(task)
     with scope as (relay, sid, target), dialog_events(relay) as wake:
         epoch = task.pause_epoch
         try:
@@ -124,7 +154,7 @@ def wait_for(task, spec, *, announce=None, interval=0.35):
 
 
 def observe_attached(task, relay, sid, spec, *, announce=None, interval=0.35, rejected=None, wake=None):
-    """Continue on the original private attachment; never reopen the general relay between phases."""
+    """Stay on the same attachment throughout the observation, including private verification."""
     with task._state:
         if task.phase != 'active' and not (task.phase == 'unconfirmed' and task._private_binding):
             raise EngineError('task_cancelled')

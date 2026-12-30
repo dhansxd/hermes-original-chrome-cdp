@@ -170,13 +170,17 @@ class Cast:
     def interact(self, message):
         task = self.task
         with self.lock:
+            # Public wait_for owns the writer but only reads. Serialize user input
+            # with the end of that observation, never with a private prompt.
+            phase = task.phase
+            guard = task._state if phase == 'observing' else task.lock
             if (not self.frame or message.get('frame') != self.frame[0] or not self.sid
-                    or task.phase != 'active' or not task.lock.acquire(False)):
+                    or phase not in ('active', 'observing') or not guard.acquire(False)):
                 return False
             try:
                 _, info, epoch = self.frame
                 if (not self.owns() or _private(task, self.relay) or task._view_epoch != epoch
-                        or self.inspect() != info or not self.frame or self.queue or task.phase != 'active'):
+                        or self.inspect() != info or not self.frame or self.queue or task.phase != phase):
                     return False
                 width, height, *_, editable = info[4]
                 action = message['action']
@@ -201,4 +205,4 @@ class Cast:
                     return False
                 return True
             finally:
-                task.lock.release()
+                guard.release()
