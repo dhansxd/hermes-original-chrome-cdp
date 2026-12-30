@@ -22,10 +22,17 @@ class AppControls(unittest.TestCase):
         relay = SimpleNamespace(
             identity={'pid': 89},
             main_window=144,
+            owned_pages={'tab'},
+            closed=False,
+            disconnected=False,
+            check_device=Mock(),
+            wire=Mock(),
             desktop=None,
             private_phase=False,
             private_residue=False,
         )
+        self.normal = {'windowId': 144, 'bounds': {'windowState': 'normal'}}
+        relay.wire.call.return_value = self.normal
         self.engine = Mock(target='tab', root=root, relay=relay, dispatch=nullcontext)
         self.engine.surface.check.return_value = None
         self.engine.upstream.return_value = {
@@ -94,6 +101,7 @@ class AppControls(unittest.TestCase):
         self.assertEqual(result['items'], [])
         self.assertNotIn('PRIVATE', repr(result))
         self.assertNotIn('fresh-id', repr(result))
+        self.engine.relay.wire.call.assert_not_called()
         self.assertEqual(self.run_cli.call_args.args[2:], ('menu', 'list', '--pid', '89', '--window-id', '700'))
 
     def test_only_requested_menu_items_are_returned(self):
@@ -140,10 +148,19 @@ class AppControls(unittest.TestCase):
             self.invoke()
         self.assertEqual(self.run_cli.call_count, 2)
 
+    def test_minimized_window_restores_before_a_single_toolbar_press(self):
+        wire = self.engine.relay.wire
+        minimized = {'windowId': 144, 'bounds': {'windowState': 'minimized'}}
+        wire.call.side_effect = [minimized, {}, self.normal]
+        self.assertEqual(self.invoke()['status'], 'executed')
+        wire.call.assert_any_call('Browser.setWindowBounds', {'windowId': 144, 'bounds': {'windowState': 'normal'}})
+        self.assertEqual(self.run_cli.call_count, 3)
+
     def test_background_tab_cannot_press_another_tabs_toolbar(self):
         self.engine.upstream.return_value['output'] = 'hidden'
         with self.assertRaisesRegex(EngineError, 'chrome_tab_not_visible'):
             self.invoke()
+        self.engine.relay.wire.call.assert_called_once_with('Browser.getWindowForTarget', {'targetId': 'tab'})
         self.assertEqual(self.run_cli.call_count, 2)
 
     def test_unknown_effect_never_retries(self):

@@ -9,7 +9,7 @@ from .distribution import _environment
 from .harness import EngineError
 from .native_surface import _frame, _same_process
 from .peekaboo_runtime import PeekabooRuntime
-from .windows import _chrome_ax
+from .windows import _chrome_ax, visibility
 
 
 def _bounds(row):
@@ -113,18 +113,21 @@ def operate(identity, engine, intent, active):
     chrome = dict(relay.identity)
     pid = chrome['pid']
 
-    def binding():
+    def binding(*, reveal=False):
         if not active() or target != engine.target or relay.private_phase or relay.private_residue:
             raise EngineError('chrome_target_changed')
         if relay.identity != chrome or not _same_process(chrome):
             raise EngineError('chrome_process_changed')
+        if reveal:
+            # Restore only a minimized task window, before taking the action snapshot.
+            visibility(relay, target, 'normal')
         window, bounds = _frame(relay, target)
         if window != relay.main_window:
             raise EngineError('chrome_window_unconfirmed')
         return bounds
 
     with tempfile.TemporaryDirectory(dir=engine.root) as root:
-        frame = binding()
+        frame = binding(reveal=intent.action in ('press', 'menu'))
         owner = ('--pid', str(pid))
         inventory = _run(binary, root, 'window', 'list', *owner)
         window_id = _window(inventory, pid, frame)
