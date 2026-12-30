@@ -582,6 +582,12 @@ class TabSelection(unittest.TestCase):
             pages.pop()
             relay.owned_pages.remove('child')
             relay.children.clear()
+            # A routine inspection can be the first indication the popup closed.
+            for target in (None, 'child'):
+                with self.assertRaisesRegex(EngineError, '^target_lost$'):
+                    self.task.perform('inspect', target=target)
+                self.assertEqual(self.task.phase, 'active')
+                self.assertEqual(self.engine.target, 'child')
             with self.assertRaisesRegex(EngineError, 'native_surface_unverified'):
                 self.task.perform('inspect', target='own')
             self.assertEqual(self.engine.target, 'child')

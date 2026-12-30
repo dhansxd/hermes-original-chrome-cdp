@@ -759,9 +759,13 @@ class Task:
                 # A closed tab has no surface to inspect. Bind only an explicitly
                 # selected task tab, or the nearest live opener for a lost popup.
                 peer = previous in self._tabs and target in self._tabs
-                opener = (len(self._popup_chain) > 1 and self._popup_chain[0] == previous
-                          and target == next((t for t in self._popup_chain if t in relay.owned_pages), None))
-                returning = (target is not None and (peer or opener)
+                opener = None
+                if len(self._popup_chain) > 1 and self._popup_chain[0] == previous and previous not in relay.owned_pages:
+                    opener = next((t for t in self._popup_chain[1:] if t in relay.owned_pages), None)
+                    # No action was sent. The caller can still inspect the surviving opener.
+                    if opener and target in (None, previous) and not relay.dialog_sessions:
+                        raise SelectionRejected('target_lost')
+                returning = (target is not None and (peer or target == opener)
                              and previous not in relay.owned_pages and target in relay.owned_pages
                              and not relay.private_phase and not relay.private_residue
                              and not self._handback and not self.pending and self.phase == 'active'
