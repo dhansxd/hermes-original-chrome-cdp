@@ -441,6 +441,16 @@ class Receipts(unittest.TestCase):
         self.assertFalse(self.issue(issuer, Mock(), active=lambda: False)['success'])
         self.assertEqual(issuer.calls, 0)
 
+    def test_document_changes_while_protecting_result(self):
+        issuer, store = Issuer(), Store()
+        current = {'doc'}
+        result = receive_new(
+            self.identity, 'tab', 'doc', self.order, issuer, active=lambda: 'doc' in current,
+            vault=Vault(self.root, store), before_issue=current.clear,
+        )
+        self.assertFalse(result['success'])
+        self.assertEqual((issuer.calls, store.count), (0, 0))
+
     def test_uncertain_result_prevents_second_creation(self):
         issuer = Issuer('crash')
         store = Store()

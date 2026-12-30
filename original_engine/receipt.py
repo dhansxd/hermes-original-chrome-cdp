@@ -184,6 +184,8 @@ def receive_new(identity, target, document, order, source, *, active, vault=None
             try:
                 if before_issue:
                     before_issue()
+                    if not active():
+                        return
                 source.create_once(order, deliver)
             finally:
                 open_callback = False
