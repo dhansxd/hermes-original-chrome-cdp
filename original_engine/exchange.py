@@ -39,18 +39,23 @@ class Stores:
             raise EngineError('provider_operation_unavailable')
         return store, ref, use, save
 
+    def _backend(self, name):
+        with self.lock:
+            backend = self.backends.get(name)
+        if backend is None:
+            raise EngineError('provider_unavailable')
+        try:
+            return backend, frozenset(backend.capabilities) if hasattr(backend, 'capabilities') else None
+        except Exception:
+            raise EngineError('provider_operation_unavailable') from None
+
     def _item(self, name, kind, label):
         allowed = None
         if name == 'keychain':
             store = Vault(self.workspace)
         else:
-            with self.lock:
-                backend = self.backends.get(name)
-            if backend is None:
-                raise EngineError('provider_unavailable')
+            backend, allowed = self._backend(name)
             try:
-                if hasattr(backend, 'capabilities'):
-                    allowed = frozenset(backend.capabilities)
                 if callable(getattr(backend, 'for_item', None)):
                     backend = backend.for_item(kind=kind, label=label)
                     if hasattr(backend, 'capabilities'):
@@ -95,8 +100,11 @@ class ItemRequest:
         self._site_value = site_value
         self.site = site or {}
         if not d.label and site_value is None:
-            if d.provider != 'keychain' and d.provider not in stores.backends:
-                raise EngineError('provider_unavailable')
+            # The provider is known now. Resolve the item only after the owner names it.
+            if d.provider != 'keychain':
+                _, allowed = stores._backend(d.provider)
+                if allowed is not None and 'save' not in allowed:
+                    raise EngineError('provider_operation_unavailable')
             self.stores = stores
         elif site_value is None:
             self.store, self.ref = stores.resolve(d.provider, d.kind, d.label,

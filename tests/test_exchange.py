@@ -97,6 +97,31 @@ class Exchange(unittest.TestCase):
                 channels.principal(**dict(ctx, actor=''), direct=True)
         self.assertIsNone(channels._app)
 
+    def test_save_checks_provider_before_asking_for_a_private_label(self):
+        channels = Channels(lambda: None, Mock(), workspace=self.root)
+        channels.stores = self.stores
+        spec = dict(provider='source', kind=self.spec['kind'], operation='save')
+        self.source.capabilities = {'use'}
+        self.source.for_item = Mock(return_value=self.other)
+        context = dict(platform='desktop', actor='', chat_id='', chat_type='')
+        with patch('original_engine.channels.desktop', return_value='cancelled') as present:
+            with self.assertRaisesRegex(EngineError, 'provider_operation_unavailable'):
+                channels.exchange(spec, 'task', 'route', **context)
+            present.assert_not_called()
+            self.source.for_item.assert_not_called()
+
+            self.source.capabilities = {'save'}
+            self.other.capabilities = {'use'}
+            present.side_effect = lambda r: r.receive(r.destination.owner, 'save',
+                                                      dict(label='catatan', value=self.marker))
+            result = channels.exchange(spec, 'task', 'route', **context)
+            self.assertEqual(result['status'], 'provider_operation_unavailable')
+            self.assertFalse(self.other.values)
+            self.other.capabilities = {'save'}
+            result = channels.exchange(spec, 'task', 'route', **context)
+            self.assertEqual(result['status'], 'saved')
+            self.assertTrue(list(self.other.values.values()) == [self.marker])
+
     def test_new_label_can_be_chosen_in_private_without_a_browser(self):
         spec = dict(provider='source', kind=self.spec['kind'], operation='save')
         for expected in ['saved', 'label_exists']:
