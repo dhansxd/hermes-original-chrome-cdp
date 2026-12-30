@@ -156,10 +156,15 @@ class Controls(unittest.TestCase):
         view = ('https://example.org', 'doc', '', 0, [800, 600, 1, 1, 0, 0, 'first'])
         cast.frame = ('one', view, self.task._view_epoch)
         changed = (*view[:4], [*view[4][:-1], 'second'])
-        message = dict(action='text', frame='one', text='G4D')
+        message = dict(action='text', frame='one', focus='first', text='G4D')
         with (patch.object(cast, 'owns', return_value=True), patch.object(cast, 'call') as call,
               patch.object(cast, 'inspect', side_effect=[changed, view])):
             self.assertFalse(cast.interact(message))
+            # A blinking caret changes the image, not the keyboard target.
+            cast.frame = ('two', view, self.task._view_epoch)
+            cast.event('Page.screencastFrame', dict(sessionId=3, data='caret'))
+            self.assertFalse(cast.interact(dict(message, focus='second')))
+            self.assertFalse(cast.interact(dict(message, action='tap', x=.5, y=.5)))
             call.assert_not_called()
             self.assertTrue(cast.interact(message))
             call.assert_called_once_with('Input.insertText', text='G4D')

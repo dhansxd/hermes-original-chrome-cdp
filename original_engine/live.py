@@ -191,16 +191,26 @@ class Cast:
             # with the end of that observation, never with a private prompt.
             phase = task.phase
             guard = task._state if phase == 'observing' else task.lock
-            if (not self.frame or message.get('frame') != self.frame[0] or not self.sid
-                    or phase not in ('active', 'observing') or not guard.acquire(False)):
+            frame = self.frame
+            if not frame or not self.sid or phase not in ('active', 'observing'):
+                return False
+            image, info, epoch = frame
+            width, height, *_, editable = info[4]
+            action = message['action']
+            # A caret repaint invalidates coordinates, not the focused field.
+            keyboard = action in ('text', 'key')
+            if keyboard:
+                if not editable or message.get('focus') != editable:
+                    return False
+            elif message.get('frame') != image:
+                return False
+            if not guard.acquire(False):
                 return False
             try:
-                _, info, epoch = self.frame
                 if (not self.owns() or _private(task, self.relay) or task._view_epoch != epoch
-                        or self.inspect() != info or not self.frame or self.queue or task.phase != phase):
+                        or self.inspect() != info or self.frame is not frame or task.phase != phase
+                        or (self.queue and not keyboard)):
                     return False
-                width, height, *_, editable = info[4]
-                action = message['action']
                 if action in ('tap', 'scroll'):
                     position = pointer(message, width, height)
                     if action == 'scroll':
@@ -212,9 +222,9 @@ class Cast:
                     else:
                         for event in ('mousePressed', 'mouseReleased'):
                             self.call('Input.dispatchMouseEvent', type=event, button='left', clickCount=1, **position)
-                elif action == 'text' and editable and isinstance(message.get('text'), str):
+                elif action == 'text' and isinstance(message.get('text'), str):
                     self.call('Input.insertText', text=message['text'])
-                elif action == 'key' and editable and message.get('key') in ('Backspace', 'Enter'):
+                elif action == 'key' and message.get('key') in ('Backspace', 'Enter'):
                     for event in ('keyDown','keyUp'):
                         self.call('Input.dispatchKeyEvent', type=event, key=message['key'],
                                   windowsVirtualKeyCode=8 if message['key']=='Backspace' else 13)

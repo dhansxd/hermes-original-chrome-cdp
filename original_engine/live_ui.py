@@ -176,7 +176,7 @@ function receive(event){
 }
 function input(data){
  if(active&&!page.hidden&&page.complete&&page.naturalWidth&&page.dataset.frame&&!hidden&&!document.hidden)
-    send({...data,...active,frame:page.dataset.frame});
+    return send({...data,...active,frame:page.dataset.frame,focus:page.dataset.focus});
 }
 function position(e){
  const b=page.getBoundingClientRect(), x=(e.clientX-b.x)/b.width,y=(e.clientY-b.y)/b.height;
@@ -198,8 +198,8 @@ page.onwheel=e=>{const p=position(e);if(p){e.preventDefault();input({action:'scr
 $('back').onclick=gallery;tabs.onchange=()=>select(active.window,tabs.value);
 $('type').onclick=()=>{$('keys').hidden=!$('keys').hidden;if(!$('keys').hidden)$('text').focus();else $('text').value=''};
 $('keys').onsubmit=e=>{
- e.preventDefault();const text=$('text').value;$('text').value='';
- input(text?{action:'text',text}:{action:'key',key:'Enter'});
+ e.preventDefault();const text=$('text').value;
+ if(input(text?{action:'text',text}:{action:'key',key:'Enter'}))$('text').value='';
 };
 $('erase').onclick=()=>input({action:'key',key:'Backspace'});
 function visibility(){
