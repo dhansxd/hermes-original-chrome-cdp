@@ -124,6 +124,11 @@ effect(root,'https://app.example','owner','draft','report','one',active=lambda:T
             raw['requests'] = dict(status='private', changed=True)
             self.assertNotIn('requests', job_worker.run(request, {}))
 
+    def test_interrupted_draft_job_reports_only_its_status(self):
+        request = dict(mode='automation', workspace=self.root, binding_home=self.root)
+        with patch.object(job_worker, '_execute', return_value=dict(status='interrupted', ticket='private')):
+            self.assertEqual(job_worker.run(request, {}), {'status': 'interrupted'})
+
     def test_updated_code_job_reuses_binding_without_inheriting_model_fields(self):
         from contextlib import nullcontext
         from site_runner import _automation

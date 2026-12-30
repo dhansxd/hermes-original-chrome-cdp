@@ -327,7 +327,7 @@ def run(request, helpers):
         # These are outcomes of an inspection, not an uncertain change to the site.
         return {'status': status}
     job_states = (
-        'ok', 'partial', 'unconfirmed', 'blocked', 'obscured', 'disabled', 'no_control',
+        'ok', 'partial', 'interrupted', 'unconfirmed', 'blocked', 'obscured', 'disabled', 'no_control',
         'ambiguous_control', 'offscreen', 'no_package', 'account_required', 'account_mismatch',
         'account_ambiguous', 'account_unconfirmed', 'document_changed', 'origin_changed', 'route_changed',
     ) if request['mode'] == 'automation' else ()
