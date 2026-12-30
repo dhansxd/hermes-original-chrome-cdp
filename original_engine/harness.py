@@ -179,6 +179,12 @@ class BrowserUse:
                     before['url'].startswith(('https://', 'http://')) or local_page(before['url'])
                 ):
                     return False
+                # A startup frame can be ready while Chrome's tab is navigating elsewhere.
+                # Keep a real blank tab resumable when both views agree.
+                if before['url'] == 'about:blank' and not any(
+                    p['targetId'] == target and p.get('url') == before['url'] for p in relay._inventory()
+                ):
+                    return False
                 world = wire.call(
                     'Page.createIsolatedWorld',
                     dict(frameId=before['id'], worldName='original-chrome-ready'),

@@ -453,6 +453,19 @@ class Controls(unittest.TestCase):
         self.assertTrue(self.task.engine.resumable('tab'))
         self.assertNotIn('Page.navigate', {call.args[0] for call in wire.call.call_args_list})
 
+    def test_resume_distinguishes_a_blank_tab_from_a_transient_blank_frame(self):
+        self.assertTrue(self.task.hold('parked'))
+        frame = dict(frameTree={'frame': dict(id='f', loaderId='d', url='about:blank')})
+        wire = self.relay.wire
+        for url, ready in [('https://example.org/', False), ('about:blank', True)]:
+            self.relay._inventory.return_value = [dict(type='page', targetId='tab', url=url)]
+            wire.call.side_effect = [dict(sessionId='sid'), frame, dict(executionContextId=10),
+                                     dict(result=dict(value=True)), frame, {}]
+            self.assertEqual(self.task.resume('chat', 'parked'), ready)
+            self.assertEqual(self.task.phase, 'active' if ready else 'parked')
+            self.assertEqual(wire.call.call_args.args[0], 'Target.detachFromTarget')
+        self.assertNotIn('Page.navigate', {call.args[0] for call in wire.call.call_args_list})
+
     def test_blank_or_navigating_document_never_becomes_ready_at_resume(self):
         self.assertTrue(self.task.hold('parked'))
         wire = self.relay.wire
