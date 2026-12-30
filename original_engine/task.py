@@ -333,6 +333,13 @@ class Task:
         if target is not None and target != self.engine.target:
             raise SelectionRejected('target_lost')
 
+    def _surviving_opener(self, target):
+        chain = self._popup_chain
+        if len(chain) > 1 and chain[0] == target:
+            owned = self.engine.relay.owned_pages
+            if target not in owned:
+                return next((t for t in chain[1:] if t in owned), None)
+
     def _reconcile(self, intent, target=None):
         with self.writer(read=True):
             self._check_target(target)
@@ -631,6 +638,9 @@ class Task:
                 if self.engine.target is None or url is not None or (target is not None and action == 'catalog'):
                     raise EngineError('open_site_first')
                 self._check_target(target)
+                # Nothing has been sent. Leave the opener available for explicit inspection.
+                if not self.engine.relay.dialog_sessions and self._surviving_opener(self.engine.target):
+                    raise SelectionRejected('target_lost')
                 self.guard(selected_child=action in ('act', 'capabilities'))
                 if self.engine.proc is None:
                     self.engine.__enter__()
@@ -759,12 +769,9 @@ class Task:
                 # A closed tab has no surface to inspect. Bind only an explicitly
                 # selected task tab, or the nearest live opener for a lost popup.
                 peer = previous in self._tabs and target in self._tabs
-                opener = None
-                if len(self._popup_chain) > 1 and self._popup_chain[0] == previous and previous not in relay.owned_pages:
-                    opener = next((t for t in self._popup_chain[1:] if t in relay.owned_pages), None)
-                    # No action was sent. The caller can still inspect the surviving opener.
-                    if opener and target in (None, previous) and not relay.dialog_sessions:
-                        raise SelectionRejected('target_lost')
+                opener = self._surviving_opener(previous)
+                if opener and target in (None, previous) and not relay.dialog_sessions:
+                    raise SelectionRejected('target_lost')
                 returning = (target is not None and (peer or target == opener)
                              and previous not in relay.owned_pages and target in relay.owned_pages
                              and not relay.private_phase and not relay.private_residue

@@ -582,6 +582,12 @@ class TabSelection(unittest.TestCase):
             pages.pop()
             relay.owned_pages.remove('child')
             relay.children.clear()
+            # The popup can also vanish before the next control lookup or click.
+            for action, intent in [('capabilities', None), ('act', {'cli': {'helper': 'click', 'args': [1]}})]:
+                with self.assertRaisesRegex(EngineError, '^target_lost$'):
+                    self.task.perform(action, target='child', intent=intent)
+                self.assertEqual(self.task.phase, 'active')
+                self.assertEqual(self.engine.target, 'child')
             # A routine inspection can be the first indication the popup closed.
             for target in (None, 'child'):
                 with self.assertRaisesRegex(EngineError, '^target_lost$'):
