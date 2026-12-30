@@ -327,12 +327,15 @@ class Router:
         count = 0
         # A menu can be a dialog. Inspect its own controls or follow a public
         # link in it, without opening the underlying page to other operations.
+        inspector = (intent.effect == 'read' and intent.action not in ('read_controls', 'read_page')
+                     and not (intent.cli or intent.frame or intent.profile_target)
+                     and intent.origin not in self.dialog_preferences)
         front = not (intent.frame or intent.cli or intent.account or intent.object) and (
             (intent.effect == 'read' and intent.action == 'read_controls') or
             (intent.effect == 'navigate' and intent.role == 'link' and intent.origin not in self.dialog_preferences)
         )
         try:
-            page = self.page(intent.frame, front=front)
+            page = self.page(intent.frame, front=front or inspector)
         except EngineError as exc:
             if str(exc) != 'dialog_pending' or not self.dialog_preferences:
                 raise
@@ -401,6 +404,8 @@ class Router:
             if intent.action in p.get('automations', ())
             and (p['id'], p['version'], intent.action, intent.effect) in self.automations
         ]
+        if page.get('front') and (flows or control):
+            return {'status': 'dialog_pending'}
         for item in packages:
             if intent.action in item.get('automations', ()) and not any(entry[0] == item for entry in flows):
                 run = workflow(self, page, item, intent)
@@ -408,9 +413,13 @@ class Router:
                     flows.append((item, run))
         if len(flows) > 1 or (flows and package and flows[0][0] != package):
             return {'status': 'conflict'}
-        if page.get('front') and (flows or control):
-            return {'status': 'dialog_pending'}
         reading = intent.effect == 'read'
+        if page.get('front'):
+            # Keep public controls and links separate from reviewed dialog reads.
+            if flows and (not reading or intent.action == 'read_controls'):
+                return {'status': 'dialog_pending'}
+            if reading and not flows and intent.action != 'read_controls':
+                return {'status': 'dialog_pending'}
         if expected and (reading or flows):
             return {'status': 'recipe_mismatch'}
         if intent.parameters and not flows:
@@ -511,7 +520,8 @@ class Router:
             target = self.engine.target
 
             def current():
-                return valid() and self.engine.target == target and self.page() == page and active()
+                return (valid() and self.engine.target == target
+                        and self.page(front=bool(page.get('front'))) == page and active())
 
             if control:
                 state = proof()['status']

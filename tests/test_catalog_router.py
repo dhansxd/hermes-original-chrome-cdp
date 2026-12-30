@@ -1191,6 +1191,30 @@ class Cases(unittest.TestCase):
             run.side_effect = RuntimeError('test-site-message')
             self.assertEqual(job_worker.run(request, {}), {'status': 'unconfirmed'})
 
+    def test_reviewed_read_can_inspect_the_active_dialog_but_not_the_page_behind_it(self):
+        from original_engine.jobs import review
+
+        self.install(controls={'picker': {'selectors': ['#choose']}})
+        engine = Mock(target='tab')
+        router = Router(Identity(self.home, 'chat', 'job', 'local', 'Default'), engine)
+        read = Intent(self.origin, 'report', 'Report', 'ready', effect='read', account='team')
+        engine.ui.side_effect = lambda spec: (
+            dict(status='page', page=dict(self.page, front=True)) if spec.get('front')
+            else dict(status='dialog_pending'))
+        with patch('original_engine.jobs._worker', return_value={'status': 'ready'}) as worker:
+            self.assertEqual(router.run(read)['status'], 'dialog_pending')
+            worker.assert_not_called()
+            review(self.home, self.origin, '/report', 'app', 'report', 'read')
+            self.assertEqual(router.run(read)['status'], 'verified')
+            worker.assert_called_once()
+            self.assertTrue(worker.call_args.args[1]['front'])
+            engine.ui.side_effect = [dict(status='page', page=dict(self.page, front=True)),
+                                     dict(status='page', page=self.page)]
+            self.assertEqual(router.run(read)['status'], 'inactive')
+            worker.assert_called_once()
+        engine.upstream.assert_not_called()
+        engine.read_page.assert_not_called()
+
     def test_inspection_requires_the_reviewed_receipt_not_an_ack_or_title(self):
         from original_engine.jobs import review
 

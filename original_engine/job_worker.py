@@ -13,6 +13,7 @@ from original_engine import installed_steps
 from original_engine.dom import DOM
 from original_engine.jobs import reviewed
 from original_engine.model_port import complete
+from original_engine.surfaces import with_surfaces
 
 
 def _visit(helpers, url):
@@ -123,6 +124,19 @@ def _step_query(view, request):
     package = next(item for item in packages if item['id'] == request['package'])
     control = package.get('controls', {}).get(request['job'])
     reading = request['effect'] == 'read'
+    if request.get('front'):
+        # The reviewed inspector must still have a package control in the
+        # foreground dialog when the CLI worker receives the request.
+        selectors = [s for item in package.get('controls', {}).values() for s in item['selectors']]
+        if not reading or control or not selectors:
+            return 'null'
+        return with_surfaces("""(() => {
+            const layers = __SURFACES__(document), top = layers.front();
+            if (!top || layers.privateControls()) return null;
+            const hit = layers.parts(top, %s).some(n =>
+                layers.visible(n) && layers.encloses(n, layers.center(n, true)));
+            return hit ? [location.origin, location.pathname, String(performance.timeOrigin)] : null;
+        })()""") % json.dumps(','.join(selectors))
     # Like Router._run_site, a read without a namesake control relies on its
     # approved inspector for site evidence, never on a matching page heading.
     if reading and not control:

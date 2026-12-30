@@ -106,6 +106,7 @@ def workflow(router, page, package, intent):
             rule['pin'],
             mode='step',
             effect=intent.effect,
+            front=bool(page.get('front')),
             grant=rule.get('grant'),
             origin=page['origin'],
             path=page['path'],
