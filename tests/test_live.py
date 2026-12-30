@@ -27,10 +27,12 @@ class Live(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(lookup.call_count, 3)
 
     async def test_slow_viewer_receives_both_windows_without_reordering_gallery(self):
-        relay = SimpleNamespace(wire=None, window_key='w', private_phase=False,
-                                private_residue=False, dialog_sessions=set(), live_casts={})
-        tasks = {tab: (SimpleNamespace(engine=SimpleNamespace(relay=relay, target=tab),
-                                       _private_binding=None, pending=None, _view_epoch=0), (tab,)) for tab in ('a', 'b')}
+        tasks = {}
+        for tab in ('a', 'b'):
+            relay = SimpleNamespace(wire=None, window_key=tab, private_phase=False,
+                                    private_residue=False, dialog_sessions=set(), live_casts={})
+            tasks[tab] = SimpleNamespace(engine=SimpleNamespace(relay=relay, target=tab),
+                                         _private_binding=None, pending=None, _view_epoch=0), (tab,)
         orders, pages = [], []
 
         def send(data):
@@ -55,6 +57,35 @@ class Live(unittest.IsolatedAsyncioTestCase):
             await asyncio.wait_for(Gallery(None, channel).run(), 3)
         self.assertEqual(pages, ['a', 'b'])
         self.assertEqual(orders[0], orders[1])
+
+    async def test_gallery_withdraws_a_released_window_before_sending_its_last_picture(self):
+        relay = SimpleNamespace(wire=None, window_key='w', private_phase=False,
+                                private_residue=False, dialog_sessions=set())
+        task = SimpleNamespace(engine=SimpleNamespace(relay=relay, target='a'),
+                               _private_binding=None, pending=None, _view_epoch=0)
+        channel = SimpleNamespace(readyState='open', bufferedAmount=0)
+        gallery = Gallery(None, channel)
+        sent = []
+
+        def send(data):
+            sent.append(data if isinstance(data, bytes) else json.loads(data))
+            if len(sent) == 1:
+                gallery.selected = (sent[0]['ids'][0], 'a')
+            else:
+                channel.readyState = 'closed'
+
+        def sample(cast, *, selected):
+            cast.frame = ('frame', ('https://example.org', None, None, None, ['']), 0)
+            relay.window_key = None  # Released after capture; the CDP socket is still the same.
+            return 'live', 'old'
+
+        channel.send = send
+        with (patch('original_engine.live_telegram.live_tasks', return_value={'w': (task, ('a',))}),
+              patch.object(Cast, 'sample', sample)):
+            await asyncio.wait_for(gallery.run(), 3)
+        self.assertEqual(sent[1:], [dict(event='windows', ids=[])])
+        self.assertIsNone(gallery.selected)
+        self.assertFalse(gallery.windows)
 
     async def test_missing_static_preview_refreshes_only_the_matching_frame(self):
         gallery = Gallery(None, SimpleNamespace(readyState='open'))

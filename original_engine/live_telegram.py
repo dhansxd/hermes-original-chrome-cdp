@@ -154,6 +154,14 @@ class Gallery:
                     status, image = await asyncio.to_thread(cast.sample, selected=selected)
                     if not self.visible or view != self.view:
                         break
+                    # Releasing a window need not disconnect Chrome. Retire the old tile
+                    # before its last image can reach the viewer under another owner's lease.
+                    if ids.get(cast.lease) != key or cast.lease != task.engine.relay.window_key:
+                        del self.windows[key]
+                        if self.selected and self.selected[0] == key:
+                            self.selected = None
+                        self.send(dict(event='windows', ids=list(self.windows)))
+                        continue
                     if selected and self.selected is not selection:
                         continue
                     frame = cast.frame
