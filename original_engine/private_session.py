@@ -439,10 +439,20 @@ def prompt(task, owner, spec, present, *, vault=None, stores=None, proof=None, a
             # During the Chrome round trip a processing request can lose its task.
             return d if bound() else None
 
+        # Keep the existing account check for sign-in and verification. An
+        # ordinary form can also finish in Chrome without a Mini App reply.
+        if spec['purpose'] in ('login', 'signup', 'verification'):
+            waiting_proof = proof if spec.get('account') else None
+        elif proof is not None and (not has_code or spec.get('account')):
+            labels = [item['field'] for item in requested] if fields else [spec['field']]
+            waiting_proof = dict(proof, protectedLabels=labels)
+        else:
+            waiting_proof = None
+
         def settled():
             if not bound():
                 return False
-            state, document = page_status(task, relay, sid, proof)
+            state, document = page_status(task, relay, sid, waiting_proof)
             return bool(document) and state in ('verified', 'account_mismatch', 'ambiguous')
 
         def use(value):
@@ -521,9 +531,7 @@ def prompt(task, owner, spec, present, *, vault=None, stores=None, proof=None, a
             fields=requested,
             project=spec.get('project'),
             account=spec.get('account'),
-            settled=settled
-            if proof is not None and spec.get('account') and spec['purpose'] in ('login', 'signup', 'verification')
-            else None,
+            settled=settled if waiting_proof is not None else None,
         )
         with task._state:
             if task.phase != 'active':
@@ -610,8 +618,8 @@ def prompt(task, owner, spec, present, *, vault=None, stores=None, proof=None, a
                 site_result='not_attempted',
                 submits=0,
             )
-        if status == 'site_changed' and proof is not None and not attempted:
-            result = observe_attached(task, relay, sid, proof, announce=announce)
+        if status == 'site_changed' and waiting_proof is not None and not attempted:
+            result = observe_attached(task, relay, sid, waiting_proof, announce=announce)
             return dict(result, storage=storage, input_status='not_used')
         if proof is not None and attempted and status in ('used', 'unconfirmed'):
             with task._state:

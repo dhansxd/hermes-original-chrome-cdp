@@ -32,7 +32,8 @@ def page_status(task, relay, sid, spec):
     frame = call('Page.getFrameTree')['frameTree']['frame']
     world = call('Page.createIsolatedWorld', dict(frameId=frame['id'], worldName=PRIVATE_WORLD))
     if task._private_binding:
-        spec = dict(spec, protectedLabels=task._private_binding.labels)
+        labels = task._private_binding.labels + tuple(spec.get('protectedLabels', ()))
+        spec = dict(spec, protectedLabels=labels)
     reply = call(
         'Runtime.evaluate',
         dict(

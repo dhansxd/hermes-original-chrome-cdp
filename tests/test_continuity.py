@@ -408,6 +408,39 @@ class Controls(unittest.TestCase):
         self.assertEqual(self.task.engine.target, 'tab')
         self.assertEqual(self.task.phase, 'active')
 
+    def test_manual_completion_while_waiting_for_an_ordinary_private_field(self):
+        from contextlib import nullcontext
+        from original_engine.private_session import prompt
+
+        spec = dict(origin='https://example.org', purpose='document', field='Note', kind='note')
+        proof = dict(origin=spec['origin'], expect='Done')
+        self.task.guard = Mock()
+        self.task.engine.surface.check = Mock(return_value=None)
+
+        def present(request):
+            request.poll_site()
+            self.assertEqual(request.status, 'site_changed')
+            self.assertEqual(request.receive('owner', 'use', 'late'), 'inactive')
+            return request.status
+
+        with (
+            patch('original_engine.private_session.private_page',
+                  return_value=nullcontext((self.relay, 'sid', 'tab'))),
+            patch('original_engine.private_session.BoundField') as bind,
+            patch('original_engine.continuity.page_status', side_effect=[
+                ('not_ready', 'form'), ('verified', 'done'), ('verified', 'done'), ('verified', 'done'),
+            ]) as sample,
+        ):
+            bind.return_value.document = 'form'
+            result = prompt(self.task, 'owner', spec, present, proof=proof)
+        self.assertEqual((result['input_status'], result['site_result'], result['submits']),
+                         ('not_used', 'verified', 0))
+        self.assertEqual(sample.call_count, 4)
+        for call in sample.call_args_list[1:]:
+            self.assertIn('Note', call.args[-1]['protectedLabels'])
+        bind.return_value.check.assert_not_called()
+        self.assertIsNone(self.task.pending)
+
     def test_channel_passes_proof_through_without_chat_fallback(self):
         from original_engine.channels import Channels, desktop
 
