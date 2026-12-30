@@ -153,7 +153,7 @@ class BrowserUse:
             raise EngineError('target_lost')
         return live
 
-    def resumable(self, target, *, reconnect=None):
+    def resumable(self, target, *, reconnect=None, job=None):
         """Require a live browser task queue, not just a matching ID in the inventory."""
         self._check(target)
         relay = self.relay
@@ -215,6 +215,9 @@ class BrowserUse:
                     if state['windowId'] != relay.main_window:
                         return False
                     if state['bounds']['windowState'] == 'minimized':
+                        if job is not None and (job.poll() is not None or self.aborted.is_set()
+                                                or self.target != target or frame() != before):
+                            return False
                         from .windows import visibility
                         visibility(relay, target, 'normal')
                         if frame() != before or self.aborted.is_set() or relay.closed or relay.disconnected:
@@ -245,7 +248,7 @@ class BrowserUse:
         self._check(target)
         return not relay.dialog_sessions and not relay.private_phase
 
-    def _exchange(self, client, payload, budget):
+    def _exchange(self, client, payload, budget, *, job_target=None):
         """Continue the same IPC exchange during a task-owned JavaScript dialog.
 
         Never restart a command, extend a form lifetime, or supply a dialog answer.
@@ -253,6 +256,7 @@ class BrowserUse:
         """
         start = time.monotonic()
         deadline = start + budget
+        next_probe = start + 2
         remaining = self.dialog_wait
         if isinstance(client, FixedClient):
             # Serialize only the bounded send with Pause/Stop, not the page's reply.
@@ -275,7 +279,26 @@ class BrowserUse:
                     remaining -= extra
                 if now >= deadline or self.aborted.is_set():
                     raise
+                if job_target and now >= next_probe and not self.relay.dialog_sessions:
+                    # Keep the original package call in flight. A slow job or model
+                    # alone is not evidence that Chrome needs a visible window.
+                    self._probe_job_window(client, job_target)
+                    now = time.monotonic()
+                    next_probe = now + 2
                 start = now
+
+    def _probe_job_window(self, client, target):
+        relay = self.relay
+        if (client.poll() is not None or target != self.target or not relay.window_key or relay.closed or relay.disconnected
+                or relay.private_phase or relay.private_residue or target not in relay.owned_pages):
+            return
+        try:
+            info = relay.wire.call('Browser.getWindowForTarget', {'targetId': target}, timeout=1)
+            if info['windowId'] == relay.main_window and info['bounds']['windowState'] == 'minimized':
+                self.resumable(target, job=client)
+        except (OSError, RuntimeError, KeyError):
+            # Only the in-flight CLI can report the outcome of this operation.
+            return
 
     def _fixed_call(self, request, target, new):
         with self._state:
@@ -355,9 +378,10 @@ class BrowserUse:
                     stderr=subprocess.DEVNULL,
                 )
             try:
-                output = self._exchange(
-                    client, source.encode(), 180 if operation == 'installed' else self.timeout
-                )
+                if operation == 'installed' and params['payload']['mode'] in ('monitor', 'automation'):
+                    output = self._exchange(client, source.encode(), 180, job_target=target)
+                else:
+                    output = self._exchange(client, source.encode(), 180 if operation == 'installed' else self.timeout)
             except DispatchRefused:
                 if client.poll() is None:
                     client.kill()

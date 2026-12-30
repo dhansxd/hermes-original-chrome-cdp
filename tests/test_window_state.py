@@ -1131,6 +1131,35 @@ class WindowState(unittest.TestCase):
             self.assertEqual(self.wire.call.call_args_list[-1].args[0], 'Target.detachFromTarget')
             self.assertEqual(self.wire.call.call_count, 6)
 
+    def test_running_job_continues_on_the_same_pipe_after_minimize(self):
+        import subprocess
+        from original_engine.harness import BrowserUse
+
+        engine = BrowserUse(sys.executable, self.relay)
+        engine.target = 'agent'
+        engine._check = Mock()
+        engine.surface.check = Mock(return_value=None)
+        self.relay.dialog_sessions = set()
+        self.relay.private_phase = self.relay.private_residue = False
+        mini = dict(windowId=7, bounds={'windowState': 'minimized'})
+        opened = dict(windowId=7, bounds={'windowState': 'normal'})
+        page = dict(frameTree={'frame': dict(url='https://example.org/', id='f', loaderId='d')})
+        ready = dict(result={'value': True})
+        for steps, restored in (([ready, page], 0),
+                                ([TimeoutError(), mini, page, mini, {}, opened, page, ready, page], 1)):
+            self.wire.reset_mock()
+            self.wire.call.side_effect = [mini, dict(sessionId='attached'), page,
+                                          dict(executionContextId=9)] + steps + [{}]
+            client = Mock()
+            client.poll.return_value = None
+            client.communicate.side_effect = [subprocess.TimeoutExpired('job', .25), (b'done', None)]
+            with patch('original_engine.harness.time.monotonic', return_value=2) as clock:
+                clock.side_effect = [0] + [2] * 10
+                self.assertEqual(engine._exchange(client, b'job', 180, job_target='agent'), b'done')
+            self.assertEqual([c.args[0] for c in client.communicate.call_args_list], [b'job', None])
+            self.assertEqual(sum(c.args[0] == 'Browser.setWindowBounds' for c in self.wire.call.call_args_list),
+                             restored)
+
     def test_only_a_stalled_background_callback_restores_its_own_minimized_window(self):
         from original_engine.harness import BrowserUse
 
