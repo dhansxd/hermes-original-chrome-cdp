@@ -80,6 +80,10 @@ def reviewed(view, origin, path, package, version, job, *, scheduled=False, dire
     if item['effect'] == 'revoke' or (item['effect'] == 'scheduled') != scheduled:
         return None
     if item['pin'] != pin(view, package, version):
+        if scheduled:
+            # A previous version's model fields do not apply to the new job.
+            # Code-only work can still run; a model step has no ticket.
+            return None
         raise EngineError('automation_needs_review')
     return item
 

@@ -8,6 +8,7 @@ from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from original_engine.effects import effect
+from original_engine import jobs, job_worker
 from original_engine.model_port import ModelPort
 from site_packages import PackageView, install_site
 from site_runner import bind_automation, run_automation, set_automation_profiles
@@ -110,6 +111,38 @@ effect(root,'https://app.example','owner','draft','report','one',active=lambda:T
             port = ModelPort('a', ['count'], fn, lambda: True)
             reply = port.process(dict(nonce=port.nonce, owner='a', instructions='summary', data={'count': 2}))
             self.assertEqual(reply, {'status': 'model_unavailable'})
+
+    def test_updated_code_job_reuses_binding_without_inheriting_model_fields(self):
+        from contextlib import nullcontext
+        from site_runner import _automation
+        from original_engine.task import Identity
+
+        source = self.root / 'src'
+        source.mkdir()
+        origin = 'https://app.example'
+        with PackageView(self.root).activate():
+            for version in ('1', '2'):
+                (source / 'manifest.json').write_text(json.dumps(dict(
+                    format=2, id='feed', version=version, origins=[origin], automations=['count'])))
+                (source / 'automation.py').write_text(
+                    "def count(context, inputs): return dict(status='completed', count=inputs['size'])")
+                install_site(lambda _: True, source)
+                if version == '1':
+                    script = bind_automation('feed', 'count', url=origin, device='local', profile='Default',
+                                             inputs={'size': 4})
+                    jobs.review(self.root, origin, '/', 'feed', 'count', 'scheduled', fields=['topic'])
+            identifier = Path(script).stem.split('-')[-1]
+            binding = _automation('feed', identifier)[0]
+        task = Mock(identity=Identity(self.root, 'test', 'job', 'local', 'Default'), phase='active')
+        task.writer.return_value = nullcontext()
+        task.engine.aborted.is_set.return_value = False
+        task.engine._call.side_effect = lambda operation, module_root, payload: dict(
+            state=job_worker.run(payload, {'js': Mock()}))
+        model = Mock()
+        result = jobs.scheduled(task, 'automation', 'feed', identifier, binding, complete=model)
+        self.assertEqual(result, {'status': 'completed', 'count': 4})
+        self.assertIsNone(task.engine._call.call_args.kwargs['payload']['port'])
+        model.assert_not_called()
 
     def test_existing_launcher_switch_and_paused_binding(self):
         src = self.root / 'src'
