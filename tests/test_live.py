@@ -68,6 +68,41 @@ class Live(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(cast.frame, None if seq == 3 else ('current',))
         self.assertIsNone(gallery.selected)
 
+    async def test_gallery_return_drops_a_capture_started_before_the_viewer_was_hidden(self):
+        relay = SimpleNamespace(wire=None, window_key='w', private_phase=False,
+                                private_residue=False, dialog_sessions=set())
+        task = SimpleNamespace(engine=SimpleNamespace(relay=relay, target='tab'),
+                               _private_binding=None, pending=None)
+        sent = []
+        channel = SimpleNamespace(readyState='open', bufferedAmount=0)
+        gallery = Gallery(None, channel)
+        loop = asyncio.get_running_loop()
+        captures = []
+
+        def sample(cast, *, selected=False):
+            captures.append(cast)
+            if len(captures) == 1:
+                for seq, visible in enumerate((False, True), 1):
+                    event = json.dumps(dict(action='visibility', sequence=seq, visible=visible))
+                    asyncio.run_coroutine_threadsafe(gallery.message(event), loop).result(2)
+            cast.frame = ('frame', ('https://example.org', None, None, None, ['']))
+            return 'live', 'before' if len(captures) == 1 else 'after'
+
+        def send(data):
+            if isinstance(data, bytes):
+                sent.append(data)
+                if data == b'after':
+                    channel.readyState = 'closed'
+            elif json.loads(data)['event'] == 'visibility':
+                sent.append(json.loads(data)['sequence'])
+
+        channel.send = send
+        with (patch('original_engine.live_telegram.live_tasks', return_value={'w': (task, ('tab',))}),
+              patch.object(Cast, 'sample', sample)):
+            await asyncio.wait_for(gallery.run(), 3)
+        self.assertEqual(sent, [2, b'after'])
+        self.assertIsNot(captures[0], captures[1])
+
     def test_coordinates_belong_to_the_image(self):
         self.assertEqual(pointer(dict(x=.25, y=.75), 1200, 800), dict(x=300, y=600))
         for x in [-.1, 1, float('nan'), False]:

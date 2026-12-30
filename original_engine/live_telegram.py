@@ -44,6 +44,7 @@ class Gallery:
         self.windows = {}
         self.selected = None
         self.sequence = 0
+        self.view = 0
         self.busy = False
         self.visible = True
 
@@ -61,6 +62,7 @@ class Gallery:
             self.sequence = number
             action = msg['action']
             if action == 'visibility':
+                self.view = number
                 self.visible = msg['visible'] is True
                 self.selected = None
                 if self.visible:
@@ -103,8 +105,14 @@ class Gallery:
     async def run(self):
         ids = {}
         deferred = None
+        view = 0
         try:
             while self.channel.readyState == 'open':
+                # A hide and return can both arrive during one capture. Discard
+                # that capture and its queued images without touching the task.
+                if view != self.view:
+                    await self._stop_casts()
+                    view = self.view
                 tasks = await asyncio.to_thread(live_tasks, self.provider) if self.visible else {}
                 for lease in tasks.keys() - ids.keys():
                     ids[lease] = secrets.token_urlsafe(9)
@@ -114,6 +122,8 @@ class Gallery:
                     self.selected = None
                 for key in self.casts.keys() - self.windows.keys():
                     await asyncio.to_thread(self.casts.pop(key).stop)
+                if view != self.view:
+                    continue
                 keys = list(self.windows)
                 self.send(dict(event='windows', ids=keys))
                 # Resume at the first skipped window without moving its gallery tile.
@@ -134,7 +144,7 @@ class Gallery:
                         continue
                     selected = self.selected == (key, tab)
                     status, image = await asyncio.to_thread(cast.sample, selected=selected)
-                    if not self.visible:
+                    if not self.visible or view != self.view:
                         break
                     if selected and self.selected != (key, tab):
                         continue
@@ -154,9 +164,12 @@ class Gallery:
                             self.channel.send(image[i:i+32768].encode('ascii'))
                 await asyncio.sleep(.18 if self.selected else .4)
         finally:
-            for cast in self.casts.values():
-                await asyncio.to_thread(cast.stop)
-            self.casts.clear()
+            await self._stop_casts()
+
+    async def _stop_casts(self):
+        for cast in self.casts.values():
+            await asyncio.to_thread(cast.stop)
+        self.casts.clear()
 
 
 class LiveHandler(_Handler):
