@@ -90,11 +90,17 @@ class Gallery:
                 if frame and msg.get('frame') == frame[0]:
                     await asyncio.to_thread(cast.stop)
                 return
-            if self.busy or self.selected != (key, tab):
+            selection = self.selected
+            if self.busy or selection != (key, tab):
                 return
+
+            def current():
+                # Re-selecting the same tab after leaving it is a new selection.
+                return self.selected is selection and self.channel.readyState == 'open'
+
             self.busy = True
             try:
-                if not await asyncio.to_thread(cast.interact, msg):
+                if not await asyncio.to_thread(cast.interact, msg, current=current) and current():
                     self.send(dict(event='changed', window=key))
             finally:
                 self.busy = False

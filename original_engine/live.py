@@ -215,7 +215,7 @@ class Cast:
         finally:
             task._viewer.release()
 
-    def interact(self, message):
+    def interact(self, message, *, current=None):
         task = self.task
         with self.lock:
             # Public wait_for owns the writer but only reads. Serialize user input
@@ -250,6 +250,8 @@ class Cast:
                         for version, picture in self.queue if version == self.visibility_epoch
                     ):
                         return False
+                if current is not None and not current():
+                    return False
                 if action in ('tap', 'scroll'):
                     position = pointer(message, width, height)
                     if action == 'scroll':

@@ -103,6 +103,55 @@ class Live(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(sent, [2, b'after'])
         self.assertIsNot(captures[0], captures[1])
 
+    async def test_input_does_not_outlive_its_selection_during_page_check(self):
+        relay = SimpleNamespace(wire=None, window_key='w', private_phase=False, private_residue=False,
+                                dialog_sessions=set(), lock=threading.RLock())
+        task = SimpleNamespace(engine=SimpleNamespace(relay=relay), phase='active', lock=threading.Lock(),
+                               _private_binding=None, pending=None, _view_epoch=0)
+        replies = []
+        channel = SimpleNamespace(readyState='open', send=replies.append)
+        gallery = Gallery(None, channel)
+        gallery.windows['w'] = task, ('a', 'b')
+        cast = gallery.casts['w'] = Cast(task, 'a')
+        cast.sid = 'viewer'
+        view = ('https://example.org', 'doc', '', 0, [800, 600, 1, 1, 0, 0, False, ''])
+        cast.frame = ('one', view, 0)
+        loop = asyncio.get_running_loop()
+
+        async def send(action, tab='a'):
+            await gallery.message(json.dumps(dict(action=action, sequence=gallery.sequence + 1,
+                                                  window='w', tab=tab, frame='one', x=.5, y=.5)))
+
+        def inspect():
+            # The page and frame still match, but the viewer left and returned.
+            asyncio.run_coroutine_threadsafe(send('select', 'b'), loop).result(2)
+            asyncio.run_coroutine_threadsafe(send('select'), loop).result(2)
+            return view
+
+        await send('select')
+        with (patch.object(cast, 'owns', return_value=True), patch.object(cast, 'call') as gesture,
+              patch.object(cast, 'inspect', side_effect=inspect) as check):
+            await send('tap')
+            check.assert_called_once()
+            self.assertEqual(gallery.sequence, 4)
+            gesture.assert_not_called()
+            self.assertEqual(replies, [])
+            check.side_effect = None
+            check.return_value = view
+            await send('tap')
+            self.assertEqual([c.kwargs['type'] for c in gesture.call_args_list], ['mousePressed', 'mouseReleased'])
+
+            def close_viewer():
+                channel.readyState = 'closed'
+                return view
+
+            gesture.reset_mock()
+            check.side_effect = close_viewer
+            await send('tap')
+            self.assertEqual(channel.readyState, 'closed')
+            gesture.assert_not_called()
+            self.assertEqual(replies, [])
+
     def test_coordinates_belong_to_the_image(self):
         self.assertEqual(pointer(dict(x=.25, y=.75), 1200, 800), dict(x=300, y=600))
         for x in [-.1, 1, float('nan'), False]:
