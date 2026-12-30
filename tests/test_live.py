@@ -103,6 +103,39 @@ class Live(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(sent, [2, b'after'])
         self.assertIsNot(captures[0], captures[1])
 
+    async def test_delayed_image_does_not_outlive_its_selection(self):
+        relay = SimpleNamespace(wire=None, window_key='w', private_phase=False,
+                                private_residue=False, dialog_sessions=set())
+        task = SimpleNamespace(engine=SimpleNamespace(relay=relay, target='a'),
+                               _private_binding=None, pending=None)
+        sent = []
+        channel = SimpleNamespace(readyState='open', bufferedAmount=0)
+        gallery = Gallery(None, channel)
+        loop = asyncio.get_running_loop()
+
+        def send(data):
+            if isinstance(data, bytes):
+                sent.append(data)
+                if data == b'new':
+                    channel.readyState = 'closed'
+            elif gallery.sequence == 0:
+                gallery.selected = (json.loads(data)['ids'][0], 'a')
+
+        def sample(cast, *, selected=False):
+            old = not gallery.sequence
+            if old:
+                for seq, tab in enumerate(('b', 'a'), 1):
+                    event = dict(action='select', sequence=seq, window=gallery.selected[0], tab=tab)
+                    asyncio.run_coroutine_threadsafe(gallery.message(json.dumps(event)), loop).result(2)
+            cast.frame = ('frame', ('https://example.org', None, None, None, ['']))
+            return 'live', 'old' if old else 'new'
+
+        channel.send = send
+        with (patch('original_engine.live_telegram.live_tasks', return_value={'w': (task, ('a', 'b'))}),
+              patch.object(Cast, 'sample', sample)):
+            await asyncio.wait_for(gallery.run(), 3)
+        self.assertEqual(sent, [b'new'])
+
     async def test_input_does_not_outlive_its_selection_during_page_check(self):
         relay = SimpleNamespace(wire=None, window_key='w', private_phase=False, private_residue=False,
                                 dialog_sessions=set(), lock=threading.RLock())

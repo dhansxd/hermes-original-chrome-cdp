@@ -148,11 +148,12 @@ class Gallery:
                     if self.channel.bufferedAmount > 256 * 1024 and not _private(task, cast.relay):
                         deferred = deferred or key
                         continue
-                    selected = self.selected == (key, tab)
+                    selection = self.selected
+                    selected = selection == (key, tab)
                     status, image = await asyncio.to_thread(cast.sample, selected=selected)
                     if not self.visible or view != self.view:
                         break
-                    if selected and self.selected != (key, tab):
+                    if selected and self.selected is not selection:
                         continue
                     frame = cast.frame
                     if _private(task, cast.relay):
