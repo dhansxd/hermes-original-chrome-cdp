@@ -19,7 +19,7 @@ button,select{cursor:pointer}button:focus-visible,select:focus-visible{outline:3
 .picture{display:grid;place-items:center;aspect-ratio:16/10;background:#0b1018;color:#c6cfdb;font-size:13px}
 .picture>*{grid-area:1/1}.picture img{height:100%;width:100%;object-fit:contain;min-height:0}
 .caption{padding:12px 14px;display:block}.caption b{display:block;text-overflow:ellipsis;overflow:hidden;white-space:nowrap;margin-bottom:4px}
-#viewer{position:fixed;inset:0;height:100dvh;padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom);display:flex;flex-direction:column;background:var(--surface)}
+#viewer{position:fixed;inset:0 0 auto;height:100dvh;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);display:flex;flex-direction:column;background:var(--surface)}
 nav,#keys,#rail{display:flex;align-items:center;gap:6px;padding:5px 8px;flex-shrink:0}
 nav{flex-wrap:wrap}nav select{min-width:60px;flex:1;font-weight:600}
 nav button{color:var(--accent);font-weight:600;padding:7px}
@@ -61,17 +61,25 @@ function send(data){
  if(channel?.readyState!=='open')return;
  channel.send(JSON.stringify({...data,sequence:++seq}));
 }
+function telegram(event,data={}){
+ try{window.TelegramWebviewProxy?.postEvent(event,JSON.stringify(data))}catch{}
+}
 function clearImage(el){el.hidden=true;el.removeAttribute('src')}
 function reset(){
- clearImage(page);page.dataset.frame='';start=null;$('text').value='';$('keys').hidden=true;
+ clearImage(page);page.dataset.frame='';start=null;$('text').value='';$('keys').hidden=true;$('type').disabled=true;
  $('note').textContent=$('health').textContent=states.opening;
 }
 function gallery(){
  const old=active;active=null;reset();$('viewer').hidden=true;
+ telegram('web_app_setup_swipe_behavior',{allow_vertical_swipe:true});
  send({action:'gallery'});rows.get(old?.window)?.tile.focus({preventScroll:true});
 }
 function select(key,tab){
  const row=rows.get(key);if(!row||!tab)return;
+ if(!active){
+   telegram('web_app_expand');
+   telegram('web_app_setup_swipe_behavior',{allow_vertical_swipe:false});
+ }
  reset();active={window:key,tab};$('viewer').hidden=false;$('window').textContent='J'+row.no;
  for(const [k,r] of rows)r.rail.setAttribute('aria-current',String(k===key));
  tabs.replaceChildren();
@@ -187,13 +195,24 @@ function visibility(){
 }
 document.addEventListener('visibilitychange',visibility);
 addEventListener('pagehide',()=>{peer?.close();disconnect()});
-addEventListener('resize',()=>{start=null});
+function resize(){
+ start=null;
+ const viewport=window.visualViewport;
+ if(!viewport)return;
+ $('viewer').style.height=viewport.height+'px';
+ $('viewer').style.top=viewport.offsetTop+'px';
+}
+addEventListener('resize',resize);
+window.visualViewport?.addEventListener('resize',resize);
+window.visualViewport?.addEventListener('scroll',resize);
+resize();
 function hostEvent(event,data){
  if(event==='theme_changed')theme(data?.theme_params);
  if(event==='visibility_changed'){hidden=!data.is_visible;visibility()}
 }
 window.Telegram={WebView:{receiveEvent:hostEvent}};
 window.TelegramGameProxy={receiveEvent:hostEvent};window.TelegramGameProxy_receiveEvent=hostEvent;
+telegram('web_app_ready');
 async function signal(action,value){
  const reply=await fetch('SIGNAL_ORIGIN/live/signal',{method:'POST',cache:'no-store',credentials:'omit',
     redirect:'error',headers:{'Content-Type':'application/json'},body:JSON.stringify({action,value})});

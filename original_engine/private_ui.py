@@ -539,7 +539,8 @@ function openMini(){
 // Retire even on an empty launch. Ignore queued changes superseded by a
 // newer navigation; never retire a fresh grant for an earlier event.
 addEventListener('hashchange',event=>{if(event.newURL===location.href)openMini()});
-openMini();"""
+openMini();
+try{window.TelegramWebviewProxy?.postEvent('web_app_ready','{}')}catch{}"""
 
 _LOCAL_LAUNCH = """{
  let key=location.hash.slice(1);
