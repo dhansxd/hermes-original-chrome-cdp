@@ -633,7 +633,7 @@ class TabSelection(unittest.TestCase):
             return b'{"target":"active","state":{"ready":"complete"}}'
 
         self.engine._exchange = Mock(side_effect=reply)
-        for action in ('inspect', 'capabilities'):
+        for action in ('inspect', 'capabilities', 'read_page', 'read_controls'):
             self.engine.target = 'child'
             self.task._popup_chain = ['child', 'active']
             relay.children = {'child': 'active'}
@@ -641,8 +641,12 @@ class TabSelection(unittest.TestCase):
             pages = [self.current, self.other, dict(type='page', targetId='child', openerId='active',
                                                    browserContextId='profile')]
             relay._inventory.return_value = pages
+            intent = dict(origin='https://example.org', action=action, effect='read')
             with self.assertRaisesRegex(EngineError, '^target_lost$'):
-                self.task.perform(action, target='child')
+                if action.startswith('read_'):
+                    self.task.perform('act', target='child', intent=intent)
+                else:
+                    self.task.perform(action, target='child')
             self.assertEqual(self.task.phase, 'active')
             self.assertEqual(self.engine.target, 'child')
             result = self.task.perform('inspect', target='active')

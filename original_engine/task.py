@@ -12,6 +12,11 @@ from .harness import BrowserUse, DispatchRefused, EngineError, SelectionRejected
 from .router import Router, Intent
 
 
+def _public_read(request):
+    return (request.effect == 'read' and request.action in ('read_controls', 'read_page')
+            and not (request.cli or request.recipe or request.account or request.object or request.parameters))
+
+
 @dataclass(frozen=True)
 class Identity:
     workspace: Path
@@ -603,8 +608,7 @@ class Task:
                 return self._reconcile(request, target)
             # A missing navigation receipt does not hide the current public page.
             # Stay read-only: no CLI helper, workflow, dialog choice or replay.
-            if (request.action not in ('read_controls', 'read_page') or request.effect != 'read'
-                    or request.cli or request.recipe or request.account or request.object or request.parameters):
+            if not _public_read(request):
                 raise EngineError('task_unconfirmed')
             with self.writer(read=True, inspect_target=None):
                 self._check_target(target)
@@ -667,6 +671,11 @@ class Task:
                         with self._native_lease() if request.surface == 'chrome' else nullcontext():
                             result = self.router.run(request, active=active)
                     except EngineError as error:
+                        # Public page reads use "act", unlike inspect and capabilities.
+                        if (str(error) == 'target_lost' and _public_read(request)
+                                and not self.router.decisions.pending and not self.router.outstanding
+                                and self._surviving_opener(before)):
+                            raise SelectionRejected('target_lost') from error
                         # Lost CLI reply: inspect the original tab before continuing.
                         # A tracked write still needs its own receipt via _reconcile.
                         if (str(error) != 'outcome_unknown' or not request.cli
