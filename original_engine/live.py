@@ -25,7 +25,7 @@ _VIEW = with_surfaces(r"""(()=>{
  const fields=globalThis.liveFields??=new WeakMap();
  if(editable&&!fields.has(a))fields.set(a,crypto.getRandomValues(new Uint32Array(4)).join('-'));
  return [innerWidth,innerHeight,devicePixelRatio,visualViewport.scale,
-         scrollX,scrollY,editable?fields.get(a):''];
+         scrollX,scrollY,document.hidden,editable?fields.get(a):''];
 })()""")
 
 
@@ -171,16 +171,18 @@ class Cast:
                     self.stop()
                     return 'opening', None
                 digest = None
-                if pictures:
-                    for _, picture in pictures:
-                        self.call('Page.screencastFrameAck', sessionId=picture['sessionId'])
+                previous = self.frame
+                background = info[4][-2]
+                for _, picture in pictures:
+                    self.call('Page.screencastFrameAck', sessionId=picture['sessionId'])
+                if pictures and pictures[-1][0] == self.visibility_epoch:
                     epoch, picture = pictures[-1]
-                elif selected and not self.visible:
-                    # A background tab may stop streaming. Read its own current
-                    # viewport on this same attachment, never activate or resize it.
-                    epoch = self.visibility_epoch
+                elif selected and background:
+                    # A screenshot can briefly wake Chrome's compositor. Check
+                    # the actual document (including document.hidden) on both sides.
                     picture = self.call('Page.captureScreenshot', format='jpeg', quality=72,
                                         fromSurface=True, captureBeyondViewport=False)
+                    epoch = self.visibility_epoch
                     current = None if _private(task, self.relay) else self.inspect()
                     if current != info:
                         self.stop()
@@ -197,7 +199,8 @@ class Cast:
                 with self.relay.lock:
                     if epoch != self.visibility_epoch or self.generation != info[3]:
                         return 'waiting', None
-                    if digest and digest == self.image_digest and self.frame and self.frame[1] == info:
+                    if digest and digest == self.image_digest and previous and previous[1] == info:
+                        self.frame = previous
                         return 'live', None
                     self.image_digest = digest
                     self.frame = (secrets.token_urlsafe(12), info, task._view_epoch)

@@ -174,11 +174,19 @@ class Controls(unittest.TestCase):
 
         cast = Cast(self.task, 'tab')
         cast.sid = 'viewer'
-        view = ('https://example.org', 'doc', '', 0, [800, 600, 1, 1, 0, 0, ''])
+        view = ('https://example.org', 'doc', '', 0, [800, 600, 1, 1, 0, 0, True, ''])
         cast.document = view[:4]
         cast.event('Page.screencastVisibilityChanged', dict(visible=False))
+
+        def capture(method, **params):
+            if method == 'Page.captureScreenshot':
+                # Chrome may show the compositor briefly while the tab stays hidden.
+                cast.event('Page.screencastVisibilityChanged', dict(visible=True))
+                cast.event('Page.screencastVisibilityChanged', dict(visible=False))
+                return {'data': 'fresh'}
+
         with (patch.object(cast, 'owns', return_value=True), patch.object(cast, 'inspect', return_value=view),
-              patch.object(cast, 'call', return_value={'data': 'fresh'}) as call):
+              patch.object(cast, 'call', side_effect=capture) as call):
             self.assertEqual(cast.sample(), ('waiting', None))
             call.assert_not_called()
             self.assertEqual(cast.sample(selected=True), ('live', 'fresh'))
@@ -191,6 +199,7 @@ class Controls(unittest.TestCase):
             self.assertEqual(cast.sample(selected=True), ('live', 'stream'))
             call.assert_called_with('Page.screencastFrameAck', sessionId=4)
             cast.event('Page.screencastVisibilityChanged', dict(visible=True))
+            view[4][-2] = False
             call.reset_mock()
             self.assertEqual(cast.sample(selected=True), ('waiting', None))
             call.assert_not_called()
@@ -200,7 +209,7 @@ class Controls(unittest.TestCase):
 
         cast = Cast(self.task, 'tab')
         cast.sid = 'viewer'
-        view = ('https://example.org', 'doc', '', 0, [800, 600, 1, 1, 0, 0, ''])
+        view = ('https://example.org', 'doc', '', 0, [800, 600, 1, 1, 0, 0, True, ''])
         cast.document = view[:4]
         cast.event('Page.screencastVisibilityChanged', dict(visible=False))
         with (patch.object(cast, 'owns', return_value=True), patch.object(cast, 'inspect', side_effect=[view, None]),
