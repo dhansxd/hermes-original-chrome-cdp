@@ -661,6 +661,74 @@ class TabSelection(unittest.TestCase):
                 raise EngineError('target_lost')
         self.assertEqual(self.task.phase, 'unconfirmed')
 
+    def test_popup_closes_during_first_selection(self):
+        self.task._tabs = {'active', 'own'}
+        relay = self.engine.relay
+        relay.private_phase = relay.private_residue = False
+        self.engine.surface.check = Mock(return_value=None)
+        del self.engine._fixed_call
+        self.engine.fixed = Mock()
+        self.engine.fixed.process.poll.return_value = None
+
+        def reply(worker, body, timeout):
+            if relay.children:
+                relay.children.clear()
+                relay.owned_pages.remove('child')
+                pages.pop()
+                if not opener_survives:
+                    relay.owned_pages.remove('active')
+                    pages.remove(self.current)
+                return b'{"target":"child","state":{"ready":"complete"}}'
+            return b'{"target":"active","state":{"ready":"complete"}}'
+
+        self.engine._exchange = Mock(side_effect=reply)
+        for opener_survives in (True, False):
+            pages = [self.current, self.other, {'type': 'page', 'targetId': 'child', 'openerId': 'active'}]
+            relay._inventory.return_value = pages
+            relay.children = {'child': 'active'}
+            relay.owned_pages = {'active', 'own', 'child'}
+            self.engine._exchange.reset_mock()
+            with unittest.mock.patch('original_engine.harness.NativeSurface') as surface:
+                surface.return_value.check.return_value = None
+                with self.assertRaisesRegex(EngineError, '^target_lost$'):
+                    self.task.perform('inspect', target='child')
+            self.engine._exchange.assert_called_once()
+            self.assertEqual(self.engine.target, 'active')
+            self.assertEqual(self.task.phase, 'active' if opener_survives else 'unconfirmed')
+            if opener_survives:
+                result = self.task.perform('inspect', target='active')
+                self.assertEqual(result['target'], 'active')
+                self.assertNotIn('site_result', result)
+
+    def test_nested_popup_closes_after_read_before_selection_is_saved(self):
+        self.task._tabs = {'active'}
+        relay = self.engine.relay
+        relay._inventory.side_effect = lambda: [{'type': 'page', 'targetId': t} for t in relay.owned_pages]
+        self.engine.surface.check = Mock(return_value=None)
+
+        def closing(request, target, new):
+            self.engine.target = target
+            del relay.children[target]
+            relay.owned_pages.remove(target)
+            return {'target': target, 'state': {'ready': 'complete'}}
+
+        self.engine._fixed_call.side_effect = closing
+        with unittest.mock.patch('original_engine.harness.NativeSurface') as surface:
+            surface.return_value.check.return_value = None
+            for chain in (['middle', 'active'], ['active'], ['leaf', 'middle', 'active']):
+                with self.subTest(selected=chain[0]):
+                    relay.children = {'middle': 'active', 'leaf': 'middle', 'peer': 'active'}
+                    relay.owned_pages = self.task._tabs | relay.children.keys()
+                    self.task._popup_chain = chain.copy()
+                    self.engine.target = chain[0]
+                    self.engine._fixed_call.reset_mock()
+                    with self.assertRaisesRegex(EngineError, '^target_lost$'):
+                        self.task.perform('inspect', target='leaf')
+                    self.engine._fixed_call.assert_called_once()
+                    self.assertEqual(self.engine.target, chain[0])
+                    self.assertEqual(self.task._popup_chain, chain)
+                    self.assertEqual(self.task.phase, 'active')
+
     def test_nested_popups_close_before_inspection_of_the_original_tab(self):
         self.task._tabs = {'active', 'own'}
         relay = self.engine.relay

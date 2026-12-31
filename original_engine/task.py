@@ -284,7 +284,7 @@ class Task:
                     raise EngineError('task_cancelled')
             yield
         except SelectionRejected:
-            # The requested inspection never ran; keep the existing phase unchanged.
+            # A rejected selection or discarded read does not change the task phase.
             raise
         except EngineError as error:
             # A popup can close between a read and its reply. Discard that
@@ -790,16 +790,27 @@ class Task:
                              and not relay.private_phase and not relay.private_residue
                              and not self._handback and not self.pending and self.phase == 'active'
                              and not self.router.outstanding and not self.router.decisions.pending)
+                # TargetDestroyed can erase the opener link during this read.
+                inspected = target or previous
+                links = getattr(relay, 'children', None)
+                was_popup = isinstance(links, dict) and inspected in links
                 if returning:
                     self.engine.target = target
                 try:
                     result = self.engine.inspect(target)
-                except BaseException:
-                    if returning:
+                    children = getattr(relay, 'children', None)
+                    children = children.copy() if isinstance(children, dict) else {}
+                    if was_popup and inspected not in relay.owned_pages:
+                        raise EngineError('target_lost')
+                except BaseException as error:
+                    lost_popup = (was_popup and isinstance(error, EngineError) and str(error) == 'target_lost'
+                                  and inspected not in relay.owned_pages)
+                    if returning or lost_popup:
                         self.engine.target = previous
+                    if lost_popup and (previous in relay.owned_pages or self._surviving_opener(previous)):
+                        # Discard the read. Keep the prior selection and its known chain, never replay.
+                        raise SelectionRejected('target_lost') from error
                     raise
-                children = getattr(relay, 'children', None)
-                children = children.copy() if isinstance(children, dict) else {}
                 if children:
                     result['child_targets'] = list(children)
                 chain = [result['target']]
