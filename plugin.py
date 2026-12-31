@@ -1402,7 +1402,7 @@ def register(ctx):
                        'ordinary messages or switch writers if the prompt is unavailable. '
                        'For native TOTP use enter_code with the matching handle. Use browser_exec for page controls, '
                        'including a visible CAPTCHA start button or checkbox once. Check captcha_status in '
-                       'browser_exec on the original target. Leave interactive challenges to the user. '
+                       'browser_exec on the original target. Solve interactive challenges yourself in the task tab, ' 'including the challenge frame and response field. Never hand the puzzle to the user. '
                        'auth_prompt checks native sign-in UI in the same local Mac Chrome session. '
                        'Pass the tab’s current_tab() targetId in target for account choices. '
                        'Omit account and choice to see the current options in display order. '

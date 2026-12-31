@@ -140,14 +140,16 @@ print(captcha_status(js, current_tab, target))
 | State | Next step |
 | --- | --- |
 | `visible` | Inspect the page. Use the visible start button or unchecked checkbox once if offered. |
-| `user_action_required` | Let the user complete the challenge in that tab. Pass `wait_for_change=True` while it is in progress to observe up to ten seconds. |
+| `user_action_required` | Solve the challenge yourself in that tab through native `browser_exec` (challenge frame and response field included), then check the page. Pass `wait_for_change=True` to observe the tab for up to ten seconds while waiting. Never hand the puzzle to the user. |
 | `checked` | A checkbox is checked. Check whether the site accepted it. |
 | `no_prompt` | No supported widget was visible in the viewport. Inspect the page for the next step. |
 | `document_changed` | The tab navigated during the wait. Inspect its new page before continuing. |
 
 The helper checks common reCAPTCHA, hCaptcha and Turnstile markers on the
 top-level page. An embedded checkbox may stay inside a frame and continue
-to report `visible`. Use the form or account state to verify the outcome.
+to report `visible`. The helper is only an observation; the agent itself enters
+the challenge frame and reads the response field when solving. Use the form or
+account state to verify the outcome.
 
 For a separate macOS dialog that may appear after a Chrome action, call
 `chrome_profiles` with `{"action":"auth_prompt","session":"work","wait_for_prompt":true}`

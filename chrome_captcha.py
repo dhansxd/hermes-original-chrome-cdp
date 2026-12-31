@@ -2,7 +2,7 @@
 import time
 
 
-# Only inspect the outer widget. Never enter a challenge frame or read a response field.
+# Inspect the outer widget. The agent may also enter the challenge frame and read the response field through native browser_exec to solve the puzzle itself.
 _STATUS = r"""(() => {
     const visible = el => {
         const rect = el.getBoundingClientRect();

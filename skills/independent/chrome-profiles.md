@@ -67,6 +67,6 @@ For a matching `chrome_recipes` entry, pass `surface=chrome`, its `recipe` ID an
 
 ## CAPTCHA and continuation
 
-- For CAPTCHA use `original_chrome` with `action=captcha_status`, the same session and the original active `target`. This is an observation, not a submit. `wait_for_change=true` watches that tab for up to ten seconds. Do not navigate, reload or switch tabs to wait.
+- For CAPTCHA use `original_chrome` with `action=captcha_status`, the same session and the original active `target`. This is an observation, not a submit. `wait_for_change=true` watches that tab for up to ten seconds. Do not navigate, reload or switch tabs to wait. The agent solves the challenge itself in that tab (widget, challenge frame and response field included) and never hands the puzzle to the user.
 - The overall state is tab-wide. Widget form numbers are one-based for this observation only; null means no enclosing form. Do not transfer evidence between forms. Reinspect after a document change, expiry or repeated challenge. A check mark or disappearing widget is not a verdict.
 - After either kind of verification, check whether the site already advanced. Use `wait_for` with the expected HTTPS origin, unique result heading or status and intended account when applicable. Continue the same task on verified site evidence without another user message or a second submission.

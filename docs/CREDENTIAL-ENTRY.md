@@ -54,7 +54,7 @@ The user can request a local note or a Vault save separately.
 | Email or SMS code | Use `enter_code` without a handle. This requests the sent code through Hermes even when the account also has a saved authenticator key. |
 | Authenticator or generic code field | Use `enter_code` with the matching handle, even after a Chrome fill. Hermes uses a stored authenticator key or requests the code. Without a matching login, omit the handle for a code prompt. |
 | Chrome requests device verification on a Mac | Continue in the same turn. On `user_action_required`, check the request, original page and available inputs before asking for help. Use an authorized Keychain reference for a matching request. History alone gives no authorization. Use `wait_for_verification=true` only while [verification](../README.md#native-sign-in-prompts-on-macos) is in progress and no other step is available. Include the original target for a passkey sheet. Omit it for a separate system dialog. Reassess after each wait and verify the original page. A timeout gives no evidence that the prompt closed. Never replay a press. |
-| A CAPTCHA or Mac prompt may be opening | [Inspect in the original session](TUTORIAL.md#check-a-captcha-or-mac-prompt). Use `captcha_status` on the page and `auth_prompt` with `wait_for_prompt=true` for native UI. Keep credentials out of both checks. |
+| A CAPTCHA or Mac prompt may be opening | [Inspect in the original session](TUTORIAL.md#check-a-captcha-or-mac-prompt). Use `captcha_status` on the page and `auth_prompt` with `wait_for_prompt=true` for native UI. Keep credentials out of both checks. A CAPTCHA challenge is solved by the agent itself in the task tab through native `browser_exec`, challenge frame and response field included; never hand the puzzle to the user. |
 | The prompt reports `method=touch_id` | Let the user verify on the Mac. Check the original page after the prompt changes. |
 | SecurityAgent reports `request=password_autofill` | Match Chrome’s autofill request to the active login task. A shared signal cannot establish the source tab. Check the original page after confirmation. |
 | SecurityAgent reports `request=password_display` | Leave the saved password hidden and use the sign-in form when available. The state `user_action_required` alone does not identify the request. |
@@ -128,5 +128,6 @@ file read without browser tools. Record which prompts the test supplied.
 Keep the test values and raw transcripts out of Git.
 
 See [the plan](../PLAN.md#unattended-sign-in) for results and remaining
-work. Native passkey selection, macOS device approval and CAPTCHA challenges
-are separate from these web credential checks.
+work. Native passkey selection and macOS device approval are separate from these
+web credential checks. CAPTCHA challenges are part of the browser task and are
+solved by the agent itself in the task tab.

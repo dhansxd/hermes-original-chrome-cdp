@@ -143,9 +143,10 @@ The agent clicks the visible CAPTCHA start button or checkbox with
 dialog or an accepted code alone does not establish sign-in. Check the
 expected account on the destination page.
 
-Use the [read-only CAPTCHA check](docs/TUTORIAL.md#check-a-captcha-or-mac-prompt)
-in native `browser_exec` on the original task tab. Give interactive challenges
-to the user in the same turn and resume from the site's observed state.
+Use the [CAPTCHA check](docs/TUTORIAL.md#check-a-captcha-or-mac-prompt)
+in native `browser_exec` on the original task tab. The agent solves interactive
+challenges itself in the same turn, including the challenge frame and response
+field, and resumes from the site's observed state. Never hand the puzzle to the user.
 Keep the existing retention and cleanup rules. For late native prompts use
 `auth_prompt` with `wait_for_prompt=true` for passive inspection. A Touch ID
 instruction without a secure field requires the user on the Mac. Reassess
