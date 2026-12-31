@@ -32,13 +32,16 @@ def effect(workspace, origin, account, kind, target, event, *, active, inspect, 
         db.execute('CREATE TABLE IF NOT EXISTS effects (id TEXT PRIMARY KEY, scope TEXT, verified INTEGER)')
         with db:
             db.execute('BEGIN IMMEDIATE')
+            if db.execute('SELECT 1 FROM effects WHERE id=? AND verified=1', (identity,)).fetchone():
+                return {'status': 'verified'}
+            # A receipt for an unresolved object may belong to the earlier
+            # event. Only that event can reconcile the original reservation.
+            pending = db.execute('SELECT id FROM effects WHERE scope=? AND verified=0', (scope,)).fetchone()
+            if pending and (pending[0] != identity or state != 'verified'):
+                return {'status': 'held'}
             if state == 'verified':
                 db.execute('INSERT OR REPLACE INTO effects VALUES (?,?,1)', (identity, scope))
                 return {'status': 'verified'}
-            if db.execute('SELECT 1 FROM effects WHERE id=? AND verified=1', (identity,)).fetchone():
-                return {'status': 'verified'}
-            if db.execute('SELECT 1 FROM effects WHERE scope=? AND verified=0', (scope,)).fetchone():
-                return {'status': 'held'}
             db.execute('INSERT INTO effects VALUES (?,?,0)', (identity, scope))
         if not active():
             return {'status': 'inactive'}

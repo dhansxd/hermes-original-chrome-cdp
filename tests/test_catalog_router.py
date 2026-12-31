@@ -716,6 +716,67 @@ class Cases(unittest.TestCase):
             with self.assertRaisesRegex(EngineError, 'invalid_intent'):
                 Intent.parse(bad)
 
+    def test_cli_external_effects_do_not_bypass_the_shared_scope(self):
+        from original_engine.harness import EngineError
+
+        for kind in ('draft', 'submit', 'transfer'):
+            for cli in (dict(helper='type_text', args=['example']), dict(code='print(page_info())')):
+                args = dict(cli=cli, effect=kind, expect='Saved', account='editor', object='report', event='one')
+                with self.subTest(effect=kind, cli=next(iter(cli))):
+                    for missing in (('account', 'object', 'event'), ('event',), ('account',), ('object',)):
+                        with self.assertRaisesRegex(EngineError, 'missing_effect_scope'):
+                            Intent.parse({k: v for k, v in args.items() if k not in missing})
+                    self.assertEqual(Intent.parse(args).cli, cli)
+                    with self.assertRaises(EngineError):
+                        Intent.parse(dict(args, expect=''))
+
+    def test_cli_implicit_origin_reconciles_only_the_same_request_without_replay(self):
+        from original_engine.harness import EngineError
+
+        for kind in ('draft', 'submit', 'transfer'):
+            with self.subTest(kind=kind):
+                engine = Mock(target='tab')
+                state = 'ready'
+                page = self.page
+                engine.ui.side_effect = lambda s: (dict(status='page', page=page)
+                                                   if s['mode'] == 'page' else dict(status=state))
+                engine.upstream.side_effect = TimeoutError
+                router = Router(Identity(self.home, 'chat', 'job', 'local', 'Default'), engine)
+                args = dict(effect=kind, cli=dict(helper='press_key', args=['Enter']), account='editor',
+                            object='report', event='one', expect='Saved')
+                with self.assertRaisesRegex(EngineError, 'outcome_unknown'):
+                    router.run(Intent.parse(args))
+                self.assertTrue(router.can_reconcile(Intent.parse(args)))
+                for field in ('origin', 'account', 'object', 'event'):
+                    self.assertFalse(router.can_reconcile(Intent.parse({**args, field: 'other'})))
+                original = Intent.parse(args)
+                self.assertEqual(router.reconcile(original, lambda: True), 'held')
+                scheduled = Mock()
+                same = (self.home, self.origin, 'editor', kind, 'report', 'one')
+                self.assertEqual(effect(*same, active=lambda: True, inspect=lambda: 'ready',
+                                        act=scheduled)['status'], 'held')
+                page = dict(self.page, origin=self.other)
+                state = 'verified'
+                self.assertEqual(router.reconcile(original, lambda: True), 'held')
+                page = self.page
+                self.assertEqual(router.reconcile(original, lambda: True), 'verified')
+                self.assertEqual(effect(*same, active=lambda: True, inspect=lambda: 'ready',
+                                        act=scheduled)['status'], 'verified')
+                scheduled.assert_not_called()
+                engine.upstream.assert_called_once()
+
+    def test_new_event_cannot_claim_a_pending_events_receipt(self):
+        args = (self.home, self.origin, 'editor', 'submit', 'report')
+        send = Mock()
+        def run(event, state):
+            return effect(*args, event, active=lambda: True, inspect=lambda: state, act=send)['status']
+        self.assertEqual(run('first', 'ready'), 'held')
+        self.assertEqual(run('second', 'verified'), 'held')
+        self.assertEqual(run('first', 'verified'), 'verified')
+        send.assert_called_once()
+        self.assertEqual(run('second', 'ready'), 'held')
+        self.assertEqual(send.call_count, 2)
+
     def test_cli_operations_do_not_need_site_metadata_or_catalog_names(self):
         engine = Mock(target='tab')
         router = Router(Identity(self.home, 'chat', 'cli', 'local', 'Default'), engine)
@@ -724,7 +785,7 @@ class Cases(unittest.TestCase):
         for args in (dict(cli=dict(code='print(page_info())')),
                      dict(action='step2', effect='interact', cli=dict(helper='scroll', args=[1,2])),
                      dict(action='read_author', cli=dict(helper='js', args=['document.title'])),
-                     dict(effect='draft', cli=dict(helper='type_text', args=['text']))):
+                     dict(cli=dict(helper='type_text', args=['text']))):
             result = router.run(Intent.parse(args))
             self.assertEqual(result, dict(route='browser_use', status='dispatched', output=1))
             engine.upstream.assert_called_with(self.page, args['cli'])

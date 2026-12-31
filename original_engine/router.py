@@ -138,7 +138,7 @@ class Intent:
             or (item.effect == 'read' and item.expect not in ('ready', 'verified'))
         ):
             raise EngineError('invalid_intent')
-        if item.effect in ('draft', 'submit', 'transfer') and not (cli and public and not item.event) and not all(
+        if item.effect in ('draft', 'submit', 'transfer') and not all(
             v.strip() for v in (item.account, item.object, item.event)
         ):
             raise EngineError('missing_effect_scope')
@@ -347,7 +347,14 @@ class Router:
         )
 
     def can_reconcile(self, intent):
-        return self.outstanding is not None and self.outstanding[0] == key(self.engine.target, vars(intent))
+        if self.outstanding is None:
+            return False
+        fingerprint, page, _, _ = self.outstanding
+        # run() binds a plain CLI request to the observed origin. Use the
+        # original binding for retries, never the page we happen to be on now.
+        if intent.cli and not intent.origin:
+            intent = replace(intent, origin=page['origin'])
+        return fingerprint == key(self.engine.target, vars(intent))
 
     def reconcile(self, intent, active):
         # A failed write admits *only* its original read-only predicate. Never go through workflow/resolve.
@@ -373,7 +380,7 @@ class Router:
         if not current() or self.engine.ui(spec)['status'] != 'verified' or not current():
             return 'held'
         if not confirm_existing(
-            self.identity.workspace, intent.origin, intent.account, intent.effect, intent.object, intent.event
+            self.identity.workspace, page['origin'], intent.account, intent.effect, intent.object, intent.event
         ):
             return 'held'
         self.outstanding = None
@@ -918,7 +925,7 @@ class Router:
             spec['effect'] = intent.effect
             if intent.expect_role:
                 spec['expect_role'] = intent.expect_role
-        external = intent.effect in ('draft', 'submit', 'transfer') and bool(intent.event)
+        external = intent.effect in ('draft', 'submit', 'transfer')
 
         def valid():
             return active() and self.engine.target == target and self._packages(page) == packages
