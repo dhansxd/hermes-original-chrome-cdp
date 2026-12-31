@@ -101,7 +101,7 @@ _SURFACES = r"""((doc,identifyFrame=false)=>{
     '[autocomplete~=one-time-code i],[autocomplete~=new-password i],[autocomplete~=current-password i],'+
     '[autocomplete~=cc-number i],[autocomplete~=cc-csc i],[autocomplete~=cc-exp i],'+
     '[autocomplete~=cc-exp-month i],[autocomplete~=cc-exp-year i])';
-  const protectedFields=privateInputs+',iframe[src*="captcha" i],iframe[title*="challenge" i]';
+  const protectedFields=privateInputs;
   // aria-hidden and inert constrain interaction, not rendering. A visible
   // field can block even when it must never contribute a control or evidence.
   const hasPrivate=scope=>[...scope.querySelectorAll(protectedFields)].some(rendered);

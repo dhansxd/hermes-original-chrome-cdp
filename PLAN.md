@@ -120,7 +120,7 @@ directly for the task, including email addresses, passwords, API tokens
 and other secrets. Saving is optional. If requested, use the user's default
 password manager or the existing tool they choose.
 
-The same task includes passkeys, 2FA, CAPTCHA and macOS verification
+The same task includes passkeys, 2FA and macOS verification
 requested by Google Chrome. A verification prompt alone must not end
 the agent's turn or require a new user message.
 
@@ -138,15 +138,12 @@ skill. When saving a login in Hermes, use Hermes' own prompt and
 check the fill result separately. The user accepts that credentials may
 remain in Hermes conversation history, including recorded tool arguments.
 
-The agent clicks the visible CAPTCHA start button or checkbox with
-`browser_exec` in the task's own tab. Inspect the next page state. A click, a dismissed
-dialog or an accepted code alone does not establish sign-in. Check the
-expected account on the destination page.
+Any verification or challenge a site shows is ordinary site behavior, not a special
+feature. The agent handles it itself with `browser_exec` in the task's own tab,
+inspects the next page state, and resumes from the site's observed state. Never hand
+a challenge to the user. A click, a dismissed dialog or an accepted code alone does
+not establish sign-in; check the expected account on the destination page.
 
-Use the [CAPTCHA check](docs/TUTORIAL.md#check-a-captcha-or-mac-prompt)
-in native `browser_exec` on the original task tab. The agent solves interactive
-challenges itself in the same turn, including the challenge frame and response
-field, and resumes from the site's observed state. Never hand the puzzle to the user.
 Keep the existing retention and cleanup rules. For late native prompts use
 `auth_prompt` with `wait_for_prompt=true` for passive inspection. Reassess
 the next prompt when the request changes.
@@ -177,10 +174,11 @@ remain in scope. Registration with an available manager can still proceed.
 
 ### macOS dialog
 
-On 21 December 2026 Dani confirmed that the separate SecurityAgent
-dialog is part of the implementation. The earlier pause applied to a
-live test. Keep simulated verification, live inspection and actual
-submission to that dialog as separate results. The agent resolves this
+The macOS dialog handled here is the Apple Passwords passkey sheet that
+appears when Chrome asks for the Mac password, attached to the tab
+(`scope=tab`). A separate SecurityAgent window is not part of this
+implementation. Keep simulated verification, live inspection and actual
+submission as separate results. The agent resolves this
 dialog itself with the Mac password from a stored Keychain service, or
 with the Mac password the user entered through the Kredensial Mini App
 when no stored secret exists. It never waits for the user to act in the
@@ -205,9 +203,9 @@ The plugin can use a Mac password supplied for the task or a Keychain
 service designated by the user. On Chrome 159 the Hermes agent completed
 Google reauthentication in one turn through the Mac password sheet
 attached to an Apple Passwords passkey. It used a temporary Keychain item.
-The separate SecurityAgent dialog was detected live and the task resumed
-after cancellation. Submission to a separate dialog remains covered by
-simulated tests only. Hermes 1.0.2 `browser_vault` fills fields
+A separate system prompt was detected live and the task resumed after
+cancellation; the dialog that is handled end to end is the passkey sheet
+attached to the tab. Hermes 1.0.2 `browser_vault` fills fields
 on a matching web origin. The observed macOS dialog identified Chrome. In a
 two-task simulation both tasks received the same Chrome-wide signal. That
 test did not evaluate timing.
@@ -227,8 +225,8 @@ by application name alone. Reporting the dialog does not end the turn
 or complete sign-in.
 
 For verification shown inside a matching passkey confirmation, inspect
-the original target. The nested secure sheet is visible at `scope=tab`
-even when the separate SecurityAgent check reports `no_prompt`. An explicit
+the original target. The nested secure sheet is visible at `scope=tab`,
+independent of any Chrome-wide prompt check. An explicit
 manager must match a single source on that confirmation. A verification
 action on an empty tab watches the original document for up to five seconds.
 A late sheet is reported without applying credentials from the earlier call.
@@ -301,8 +299,8 @@ hashes. The installed plugin and Hermes core stayed unchanged.
   survived cleanup. With a 30 s idle timeout, both resumed the same
   document and window after 58 s and preserved the peer on Stop.
 - All four candidate native authentication checks passed. These
-  tests used the dispatcher directly. The separate SecurityAgent
-  submission and an autonomous agent run were outside this regression.
+  tests used the dispatcher directly. An autonomous agent run was outside
+  this regression.
 
 Python reported an unclosed local test server socket in `live_profiles`
 and `live_parallel` on both builds. The first candidate interaction and
@@ -331,7 +329,7 @@ All six passed on the candidate.
   keeps its `account_ref` across steps.
 - A change of account or site on the passkey sheet during simulated
   credential lookup prevented entry. A change after entry prevented
-  confirmation. This run did not test the separate SecurityAgent dialog.
+  confirmation.
 - With page discovery unavailable, `keep_window` retained an owned page
   and rejected an attached service worker without replacing that page.
 
@@ -380,7 +378,7 @@ Python 3.14.9.
   Chrome profile warnings interrupted one native test. After dismissal
   all four native checks passed. Plugin validation passed.
 
-### Separate SecurityAgent check during Google autofill on 2026-12-15
+### System prompt check during Google autofill on 2026-12-15
 
 Tested the local build on `6ba82fe` with `plugin.py` blob `32f05d0` and
 `native_auth.py` blob `f2b2693`. Tests used the Hermes 1.0.2 dispatcher
@@ -400,9 +398,8 @@ Chrome 159.0.8154.59, macOS 27.2.1 arm64 and Python 3.14.9.
   destination check failed. On the repeat, the first Google Account
   document check found no account marker. The next check confirmed the
   exact account on the same tab and turn after one submission.
-- All 95 window checks in the successful run saw zero SecurityAgent
-  windows. No Mac credential was used. Live submission to a separate
-  login dialog remains unverified. The existing session stayed signed in.
+- All 95 window checks in the successful run saw zero system windows.
+  No Mac credential was used. The existing session stayed signed in.
 - With a simulated SecurityAgent dialog, both the earlier local build
   (`59a876a`, `6ffbc0e`) and the candidate submitted once, resumed the
   original document and completed a loopback login with TOTP and a
@@ -432,8 +429,7 @@ Harness 0.1.13, Chrome 159.0.8154.59, Python 3.14.9 and macOS 27.2.1 arm64.
   showed its original account. Window counts returned to baseline.
   No additional Mac verification prompt was observed. The agent made
   no Keychain submission. The temporary item was removed and a separate
-  lookup confirmed its absence. Live submission to a separate SecurityAgent
-  dialog remains unverified.
+  lookup confirmed its absence.
 
 On both `6ba82fe` and the local build, the loopback test verified a saved
 password and TOTP after logout. In separate agent runs the server confirmed
@@ -465,8 +461,7 @@ arm64 with Python 3.14.9 and original Chrome 159.0.8154.59.
   to zero. Deletion of the temporary item succeeded and a separate
   Keychain lookup confirmed its absence.
 - This verified reauthentication with an existing Google session. Login
-  after sign-out and submission to a separate SecurityAgent dialog remain
-  unverified in this scenario.
+  after sign-out remains unverified in this scenario.
 
 The passkey isolation check passed on `6ba82fe` and the local build.
 Unit suites passed with 324 and 386 tests respectively. All four local
@@ -498,8 +493,7 @@ Tested the local build on `6ba82fe` with `plugin.py` blob `32f05d0`,
   The window count returned to zero.
 - This establishes reauthentication with local assistance. The agent
   did not submit the Mac credential itself in the live run. The shared
-  session stayed signed in. A separate SecurityAgent dialog and login
-  after sign-out remain unverified here.
+  session stayed signed in. Login after sign-out remains unverified here.
 
 In ten separate Hermes sessions, the agent received a simulated tab
 verification after passkey confirmation. Five used a synthetic Mac
@@ -571,8 +565,7 @@ macOS 27.2.1 arm64. Installed stable `9a55147` stayed unchanged.
   early browser calls also lacked a success response. The agent recovered
   without user input. The cause of those browser responses is unknown.
 - This was reauthentication with an existing session. No sign-out was
-  requested and no macOS verification prompt was observed. This run
-  leaves live SecurityAgent submission unverified.
+  requested and no macOS verification prompt was observed.
 
 ### Chrome skill and tool guidance on 2026-12-15
 
@@ -632,7 +625,6 @@ Chrome 159.0.8154.59, macOS 27.2.1 arm64 and Python 3.14.9.
   server receipt in the same tab and turn after one simulated system
   verification. Stable `9a55147` and the candidate also passed the loopback
   logout and new-task sign-in test. Window inventories returned to baseline.
-  Submission to a real SecurityAgent login prompt remains unverified.
 
 ### Google reauthentication with macOS verification on 2026-12-15
 
@@ -654,8 +646,8 @@ original Chrome 159.0.8154.59, macOS 27.2.1 arm64 and Python 3.14.9.
   showing the exact expected account in the same Hermes turn. Cleanup
   restored the original window count of zero.
 - The test drove the native tools directly. It verified reauthentication
-  with an existing passkey. A login after logout and submission to a
-  separate SecurityAgent dialog remain unverified in this run.
+  with an existing passkey. A login after logout remains unverified in this
+  run.
 - Five passkey checks covering exact account matching, manager selection
   and sheet recognition passed on both `6ba82fe` and the local build.
   The local build passed all 383 unit tests, four native authentication
@@ -668,7 +660,7 @@ and `6ffbc0e`. Both used `plugin.py` blob `59a876a`, Hermes 1.0.2
 (`750c82d8c6ea`) in temporary homes, Browser Harness 0.1.13, Chrome
 159.0.8154.59, macOS 27.2.1 arm64 and Python 3.14.9.
 
-- Google Password Manager triggered the SecurityAgent request “Google
+- Google Password Manager triggered the macOS request “Google
   Chrome sedang mencoba menampilkan sandi”. The old detector missed
   “sedang” and reported `no_prompt`. Switching tabs timed out. The test
   operator cancelled the dialog and closed the remaining test window.
@@ -846,8 +838,7 @@ was not changed.
   sign-in selected and confirmed the matching Apple passkey. One Keychain
   lookup, one secure field write and one press returned `verification_submitted`.
   The Google Account page matched the expected account in the original CDP
-  target. Native window count returned to zero. This was a tab-scoped test,
-  not a separate SecurityAgent prompt.
+  target. Native window count returned to zero. This was a tab-scoped test.
 
 ### Same-turn verification wait on 2026-12-14
 

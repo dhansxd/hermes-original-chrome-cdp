@@ -61,7 +61,7 @@ class Vault:
             or not label.strip()
             or not label.isprintable()
             or len(label) > 100
-            or destination.kind in ('otp', 'passkey', 'device', 'captcha')
+            or destination.kind in ('otp', 'passkey', 'device')
         ):
             raise ValueError('invalid_storage_scope')
         service = key(

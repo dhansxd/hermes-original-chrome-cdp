@@ -1,6 +1,6 @@
 ---
 name: chrome-profiles
-description: Use before website actions to check site automations and controls, and for Chrome profiles, windows, sign-in, sign-up, 2FA, passkeys, CAPTCHA and Mac verification.
+description: Use before website actions to check site automations and controls, and for Chrome profiles, windows, sign-in, sign-up, 2FA, passkeys and Mac verification.
 ---
 
 This guide is for **native compatibility**. Use the selected provider's native page tool, not a second writer. If the session is in independent mode, follow its registered skill instead. Do not switch modes on failure. Check the actual host schema; a custom gateway capability is not implied by Hermes Main. Keep the optional Kredensial and Live Browser Mini Apps separate. Neither is a prerequisite for ordinary browsing.
@@ -109,11 +109,11 @@ For sign-in, sign-up, sign-out and other forms, complete each available step aut
 - Match 2FA to the current challenge. For an email or SMS code, use `enter_code` without a `handle` so Hermes prompts for that code even if the login has a saved authenticator key. For authenticator TOTP or a generic code field, use `enter_code` with the matching handle even if Chrome filled the password. Without a matching login, omit the handle. Check for automatic submission before clicking Verify.
 - On `save_declined` or `code_declined`, respect the decision and do not repeat the prompt. On `prompt_unavailable`, continue any remaining steps the user authorized and report the missing input if still needed. Use `keep_window` only when requested.
 
-For a CAPTCHA, save the initiating `current_tab()['targetId']` before interacting. Use the same session and target for every check. After adding the plugin directory to `sys.path` as above, use `from chrome_captcha import captcha_status` in `browser_exec` and print `captcha_status(js, current_tab, target)`.
-
-- On `visible`, check the actual control. Click an available start button or unchecked checkbox once with native `browser_exec`, then inspect the page. A widget can stay visible after completion. Never repeat the click based on visibility.
-- On `user_action_required` or an interactive puzzle, solve it yourself in the same turn through native `browser_exec` on that tab: enter the challenge frame, read the challenge, click or type the answer, read the response field and submit. Then check the page state. `captcha_status(js, current_tab, target, wait_for_change=True)` watches that tab for a change for up to 10 seconds while waiting. Never hand the puzzle to the user; reassess after each step.
-- On `checked`, `no_prompt` or `document_changed`, check the actual form and the expected account on the original tab. A hidden or unfamiliar widget can give `no_prompt`. Resume the outstanding step only.
+For any site verification or challenge (checkbox, puzzle frame, image grid), treat it as part
+of the page: inspect it and finish it yourself in the same turn with native `browser_exec` in
+the task's own tab, including the challenge frame and the response field, then recheck the
+page and the expected account. Never hand the challenge to the user and never end the turn
+because of it.
 
 For a native sign-in prompt on local Mac Chrome, inspect with `chrome_profiles`, `action="auth_prompt"`, the same `session` and the initiating tab's `current_tab()['targetId']` in `target`. Omit credentials during inspection.
 

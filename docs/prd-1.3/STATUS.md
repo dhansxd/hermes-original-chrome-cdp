@@ -29,7 +29,7 @@ Daftar ini mempertahankan centang dan [44 skenario pada revisi terdahulu](VERIFI
 - [ ] **T25** Batas fase privat · [parameter formulir](G4.md#akun-otp-dan-nama-kolom-saat-menunggu), [tujuan tombol](G4.md#tujuan-pada-tombol-pengiriman-privat), [V35](G5.md#pemeriksaan-lintas-kanal-setelah-pengikatan-tombol)
 - [ ] **T26** Penyimpanan dan penghubung modular · [G4](G4.md)
 - [ ] **T27** Login dan pendaftaran · [akun di formulir](G4.md#identitas-akun-pada-login-dan-pendaftaran), [login ulang Google](G4.md#login-ulang-dengan-isian-google-password-manager), [bukti parsial](G4.md#situs-selesai-lebih-dahulu)
-- [ ] **T28** OTP, dialog macOS dan CAPTCHA · [identitas OTP](G4.md#akun-otp-dan-nama-kolom-saat-menunggu), [akun OTP](G4.md#memastikan-akun-sebelum-isian-otp), [bukti parsial OTP](G4.md#verifikasi-di-halaman-dan-bingkai), [tenggat pengiriman](G4.md#jeda-sebelum-pengiriman-nilai-ke-chrome)
+- [ ] **T28** OTP dan dialog macOS · [identitas OTP](G4.md#akun-otp-dan-nama-kolom-saat-menunggu), [akun OTP](G4.md#memastikan-akun-sebelum-isian-otp), [bukti parsial OTP](G4.md#verifikasi-di-halaman-dan-bingkai), [tenggat pengiriman](G4.md#jeda-sebelum-pengiriman-nilai-ke-chrome)
 - [ ] **T29** Tombol DM untuk isian dan tampilan privat tanpa panel · [G4](G4.md)
 - [ ] **T30** Semua kanal Hermes · [G4](G4.md)
 - [ ] **T31** Resume tanpa perintah lanjutan · [G4](G4.md)

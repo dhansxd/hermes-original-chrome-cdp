@@ -298,14 +298,6 @@ filling the form. The Chrome provider does not save a copy. Save a login in
 Hermes Vault explicitly if you want to reuse it across sessions.
 See [credential entry](docs/CREDENTIAL-ENTRY.md) for the tested paths.
 
-The [CAPTCHA check](docs/TUTORIAL.md#check-a-captcha-or-mac-prompt) runs on demand
-inside native `browser_exec`. It inspects visible widget containers, checkbox
-labels and outer frames on the initiating tab. Click an available start control once,
-then check the page. The agent solves interactive challenges itself in the task tab
-through native `browser_exec` — including the challenge frame and response field —
-and do not hand the puzzle to the user. Verify the expected account on the
-resulting page before reporting a successful login.
-
 ### Native sign-in prompts on macOS
 
 This branch adds `auth_prompt` to `chrome_profiles` for native account choices

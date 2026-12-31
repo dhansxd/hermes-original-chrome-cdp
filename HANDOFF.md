@@ -18,9 +18,9 @@ Kontrak versi stabil ada di [PLAN.md](PLAN.md). Baca [aturan repo](AGENTS.md) da
 
 ## Status 24 Desember 2026
 
-[CAPTCHA dan dialog Mac](docs/TUTORIAL.md#check-a-captcha-or-mac-prompt) memakai tab dan sesi asal. Gunakan `captcha_status` di `browser_exec`, lalu periksa hasil pada halaman. Untuk dialog Mac yang terlambat muncul, gunakan `auth_prompt` dengan `wait_for_prompt=true`. Agen menyelesaikan sendiri tantangan CAPTCHA interaktif di tab tugas dan juga dialog macOS: memakai sandi Mac dari Keychain tersimpan, atau sandi Mac yang diketik user lewat Mini App Kredensial jika tak ada yang tersimpan.
+[Dialog Mac](docs/TUTORIAL.md#check-a-mac-prompt) memakai tab dan sesi asal. Untuk dialog Mac yang terlambat muncul, gunakan `auth_prompt` dengan `wait_for_prompt=true`. Agen menyelesaikan sendiri dialog macOS: memakai sandi Mac dari Keychain tersimpan, atau sandi Mac yang diketik user lewat Mini App Kredensial jika tak ada yang tersimpan. Verifikasi atau tantangan situs apa pun ditangani agen sendiri lewat `browser_exec` di tab tugas.
 
-`tests/live_verification.py` memakai Chrome asli, halaman lokal, dan persetujuan simulasi khusus sesi uji. Pemeriksaan macOS asli mengembalikan `no_prompt`. Siklus verifikasi macOS memakai simulasi. Pengujian ini tidak mencakup CAPTCHA produksi atau konfirmasi di jendela SecurityAgent asli.
+`tests/live_verification.py` memakai Chrome asli, halaman lokal, dan persetujuan simulasi khusus sesi uji. Pemeriksaan macOS asli mengembalikan `no_prompt`. Siklus verifikasi macOS memakai simulasi. Dialog yang ditangani adalah lembar passkey Apple Passwords yang melekat pada tab, bukan jendela SecurityAgent terpisah.
 
 ## Status 21 Desember 2026
 

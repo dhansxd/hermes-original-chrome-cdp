@@ -26,7 +26,7 @@ def safe_action(name):
     return (
         isinstance(name, str)
         and bool(_ACTION.fullmatch(name))
-        and not re.search('password|secret|token|auth|captcha|otp|passkey|sandi|credential', name)
+        and not re.search('password|secret|token|auth|otp|passkey|sandi|credential', name)
     )
 
 

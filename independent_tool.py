@@ -104,7 +104,6 @@ PROMPT = (
     'Untuk membuka pilihan passkey dari kolom email login yang kosong, gunakan action=passkey_prompt dengan trigger=empty_email dan target tab asal. '
     'Jika setelah klik itu auth_prompt masih no_prompt, gunakan trigger=focused_email sekali pada kolom kosong yang sama lalu periksa lagi. '
     'Dialog masuk Chrome/macOS: gunakan chrome_profiles action=auth_prompt pada sesi yang sama. '
-    'Untuk status CAPTCHA gunakan original_chrome action=captcha_status dengan target tab asal. '
     'Prompt hilang atau centang bukan bukti masuk. Gunakan wait_for dengan proof untuk '
     'melanjutkan dari hasil situs tanpa mengirim ulang.'
 )
@@ -121,7 +120,6 @@ SCHEMA = {
                     'new_tab',
                     'inspect',
                     'passkey_prompt',
-                    'captcha_status',
                     'capabilities',
                     'act',
                     'catalog',
@@ -138,16 +136,12 @@ SCHEMA = {
             },
             'target': {
                 'type': 'string',
-                'description': 'Owned tab ID for inspect. Required original active tab ID for passkey_prompt and captcha_status.',
+                'description': 'Owned tab ID for inspect. Required original active tab ID for passkey_prompt.',
             },
             'trigger': {
                 'type': 'string',
                 'enum': ['button', 'empty_email', 'focused_email'],
                 'description': 'For passkey_prompt only. Click the sign-in button (default) or empty email field. Use focused_email only after empty_email and no_prompt on the same tab.',
-            },
-            'wait_for_change': {
-                'type': 'boolean',
-                'description': 'For captcha_status only. Observe a UI change on the same tab for up to ten seconds.',
             },
             'proof': {
                 'type': 'object',
@@ -350,10 +344,6 @@ def action_error(args):
     if action == 'passkey_prompt':
         allowed.update(('target', 'trigger'))
         if 'target' not in args or args.get('trigger', 'button') not in SCHEMA['parameters']['properties']['trigger']['enum']:
-            return 'invalid_browser_arguments'
-    if action == 'captcha_status':
-        allowed.update(('target', 'wait_for_change'))
-        if 'target' not in args or type(args.get('wait_for_change', False)) is not bool:
             return 'invalid_browser_arguments'
     if action == 'private_input':
         allowed.update(('proof', 'target'))
@@ -773,10 +763,6 @@ def register_independent(ctx, provider, *, mode=None):
                     return json.dumps(result)
             if args['action'] == 'passkey_prompt':
                 return json.dumps(task.passkey_prompt(args['target'], trigger=args.get('trigger', 'button')))
-            if args['action'] == 'captcha_status':
-                return json.dumps(
-                    task.captcha_status(args['target'], wait_for_change=args.get('wait_for_change', False))
-                )
             action = args['action']
             # Only inspect selects. Reject stale requests before recovery or marking a write.
             expected = args.get('target') if action in ('act', 'capabilities') else None

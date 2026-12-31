@@ -19,7 +19,6 @@ class EnvelopeTests(unittest.TestCase):
             'new_tab': dict(url='https://example.com'),
             'inspect': dict(target='owned'),
             'passkey_prompt': dict(target='owned'),
-            'captcha_status': dict(target='owned', wait_for_change=True),
             'act': dict(intent={'origin': 'https://example.com'}),
             'catalog': dict(catalog={'operation': 'pause'}),
             'capabilities': {},
@@ -55,19 +54,6 @@ class EnvelopeTests(unittest.TestCase):
             dict(request, target=''), dict(request, action='inspect'), dict(request, trigger=True),
             dict(focused, target=''), dict(focused, choice='row'), dict(focused, value='x'),
             dict(request, trigger='input'), dict(request, value='x'), dict(request, choice='row'),
-        ):
-            self.assertEqual(action_error(args), 'invalid_browser_arguments')
-
-    def test_captcha_observation_requires_the_original_target_and_never_allocates(self):
-        valid = dict(action='captcha_status', target='owned')
-        self.assertIsNone(action_error(valid))
-        self.assertFalse(can_start_task(valid))
-        for args in (
-            {'action': 'captcha_status'},
-            dict(valid, target=' '),
-            dict(valid, wait_for_change='true'),
-            dict(valid, url='https://example.com'),
-            {'action': 'inspect', 'wait_for_change': True},
         ):
             self.assertEqual(action_error(args), 'invalid_browser_arguments')
 

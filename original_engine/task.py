@@ -564,24 +564,6 @@ class Task:
                 self._email_click = point if trigger == 'empty_email' else None
             return dict(success=True, executor='independent', target=target, status='dispatched')
 
-    def captcha_status(self, target, *, wait_for_change=False):
-        """A status read cannot select a tab or acknowledge a handback."""
-        with self.writer(read=True):
-            if self._handback:
-                raise EngineError('inspect_after_takeover')
-            if not target or target != self.engine.target:
-                raise SelectionRejected('target_lost')
-            self.guard()
-            if self.engine.proc is None:
-                self.engine.__enter__()
-            result = self.engine.captcha_status(target, wait_for_change=wait_for_change)
-            self.guard()
-            if self.phase not in ('active', 'unconfirmed'):
-                raise EngineError('task_cancelled')
-            if result['state'].get('error'):
-                raise EngineError('captcha_observation_incomplete')
-            return dict(success=True, executor='independent', **result)
-
     def perform(self, action, *, url=None, target=None, intent=None, catalog=None):
         if self._private_binding:
             if action == 'inspect' and url is None and target in (None, self.engine.target):

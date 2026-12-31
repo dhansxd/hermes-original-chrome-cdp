@@ -1234,7 +1234,7 @@ for base in baseline/github-b445451 baseline/installed-f923cc99; do
   git diff --no-renames --name-status "$base" "$ref" | cut -f1 | sort | uniq -c
   git diff --exit-code "$base" "$ref" -- docs/examples
 done
-git diff --exit-code baseline/installed-f923cc99 "$ref" -- chrome_captcha.py native_auth.py startup.py
+git diff --exit-code baseline/installed-f923cc99 "$ref" -- native_auth.py startup.py
 git diff --exit-code "$ref" -- original_engine/distribution.py original_engine/wheels.json
 fresh_probe core env -u HERMES_HOME python -B - "$lab/engine" <<'PY'
 from pathlib import Path

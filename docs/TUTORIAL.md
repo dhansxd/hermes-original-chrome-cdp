@@ -124,32 +124,7 @@ and profile. The account and site here are examples. Send
 `Template GPT` to format the account, or `Lupakan data tadi` to clear it.
 A new session or gateway restart clears the temporary details.
 
-### Check a CAPTCHA or Mac prompt
-
-Capture `target = current_tab()['targetId']` in `browser_exec` on the task's
-original page. Reuse that exact ID across calls in the same session. For a
-CAPTCHA, run this in the same call or supply the saved ID as `target`.
-
-```python
-import os, sys
-sys.path.insert(0, os.path.join(os.environ['HERMES_HOME'], 'plugins', 'original-chrome-default'))
-from chrome_captcha import captcha_status
-print(captcha_status(js, current_tab, target))
-```
-
-| State | Next step |
-| --- | --- |
-| `visible` | Inspect the page. Use the visible start button or unchecked checkbox once if offered. |
-| `user_action_required` | Solve the challenge yourself in that tab through native `browser_exec` (challenge frame and response field included), then check the page. Pass `wait_for_change=True` to observe the tab for up to ten seconds while waiting. Never hand the puzzle to the user. |
-| `checked` | A checkbox is checked. Check whether the site accepted it. |
-| `no_prompt` | No supported widget was visible in the viewport. Inspect the page for the next step. |
-| `document_changed` | The tab navigated during the wait. Inspect its new page before continuing. |
-
-The helper checks common reCAPTCHA, hCaptcha and Turnstile markers on the
-top-level page. An embedded checkbox may stay inside a frame and continue
-to report `visible`. The helper is only an observation; the agent itself enters
-the challenge frame and reads the response field when solving. Use the form or
-account state to verify the outcome.
+### Check a Mac prompt
 
 For a separate macOS dialog that may appear after a Chrome action, call
 `chrome_profiles` with `{"action":"auth_prompt","session":"work","wait_for_prompt":true}`

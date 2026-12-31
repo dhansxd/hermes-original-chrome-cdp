@@ -97,7 +97,7 @@ class Request:
         self._generate = (choose is not None and allow_save and destination.purpose == 'signup'
                           and destination.kind == 'password')
         if manage is not None and (
-            not label or not allow_save or destination.kind in ('otp', 'device', 'captcha', 'passkey')
+            not label or not allow_save or destination.kind in ('otp', 'device', 'passkey')
         ):
             raise ValueError('invalid_management_scope')
         self._manage = manage

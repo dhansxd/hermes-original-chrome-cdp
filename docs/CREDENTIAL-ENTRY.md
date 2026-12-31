@@ -54,7 +54,7 @@ The user can request a local note or a Vault save separately.
 | Email or SMS code | Use `enter_code` without a handle. This requests the sent code through Hermes even when the account also has a saved authenticator key. |
 | Authenticator or generic code field | Use `enter_code` with the matching handle, even after a Chrome fill. Hermes uses a stored authenticator key or requests the code. Without a matching login, omit the handle for a code prompt. |
 | Chrome requests device verification on a Mac | The agent completes the macOS dialog itself: use the stored Keychain service name for a matching request, or the Mac password the user entered through the Kredensial Mini App when no stored secret exists. Continue in the same turn; `user_action_required` is an observation, not a handoff. Use `wait_for_verification=true` only while [verification](../README.md#native-sign-in-prompts-on-macos) is in progress and no other step is available. Include the original target for a passkey sheet. Omit it for a separate system dialog. Reassess after each wait and verify the original page. A timeout gives no evidence that the prompt closed. Never replay a press. |
-| A CAPTCHA or Mac prompt may be opening | [Inspect in the original session](TUTORIAL.md#check-a-captcha-or-mac-prompt). Use `captcha_status` on the page and `auth_prompt` with `wait_for_prompt=true` for native UI. Keep credentials out of both checks. A CAPTCHA challenge is solved by the agent itself in the task tab through native `browser_exec`, challenge frame and response field included; never hand the puzzle to the user. |
+| A Mac prompt may be opening | [Inspect in the original session](TUTORIAL.md#check-a-mac-prompt). Use `auth_prompt` with `wait_for_prompt=true` for native UI. Keep credentials out of the check. Any site verification or challenge is handled by the agent itself in the task tab through native `browser_exec`; never hand it to the user. |
 | SecurityAgent reports `request=password_autofill` | Match Chrome’s autofill request to the active login task. A shared signal cannot establish the source tab. Check the original page after confirmation. |
 | SecurityAgent reports `request=password_display` | The agent resolves the dialog itself with the Mac password: the stored Keychain service name when given, otherwise the password entered through the Kredensial Mini App. Do not wait for the user. |
 | The Mac password is not stored | Ask the user to enter it in the Kredensial Mini App, then use it for the dialog. The agent still performs the dialog itself. Keep the original target and requested manager for a tab verification. A late sheet is reported without applying the earlier credential. After `verification_pending` or `verification_submitted`, check the original page without repeating the press. Never repeat the value in a reply. |
@@ -128,5 +128,5 @@ Keep the test values and raw transcripts out of Git.
 
 See [the plan](../PLAN.md#unattended-sign-in) for results and remaining
 work. Native passkey selection and macOS device approval are separate from these
-web credential checks. CAPTCHA challenges are part of the browser task and are
-solved by the agent itself in the task tab.
+web credential checks. Any site challenge is part of the browser task and is
+handled by the agent itself in the task tab.

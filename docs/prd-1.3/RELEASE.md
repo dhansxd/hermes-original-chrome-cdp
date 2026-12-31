@@ -156,14 +156,14 @@ Bukti sebenarnya per revisi: [rute agen dan CLI](G1.md), [lima tab dan hambatan 
 **TAHAN · H3 Main `d790f951`, kandidat `1f7937e`, pohon `e12293f4`.** 378/378 berkas cocok, 4.933.073 byte. Dibanding GitHub `b445451`: 254 tambahan, 23 berubah. Dibanding instalasi beku `f923cc99`: 250 tambahan, 20 berubah. Nol berkas dihapus. Validasi resmi 15/15, dua catatan lama (registrasi bersyarat dan impor peluncur). Di instalasi uji, 44/44 tes kode terarah:
 
 ```sh
-python -B -m unittest tests/test_fixed_pipe.py tests/test_independent.py tests/test_independent_captcha.py tests/test_chrome_captcha.py tests/test_action_envelope.py tests.test_private_channels.PrivateDispatch
+python -B -m unittest tests/test_fixed_pipe.py tests/test_independent.py tests/test_action_envelope.py tests.test_private_channels.PrivateDispatch
 ```
 
 [Bukti agen dan batasnya](G5.md#pengujian-agen--prd-131). Bukan pengulangan matriks penuh. V35 belum pulih; tidak ada aktivasi harian.
 
 **Pemeriksaan 1f7937e.** Pohon contoh identik dengan kedua acuan. Seluruh 378 blob biasa sama dengan instalasi H3 dan tanpa byte NUL. Tiga kecocokan pola yang ditinjau: alamat contoh di docs/WINDOWS.md:38, jalur uji di tests/test_consent.py:341 serta URL yang sengaja ditolak di tests/test_independent.py:35. Tidak ditemukan artefak profil atau rahasia nyata dalam pola yang diperiksa. Runtime siap, 12/12 versi dan lisensi metadata cocok, catatan fetch-use tetap berlaku. Inventaris H3: enam versi aktif, tujuh origin, nol binding, peluncur dan referensi jadwal. Bukan inventaris harian.
 
-**TAHAN · kandidat `34543c0`, pohon `a43d2ef1`.** 378/378 berkas, 4.920.657 byte, validasi H3 OK (15 pemeriksaan, 2 catatan). Dibanding `6759cec`, hanya pesan Mini App dan catatan pengujian berubah. Klon instalasi dangkal tidak memiliki `0132a8a`; pemeriksaan diff pada SHA yang sama di repo sumber tidak menunjukkan perubahan sejak pin itu pada plugin.py, native_auth.py, chrome_captcha.py atau startup.py. Ini tidak membuktikan seluruh V28. Gerbang tetap menahan G5 dan G6.
+**TAHAN · kandidat `34543c0`, pohon `a43d2ef1`.** 378/378 berkas, 4.920.657 byte, validasi H3 OK (15 pemeriksaan, 2 catatan). Dibanding `6759cec`, hanya pesan Mini App dan catatan pengujian berubah. Klon instalasi dangkal tidak memiliki `0132a8a`; pemeriksaan diff pada SHA yang sama di repo sumber tidak menunjukkan perubahan sejak pin itu pada plugin.py, native_auth.py atau startup.py. Ini tidak membuktikan seluruh V28. Gerbang tetap menahan G5 dan G6.
 
 **TAHAN · PRD 1.3.1 · H3 Main `d790f951`, revisi `6759cec`, pohon `4bde5a39`.** Plugin terpasang di profil uji: 378/378 berkas cocok, 4.917.858 byte. Validasi Hermes: OK, 15 pemeriksaan dan 2 catatan. GitHub `b445451`: +254, 23 berubah; acuan terpasang `f923cc99`: +250, 20 berubah. Tidak ada berkas hilang. Empat pin host mendeklarasikan `register_telegram_handler` dan `post_message`; pengujian tombol langsung hanya di H3. [Bukti per kasus](G5.md#pengujian-agen--prd-131). Gerbang: 32/45 tugas, 35/47 lulus menurut cakupan masing-masing, 9 parsial, 2 terhalang, 1 gagal (V35). Bukan 35 uji nyata pada revisi ini.
 
@@ -188,7 +188,7 @@ Pengelola plugin resmi: 378/378 berkas cocok, 4.907.790 byte. Validasi CLI OK, 1
 | Instalasi saat pembekuan | `f923cc991db50f2e4d7890484430a7b9b88158b1` · 128 path; dibanding pin pengembangan +230, 19 berubah, 0 hilang |
 | Kunci distribusi mesin | SHA-256 `12e371a521dea3757f5c35221fd1830eed00fdd636a62552bb3b5c6e22ca766d` · [wheels.json](../../original_engine/wheels.json) |
 
-[Manifest](../../plugin.yaml): ID provider `original-chrome-default`, versi 0.22.0, manifest 2, API 1. Nama PRD bukan versi plugin. Nomor versi saja tidak membedakan dua acuan dan cabang ini. [G0](G0.md) merinci 18 perbedaan awal. Direktori contoh sama di ketiga pin. Tidak ada perubahan `native_auth.py`, `chrome_captcha.py` atau `startup.py` terhadap acuan terpasang; kesamaan berkas bukan bukti V28 atau kesetaraan semua jalur pemanggilan.
+[Manifest](../../plugin.yaml): ID provider `original-chrome-default`, versi 0.22.0, manifest 2, API 1. Nama PRD bukan versi plugin. Nomor versi saja tidak membedakan dua acuan dan cabang ini. [G0](G0.md) merinci 18 perbedaan awal. Direktori contoh sama di ketiga pin. Tidak ada perubahan `native_auth.py` atau `startup.py` terhadap acuan terpasang; kesamaan berkas bukan bukti V28 atau kesetaraan semua jalur pemanggilan.
 
 Perubahan produk: provider dan pengelolaan profil/sesi mengikat satu penulis; mesin lokal menggunakan Browser Harness; paket situs dan tugas terjadwal memakai versi serta identitas instalasi; katalog lokal terpisah dari paket sumber; input privat dan pemantauan dibatasi pada tugas. [Kontrak dua mode](CONTRACT.md) dan [matriks di bawah](#cakupan-bukti) membedakan implementasi dari dukungan yang sudah terbukti.
 

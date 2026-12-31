@@ -510,14 +510,6 @@ class BrowserUse:
     def upstream(self, page, call, *, preflight=None):
         return self._call('cli', page=page, call=call, preflight=preflight)['state']
 
-    def captcha_status(self, target, *, wait_for_change):
-        return self._call(
-            'captcha_status',
-            target=target,
-            module_root=str(Path(__file__).resolve().parents[1]),
-            wait_for_change=wait_for_change,
-        )
-
     def close(self):
         self.aborted.set()
         with self._state:

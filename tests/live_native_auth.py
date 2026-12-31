@@ -37,7 +37,7 @@ class SignInSkill(unittest.TestCase):
                     # Hermes shows the short registration before skill_view can load the file.
                     key, _, description = visible[0].strip().removeprefix('- ').partition(': ')
                     self.assertEqual(key, name)
-                    for term in ('sign-in', 'sign-up', '2FA', 'passkeys', 'CAPTCHA'):
+                    for term in ('sign-in', 'sign-up', '2FA', 'passkeys'):
                         self.assertIn(term, description)
                     self.assertIn('catalog', description.lower())
                     self.assertFalse(visible[0].endswith('...'), visible[0])
@@ -75,7 +75,7 @@ class SignInSkill(unittest.TestCase):
                     self.assertRegex(text, r'no_prompt[^.]*edit[^.]*fill_input')
                 for topic in ('SecurityAgent', 'request=password_display', 'request=password_autofill', 'user_action_required', 'verification_pending',
                               'verification_submitted', 'wait_for_verification', 'scope=tab', 'scope=chrome',
-                              'captcha_status', 'wait_for_prompt'):
+                              'wait_for_prompt'):
                     with self.subTest(source=source, topic=topic):
                         self.assertIn(topic, text)
                 with self.subTest(source=source, topic='keep working after a verification observation'):

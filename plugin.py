@@ -1345,7 +1345,7 @@ def register(ctx):
                                frontmatter={'platforms': ['macos']})
         else:
             ctx.register_skill('chrome-profiles', root / 'skills' / 'chrome-profiles' / 'SKILL.md',
-                               description='browser_exec catalog. sign-in/sign-up 2FA passkeys CAPTCHA',
+                               description='browser_exec catalog. sign-in/sign-up 2FA passkeys',
                                frontmatter={'platforms': ['macos'],
                                             'metadata': {'hermes': {'requires_tools': ['browser_exec']}}})
 
@@ -1401,8 +1401,8 @@ def register(ctx):
                        'email or SMS codes. A Telegram code reply travels via chat. Do not request codes as '
                        'ordinary messages or switch writers if the prompt is unavailable. '
                        'For native TOTP use enter_code with the matching handle. Use browser_exec for page controls, '
-                       'including a visible CAPTCHA start button or checkbox once. Check captcha_status in '
-                       'browser_exec on the original target. Solve interactive challenges yourself in the task tab, ' 'including the challenge frame and response field. Never hand the puzzle to the user. '
+                       'including any site verification or challenge the page shows. Solve it yourself in the task '
+                       'tab and continue the task. Never hand a challenge to the user. '
                        'auth_prompt checks native sign-in UI in the same local Mac Chrome session. '
                        'Pass the tab’s current_tab() targetId in target for account choices. '
                        'Omit account and choice to see the current options in display order. '
