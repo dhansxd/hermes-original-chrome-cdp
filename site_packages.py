@@ -529,6 +529,12 @@ class PackageView:
             result.append((name, version))
         return result
 
+    def covers_origin(self, origin):
+        """Check for a manual binding without pinning a new package snapshot or running code."""
+        if _origin(origin) != origin or self.root.is_symlink():
+            raise ValueError('Invalid site origin or catalog')
+        return bool(_bindings(_index(self.root)['origins'], origin))
+
     def packages(self, origin, path):
         origin = _origin(origin)
         with self.activate():

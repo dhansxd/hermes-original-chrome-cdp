@@ -96,6 +96,106 @@ class Cases(unittest.TestCase):
                          [('page', 'Report'), ('controls', 'Report'), ('page', 'Report')])
         self.assertFalse(self.marker.exists())
 
+    def test_first_public_action_builds_one_site_extension_without_packages(self):
+        engine = Mock(target='tab')
+        engine.ui.return_value = dict(status='page', page=self.page)
+        engine.upstream.return_value = dict(status='dispatched', output='ok')
+        engine.ui.return_value['page'] = dict(self.page, path='/period-marker-437')
+        router = Router(Identity(self.home, 'chat', 'one', 'local', 'Default'), engine)
+        self.assertEqual(router.run(Intent.parse(dict(cli=dict(helper='page_info'))))['status'], 'dispatched')
+        first = self.catalog.extension(self.origin)
+        self.assertEqual((first['origin'], first['version'], first['source']), (self.origin, '1', 'learned'))
+        self.assertFalse(self.catalog.list(self.origin))
+        self.assertFalse((self.home / 'sites').exists())
+        second = Router(Identity(self.home, 'other', 'two', 'local', 'Other'), engine)
+        self.assertEqual(second.capabilities()['site_extension'], first)
+        self.catalog.record(self.origin, self.variant, 'report', self.locator, 'first-doc', 0)
+        candidate = second.capabilities()['site_extension']
+        self.assertEqual((candidate['id'], candidate['version']), (first['id'], '2'))
+        self.assertEqual(second.capabilities()['learned'][0]['state'], 'candidate')
+        self.catalog.record(self.origin, self.variant, 'report', self.locator, 'first-doc', 0)
+        self.assertEqual(self.catalog.extension(self.origin), candidate)
+        self.catalog.record(self.origin, self.variant, 'report', self.locator, 'next-doc', 0)
+        latest = second.manage('list_sites', self.origin)['site_extension']
+        self.assertEqual((latest['id'], latest['version']), (first['id'], '3'))
+        self.assertEqual(second.capabilities()['learned'][0]['state'], 'active')
+        self.assertEqual(second.capabilities()['packages'], [])
+        self.assertNotIn(b'first-doc', self.catalog.path.read_bytes())
+        self.assertNotIn(b'period-marker-437', self.catalog.path.read_bytes())
+
+    def test_learning_does_not_override_existing_site_scope_or_foreign_origins(self):
+        engine = Mock(target='tab')
+        router = Router(Identity(self.home, 'chat', 'read', 'local', 'Default'), engine)
+        self.install()
+        engine.ui.return_value = dict(status='page', page=self.page)
+        self.assertIsNone(router.capabilities()['site_extension'])
+        self.assertFalse(self.marker.exists())
+        for origin in ('chrome://settings', 'about:', 'file://'):
+            engine.ui.return_value = dict(status='page', page=dict(self.page, origin=origin))
+            self.assertIsNone(router.capabilities()['site_extension'])
+        engine.ui.return_value = dict(status='dialog_pending', cli_helpers=['page_info'], cli_parameters={})
+        self.assertNotIn('site_extension', router.capabilities())
+        engine.ui.return_value = dict(status='page', page=dict(self.page, origin=self.origin + ':8443'))
+        other = router.capabilities()['site_extension']
+        self.assertEqual(other['origin'], self.origin + ':8443')
+        self.assertIsNone(self.catalog.extension(self.origin))
+
+    def test_site_extension_pause_forget_and_concurrent_first_visits(self):
+        from concurrent.futures import ThreadPoolExecutor
+
+        def visit(_):
+            engine = Mock(target='tab')
+            engine.ui.return_value = dict(status='page', page=self.page)
+            router = Router(Identity(self.home, 'chat', 'new', 'local', 'Default'), engine)
+            return router.capabilities()['site_extension']
+
+        self.catalog.configure(self.origin, 'pause')
+        self.assertIsNone(visit(0))
+        self.catalog.configure(self.origin, 'resume')
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            sites = list(pool.map(visit, range(8)))
+        self.assertEqual(len(set(s['id'] for s in sites)), 1)
+        self.catalog.configure(self.origin, 'pause')
+        self.assertTrue(visit(0)['paused'])
+        self.catalog.configure(self.origin, 'forget')
+        self.assertIsNone(visit(0))
+        self.catalog.configure(self.origin, 'resume')
+        self.assertNotEqual(visit(0)['id'], sites[0]['id'])
+
+    def test_extension_revision_restores_known_choices_without_activating_imports(self):
+        engine = Mock(target='tab')
+        engine.ui.return_value = dict(status='page', page=self.page)
+        router = Router(Identity(self.home, 'chat', 'learn', 'local', 'Default'), engine)
+        router.capabilities()
+        for doc in ('a', 'b'):
+            self.catalog.record(self.origin, self.variant, 'report', self.locator, doc, 0)
+        result = router.manage('export', self.origin)
+        saved = result['site_extension']
+        other = 'button:nth-of-type(8)'
+        for doc in ('c', 'd'):
+            self.catalog.record(self.origin, self.variant, 'report', other, doc, 0)
+        def restore(package):
+            return router.manage('restore', self.origin, package=package, version=saved['version'])
+        with self.assertRaises(ValueError):
+            restore('different')
+        self.assertEqual(self.catalog.lookup(self.origin, self.variant)['locator'], other)
+        latest = restore(saved['id'])['site_extension']
+        self.assertGreater(int(latest['version']), int(saved['version']))
+        self.assertEqual(self.catalog.lookup(self.origin, self.variant)['locator'], self.locator)
+        self.assertEqual(router.manage('export', self.origin)['controls'], result['controls'])
+        engine.ui.return_value = dict(status='page', page=dict(self.page, origin=self.other))
+        router.manage('import', self.other, suggestions=result['controls'])
+        self.assertFalse(self.catalog.lookup(self.other, self.variant))
+        engine.ui.return_value = dict(status='page', page=self.page)
+        ident = self.catalog.lookup(self.origin, self.variant)['id']
+        self.catalog.mark(self.origin, ident, 'disabled')
+        with self.assertRaises(ValueError):
+            restore(saved['id'])
+        self.assertFalse(self.catalog.lookup(self.origin, self.variant))
+        self.catalog.configure(self.origin, 'forget', ident)
+        with self.assertRaises(ValueError):
+            restore(saved['id'])
+
     def test_capabilities_include_cli_names_without_a_second_command(self):
         engine = Mock(target='tab')
         engine.ui.return_value = dict(status='page', page=self.page, cli_helpers=['js', 'page_info'],

@@ -2,6 +2,7 @@
 
 import json
 import re
+import secrets
 import sqlite3
 import time
 from contextlib import closing, contextmanager
@@ -59,6 +60,9 @@ class Catalog:
             db.row_factory = sqlite3.Row
             db.execute('PRAGMA trusted_schema=OFF')
             db.executescript("""
+                CREATE TABLE IF NOT EXISTS site_extensions (
+                    site TEXT, id TEXT NOT NULL, version INTEGER, manifest TEXT NOT NULL,
+                    PRIMARY KEY(site,version));
                 CREATE TABLE IF NOT EXISTS policy (
                     site TEXT PRIMARY KEY, paused INTEGER NOT NULL, generation INTEGER NOT NULL);
                 CREATE TABLE IF NOT EXISTS controls (
@@ -83,8 +87,94 @@ class Catalog:
         with self.db() as db:
             return self._policy(db, site)
 
-    def configure(self, site, operation, identifier=None):
+    @staticmethod
+    def _latest(db, site):
+        return db.execute(
+            'SELECT * FROM site_extensions WHERE site=? ORDER BY version DESC LIMIT 1', (site,)
+        ).fetchone()
+
+    @classmethod
+    def _publish(cls, db, site, last):
+        # Store references, not another copy of the controls, text or arguments.
+        # Counters, timestamps and repeated visits are not new versions.
+        controls = [
+            tuple(row) for row in db.execute(
+                'SELECT c.id,c.state FROM controls c JOIN control_choice x '
+                'ON c.site=x.site AND c.variant=x.variant AND c.id=x.control_id '
+                'WHERE c.site=? ORDER BY c.id', (site,)
+            )
+        ]
+        recipes = [tuple(row) for row in db.execute(
+            "SELECT fingerprint,state FROM recipes WHERE site=? AND state!='observed' ORDER BY fingerprint",
+            (site,),
+        )]
+        manifest = json.dumps(dict(controls=controls, recipes=recipes), separators=(',', ':'))
+        if last and last['manifest'] == manifest:
+            return last
+        identifier = last['id'] if last else 'local-' + secrets.token_hex(12)
+        version = last['version'] + 1 if last else 1
+        db.execute('INSERT INTO site_extensions VALUES (?,?,?,?)', (site, identifier, version, manifest))
+        return cls._latest(db, site)
+
+    def extension(self, site, *, create=False):
+        if not site.startswith(('http://', 'https://')):
+            return None
         with self.db() as db:
+            row = self._latest(db, site)
+            paused, _ = self._policy(db, site)
+            if not row and create and not paused:
+                # Adopt pre-versioned local choices using the existing lookup policy.
+                for variant, in db.execute("SELECT DISTINCT variant FROM controls WHERE site=?", (site,)):
+                    prior = self._current(db, site, variant)
+                    if prior:
+                        self._choose(db, site, variant, prior['id'])
+                row = self._publish(db, site, None)
+            return self._info(row, site, paused)
+
+    @staticmethod
+    def _info(row, site, paused):
+        if row:
+            return dict(id=row['id'], version=str(row['version']), origin=site,
+                        source='learned', paused=bool(paused))
+
+    @contextmanager
+    def _edit(self, site):
+        with self.db() as db:
+            yield db
+            if db.total_changes:
+                last = self._latest(db, site)
+                if last:
+                    self._publish(db, site, last)
+
+    def restore_extension(self, site, identifier, version):
+        # Re-select only previously proven controls. No code, job or grant is restored.
+        # Keep later additions; a disable or deletion takes precedence over history.
+        with self._edit(site) as db:
+            row = db.execute(
+                'SELECT manifest FROM site_extensions WHERE site=? AND id=? AND version=?',
+                (site, identifier, version),
+            ).fetchone()
+            if not row:
+                raise ValueError('Unknown site extension version')
+            choices = [i for i, state in json.loads(row[0])['controls'] if state == 'active']
+            if not choices:
+                raise ValueError('No validated controls in this version')
+            for control_id in choices:
+                prior = db.execute(
+                    "SELECT variant,locator FROM controls WHERE site=? AND id=? AND state='active'",
+                    (site, control_id),
+                ).fetchone()
+                if not prior or not _locator(site, prior['locator']):
+                    raise ValueError('Unavailable control version')
+                current = self._current(db, site, prior['variant'])
+                if not current or current['state'] in ('disabled', 'quarantined'):
+                    raise ValueError('Control choice revoked')
+                self._choose(db, site, prior['variant'], control_id)
+            paused, generation = self._policy(db, site)
+            db.execute('INSERT OR REPLACE INTO policy VALUES (?,?,?)', (site, paused, generation + 1))
+
+    def configure(self, site, operation, identifier=None):
+        with self._edit(site) as db:
             paused, generation = self._policy(db, site)
             if operation == 'forget' and identifier is not None:
                 row = db.execute('SELECT variant FROM controls WHERE site=? AND id=?', (site, identifier)).fetchone()
@@ -99,6 +189,7 @@ class Catalog:
                 db.execute('DELETE FROM control_choice WHERE site=?', (site,))
                 db.execute('DELETE FROM controls WHERE site=?', (site,))
                 db.execute('DELETE FROM recipes WHERE site=?', (site,))
+                db.execute('DELETE FROM site_extensions WHERE site=?', (site,))
                 paused = 1
             elif operation in ('pause', 'resume'):
                 paused = int(operation == 'pause')
@@ -149,7 +240,7 @@ class Catalog:
     def mark(self, site, identifier, status, *, generation=None):
         if status not in ('quarantined', 'stale', 'disabled'):
             raise ValueError('Invalid control state')
-        with self.db() as db:
+        with self._edit(site) as db:
             # A late DOM observation must not overwrite a newer disable, forget,
             # or restore. Policy check and state change share BEGIN IMMEDIATE.
             if status != 'disabled':
@@ -172,7 +263,7 @@ class Catalog:
             return True
 
     def restore(self, site, identifier):
-        with self.db() as db:
+        with self._edit(site) as db:
             prior = db.execute('SELECT * FROM controls WHERE site=? AND id=?', (site, identifier)).fetchone()
             if not prior or not _locator(site, prior['locator']):
                 raise ValueError('Unknown control')
@@ -191,7 +282,7 @@ class Catalog:
     def record(self, site, variant, action, locator, document, generation):
         if not safe_action(action) or not isinstance(locator, str) or not _locator(site, locator):
             return
-        with self.db() as db:
+        with self._edit(site) as db:
             if self._policy(db, site) != (0, generation):
                 return
             row = self._current(db, site, variant)
@@ -233,15 +324,23 @@ class Catalog:
             ]
 
     def export(self, site):
+        return self.export_bundle(site)['controls']
+
+    def export_bundle(self, site):
+        # The label and payload must belong to the same commit even with two writers.
         with self.db() as db:
-            return [
+            controls = [
                 dict(r)
                 for r in db.execute(
                     'SELECT variant,action,locator FROM controls WHERE site=? '
-                    "AND state='active' AND source='local'",
+                    "AND state='active' AND source='local' AND id=coalesce(("
+                    'SELECT control_id FROM control_choice WHERE site=controls.site '
+                    'AND variant=controls.variant),id) ORDER BY id',
                     (site,),
                 )
             ]
+            info = self._info(self._latest(db, site), site, self._policy(db, site)[0])
+            return dict(controls=controls, site_extension=info)
 
     def suggest(self, site, items, *, source='import'):
         if source not in ('import', 'correction') or not isinstance(items, list) or len(items) > 256:
@@ -281,7 +380,7 @@ class Catalog:
                 raise ValueError('Invalid recipe variant')
             steps = [dict(action=n, variant=v) for n, v in zip(names, variants)]
         fingerprint = key(steps)
-        with self.db() as db:
+        with self._edit(site) as db:
             paused, current = self._policy(db, site)
             if paused or (generation is not None and current != generation):
                 return

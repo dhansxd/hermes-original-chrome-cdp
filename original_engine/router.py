@@ -5,6 +5,7 @@ from dataclasses import dataclass, replace
 import os
 import re
 import secrets
+import sqlite3
 import time
 
 from .catalog import CHROME, Catalog, safe_action, scope
@@ -158,6 +159,7 @@ class Router:
         self.dialog_preferences = {}
         self.decisions = Decisions(identity)
         self._sequence = {}
+        self._visited = set()
         self._unconfirmed_press = {}
         self.outstanding = None
         self.last_landing = None
@@ -185,6 +187,20 @@ class Router:
         ):
             raise EngineError('unsupported_page')
         return page
+
+    def visit(self, origin):
+        """Only the browser-observed public origin can start a local site extension."""
+        if not isinstance(origin, str) or not origin.startswith(('https://', 'http://')):
+            return None
+        try:
+            manual = self.view.covers_origin(origin)
+            extension = self.catalog.extension(origin, create=not manual)
+            if extension:
+                self._visited.add(origin)
+            return extension
+        except (OSError, ValueError, TypeError, sqlite3.Error):
+            # A learning failure is not a navigation failure or permission to replay a click.
+            return None
 
     def capabilities(self):
         state = self.engine.ui(dict(mode='page', cli_helpers=True))
@@ -233,6 +249,7 @@ class Router:
                 )
                 for p in entries
             ],
+            site_extension=self.visit(page['origin']) if not page.get('front') else None,
             learned=self.catalog.list(page['origin']),
             chrome_controls=self.catalog.list(CHROME),
             chrome_recipes=[dict(id=code, steps=[s['action'] for s in steps])
@@ -278,7 +295,8 @@ class Router:
 
             with self.view.activate():
                 if operation == 'list_sites':
-                    return dict(status='available', packages=list_sites())
+                    return dict(status='available', packages=list_sites(),
+                                site_extension=self.catalog.extension(origin))
                 if operation == 'install_site' and path:
                     change = install_site(js, path)
                 elif operation == 'restore_site' and package and version:
@@ -293,11 +311,18 @@ class Router:
         if operation in ('pause', 'resume', 'forget'):
             self.catalog.configure(origin, operation, identifier)
             self._sequence.pop(origin, None)
+            self._visited.discard(origin)
         elif operation == 'export':
-            return dict(status='exported', controls=self.catalog.export(origin))
+            return dict(status='exported', **self.catalog.export_bundle(origin))
         elif operation in ('import', 'correction'):
             self.catalog.suggest(origin, suggestions, source=operation)
         elif operation == 'restore':
+            if package or version:
+                if not (package and version) or identifier is not None:
+                    raise EngineError('invalid_catalog_operation')
+                self.catalog.restore_extension(origin, package, version)
+                self._sequence.pop(origin, None)
+                return dict(status='updated', site_extension=self.catalog.extension(origin))
             self.catalog.restore(origin, identifier)
         elif operation == 'disable':
             self.catalog.mark(origin, identifier, 'disabled')
@@ -495,6 +520,8 @@ class Router:
         self.last_landing = None
         if intent.origin != page['origin']:
             return {'status': 'origin_changed'}
+        if not page.get('front') and not intent.frame and intent.origin not in self._visited:
+            self.visit(page['origin'])
         if intent.cli and not intent.action and not intent.expect:
             return dict(route='browser_use', **self.engine.upstream(page, intent.cli))
         packages = self._packages(page)
