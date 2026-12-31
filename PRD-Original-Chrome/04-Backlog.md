@@ -4,6 +4,19 @@
 
 **Rencana, bukan perintah implementasi.** Riwayat 32 centang dipertahankan di [peta 08](08-Audit-Pemetaan.md). Kotak yang dibuka kembali menandai kontrak yang berubah atau bukti yang belum mencakup jalur baru, bukan perintah menulis ulang. Centang yang tetap berarti hasil bagian tersebut tersedia, bukan kelulusan seluruh integrasi. Gerbang dan bukti aktual terpisah di [verifikasi](05-Verifikasi.md). [Audit kode 09](09-Audit-Kode.md) menunjukkan lokasi dan dampak; [indeks 10](10-Indeks-Kode.csv) merinci blok dan simbol. Per 31 Desember 2026: **45 tugas aktif, 19 dicentang menurut lingkupnya, 26 terbuka** termasuk T41 (pemasangan sudah dilakukan, keputusan G6 terpisah). T44–T45 ditarik. Bukti komponen tidak membuktikan integrasi atau jalur harian. Ini bukan persentase penyelesaian plugin.
 
+## Selisih implementasi
+
+Audit `f993096` · Rincian di bawah memakai ID tugas yang ada. Status implementasi tidak menggantikan bukti per revisi.
+
+| Tahap | Sudah ada | Sisa implementasi |
+|---|---|---|
+| G2 · T11/T13 | Menu, tombol di toolbar dan panel, isian nonprivat serta gulir terarah lewat Peekaboo | Selisih kode kontrol aplikasi sudah ditangani. [Batas bukti G2](#kontrol-aplikasi-chrome). |
+| G3 · T15/T16 | Pengarah dan catatan hasil | Utamakan katalog untuk tujuan yang dikenali; sambungkan pemeriksaan hasil pada tindakan CLI yang dapat diidentifikasi tanpa membatasi CLI langsung. |
+| G3 · T19 | Pembelajaran, versi kontrol dan hook persetujuan untuk menonaktifkan atau menghapus | Sertakan otomasi yang dipelajari dalam pemulihan versi, ekspor dan impor. |
+| G4 · T26/T27/T33 | Penyimpanan lokal, antarmuka penyedia dan penerimaan hasil privat | Hubungkan penyedia pilihan dan sumber hasil dari ekstensi situs ke penyimpanan atau tampilan privat. |
+| G4 · T28/T31 | Input kode privat dan mekanisme melanjutkan tugas | Hubungkan authenticator tersimpan, email atau tautan verifikasi yang diminta ke langkah tugas yang sesuai. |
+| G4 · T30 | Formulir Telegram, Desktop dan CLI/TUI | Lengkapi input dan tampilan privat pada kanal Hermes lain, bukan sekadar pemakaian item tersimpan. |
+
 ## Status kode 0021130
 
 Revisi kode ditinjau 1 Januari 2027. Kotak di bawah melacak pekerjaan dan bukti yang disepakati, bukan syarat untuk push atau perintah menjalankan ulang tes. Catatan bertanggal berlaku pada revisi yang disebut.
@@ -49,6 +62,12 @@ Revisi kode ditinjau 1 Januari 2027. Kotak di bawah melacak pekerjaan dan bukti 
 - [x] **T09 · Buktikan kanal privat tanpa data asli** (T05; privasi). Uji kemampuan tombol/chat, cara menjangkau Mac dari HP, Desktop, CLI, kanal Hermes lainnya, penggunaan lintas kanal melalui Hermes dan penutupan antarmuka memakai data penanda. Lulus: ada rute yang tidak menyalurkan nilai ke percakapan, kesalahan kanal eksplisit dan hambatan dicatat sebelum desain UI dibekukan. V29, V30, V35.
 
 ## G2 · Pisahkan inti tanpa merusak Chrome asli
+
+### Kontrol aplikasi Chrome
+
+- [x] **Kontrol aplikasi (bagian T11/T13).** Pada `surface=chrome`, [read_controls](../original_engine/chrome_ui.py) mengenali tombol, bidang dan area gulir aplikasi di jendela tugas. `press`, `fill` dan `scroll` mencari ulang target sebelum bertindak. Pintasan memakai parameter baru, tanpa menyimpan isi bidang. Menu dan jalur halaman tetap tersedia.
+
+Pembandingan komponen: `type_text` dan `scroll` pada Browser Use CLI 1.0.12 dan adapter menghasilkan perintah CDP halaman yang sama. Untuk aplikasi, argumen dicocokkan dengan Peekaboo 4.11.1. Di lingkungan H3, 123 tes komponen lulus, termasuk [17 kasus lama dan 5 kasus baru kontrol Chrome](../tests/test_chrome_ui.py). Belum ada uji langsung untuk isian dan gulir panel di Chrome asli. Ini bukan klaim kesetaraan seluruh T11–T13.
 
 **Peta [audit perilaku](11-Audit-Perilaku.md) ke tugas terbuka.** Buktikan pada jalur mandiri; catat revisi, skenario dan selisih per perilaku. Keberhasilan native saja tidak cukup.
 

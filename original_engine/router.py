@@ -60,15 +60,30 @@ class Intent:
             name = values.get('name', '')
             expect = values.get('expect', '')
             effect = 'read' if reading else 'interact'
-            if (values['surface'] != 'chrome' or action not in ('read_controls', 'press', 'menu')
-                    or set(values) - {'surface', 'action', 'label', 'effect', 'name', 'expect'}
+            params = values.get('parameters', {})
+            if not isinstance(params, dict):
+                raise EngineError('invalid_intent')
+            if action == 'fill':
+                if (set(params) != {'value'} or not isinstance(params['value'], str)
+                        or '\x00' in params['value']):
+                    raise EngineError('invalid_intent')
+            elif action == 'scroll':
+                amount = params.get('amount', 1)
+                if (set(params) - {'direction', 'amount'} or type(amount) is not int or amount < 1
+                        or params.get('direction') not in ('up', 'down', 'left', 'right')):
+                    raise EngineError('invalid_intent')
+            elif action not in ('read_controls', 'press', 'menu') or 'parameters' in values:
+                raise EngineError('invalid_intent')
+            if (values['surface'] != 'chrome'
+                    or set(values) - {'surface', 'action', 'label', 'effect', 'name', 'expect', 'parameters'}
                     or not isinstance(label, str) or (label and not label.isprintable())
                     or not isinstance(expect, str) or (expect and (reading or not expect.isprintable()))
                     or not isinstance(name, str) or (name and (reading or not safe_action(action + '.' + name)))
                     or (not reading and not (label.strip() or name))
                     or values.get('effect', effect) != effect):
                 raise EngineError('invalid_intent')
-            return cls('', action, label.strip(), expect.strip(), surface='chrome', effect=effect, name=name)
+            return cls('', action, label.strip(), expect.strip(), surface='chrome', effect=effect,
+                       name=name, parameters=params or None)
         public = isinstance(values, dict) and not any(
             values.get(k) for k in ('account', 'object', 'recipe', 'parameters', 'package')
         )

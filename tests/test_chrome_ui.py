@@ -15,6 +15,23 @@ from original_engine.router import Intent, Router
 from original_engine.task import Identity
 
 
+class NativeControls(unittest.TestCase):
+    def test_panel_outside_toolbar_excludes_web_tabs_and_secure_fields(self):
+        ax = Mock()
+        tree = {'win': ['tabs', 'page', 'panel'], 'page': ['web'], 'panel': ['button', 'field', 'secure']}
+        roles = dict(win='AXWindow', tabs='AXTabGroup', page='AXScrollArea', web='AXWebArea',
+                     panel='AXScrollArea', button='AXButton', field='AXTextField', secure='AXTextField')
+        ax.children.side_effect = tree.__getitem__
+        ax.geometry.side_effect = lambda node: node
+        ax.text.side_effect = lambda node, key: {
+            'AXRole': roles[node], 'AXTitle': node, 'AXSubrole': 'AXSecureTextField' if node == 'secure' else '',
+        }[key]
+        with patch.object(ui, '_chrome_ax', return_value=nullcontext((ax, ['win']))):
+            controls = ui._app_controls({}, 'win')
+        self.assertEqual(controls, {('AXScrollArea', 'panel'): 'panel', ('AXButton', 'button'): 'button',
+                                    ('AXTextField', 'field'): 'field'})
+
+
 class AppControls(unittest.TestCase):
     def setUp(self):
         root = Path(self.enterContext(tempfile.TemporaryDirectory()))
@@ -73,10 +90,10 @@ class AppControls(unittest.TestCase):
         self.enterContext(patch.object(ui, '_same_process', return_value=True))
         self.enterContext(patch.object(ui.sys, 'platform', 'darwin'))
         self.frame_read = self.enterContext(patch.object(ui, '_frame', return_value=(144, self.frame)))
-        self.enterContext(
+        self.controls = self.enterContext(
             patch.object(
                 ui,
-                '_toolbar',
+                '_app_controls',
                 return_value={('AXButton', (200, 140, 30, 30)): 'Reload'},
             )
         )
@@ -106,6 +123,66 @@ class AppControls(unittest.TestCase):
 
     def test_only_requested_menu_items_are_returned(self):
         self.assertEqual(self.invoke('read_controls', 'View')['items'], ['Reload'])
+
+    def add_control(self, role, label, identifier):
+        y = 50 * len(self.snapshot['ui_elements'])
+        self.controls.return_value[role, (200, y, 30, 30)] = label
+        row = dict(self.button, id=identifier, ax_role=role, title=label, value='PRIVATE',
+                   bounds=dict(self.button['bounds'], y=y))
+        self.snapshot['ui_elements'].append(row)
+        return row
+
+    def test_field_shortcut_uses_fresh_value_and_element_without_storing_input(self):
+        field = self.add_control('AXTextField', 'Search', 'field')
+        self.add_control('AXButton', 'Search', 'other')
+        result = self.invoke('read_controls', '')
+        self.assertEqual(result['fields'], ['Search'])
+        self.assertNotIn('PRIVATE', repr(result))
+        for doc, label, value in [(1, 'Search', 'first text'), (2, '', 'next text')]:
+            self.engine.upstream.return_value['output'] = doc
+            field['id'] = f'field-{doc}'
+            self.run_cli.side_effect = [self.inventory, self.snapshot, dict(effect='confirmed')]
+            request = Intent.parse(dict(surface='chrome', action='fill', label=label, name='search',
+                                        parameters={'value': value}))
+            reply = self.router.run(request)
+            self.assertEqual(self.run_cli.call_args.args[2:], (
+                'set-value', '--pid', '89', '--window-id', '700', '--snapshot', 'fresh-id',
+                '--on', field['id'], '--value', value))
+            self.assertNotIn(value, repr(reply))
+        exported = self.router.manage('export', 'application:chrome')['controls']
+        self.assertEqual([row['action'] for row in exported], ['fill.search'])
+        self.assertNotIn('text', repr(exported))
+
+    def test_scroll_uses_one_current_area_and_no_global_pointer(self):
+        area = self.add_control('AXScrollArea', 'Panel', 'scroller')
+        area['is_actionable'] = False
+        self.assertEqual(self.invoke('read_controls', '')['scroll_areas'], ['Panel'])
+        self.run_cli.side_effect = [self.inventory, self.snapshot, {}]
+        request = Intent.parse(dict(surface='chrome', action='scroll', label='Panel',
+                                    parameters={'direction': 'left', 'amount': 3}))
+        self.assertFalse(self.router.run(request)['verified'])
+        self.assertEqual(self.run_cli.call_args.args[2:], (
+            'scroll', '--pid', '89', '--window-id', '700', '--snapshot', 'fresh-id',
+            '--on', 'scroller', '--direction', 'left', '--amount', '3'))
+        self.add_control('AXScrollArea', 'Panel', 'another')
+        self.run_cli.side_effect = [self.inventory, self.snapshot]
+        with self.assertRaisesRegex(EngineError, 'chrome_control_ambiguous'):
+            self.router.run(request)
+
+    def test_unnamed_area_and_disabled_field_do_not_expose_snapshot_values(self):
+        self.add_control('AXScrollArea', '', 'area')
+        self.add_control('AXTextField', 'Search', 'locked')['is_enabled'] = False
+        result = self.invoke('read_controls', '')
+        self.assertEqual(result['scroll_areas'], ['AXScrollArea'])
+        self.assertEqual(result['fields'], [])
+        self.assertNotIn('PRIVATE', repr(result))
+
+    def test_app_arguments_belong_only_to_the_matching_operation(self):
+        for action, params in [('press', {'value': 'x'}), ('fill', {}), ('fill', {'value': None}),
+                               ('scroll', {'direction': 'down', 'amount': False}),
+                               ('scroll', {'direction': 'left', 'window_id': 6})]:
+            with self.assertRaisesRegex(EngineError, 'invalid_intent'):
+                Intent.parse(dict(surface='chrome', action=action, label='Panel', parameters=params))
 
     def test_confirmed_shortcut_resolves_fresh_toolbar_ids_and_stays_separate_from_menu(self):
         args = dict(surface='chrome', action='press', name='reload')

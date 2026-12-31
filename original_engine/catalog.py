@@ -18,7 +18,7 @@ CHROME = 'application:chrome'
 
 def _locator(site, value):
     if site == CHROME:
-        return re.fullmatch(r'(press|menu):[a-f0-9]{64}', value)
+        return re.fullmatch(r'(press|menu|fill|scroll):[a-f0-9]{64}', value)
     return _LOCATOR.fullmatch(value)
 
 

@@ -7,7 +7,14 @@ Satu plugin untuk Hermes Main: Original Chrome / Site Extensions, ID tetap `orig
 
 **Satu sumber.** PRD ini, kontrak, checklist, verifikasi, dan katalog berada di dalam repo. [Kontrak cabang](../docs/prd-1.3/CONTRACT.md) merangkum mode kerja. [Bukti per revisi](../docs/prd-1.3/) dan [arsip](arsip/) bukan checklist aktif. Perbarui dokumen yang terdampak bersama implementasi di cabang yang sama.
 
-**Keadaan kode pada `0021130`.** Ini revisi kode yang ditelaah, bukan nomor versi instalasi. [Status per tugas](04-Backlog.md#status-kode-0021130) membedakan perilaku yang tersedia dari bukti yang belum ada. Salinan plugin di disk Hermes harian saat audit adalah `b445451` (Site Extensions). Catatan `c6d76df` di bawah adalah riwayat instalasi sebelumnya. Publikasi Git tidak mengubah instalasi harian.
+**Urutan setelah audit `f993096`.** [Checklist implementasi](04-Backlog.md#selisih-implementasi) memisahkan kekurangan kode dari pengujian yang belum dilakukan. Lanjutkan dari implementasi yang ada, tanpa mengganti mesin atau membuat jalur pengendali baru.
+
+1. **G2 — Aplikasi Chrome.** Di jendela tugas yang sama, gunakan Peekaboo untuk menemukan dan menekan kontrol aplikasi, mengisi bidang yang dapat disunting dan menggulir area yang tersedia. Kenali ulang kontrol saat tampilan berubah, bukan lewat koordinat tersimpan. Untuk isi halaman tetap gunakan Browser Use CLI utuh.
+2. **G3 — Ekstensi dinamis.** Dahulukan otomasi dan kontrol yang cocok bila tujuan dapat dikenali. Pertahankan CLI langsung untuk langkah yang belum tercakup. Periksa hasil sebelum mengulang tindakan. Kelola versi dan pertukaran ekstensi beserta otomasinya.
+3. **G4 — Pertukaran privat.** Lengkapi sambungan penyedia dan hasil situs, kelanjutan verifikasi serta akses dua arah di kanal Hermes. Pertahankan dua Mini App terpisah dan opsional.
+4. **G5 — Integrasi akhir.** Catat hasil yang benar-benar tersedia. Publikasi Git tidak mengubah instalasi harian.
+
+**Keadaan kode pada `0021130`.** Ini revisi kode yang ditelaah, bukan nomor versi instalasi. [Status per tugas](04-Backlog.md#status-kode-0021130) membedakan perilaku yang tersedia dari bukti yang belum ada. Salinan plugin di disk Hermes harian saat audit adalah `b445451` (Site Extensions). Catatan `c6d76df` di bawah adalah riwayat instalasi sebelumnya.
 
 **R08 · Apple Passwords.** Yang dimaksud adalah permintaan sandi Mac di dalam konfirmasi passkey pada tab asal. Agent mengisi sandi, menekan OK, lalu melanjutkan login pada tab itu. Alur ini sudah diimplementasikan; keberhasilan login Google tercatat pada `1443d01`. Bukan dialog sistem terpisah. CAPTCHA dihapus dari cakupan produk. [Batas dan bukti](07-Apple-Passwords.md).
 

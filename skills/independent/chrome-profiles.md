@@ -35,9 +35,11 @@ Direct public CLI calls (helper or code) still work with a `draft`, `submit` or 
 
 For the Chrome application's own UI on Mac, use the same task and `act` with
 `intent={"surface":"chrome","action":"read_controls"}`. For items under a menu, include its title as
-`label`. Use `press` with an exact toolbar label or `menu` with the application menu path in
-`label` (titles separated by `>`). If the command should load a new document on the same site, `expect` can verify its heading or status. Check the actual result; do not repeat an uncertain click.
-Give the command a stable public `name` (lowercase letters, underscores or hyphens). After confirmation, reuse the same action and name without a label. `capabilities.chrome_controls` lists these as `press.name` or `menu.name`. If the UI changed, inspect the current controls and supply the corrected label with the same name. These are not page controls. Browser Use CLI still operates the page.
+`label`. Use `press` for a button or `menu` for an application menu path (titles separated by `>`).
+For `fill`, use the exact label from `fields` and `parameters={"value":"public text"}`. This sets the field without submitting it. Never supply secrets here.
+For `scroll`, use a label from `scroll_areas` and `parameters={"direction":"down","amount":1}` (up/down/left/right; amount optional).
+If the command should load a new document on the same site, `expect` can verify its heading or status. Check the actual result; do not repeat an uncertain action.
+Give the command a stable public `name` (lowercase letters, underscores or hyphens). After confirmation, reuse the same action and name without a label. Supply fresh parameters each time. `capabilities.chrome_controls` lists shortcuts as `action.name`. If the UI changed, inspect the current controls and supply the corrected label with the same name. These are not page controls. Browser Use CLI still operates the page.
 For a matching `chrome_recipes` entry, pass `surface=chrome`, its `recipe` ID and fresh `steps` using the listed Chrome actions and names without labels. An uncertain step stops the sequence.
 
 ## Profiles and privacy

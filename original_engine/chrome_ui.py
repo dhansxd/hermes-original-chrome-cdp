@@ -29,51 +29,64 @@ def _window(inventory, pid, frame):
     return matches[0]
 
 
-def _toolbar(identity, frame):
-    # Peekaboo's table is flat. Match only controls actually descended from
-    # Chrome's toolbar, never a same-named button in the website or a tab.
+_PRESS = ('AXButton', 'AXMenuButton', 'AXPopUpButton', 'AXCheckBox', 'AXRadioButton', 'AXDisclosureTriangle')
+_FILL = ('AXTextField', 'AXTextArea', 'AXComboBox')
+
+
+def _app_controls(identity, frame):
+    # Peekaboo's table is flat. Use Chrome's AX ancestry to exclude page and tab controls.
     with _chrome_ax(identity) as (ax, windows):
         roots = [w for w in windows if ax.geometry(w) == frame]
         if len(roots) != 1:
             raise EngineError('chrome_window_unconfirmed')
-        pending = [(roots[0], False)]
         controls = {}
-        while pending:
-            node, in_bar = pending.pop()
+
+        def visit(node):
             role = ax.text(node, 'AXRole')
-            if role in (
-                'AXWindow',
-                'AXGroup',
-                'AXSplitGroup',
-                'AXToolbar',
-                'AXUnknown',
-            ):
-                if ax.text(node, 'AXSubrole') == 'AXApplicationAlertDialog':
-                    continue
-                pending.extend((child, in_bar or role == 'AXToolbar') for child in ax.children(node))
-            elif in_bar and role in (
-                'AXButton',
-                'AXMenuButton',
-                'AXPopUpButton',
-                'AXCheckBox',
-            ):
-                title = ax.text(node, 'AXTitle') or ax.text(node, 'AXDescription')
-                if title:
+            if role in ('AXWebArea', 'AXTabGroup', 'AXSheet', 'AXPopover', 'AXDialog'):
+                return False
+            subrole = ax.text(node, 'AXSubrole')
+            if subrole in ('AXApplicationAlertDialog', 'AXApplicationDialog', 'AXSystemDialog', 'AXDialog'):
+                return False
+            if subrole in ('AXSecureTextField', 'AXCloseButton', 'AXMinimizeButton',
+                           'AXZoomButton', 'AXFullScreenButton'):
+                return True  # Native, but not a target.
+            if role in ('AXWindow', 'AXGroup', 'AXSplitGroup', 'AXToolbar', 'AXUnknown', 'AXScrollArea', 'AXList'):
+                # Visit every sibling. An area wrapping the website is not an app scroller.
+                native = True
+                for child in ax.children(node):
+                    if not visit(child):
+                        native = False
+                if role != 'AXScrollArea' or not native:
+                    return native
+            elif role not in _PRESS and role not in _FILL:
+                return True
+            title = ax.text(node, 'AXTitle') or ax.text(node, 'AXDescription')
+            if title or role == 'AXScrollArea':
+                with suppress(RuntimeError):  # A hidden element can lack bounds.
                     controls[role, ax.geometry(node)] = title
+            return True
+
+        visit(roots[0])
         return controls
 
 
-def _buttons(snapshot, controls):
+def _targets(snapshot, controls):
+    targets = {'press': [], 'fill': [], 'scroll': []}
     for row in snapshot['ui_elements']:
-        if not row.get('is_actionable') or row.get('is_enabled') is False:
+        role = row.get('ax_role')
+        if not row.get('id') or not row.get('bounds') or row.get('is_enabled') is False:
             continue
-        title = controls.get((row.get('ax_role'), _bounds(row)))
-        if title and title in (
-            row.get('title'),
-            row.get('label'),
-            row.get('description'),
-        ):
-            yield title, row['id']
+        title = controls.get((role, _bounds(row)))
+        if title is None or (title and title not in (row.get('title'), row.get('label'), row.get('description'))):
+            continue
+        if role in _PRESS and row.get('is_actionable'):
+            targets['press'].append((title, row['id']))
+        elif role in _FILL:
+            targets['fill'].append((title, row['id']))
+        elif role == 'AXScrollArea':
+            targets['scroll'].append((title or role, row['id']))
+    return targets
 
 
 def _run(binary, root, *args, writer=False):
@@ -173,17 +186,17 @@ def operate(identity, engine, intent, active, catalog, record_step):
         return bounds
 
     with tempfile.TemporaryDirectory(dir=engine.root) as root:
-        frame = binding(reveal=intent.action in ('press', 'menu'))
+        frame = binding(reveal=intent.action != 'read_controls')
         owner = ('--pid', str(pid))
         inventory = _run(binary, root, 'window', 'list', *owner)
         window_id = _window(inventory, pid, frame)
         scope = (*owner, '--window-id', str(window_id))
-        # Menu commands resolve their path directly; only toolbar controls need a snapshot.
+        # Menu commands resolve their path directly; other controls need a fresh snapshot.
         if intent.action != 'menu':
             snapshot = _run(binary, root, 'see', *scope, '--tree', '--no-screenshot', '--fresh')
             if not snapshot.get('snapshot_reusable') or not snapshot.get('snapshot_id') or binding() != frame:
                 raise EngineError('chrome_snapshot_changed')
-            buttons = list(_buttons(snapshot, _toolbar(chrome, frame)))
+            targets = _targets(snapshot, _app_controls(chrome, frame))
         if intent.action == 'read_controls' or (intent.action == 'menu' and not intent.label):
             # The window AX tree can omit the application's menu bar.
             menu = _run(binary, root, 'menu', 'list', *scope)
@@ -195,7 +208,9 @@ def operate(identity, engine, intent, active, catalog, record_step):
                 'route': 'peekaboo',
                 'status': 'verified',
                 'target': target,
-                'buttons': [label for label, _ in buttons],
+                'buttons': [label for label, _ in targets['press']],
+                'fields': [label for label, _ in targets['fill']],
+                'scroll_areas': [label for label, _ in targets['scroll']],
                 'menus': [m['title'] for m in menus],
                 'items': [
                     i['title'] for m in menus if m['title'] == intent.label
@@ -215,27 +230,27 @@ def operate(identity, engine, intent, active, catalog, record_step):
         if not label:
             if not prior:
                 raise EngineError('chrome_control_missing')
-            labels = (s for s, _ in buttons) if intent.action == 'press' else _menu_paths(menus)
+            labels = _menu_paths(menus) if intent.action == 'menu' else (s for s, _ in targets[intent.action])
             found = [s for s in labels if locator(s) == prior['locator']]
             if len(found) != 1:
                 raise EngineError('chrome_control_ambiguous' if found else 'chrome_control_missing')
             label = found[0]
-        if intent.action == 'press':
-            matches = [node for title, node in buttons if title == label]
+        if intent.action == 'menu':
+            command = ('menu', 'click', *scope, '--foreground', '--path', label)
+        else:
+            matches = [node for title, node in targets[intent.action] if title == label]
             if len(matches) != 1:
                 raise EngineError('chrome_control_ambiguous' if matches else 'chrome_control_missing')
-            command = (
-                'click',
-                *scope,
-                '--snapshot',
-                snapshot['snapshot_id'],
-                '--on',
-                matches[0],
-            )
-        else:
-            command = ('menu', 'click', *scope, '--foreground', '--path', label)
+            element = (*scope, '--snapshot', snapshot['snapshot_id'], '--on', matches[0])
+            if intent.action == 'fill':
+                command = ('set-value', *element, '--value', intent.parameters['value'])
+            elif intent.action == 'scroll':
+                command = ('scroll', *element, '--direction', intent.parameters['direction'],
+                           '--amount', str(intent.parameters.get('amount', 1)))
+            else:
+                command = ('click', *element)
 
-        # Chrome's toolbar acts on its displayed tab, not necessarily the CLI's selected tab.
+        # Chrome UI acts on the displayed tab, not necessarily the CLI's selected tab.
         def visible_document():
             check = 'document.visibilityState === "visible" ? performance.timeOrigin : null'
             return engine.upstream(None, {'helper': 'js', 'args': [check]}).get('output')

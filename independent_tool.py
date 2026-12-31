@@ -65,8 +65,9 @@ PROMPT = (
     'atau chrome_profiles action=close_window bila diminta menutup. '
     'Gunakan inspect untuk memeriksa tab. Katalog tab aktif cukup '
     '{"action":"capabilities"}. Untuk kontrol aplikasi Chrome (bukan halaman), gunakan act dengan '
-    'intent={"surface":"chrome","action":"read_controls"} pada sesi tugas. Gunakan press dengan label tombol '
-    'atau menu dengan label jalur menu aplikasi yang tepat. Periksa hasil di jendela yang sama. '
+    'intent={"surface":"chrome","action":"read_controls"} pada sesi tugas. Pakai label persis: press untuk tombol, '
+    'menu untuk jalur menu, fill dengan parameters.value nonprivat untuk bidang, atau scroll dengan '
+    'parameters.direction untuk area gulir. Periksa hasil di jendela yang sama. '
     'Pada capabilities dan act, target opsional untuk memastikan tab yang sama, bukan berpindah tab. '
     'Jika sesi bernama, tambahkan session yang sama. Untuk baca publik langsung gunakan origin dari hasil terbaru '
     '(state.origin atau origin), atau capabilities jika belum ada. Setelah pengalihan, baca tujuan tanpa klik ulang. '
@@ -215,7 +216,7 @@ SCHEMA = {
                 'properties': {
                     'surface': {
                         'type': 'string', 'enum': ['page', 'chrome'],
-                        'description': 'Default page. For Chrome application UI use chrome with action read_controls, press (exact label) or menu (exact menu path as label). Same session; no site origin.',
+                        'description': 'Default page. For Chrome application UI use chrome: read_controls lists buttons (press), fields (fill), scroll_areas (scroll) and menus (menu). Exact label or menu path; same session, no site origin.',
                     },
                     **{
                         k: {'type': 'string'}
@@ -231,7 +232,7 @@ SCHEMA = {
                             'frame',
                         )
                     },
-                    'name': {'type': 'string', 'description': 'Public account name for a two-tab check. On surface chrome only: stable action name for a toolbar or menu shortcut, without personal text. Supply the exact label first; after confirmation reuse the name without a label.'},
+                    'name': {'type': 'string', 'description': 'Public account name for a two-tab check. On surface chrome only: stable action name for an app control or menu shortcut, without personal text. Supply the exact label first; after confirmation reuse the name without a label.'},
                     'profile_target': {
                         'type': 'string',
                         'description': 'For a two-tab read or draft, the separate same-site profile tab of this task. Include account and name.',
@@ -250,7 +251,7 @@ SCHEMA = {
                         'additionalProperties': False,
                     },
                     'package': {'type': 'string', 'description': 'Explicit installed site step: package ID from capabilities, action is its declared function. Supply the actual effect.'},
-                    'parameters': {'type': 'object', 'description': 'Requested public arguments of an installed workflow, such as file paths. Never include credentials. Do not attach files for readiness checks.'},
+                    'parameters': {'type': 'object', 'description': 'Requested public arguments of an installed workflow, such as file paths. For Chrome fill: value (text). For Chrome scroll: direction (up/down/left/right) and optional amount (positive integer, default 1). Never include credentials. Do not attach files for readiness checks.'},
                     'recipe': {'type': 'string', 'description': 'Reusable recipe ID from capabilities matching the requested sequence.'},
                     'steps': {'type': 'array', 'items': {'type': 'object'}, 'description': 'For a matching recipe, fresh complete intent arguments per step in order. No CLI code or nested recipes.'},
                     'effect': {
