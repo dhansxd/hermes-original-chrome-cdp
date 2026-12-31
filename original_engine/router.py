@@ -372,7 +372,7 @@ class Router:
         )
 
     def can_reconcile(self, intent):
-        if self.outstanding is None:
+        if not isinstance(self.outstanding, tuple) or len(self.outstanding) != 4:
             return False
         fingerprint, page, _, _ = self.outstanding
         # run() binds a plain CLI request to the observed origin. Use the
