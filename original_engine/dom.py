@@ -267,6 +267,16 @@ DOM = with_surfaces(r"""(spec => {
       return name(n);
     return caption(n)||name(n);
   }
+  // A single CLI click can name a known public control without saving its coordinates.
+  if(spec.mode==='point_control'){
+    const n=document.elementFromPoint(...spec.point)?.closest(links+','+buttons);
+    if(!n || !root.contains(n) || !publicControl(n) || n.form || n.hasAttribute('download'))
+      return status('no_control');
+    const label=controlName(n);
+    if(!label)return status('no_control');
+    const actions=spec.controls.filter(c=>c.selectors.some(s=>n.matches(s))).map(c=>c.action);
+    return {status:'matched',label,role:n.matches(links)?'link':'button',actions};
+  }
   function results(){
     if(!spec.expect)return [];
     if(spec.expect_role)

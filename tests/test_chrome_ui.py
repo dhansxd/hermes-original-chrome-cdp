@@ -213,7 +213,7 @@ class AppControls(unittest.TestCase):
         self.assertNotIn('learning', reply)
         self.assertEqual(self.run_cli.call_args.args[-1], 'View > Reload')
 
-    def test_repeated_chrome_steps_become_a_recipe_and_stop_at_an_uncertain_result(self):
+    def learn_reload(self):
         steps = [dict(surface='chrome', action=a, name='reload') for a in ('press', 'menu')]
         for task, doc in [('one', 1), ('two', 2)]:
             identity = Identity(self.router.identity.workspace, 'chat', task, 'local', 'Default')
@@ -223,6 +223,10 @@ class AppControls(unittest.TestCase):
                                         self.inventory, dict(effect='confirmed')]
             for step, label in zip(steps, ('Reload', 'View > Reload')):
                 router.run(Intent.parse(dict(step, label=label)))
+        return steps
+
+    def test_repeated_chrome_steps_become_a_recipe_and_stop_at_an_uncertain_result(self):
+        steps = self.learn_reload()
         self.engine.ui.return_value = dict(status='page', page=dict(origin='https://example.org', path='/', frame='main'))
         recipe, = self.router.capabilities()['chrome_recipes']
         self.assertEqual(recipe['steps'], ['press.reload', 'menu.reload'])
@@ -230,6 +234,13 @@ class AppControls(unittest.TestCase):
         request = Intent.parse(dict(surface='chrome', recipe=recipe['id'], steps=steps))
         result = self.router.run(request)
         self.assertEqual((result['status'], result['completed']), ('unconfirmed', 0))
+
+    def test_chrome_steps_can_select_the_matching_recipe_without_an_id(self):
+        steps = self.learn_reload()
+        self.run_cli.side_effect = [self.inventory, self.snapshot, dict(effect='confirmed'),
+                                    self.inventory, self.menu, dict(effect='confirmed')]
+        result = self.router.run(Intent.parse(dict(surface='chrome', steps=steps)))
+        self.assertEqual(result, dict(status='verified', completed=2, route='recipe'))
 
     def test_menu_navigation_requires_a_fresh_document_receipt(self):
         page = dict(origin='https://example.org', path='/', frame='main', document='1')

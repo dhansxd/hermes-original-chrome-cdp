@@ -73,6 +73,7 @@ PROMPT = (
     '(state.origin atau origin), atau capabilities jika belum ada. Setelah pengalihan, baca tujuan tanpa klik ulang. '
     'Automations adalah deklarasi; '
     'cocokkan interactive_effects sebelum menjalankan otomasi. Gunakan otomasi atau kontrol yang cocok langsung. '
+    'Untuk rangkaian yang diketahui, kirim steps dengan argumen terkini. ID recipe opsional bila cocok tunggal. '
     'Untuk melihat kolom, editor, tombol dan tautan publik, gunakan act dengan intent.action=read_controls, '
     'effect=read dan origin. Tambahkan label untuk menyaring nama. point=[x,y] adalah titik terlihat di viewport '
     'saat ini (piksel CSS), untuk helper CLI click_at_xy atau scroll. Baca ulang setelah gulir atau perubahan tampilan. '
@@ -252,12 +253,12 @@ SCHEMA = {
                     },
                     'package': {'type': 'string', 'description': 'Explicit installed site step: package ID from capabilities, action is its declared function. Supply the actual effect.'},
                     'parameters': {'type': 'object', 'description': 'Requested public arguments of an installed workflow, such as file paths. For Chrome fill: value (text). For Chrome scroll: direction (up/down/left/right) and optional amount (positive integer, default 1). Never include credentials. Do not attach files for readiness checks.'},
-                    'recipe': {'type': 'string', 'description': 'Reusable recipe ID from capabilities matching the requested sequence.'},
-                    'steps': {'type': 'array', 'items': {'type': 'object'}, 'description': 'For a matching recipe, fresh complete intent arguments per step in order. No CLI code or nested recipes.'},
+                    'recipe': {'type': 'string', 'description': 'Optional ready recipe ID from capabilities. Without it, steps must match one ready sequence.'},
+                    'steps': {'type': 'array', 'items': {'type': 'object'}, 'description': 'With origin or surface=chrome, supply fresh complete intents in order. No CLI code or nested recipes.'},
                     'effect': {
                         'type': 'string',
                         'enum': ['navigate', 'draft', 'submit', 'read', 'interact', 'transfer'],
-                        'description': 'For content or a reviewed package check use read; expect ready or verified. Draft, submit and transfer require account, object and original event ID.',
+                        'description': 'For content or a reviewed package check use read; expect ready or verified. For draft, submit and transfer across jobs use account, object, original event ID and expect. Public CLI without these can only recognize same-task retries.',
                     },
                 },
                 'additionalProperties': False,
@@ -277,7 +278,7 @@ SCHEMA = {
                     'profiles': {'description': 'Complete selection of Chrome profile IDs, all, or [] to pause.',
                                  'oneOf': [{'type': 'array', 'items': {'type': 'string'}}, {'enum': ['all']}]},
                     'accounts': {'type': 'object', 'additionalProperties': {'type': 'string'}},
-                    'version': {'type': 'string', 'description': 'Previously installed version for restore_site.'},
+                    'version': {'type': 'string', 'description': 'Learned extension version for restore, or installed package version for restore_site.'},
                     'origins': {'type': 'array', 'items': {'type': 'string'}, 'description': 'Requested origin subset for restore_site.'},
                     'operation': {
                         'type': 'string',
@@ -306,6 +307,11 @@ SCHEMA = {
                             'type': 'object',
                             'properties': {k: {'type': 'string'} for k in ('variant', 'action', 'locator')},
                         },
+                    },
+                    'recipes': {
+                        'type': 'array',
+                        'description': 'On import only: exported sequences of action/variant pairs referencing suggestions. Imported as drafts.',
+                        'items': {'type': 'array', 'items': {'type': 'object'}},
                     },
                 },
                 'required': ['origin', 'operation'],

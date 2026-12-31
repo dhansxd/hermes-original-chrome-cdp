@@ -11,8 +11,8 @@ Audit `f993096` · Rincian di bawah memakai ID tugas yang ada. Status implementa
 | Tahap | Sudah ada | Sisa implementasi |
 |---|---|---|
 | G2 · T11/T13 | Menu, tombol di toolbar dan panel, isian nonprivat serta gulir terarah lewat Peekaboo | Selisih kode kontrol aplikasi sudah ditangani. [Batas bukti G2](#kontrol-aplikasi-chrome). |
-| G3 · T15/T16 | Pengarah dan catatan hasil | Utamakan katalog untuk tujuan yang dikenali; sambungkan pemeriksaan hasil pada tindakan CLI yang dapat diidentifikasi tanpa membatasi CLI langsung. |
-| G3 · T19 | Pembelajaran, versi kontrol dan hook persetujuan untuk menonaktifkan atau menghapus | Sertakan otomasi yang dipelajari dalam pemulihan versi, ekspor dan impor. |
+| G3 · T15/T16 | Pemilihan otomasi dan kontrol yang dikenali, pencatatan efek CLI dan pemeriksaan hasil | [Batas pencocokan dan bukti](#implementasi-katalog-dan-efek). CLI bebas tetap tersedia. |
+| G3 · T19 | Pemulihan versi, ekspor dan impor mencakup otomasi hasil belajar. Persetujuan untuk menonaktifkan atau menghapus tetap berlaku. | Impor bukan aktivasi. [Cakupan implementasi](#implementasi-katalog-dan-efek). |
 | G4 · T26/T27/T33 | Penyimpanan lokal, antarmuka penyedia dan penerimaan hasil privat | Hubungkan penyedia pilihan dan sumber hasil dari ekstensi situs ke penyimpanan atau tampilan privat. |
 | G4 · T28/T31 | Input kode privat dan mekanisme melanjutkan tugas | Hubungkan authenticator tersimpan, email atau tautan verifikasi yang diminta ke langkah tugas yang sesuai. |
 | G4 · T30 | Formulir Telegram, Desktop dan CLI/TUI | Lengkapi input dan tampilan privat pada kanal Hermes lain, bukan sekadar pemakaian item tersimpan. |
@@ -131,6 +131,14 @@ Pembandingan komponen: `type_text` dan `scroll` pada Browser Use CLI 1.0.12 dan 
 **Pembagian lingkup setelah G2 (riwayat, bukan instruksi).** G3: S04–S12 dan P01–P10, termasuk kontrol format lama, parameter dan hasil otomasi, pekerjaan terjadwal serta paket yang terpasang. G4: K01–K11, termasuk V35 yang masih gagal. G5: konsolidasi F01–F05 melalui T38. Rujuk [indeks 12](12-Indeks-Perilaku.csv) per berkas. Tidak ada perpindahan tahap otomatis.
 
 ## G3 · Satu jalur katalog, pembelajaran dan otomasi
+
+### Implementasi katalog dan efek
+
+- [x] **Pengarah (T15).** [Router](../original_engine/router.py) dapat memilih satu resep siap pakai dari urutan langkah yang diminta di situs atau aplikasi Chrome. ID eksplisit tetap bisa dipakai. Klik kiri tunggal untuk navigasi publik dicocokkan dengan kontrol paket atau varian lokal pada dokumen saat ini. Jika hasil tujuan diberikan, otomasi yang sesuai didahulukan. Konflik bukan alasan untuk mengeklik lagi. Jangan menebak tujuan program Python bebas.
+- [x] **Catatan efek (T16).** Draf, pengiriman dan transfer lewat CLI memakai [catatan yang sama](../original_engine/effects.py) dengan jalur paket. Akun, objek dan ID kejadian asli menghubungkan strategi dan tugas. Tanpa identitas itu, pencocokan hanya berlaku untuk langkah yang dapat dikenali dalam tugas yang sama. Tanpa bukti hasil, respons CLI bukan konfirmasi situs.
+- [x] **Versi ekstensi (T19).** [Katalog](../original_engine/catalog.py) memulihkan status resep bersama pilihan kontrol. Ekspor hanya menyertakan resep siap pakai yang seluruh kontrolnya ikut diekspor. Impor menambah saran dan draf tanpa menimpa hasil lokal, menjalankan kode atau mengaktifkan jadwal.
+
+**Bukti komponen setelah `7e7fc3d`.** 183 tes lulus di lingkungan H3, termasuk pemilihan resep, konflik kontrol, hilangnya respons, pergantian strategi, pemulihan versi, impor dan batas interupsi job. Ini bukan uji langsung di situs atau bukti pemicu jadwal dan chatbot saat jendela diminimalkan (T21). Status verifikasi per tugas tetap terpisah.
 
 **T21 · e950145, H3.** Saat Hermes memanggil otomasi yang telah dipelajari dengan `origin`, `recipe` dan `steps`, plugin tidak lagi meminta ulang label dan aksi di luar langkah. Gagal sebelum perbaikan pada 7882eb4 (#2254, sebelum aksi). Di Chrome asli, tiga sesi berikutnya masing-masing menjalankan dua langkah IANA dalam satu panggilan, hasil 6/6 terverifikasi. Ini bukti alur interaktif, bukan bukti semua job atau seluruh V20.
 

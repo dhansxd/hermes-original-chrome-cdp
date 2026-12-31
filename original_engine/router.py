@@ -47,6 +47,13 @@ class Intent:
 
     @classmethod
     def parse(cls, values):
+        if isinstance(values, dict) and values.get('steps') and 'recipe' not in values:
+            if not isinstance(values['steps'], list):
+                raise EngineError('invalid_intent')
+            if set(values) == {'origin', 'steps'} and isinstance(values['origin'], str) and values['origin']:
+                return cls(values['origin'], 'recipe', '', '', steps=values['steps'])
+            if set(values) == {'surface', 'steps'} and values['surface'] == 'chrome':
+                return cls(CHROME, 'recipe', '', '', surface='chrome', effect='interact', steps=values['steps'])
         if isinstance(values, dict) and values.get('surface') == 'chrome' and values.get('recipe'):
             if (set(values) != {'surface', 'recipe', 'steps'} or not isinstance(values['recipe'], str)
                     or not isinstance(values['steps'], list) or not values['steps']):
@@ -274,7 +281,7 @@ class Router:
                      for code, steps in self.catalog.recipes(page['origin']).items()],
         )
 
-    def manage(self, operation, origin, identifier=None, suggestions=None, *, path=None, package=None,
+    def manage(self, operation, origin, identifier=None, suggestions=None, *, recipes=None, path=None, package=None,
                version=None, origins=None, job=None, url=None, inputs=None, profiles=None, accounts=None, account=None):
         page = None if origin == CHROME else self.page()
         if page and page['origin'] != origin:
@@ -330,7 +337,7 @@ class Router:
         elif operation == 'export':
             return dict(status='exported', **self.catalog.export_bundle(origin))
         elif operation in ('import', 'correction'):
-            self.catalog.suggest(origin, suggestions, source=operation)
+            self.catalog.suggest(origin, suggestions, source=operation, recipes=recipes)
         elif operation == 'restore':
             if package or version:
                 if not (package and version) or identifier is not None:
@@ -386,6 +393,21 @@ class Router:
             notice=source == 'notice',
         )
 
+    def _effect_scope(self, intent, page):
+        if intent.event:
+            return intent.account, intent.effect, intent.object, intent.event
+        # A public CLI call without an event can identify only a retry in this task.
+        # Never store its arguments or claim the identity of a scheduled operation.
+        task = key('public-cli', self.identity.conversation, self.identity.task)
+        named = intent.expect and (intent.action or intent.label)
+        step = key(page['path'], intent.area, intent.action, intent.label, intent.expect, None if named else intent.cli)
+        return task, intent.effect, step, task
+
+    def _receipt_key(self, intent, page):
+        # A strategy change may check the original receipt, not issue a new write.
+        return key(self.engine.target, intent.origin, self._effect_scope(intent, page),
+                   intent.frame, intent.area, intent.expect)
+
     def can_reconcile(self, intent):
         if not isinstance(self.outstanding, tuple) or len(self.outstanding) != 4:
             return False
@@ -394,7 +416,7 @@ class Router:
         # original binding for retries, never the page we happen to be on now.
         if intent.cli and not intent.origin:
             intent = replace(intent, origin=page['origin'])
-        return fingerprint == key(self.engine.target, vars(intent))
+        return fingerprint == self._receipt_key(intent, page) or fingerprint == key(self.engine.target, vars(intent))
 
     def reconcile(self, intent, active):
         # A failed write admits *only* its original read-only predicate. Never go through workflow/resolve.
@@ -419,9 +441,7 @@ class Router:
             return 'held' if state == 'ready' else state
         if not current() or self.engine.ui(spec)['status'] != 'verified' or not current():
             return 'held'
-        if not confirm_existing(
-            self.identity.workspace, page['origin'], intent.account, intent.effect, intent.object, intent.event
-        ):
+        if not confirm_existing(self.identity.workspace, page['origin'], *self._effect_scope(intent, page)):
             return 'held'
         self.outstanding = None
         return 'verified'
@@ -430,7 +450,7 @@ class Router:
         self.last_landing = None
         if not active():
             return {'status': 'inactive'}
-        if intent.recipe:
+        if intent.steps:
             return self._recipe(intent, active)
         if intent.action == 'dialog.choose':
             return self.dialog(intent, active)
@@ -501,21 +521,29 @@ class Router:
 
     def _recipe(self, intent, active):
         site = intent.origin
-        plan = self.catalog.recipes(site).get(intent.recipe)
+        available = self.catalog.recipes(site)
+        steps = [Intent.parse(values) for values in intent.steps]
+        code = intent.recipe
+        if not code:
+            names = [s.action + '.' + s.name if s.surface == 'chrome' else s.action for s in steps]
+            matches = [k for k, plan in available.items() if [s['action'] for s in plan] == names]
+            if len(matches) != 1:
+                return {'status': 'conflict' if matches else 'no_recipe'}
+            code = matches[0]
+        plan = available.get(code)
         if not plan or len(plan) != len(intent.steps):
             return {'status': 'inactive'}
-        steps = [Intent.parse(values) for values in intent.steps]
         if intent.surface == 'chrome':
             if any(step.surface != 'chrome' or not step.name or step.label
                    or step.action + '.' + step.name != saved['action']
                    or key(saved['action'], '') != saved['variant'] for step, saved in zip(steps, plan)):
                 return {'status': 'recipe_mismatch'}
-        elif any(step.origin != site or step.action != saved['action'] or step.recipe or step.cli
+        elif any(step.origin != site or step.action != saved['action'] or step.steps or step.cli
                  or step.profile_target for step, saved in zip(steps, plan)):
             return {'status': 'recipe_mismatch'}
         done = 0
         for step, saved in zip(steps, plan):
-            if not active() or self.catalog.recipes(site).get(intent.recipe) != plan:
+            if not active() or self.catalog.recipes(site).get(code) != plan:
                 return dict(status='inactive', completed=done)
             if intent.surface == 'chrome':
                 result = self.run(step, active=active)
@@ -531,15 +559,53 @@ class Router:
             done += 1
         return dict(status='verified', completed=done, route='recipe')
 
+    def _catalog_click(self, intent, page, packages):
+        # Only a plain left click has the same meaning as a navigation button.
+        # Do not infer intent from scripts, other gestures or private form fields.
+        def single_click(x, y, button='left', clicks=1):
+            if button == 'left' and clicks == 1 and all(type(v) in (int, float) for v in (x, y)):
+                return [x, y]
+
+        try:
+            point = single_click(*intent.cli.get('args', []), **intent.cli.get('kwargs', {}))
+        except TypeError:
+            return intent  # Let the installed CLI handle a different signature.
+        if not point:
+            return intent
+        controls = [dict(action=name, selectors=c['selectors']) for p in packages
+                    for name, c in p.get('controls', {}).items() if not ('account' in c or 'target' in c)]
+        choices = self.catalog.navigation_choices(page['origin'])
+        if not controls and not choices:
+            return intent
+        hit = self.engine.ui(dict(mode='point_control', page=page, point=point, area=intent.area, controls=controls))
+        if hit['status'] == 'no_control':
+            return intent
+        if hit['status'] != 'matched':
+            raise EngineError(hit['status'])
+        names = set(hit['actions']) or {
+            name for name, variant in choices
+            if scope(page, name, hit['role'], hit['label'], intent.area) == variant
+        }
+        if not names:
+            return intent
+        if len(names) != 1 or (intent.label and intent.label != hit['label']):
+            raise EngineError('ambiguous_control')
+        return replace(intent, action=names.pop(), role=hit['role'], label=hit['label'])
+
     def _run_site(self, intent, active, page, *, expected=None):
         self.last_landing = None
         if intent.origin != page['origin']:
             return {'status': 'origin_changed'}
         if not page.get('front') and not intent.frame and intent.origin not in self._visited:
             self.visit(page['origin'])
-        if intent.cli and not intent.action and not intent.expect:
+        click = (intent.cli and not intent.action and intent.effect == 'navigate'
+                 and not (intent.frame or intent.account or intent.object) and intent.cli.get('helper') == 'click_at_xy')
+        if (intent.cli and not click and not intent.action and not intent.expect
+                and intent.effect not in ('draft', 'submit', 'transfer')):
             return dict(route='browser_use', **self.engine.upstream(page, intent.cli))
         packages = self._packages(page)
+        if click:
+            intent = self._catalog_click(intent, page, packages)
         # Existing package contracts describe top-level routes, not embedded documents.
         if intent.frame and intent.effect == 'read':
             label = intent.label if intent.action == 'read_controls' else None
@@ -554,15 +620,17 @@ class Router:
         package, control = controls[0] if controls else (None, {})
         # An explicit Site Extensions call names the installed package and job.
         # It must never fall through to a similarly named button.
+        # Without a stated outcome a point identifies a button, not a whole workflow.
+        workflows = packages if not click or intent.expect else ()
         flows = [
             (p, self.automations[(p['id'], p['version'], intent.action, intent.effect)])
-            for p in packages
+            for p in workflows
             if intent.action in p.get('automations', ())
             and (p['id'], p['version'], intent.action, intent.effect) in self.automations
         ]
         if page.get('front') and (flows or control):
             return {'status': 'dialog_pending'}
-        for item in packages:
+        for item in workflows:
             if intent.action in item.get('automations', ()) and not any(entry[0] == item for entry in flows):
                 run = workflow(self, page, item, intent)
                 if run is not None:
@@ -767,7 +835,7 @@ class Router:
             if intent.effect != 'navigate':
                 # This callback is entered only after effect() has durably recorded the intent.
                 self.outstanding = (
-                    key(self.engine.target, vars(intent)),
+                    self._receipt_key(intent, page),
                     page,
                     packages,
                     dict(spec, mode='proof'),
@@ -869,10 +937,7 @@ class Router:
                 status = effect(
                     self.identity.workspace,
                     site,
-                    intent.account,
-                    intent.effect,
-                    intent.object,
-                    intent.event,
+                    *self._effect_scope(intent, page),
                     active=valid,
                     inspect=inspect,
                     act=act,
@@ -967,7 +1032,7 @@ class Router:
             spec['effect'] = intent.effect
             if intent.expect_role:
                 spec['expect_role'] = intent.expect_role
-        external = intent.effect in ('draft', 'submit', 'transfer') and bool(intent.event)
+        external = intent.effect in ('draft', 'submit', 'transfer')
 
         def valid():
             return active() and self.engine.target == target and self._packages(page) == packages
@@ -977,8 +1042,18 @@ class Router:
 
         reply = {}
 
+        def receipt():
+            # Public CLI preflight already checks the result inside the worker
+            # immediately before dispatch. A bare command has no site receipt.
+            if not intent.expect or (not intent.event and not reply):
+                return 'ready'
+            return proof()
+
         def dispatch():
             if not valid() or self.page() != page:
+                if external:
+                    reply['status'] = 'document_changed'
+                    return NOT_DISPATCHED
                 raise EngineError('document_changed')
             if intent.expect and intent.effect in ('interact', 'navigate'):
                 # A user may have completed this step during model latency.
@@ -988,7 +1063,7 @@ class Router:
                     reply['status'] = before
                     return
             if external:
-                self.outstanding = key(target, vars(intent)), page, packages, spec
+                self.outstanding = self._receipt_key(intent, page), page, packages, spec
             if not control and (intent.effect == 'read' or not intent.expect):
                 reply.update(self.engine.upstream(page, intent.cli))
             else:
@@ -998,18 +1073,29 @@ class Router:
                 if intent.effect == 'read':
                     check['expect'] = ''
                 reply.update(self.engine.upstream(page, intent.cli, preflight=check))
-                if (reply.pop('not_dispatched', False)
-                        or reply.get('status') in ('helper_unavailable', 'helper_arguments_mismatch')):
-                    return NOT_DISPATCHED
+            if (reply.pop('not_dispatched', False)
+                    or reply.get('status') in ('helper_unavailable', 'helper_arguments_mismatch')):
+                return NOT_DISPATCHED
 
         if external:
+            scope = self._effect_scope(intent, page)
             try:
-                status = effect(self.identity.workspace, intent.origin, intent.account, intent.effect,
-                                intent.object, intent.event, active=valid, inspect=proof, act=dispatch)['status']
+                status = effect(self.identity.workspace, intent.origin, *scope,
+                                active=valid, inspect=receipt, act=dispatch)['status']
                 if status == 'not_dispatched':
                     status = reply['status']
+                elif status == 'held' and not intent.event:
+                    if not intent.expect and reply.get('status') == 'dispatched':
+                        # Keep the unconfirmed reservation. A CLI acknowledgement
+                        # alone cannot confirm a submission or permit a retry.
+                        status = 'dispatched'
+                    elif intent.expect and not reply:
+                        self.outstanding = self._receipt_key(intent, page), page, packages, spec
+                        status = self.reconcile(intent, active)
             except Exception:
                 if self.outstanding is not None:
+                    if not intent.expect:
+                        self.outstanding = None  # No read predicate; the durable reservation remains.
                     raise EngineError('outcome_unknown') from None
                 raise
             if status != 'held' or reply.get('status') != 'dispatched':

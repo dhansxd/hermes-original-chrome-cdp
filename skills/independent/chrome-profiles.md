@@ -25,13 +25,15 @@ This is the independent mode guide, not permission to start a task. The page exe
 
 On a new public site, the first page action or capability check automatically starts a local `site_extension` unless learning is paused or a manual package covers the origin. Reuse its ID across visits. Its version tracks changes to local control choices and recipes, not the number of visits. Use the existing learned controls and recipes with fresh arguments. A candidate is not yet a validated shortcut. No extension code or schedule is installed by learning.
 
-On explicit request, use catalog `list_sites` for the current extension, `export` for its shareable controls, and `import` with those controls as inactive suggestions. For a requested previous set of validated control choices use `restore` with the extension ID as `package` and its recorded `version`. This keeps newer additions and does not undo revocation. Restoring a manual package is still `restore_site`.
+For a requested sequence use `origin` (or `surface=chrome`) and `steps` with fresh arguments. The router selects a unique ready sequence. Use the matching `recipe` ID from capabilities to disambiguate; never infer the remaining steps from one click. A conflict is not a missing control.
+
+On explicit request, use catalog `list_sites` for the current extension and `export` for shareable controls and recipes. For `import`, pass the exported controls as `suggestions` and their sequences as `recipes`. These are inactive controls and drafts, not permission to run. Use `restore` with the extension ID as `package` and its recorded `version` for validated control choices and recipe readiness. This keeps later additions and does not undo revocation. Restoring a manual package is still `restore_site`.
 
 The results of `read_controls` are hints, not a complete list. An empty list does not mean the page has no usable elements. Inspect the current DOM or accessibility information with the CLI; use a screenshot last if both are insufficient. A missing package or learned control does not prevent direct CLI use.
 
 For Browser Use CLI use `act` with `intent.cli`. Supply either `helper` with its `args`/`kwargs` or `code` containing one or more Python steps with preloaded helpers. Use `print` for script results. No invented action name, label or expected heading is needed. `executed` means the CLI ran, not that the site accepted a change. Check the result before continuing. Keep the same task tab unless switching deliberately; switching does not require activating the tab.
 
-Direct public CLI calls (helper or code) still work with a `draft`, `submit` or `transfer` label alone. Do not invent metadata. To track an external effect across retries, supply the public `account`, `object`, original `event` ID and observable `expect` together. If the receipt is lost, reconcile the same tracked intent. Never repeat an uncertain write.
+Direct public CLI calls (helper or code) still work with a `draft`, `submit` or `transfer` label alone. Do not invent metadata. Without an event, only a matching retry in this task can be recognized. A missing receipt is not permission to repeat the write. For tracking across tasks or jobs, supply the public `account`, `object`, original `event` ID and observable `expect` together. If the receipt is lost, reconcile the same tracked intent.
 
 For the Chrome application's own UI on Mac, use the same task and `act` with
 `intent={"surface":"chrome","action":"read_controls"}`. For items under a menu, include its title as
@@ -40,7 +42,7 @@ For `fill`, use the exact label from `fields` and `parameters={"value":"public t
 For `scroll`, use a label from `scroll_areas` and `parameters={"direction":"down","amount":1}` (up/down/left/right; amount optional).
 If the command should load a new document on the same site, `expect` can verify its heading or status. Check the actual result; do not repeat an uncertain action.
 Give the command a stable public `name` (lowercase letters, underscores or hyphens). After confirmation, reuse the same action and name without a label. Supply fresh parameters each time. `capabilities.chrome_controls` lists shortcuts as `action.name`. If the UI changed, inspect the current controls and supply the corrected label with the same name. These are not page controls. Browser Use CLI still operates the page.
-For a matching `chrome_recipes` entry, pass `surface=chrome`, its `recipe` ID and fresh `steps` using the listed Chrome actions and names without labels. An uncertain step stops the sequence.
+For a matching `chrome_recipes` entry, pass `surface=chrome` and fresh `steps` using the listed Chrome actions and names without labels. An uncertain step stops the sequence.
 
 ## Profiles and privacy
 

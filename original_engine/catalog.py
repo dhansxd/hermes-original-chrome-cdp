@@ -156,7 +156,8 @@ class Catalog:
             ).fetchone()
             if not row:
                 raise ValueError('Unknown site extension version')
-            choices = [i for i, state in json.loads(row[0])['controls'] if state == 'active']
+            manifest = json.loads(row[0])
+            choices = [i for i, state in manifest['controls'] if state == 'active']
             if not choices:
                 raise ValueError('No validated controls in this version')
             for control_id in choices:
@@ -170,6 +171,17 @@ class Catalog:
                 if not current or current['state'] in ('disabled', 'quarantined'):
                     raise ValueError('Control choice revoked')
                 self._choose(db, site, prior['variant'], control_id)
+            # Steps are immutable by fingerprint. Restore their recorded readiness
+            # with the controls, never by importing code or past arguments.
+            for fingerprint, state in manifest['recipes']:
+                recipe = db.execute('SELECT steps FROM recipes WHERE site=? AND fingerprint=?',
+                                    (site, fingerprint)).fetchone()
+                if not recipe or state not in ('draft', 'ready'):
+                    raise ValueError('Unavailable recipe version')
+                steps = json.loads(recipe[0])
+                if key(steps) != fingerprint or (state == 'ready' and not self._usable(db, site, steps)):
+                    raise ValueError('Unavailable recipe controls')
+                db.execute('UPDATE recipes SET state=? WHERE site=? AND fingerprint=?', (state, site, fingerprint))
             paused, generation = self._policy(db, site)
             db.execute('INSERT OR REPLACE INTO policy VALUES (?,?,?)', (site, paused, generation + 1))
 
@@ -218,6 +230,15 @@ class Catalog:
             row = self._current(db, site, variant)
             if row and row['state'] in ('active', 'candidate') and _locator(site, row['locator']):
                 return dict(row)
+
+    def navigation_choices(self, site):
+        # Only current choices, never a disabled control's older copy.
+        with self.db() as db:
+            return db.execute(
+                'SELECT c.action,c.variant FROM controls c JOIN control_choice x '
+                'ON c.site=x.site AND c.variant=x.variant AND c.id=x.control_id '
+                "WHERE c.site=? AND c.state IN ('candidate','active')", (site,)
+            ).fetchall()
 
     @staticmethod
     def _position(db, site, variant, locator):
@@ -340,17 +361,23 @@ class Catalog:
                 )
             ]
             info = self._info(self._latest(db, site), site, self._policy(db, site)[0])
-            return dict(controls=controls, site_extension=info)
+            exported = {(item['action'], item['variant']) for item in controls}
+            recipes = [steps for steps in self._ready(db, site).values()
+                       if all((s['action'], s['variant']) in exported for s in steps)]
+            return dict(controls=controls, recipes=recipes, site_extension=info)
 
-    def suggest(self, site, items, *, source='import'):
+    def suggest(self, site, items, *, source='import', recipes=None):
         if source not in ('import', 'correction') or not isinstance(items, list) or len(items) > 256:
             raise ValueError('Invalid suggestion batch')
-        with self.db() as db:
+        if recipes is not None and (source != 'import' or not isinstance(recipes, list)):
+            raise ValueError('Invalid recipe batch')
+        with self._edit(site) as db:
             for item in items:
                 if (
                     not isinstance(item, dict)
                     or set(item) != {'variant', 'action', 'locator'}
                     or not safe_action(item['action'])
+                    or not isinstance(item['variant'], str) or not isinstance(item['locator'], str)
                     or not re.fullmatch('[a-f0-9]{64}', item['variant'])
                     or not _locator(site, item['locator'])
                 ):
@@ -369,6 +396,20 @@ class Catalog:
                         source,
                     ),
                 )
+            imported = {(item['action'], item['variant']) for item in items}
+            for steps in recipes or ():
+                if not isinstance(steps, list) or len(steps) < 2:
+                    raise ValueError('Invalid recipe')
+                clean = []
+                for step in steps:
+                    if (not isinstance(step, dict) or set(step) != {'action', 'variant'}
+                            or not all(isinstance(v, str) for v in step.values())
+                            or (step['action'], step['variant']) not in imported):
+                        raise ValueError('Invalid recipe step')
+                    clean.append(dict(action=step['action'], variant=step['variant']))
+                # A suggestion cannot override local validation or run on import.
+                db.execute('INSERT OR IGNORE INTO recipes VALUES(?,?,?,?,?)',
+                           (site, key(clean), json.dumps(clean), None, 'draft'))
 
     def sequence(self, site, task, names, *, variants=None, generation=None):
         """Store only action names and structural hashes, never prior call parameters."""
@@ -409,14 +450,18 @@ class Catalog:
                 return False
         return True
 
+    @classmethod
+    def _ready(cls, db, site):
+        result = {}
+        for row in db.execute("SELECT fingerprint,steps FROM recipes WHERE site=? AND state='ready'", (site,)):
+            steps = json.loads(row['steps'])
+            if cls._usable(db, site, steps):
+                result[row['fingerprint']] = steps
+        return result
+
     def recipes(self, site):
         with self.db() as db:
-            result = {}
-            for row in db.execute("SELECT fingerprint,steps FROM recipes WHERE site=? AND state='ready'", (site,)):
-                steps = json.loads(row['steps'])
-                if self._usable(db, site, steps):
-                    result[row['fingerprint']] = steps
-            return result
+            return self._ready(db, site)
 
     def drafts(self, site):
         with self.db() as db:

@@ -196,6 +196,51 @@ class Cases(unittest.TestCase):
         with self.assertRaises(ValueError):
             restore(saved['id'])
 
+    def test_recipe_export_import_and_restore_use_the_same_control_version(self):
+        engine = Mock(target='tab')
+        engine.ui.return_value = dict(status='page', page=self.page)
+        router = Router(Identity(self.home, 'chat', 'learn', 'local', 'Default'), engine)
+        router.capabilities()
+        names = ['report', 'expand']
+        variants = [self.variant, scope(self.page, 'expand', 'button', 'Expand', '')]
+        for doc in ('a', 'b'):
+            self.catalog.record(self.origin, variants[0], names[0], self.locator, doc, 0)
+        second = 'button:nth-of-type(2)'
+        self.catalog.record(self.origin, variants[1], names[1], second, 'a', 0)
+        self.catalog.sequence(self.origin, 'one', names, variants=variants)
+        self.catalog.sequence(self.origin, 'two', names, variants=variants)
+        draft = self.catalog.extension(self.origin)
+        self.catalog.record(self.origin, variants[1], names[1], second, 'b', 0)
+        self.catalog.sequence(self.origin, 'three', names, variants=variants)
+        saved = router.manage('export', self.origin)
+        revision = saved['site_extension']
+        steps, = saved['recipes']
+        self.assertEqual(steps, [dict(action=n, variant=v) for n, v in zip(names, variants)])
+        other = Router(Identity(self.home / 'other', 'chat', 'import', 'local', 'Default'), engine)
+        other.capabilities()
+        with self.assertRaises(ValueError):
+            other.manage('import', self.origin, suggestions=saved['controls'],
+                         recipes=[[steps[0], dict(steps[1], value='not shareable')]])
+        self.assertEqual(other.catalog.list(self.origin), [])
+        other.manage('import', self.origin, suggestions=saved['controls'], recipes=saved['recipes'])
+        self.assertTrue(other.catalog.drafts(self.origin))
+        self.assertEqual(other.catalog.recipes(self.origin), {})
+        self.assertEqual(other.manage('export', self.origin)['recipes'], [])
+        # Re-import cannot downgrade a validated sequence. An explicit rollback
+        # can return to its draft, then restore a later validated revision.
+        router.manage('import', self.origin, suggestions=saved['controls'], recipes=saved['recipes'])
+        self.assertEqual(router.manage('export', self.origin)['recipes'], [steps])
+        self.assertEqual(router.manage('export', self.origin)['recipes'], [steps])
+        router.manage('restore', self.origin, package=draft['id'], version=draft['version'])
+        self.assertFalse(self.catalog.recipes(self.origin))
+        self.assertTrue(self.catalog.drafts(self.origin))
+        router.manage('restore', self.origin, package=revision['id'], version=revision['version'])
+        self.assertEqual(router.manage('export', self.origin)['recipes'], [steps])
+        self.catalog.mark(self.origin, self.catalog.lookup(self.origin, self.variant)['id'], 'disabled')
+        with self.assertRaises(ValueError):
+            router.manage('restore', self.origin, package=revision['id'], version=revision['version'])
+        self.assertFalse(self.catalog.recipes(self.origin))
+
     def test_capabilities_include_cli_names_without_a_second_command(self):
         engine = Mock(target='tab')
         engine.ui.return_value = dict(status='page', page=self.page, cli_helpers=['js', 'page_info'],
@@ -816,6 +861,95 @@ class Cases(unittest.TestCase):
             with self.assertRaisesRegex(EngineError, 'invalid_intent'):
                 Intent.parse(bad)
 
+    def test_single_cli_click_uses_installed_flow_or_button_without_replaying_the_point(self):
+        self.install()
+        engine = Mock(target='tab')
+        router = Router(Identity(self.home, 'chat', 'click', 'local', 'Default'), engine)
+        call = dict(helper='click_at_xy', args=[10, 20])
+        hit = dict(status='matched', role='button', label='Report', actions=['report'])
+        page = dict(status='page', page=self.page)
+        flow = Mock(return_value='dispatched')
+        router.automations['app', '1', 'report', 'navigate'] = flow
+        engine.ui.side_effect = [page, hit, dict(status='ready'), dict(status='ready'), dict(status='verified')]
+        result = router.run(Intent.parse(dict(cli=call, expect='Report ready')))
+        self.assertEqual((result['route'], result['status']), ('automation', 'verified'))
+        flow.assert_called_once()
+        engine.ui.side_effect = [page, hit, dict(status='ready'), dict(status='matched', locator=self.locator),
+                                 dict(status='dispatched'), dict(status='ready')]
+        result = router.run(Intent.parse(dict(cli=call)))
+        self.assertEqual((result['route'], result['status']), ('control', 'unconfirmed'))
+        flow.assert_called_once()
+        engine.upstream.assert_not_called()
+
+    def test_click_matches_local_semantics_but_not_conflicts_or_other_gestures(self):
+        from original_engine.harness import EngineError
+        self.catalog.record(self.origin, self.variant, 'report', self.locator, 'first', 0)
+        engine = Mock(target='tab')
+        router = Router(Identity(self.home, 'chat', 'click', 'local', 'Default'), engine)
+        call = dict(helper='click_at_xy', kwargs={'x': 5, 'y': 6})
+        page = dict(status='page', page=self.page)
+        hit = dict(status='matched', role='button', label='Report', actions=[])
+        engine.ui.side_effect = [page, hit, dict(status='dispatched'), dict(status='verified')]
+        result = router.run(Intent.parse(dict(cli=call, expect='Report ready')))
+        self.assertEqual((result['route'], result['status']), ('learned', 'verified'))
+        self.assertEqual(engine.ui.call_args_list[2].args[0]['locator'], self.locator)
+        engine.ui.side_effect = [page, dict(hit, actions=['one', 'two'])]
+        with self.assertRaisesRegex(EngineError, 'ambiguous_control'):
+            router.run(Intent.parse(dict(cli=call)))
+        engine.upstream.assert_not_called()
+        right = dict(helper='click_at_xy', args=[5, 6, 'right'])
+        engine.ui.side_effect = [page, page]
+        engine.upstream.return_value = dict(status='dispatched')
+        router.run(Intent.parse(dict(cli=right)))
+        engine.upstream.assert_called_once_with(self.page, right)
+
+    def test_public_cli_timeout_survives_router_restart_and_reconciles_without_replay(self):
+        from original_engine.harness import EngineError
+        engine = Mock(target='tab')
+        owner = Identity(self.home, 'chat', 'compose', 'local', 'Default')
+        state = 'ready'
+        engine.ui.side_effect = lambda spec: (dict(status='page', page=self.page)
+                                              if spec['mode'] == 'page' else dict(status=state))
+        engine.upstream.side_effect = TimeoutError
+        request = Intent.parse(dict(effect='submit', action='send', expect='Sent',
+                                    cli=dict(helper='press_key', args=['Enter'])))
+        with self.assertRaisesRegex(EngineError, 'outcome_unknown'):
+            Router(owner, engine).run(request)
+        retry = Intent.parse(dict(effect='submit', action='send', expect='Sent',
+                                  cli=dict(code='print("changed approach")')))
+        self.assertEqual(Router(owner, engine).run(retry)['status'], 'held')
+        state = 'verified'
+        self.assertEqual(Router(owner, engine).run(retry)['status'], 'verified')
+        engine.upstream.assert_called_once()
+        self.assertNotIn(b'changed approach', (self.home / 'automations.sqlite3').read_bytes())
+
+    def test_changed_strategy_checks_the_original_scoped_receipt_only(self):
+        from original_engine.harness import EngineError
+        engine = Mock(target='tab')
+        router = Router(Identity(self.home, 'chat', 'draft', 'local', 'Default'), engine)
+        state = 'ready'
+        engine.ui.side_effect = lambda spec: (dict(status='page', page=self.page)
+                                              if spec['mode'] == 'page' else dict(status=state))
+        engine.upstream.side_effect = TimeoutError
+        args = dict(origin=self.origin, effect='draft', account='team', object='doc', event='original',
+                    expect='Draft saved', action='write', label='Save')
+        with self.assertRaisesRegex(EngineError, 'outcome_unknown'):
+            router.run(Intent.parse(dict(args, cli=dict(helper='press_key', args=['Enter']))))
+        self.assertFalse(router.can_reconcile(Intent.parse(dict(args, event='different'))))
+        state = 'verified'
+        self.assertEqual(router.reconcile(Intent.parse(args), lambda: True), 'verified')
+        engine.upstream.assert_called_once()
+
+    def test_no_receipt_is_not_a_second_dispatch_after_restart(self):
+        engine = Mock(target='tab')
+        engine.ui.return_value = dict(status='page', page=self.page)
+        engine.upstream.return_value = dict(status='dispatched')
+        owner = Identity(self.home, 'chat', 'compose', 'local', 'Default')
+        request = Intent.parse(dict(effect='transfer', cli=dict(helper='upload_file', args=['#file', 'report'])))
+        self.assertEqual(Router(owner, engine).run(request)['status'], 'dispatched')
+        self.assertEqual(Router(owner, engine).run(request)['status'], 'held')
+        engine.upstream.assert_called_once()
+
     def test_public_cli_effect_labels_work_without_event_metadata(self):
         for kind in ('draft', 'submit', 'transfer'):
             for cli in (dict(helper='type_text', args=['text']), dict(code='print(page_info())')):
@@ -1362,6 +1496,24 @@ class Cases(unittest.TestCase):
         self.assertEqual(router.run(intent)['status'], 'recipe_mismatch')
         self.catalog.mark(self.origin, self.catalog.lookup(self.origin, variants[0])['id'], 'disabled')
         self.assertFalse(self.catalog.recipes(self.origin))
+
+    def test_requested_steps_select_only_a_unique_ready_recipe(self):
+        engine = Mock(target='tab')
+        router = Router(Identity(self.home, 'chat', 'choose', 'local', 'Default'), engine)
+        engine.ui.side_effect = lambda spec: (dict(status='page', page=self.page)
+                                              if spec['mode'] == 'page' else dict(status='verified'))
+        request = Intent.parse(dict(origin=self.origin, steps=[vars(self.intent)] * 2))
+        self.assertEqual(router.run(request)['status'], 'no_recipe')
+        for i, variant in enumerate([self.variant, scope(self.page, 'report', 'button', 'Other', '')]):
+            for doc in ('a', 'b'):
+                self.catalog.record(self.origin, variant, 'report', self.locator, doc, 0)
+                self.catalog.sequence(self.origin, doc, ['report'] * 2, variants=[variant] * 2)
+            engine.ui.reset_mock()
+            if i == 0:
+                self.assertEqual(router.run(request), dict(status='verified', completed=2, route='recipe'))
+            else:
+                self.assertEqual(router.run(request)['status'], 'conflict')
+                engine.ui.assert_not_called()
 
     def test_installed_step_keeps_parameters_and_honors_revocation_without_a_second_setup(self):
         from original_engine import job_worker, jobs
