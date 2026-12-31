@@ -4,19 +4,25 @@
 
 Show the agent the account labels Chrome displays, in order, without adding a mask.
 
+Preserve the official Browser Use CLI unchanged. Compare a task through the CLI and the independent adapter before adding code. A missing catalog entry or empty control list does not imply an upstream limitation. Use DOM or accessibility first, then screenshots only when needed. Learn each new site from verified use without requiring a preinstalled package.
+
 Implement one feature at a time. Verify normal use, fix observed failures and move on. Keep untested cases distinct from passes. Do not rerun the full matrix at every step.
 
 Dyra should use real Chrome as a person would, from start to finish. Use matching automations or controls directly. Read the current page and continue from what remains. Examples do not define special rules or limit the scope of Chrome's capabilities.
 
+Remote use is the primary scenario. A chat request should lead to a verified result in the existing Chrome session on the Mac mini without requiring Live Browser or continuous supervision. This setup uses the macOS login password, not Touch ID. Track Chrome-triggered system dialogs and CAPTCHA as remote blockers. Distinguish autonomous completion, remote user verification and required physical presence. Preserve progress and check the original task before resuming.
+
+For requested project work, do not repeatedly ask about routine local commits, candidate installation in the isolated test environment, relevant macOS and Chrome use, or sign-in and testing on designated accounts. Do not infer a new task, purchase or release from an example.
+
 Continue on `dev/prd-1.3` from the existing Site Extensions work. Follow the [mode contract](docs/prd-1.3/CONTRACT.md) and the approved checklist, one stage at a time. Retain matching evidence with its revision. Do not treat a plan, example, prior result or skipped test as acceptance.
 
-At every stage, preserve Site Extensions behavior and approved local improvements, including capabilities not individually listed here. Changing the executor does not authorize a narrower feature, a new manual step or any other regression. R08 remains frozen.
+At every stage, preserve Site Extensions behavior and approved local improvements, including capabilities not individually listed here. Changing the executor does not authorize a narrower feature, a new manual step or any other regression. R08 and its callers are open to targeted improvements and tests under the no-regression contract. An extra manual step in a previously automatic flow is a regression, even if the end result matches.
 
 | Stage | Required outcome |
 |---|---|
 | G0 | Reconcile the two [baselines](docs/prd-1.3/G0.md), preserve data and distinguish active guidance from past results. |
 | G1 | Trace a real Hermes Main request through `original_chrome`, upstream Browser Use CLI and the Site Extensions relay to the correct Chrome tab. Separately identify native execution. |
-| G2 | Update and roll back Browser Use CLI independently of the installed plugin and Hermes. Preserve the original profile, per-agent windows, popups, background operation, shared human work, retention and recovery. Keep Chrome CDP connected across turns and channels while a window is retained. Recover unexpected disconnects and skip work already completed by the user. Verify the target and relevant account again before acting. A particular site’s account switch is not a gate. Check A01–A11, W01–W14, J01–J10 and core CLI access S01–S03 against b445451. Record comparable performance per step, not just overall success. R08 stays frozen. |
+| G2 | Update and roll back Browser Use CLI independently of the installed plugin and Hermes. Preserve the original profile, per-agent windows, popups, background operation, shared human work, retention and recovery. Keep Chrome CDP connected across turns and channels while a window is retained. Recover unexpected disconnects and skip work already completed by the user. Verify the target and relevant account again before acting. A particular site’s account switch is not a gate. Check A01–A11, W01–W14, J01–J10 and core CLI access S01–S03 against b445451. Record comparable performance per step, not just overall success. For affected R08 paths, compare user intervention, task continuity, site result and duplicate effects under equivalent conditions (V28). |
 | G3 | Resolve automation → named control → CLI/DOM. Learn and repair from verified use; ask before disabling or deleting. Preserve packages, jobs and schedules. |
 | G4 | Exchange any secret privately with or without a site. Keep Kredensial and Live Browser separate, optional and independently configurable. Do not restore the old Telegram panel. |
 | G5 | Record verification results without making the test matrix a release gate. Publish the requested branch and install its exact commit in daily Hermes when explicitly requested. |

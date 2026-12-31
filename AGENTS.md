@@ -4,8 +4,9 @@
 
 Follow the [PRD 1.3.1 contract](docs/prd-1.3/CONTRACT.md) and the approved checklist. Requirements are not evidence of runtime support. Work on the authorized stage only.
 
+- Keep the official Browser Use CLI intact. Before adding an adapter or declaring a missing feature, compare the same operation directly in the installed CLI and through the plugin. A package, a learned control and `read_controls` are conveniences, not prerequisites or a list of supported actions. Prefer DOM or accessibility; screenshots last.
 - Keep the existing provider. Independent tasks use `original_chrome` through the upstream Browser Use CLI and Site Extensions relay. Preserve the native tools without using them as a second writer or fallback.
-- Preserve Chrome profiles, ownership and recovery. Active agents and subagents work in separate windows. Do not change or retest R08, including its callers.
+- Preserve Chrome profiles, ownership and recovery. Active agents and subagents work in separate windows. For R08 and its callers, follow the no-regression rules in the branch contract. Preserve existing automation and required identity checks.
 - Learn and repair controls and automations from verified use, separately from package sources. Ask and wait before disabling or deleting. Preserve user data, scheduled jobs and pauses.
 - Private exchange supports any secret, with or without a site. Use the requested source. The optional Kredensial and Live Browser Mini Apps are separate; neither is a prerequisite for the other. Keep private data out of the stream.
 

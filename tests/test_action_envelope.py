@@ -23,6 +23,7 @@ class EnvelopeTests(unittest.TestCase):
             'act': dict(intent={'origin': 'https://example.com'}),
             'catalog': dict(catalog={'operation': 'pause'}),
             'capabilities': {},
+            'live_browser': {},
             'private_input': dict(private={'field': 'Document'}, proof={'expect': 'Ready'}),
             'wait_for': dict(proof={'expect': 'Ready'}),
             'credential': dict(credential={'operation': 'view'}),

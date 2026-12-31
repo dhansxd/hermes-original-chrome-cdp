@@ -2147,6 +2147,23 @@ class PromptTests(unittest.TestCase):
         self.session.kept_target = 'popup'
         self.assertEqual(windows('route')[0].get('target'), 'page')
 
+    def test_independent_inventory_across_routes_does_not_transfer_the_writer(self):
+        from unittest.mock import Mock
+
+        self.provider.windows = Mock()
+        self.provider.windows.inventory.return_value = []
+        self.session.kept_window_exists = lambda: True
+        self.choice.kept_title = 'Work'
+        owner = self.choice.owner
+        with patch.object(self.provider, 'default_device', return_value='local'):
+            rows = self.provider.window_control('list_windows', None, 'peer', 'other',
+                                                session_key='second')['windows']
+        self.assertEqual([(row['session'], row['state']) for row in rows], [(self.name, 'active')])
+        self.assertEqual(self.choice.owner, owner)
+        self.assertEqual(self.provider.owners[self.name], owner)
+        with self.assertRaises(ValueError):
+            self.provider.window_control('keep_window', self.name, 'peer', 'other', session_key='second')
+
     def test_no_debugging_consent_or_regular_menu_actions(self):
         for title in ('Allow remote debugging?', 'User profiles', 'Save password?', 'Delete passkey?',
                       'Create a passkey', 'Buat kunci sandi'):

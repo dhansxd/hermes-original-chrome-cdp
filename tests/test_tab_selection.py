@@ -417,6 +417,35 @@ class TabSelection(unittest.TestCase):
                     with self.assertRaises(EngineError):
                         Intent.parse(args | extra)
 
+    def test_tab_metadata_uses_cli_even_when_dom_is_unavailable(self):
+        self.engine.relay._inventory.return_value = [self.current]
+        self.engine.surface.check = Mock(return_value=None)
+        self.engine.ui = Mock(return_value=dict(status='unsupported_page'))
+        self.engine.upstream = Mock()
+        for helper, output in [('current_tab', self.current), ('list_tabs', [self.current])]:
+            for effect in ({}, {'effect': 'read'}):
+                with self.subTest(helper=helper, effect=effect):
+                    call = dict(helper=helper)
+                    self.engine.upstream.reset_mock()
+                    self.engine.upstream.return_value = dict(status='dispatched', output=output)
+                    result = self.task.perform('act', intent=dict(cli=call, **effect))
+                    self.assertTrue(result['success'])
+                    self.assertEqual(result['output'], output)
+                    self.assertEqual(self.task.phase, 'active')
+                    self.engine.upstream.assert_called_once_with(None, call)
+        self.engine.ui.assert_not_called()
+
+    def test_tab_read_with_an_origin_still_checks_the_page(self):
+        self.engine.relay._inventory.return_value = [self.current]
+        self.engine.surface.check = Mock(return_value=None)
+        page = dict(frame='main', origin='https://other.example')
+        self.engine.ui = Mock(return_value=dict(status='page', page=page))
+        self.engine.upstream = Mock()
+        result = self.task.perform('act', intent=dict(origin='https://app.example', effect='read',
+                                                      cli=dict(helper='current_tab')))
+        self.assertEqual(result['status'], 'origin_changed')
+        self.engine.upstream.assert_not_called()
+
     def test_cli_close_requires_the_closed_id_and_its_disappearance(self):
         self.engine.env, self.engine.root = {}, Path('/tmp')
         self.engine.surface.check = Mock(return_value=None)

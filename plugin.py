@@ -638,10 +638,11 @@ class ChromeProvider(BrowserProvider):
                                                   for r in self.windows.inventory(self.data, manual=True,
                                                                                   current=current)]}
             if action == 'list_windows':
+                # Cross-conversation inventory belongs to independent mode, not the native provider.
                 windows = [{**choice.kept_window_info(), 'alias': choice.alias,
                             'state': 'parked' if choice.parked else 'active'}
                            for choice in self.profile_choices.values() if choice.kept_title is not None
-                           and not choice.finished
+                           and not choice.finished and (self.windows is not None or choice.owner[1:] == owner[1:])
                            and any(session.kept_window_exists() for _, session in self._browser_sessions(choice.browser_name))]
                 if self.windows and self.default_device() == 'local':
                     current = {w['session']: w for w in windows}

@@ -393,10 +393,21 @@ class Router:
             from .chrome_ui import operate
 
             return operate(self.identity, self.engine, intent, active, self.catalog, self._record_step)
-        if (intent.cli and not intent.origin and not intent.action and not intent.expect
-                and intent.cli.get('helper') in ('new_tab', 'switch_tab', 'close_tab', 'activate_tab', 'list_tabs')):
-            # A browser tab operation has no site contract. The relay checks ownership.
-            return dict(route='browser_use', **self.engine.upstream(None, intent.cli))
+        if intent.cli and not intent.origin and not intent.action:
+            # The CLI can inspect task tabs even when there is no readable document.
+            helper = intent.cli.get('helper')
+            tab_info = helper in ('current_tab', 'list_tabs')
+            read = (tab_info and intent.effect == 'read'
+                    and not (intent.account or intent.object or intent.parameters or intent.event))
+            tab_action = helper in ('new_tab', 'switch_tab', 'close_tab', 'activate_tab')
+            if read or (not intent.expect and (tab_info or tab_action)):
+                target = self.engine.target
+                result = self.engine.upstream(None, intent.cli)
+                if read and result['status'] == 'dispatched':
+                    if not active() or self.engine.target != target:
+                        return dict(route='browser_use', status='inactive')
+                    return dict(result, route='browser_use', status='verified', target=target)
+                return dict(route='browser_use', **result)
         count = 0
         # A menu can be a dialog. Inspect its own controls or follow a public
         # link in it, without opening the underlying page to other operations.

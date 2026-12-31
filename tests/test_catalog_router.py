@@ -741,6 +741,22 @@ class Cases(unittest.TestCase):
         engine.ui.assert_not_called()
         engine.upstream.assert_called_once_with(None, dict(helper='list_tabs'))
 
+    def test_tab_metadata_is_not_a_receipt_after_switch_or_failure(self):
+        engine = Mock(target='tab')
+        router = Router(Identity(self.home, 'chat', 'cli', 'local', 'Default'), engine)
+        intent = Intent.parse(dict(effect='read', cli=dict(helper='current_tab')))
+        engine.upstream.return_value = dict(status='helper_unavailable')
+        self.assertEqual(router.run(intent)['status'], 'helper_unavailable')
+
+        def switch(page, call):
+            engine.target = 'other'
+            return dict(status='dispatched', output={'targetId': 'tab'})
+
+        engine.upstream.side_effect = switch
+        self.assertEqual(router.run(intent), dict(route='browser_use', status='inactive'))
+        self.assertEqual(engine.upstream.call_count, 2)
+        engine.ui.assert_not_called()
+
     def test_public_cli_gesture_can_continue_from_a_fresh_read_without_replay(self):
         relay = Mock(dialog_sessions=set())
         relay._inventory.return_value = [dict(type='page', targetId='tab')]
