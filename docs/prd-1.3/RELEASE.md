@@ -1,5 +1,142 @@
 # Original Chrome 1.3.1 · berkas peninjauan G5
 
+## 6378203 · G5 belum lulus
+
+Kandidat lokal MIT `6378203185f81508a67c940ff1a51a65897b4400`, pohon `0799a78cbf05a9bc27651978ddcdf311016b0283`. Perubahan sejak e950145 hanya di Live Browser dan uji terkait.
+
+- **T40 · Artefak.** Terhadap B-Git b445451: 268 tambahan dan 25 perubahan. Terhadap B-Local f923cc99: 264 tambahan dan 22 perubahan. Tidak ada berkas dihapus. Dibanding fc719d0, 19 commit lokal mengubah 23 berkas. Pemeriksaan pola pada 392 berkas Git (5.608.583 byte) hanya menemukan jalur fiktif di tests/test_consent.py:341 dan contoh Bearer di tests/test_flagship_report.py:76, keduanya tidak berubah sejak fc719d0. Ini bukan bukti privasi runtime.
+- **T35 · Android.** Pemeriksaan USB terkini: seluler tervalidasi tanpa VPN, Telegram 13.4.6 tidak bertanda debuggable, nol soket inspeksi WebView terlihat. Cache belum terverifikasi. Bukti [jejak sebelum skrip](G5.md#v35--kapan-jejak-pembuka-muncul-uji-9fc8fa2) berasal dari Chrome uji, bukan pengukuran cache Android. Tidak ada uji sandi nyata.
+- **Batas G5.** Checklist aktif 04: 25 dari 44 pekerjaan hingga G5 dicentang. T21, T25–35, T38–40, T42–43 dan T46–47 masih terbuka. T41 hanya G6. Matriks 05 memuat 47 skenario aktif dan tiga yang ditarik. Hitungan arsip bukan hasil kandidat. Pengukuran lama lewat Chrome terisolasi tidak diulang karena metode tersebut bukan uji Hermes pada Chrome asli yang sudah hidup.
+
+- **V50.** Pelepasan jendela saat gambar dikirim semula masih meneruskan asal dan gambar dengan status langsung. Kini galeri menghapus jendela dan pilihannya sebelum pengiriman. Regresi gagal sebelum perbaikan. Sesudahnya 48/48 tes Live Browser dan kontinuitas lulus, termasuk koneksi WebRTC lokal.
+- **H3 Main d790f951.** Instalasi Git 392/392 (5.608.583 byte), validasi 15 pemeriksaan lulus dan tiga catatan. ChromeProvider mandiri dari instalasi, handler dan skema kedua alat native utuh. Empat tes terarah dari instalasi lulus. H3 kembali ke 2591725 (392/392), konfigurasi dan indeks paket sama, tanpa .env, gateway, job atau launcher uji. Tidak mengubah atau menguji R08, tidak mengaktifkan G6.
+- **T30.** SDK H3, `hermes_sdk/commands.py:198–204,242–244,286–296`: masukan tersembunyi milik perintah CLI tanpa chat aktif. Terminal pemanggil bukan terminal proses plugin. Ini menjelaskan `interactive_terminal_required` pada #2023, bukan bukti tersedianya input privat saat sesi chat CLI aktif. V35 dan DNS kedua Mini App tetap belum terselesaikan. Tidak ada pengujian ulang tablet.
+
+## e950145 · G5 belum lulus
+
+Kandidat lokal MIT `e95014564b1c6f1673502e39c07ef2817974da6c`, pohon `80b36cda7360febc35650d02f837f36ea824d086`. Revisi sebelumnya `7882eb4eabce018a479246d42fb308a26c70dabf`, pohon `dd1d8030579fa6dc4e512a8ca62ef57f0230e292`.
+
+- **T46–47 · 7882eb4.** WebRTC tidak lagi mengirim gambar lama bila sebuah aksi mendahului pengiriman. Kirim status menunggu tanpa asal atau isi gambar, lalu gambar terbaru. Regresi gagal sebelum perbaikan, 47/47 uji Live Browser dan kontinuitas lulus sesudahnya, termasuk dua peer WebRTC lokal.
+- **T21 · e950145.** Resep bernama menerima `origin`, `recipe`, `steps` tanpa mewajibkan pengulangan atribut langkah di tingkat atas. Format lama tetap diterima. Bukti terkini, asal dan varian tiap langkah tetap diperiksa. Regresi gagal sebelum perbaikan, 70/70 uji lulus sesudahnya, termasuk penolakan lintas asal sebelum aksi.
+- **Instalasi H3 Main d790f951.** Git lokal masing-masing 392/392 berkas (5.605.629 dan 5.606.534 byte); tiap revisi lolos 15 pemeriksaan dengan tiga catatan. Uji terarah dari instalasi masing-masing 6/6 dan 4/4. ChromeProvider mandiri; handler dan skema browser_exec dan browser_vault utuh. Seusai tiap rangkaian H3 kembali ke 2591725 (392/392), konfigurasi dan indeks semula, tanpa .env, gateway, job atau launcher uji. R08 tidak disentuh atau diuji ulang. Tidak ada aktivasi harian.
+
+**V20/V38/V39.** Enam sesi Hermes H3, 9Router → Flagship, prompt yang sama (SHA-256 awal `637edbf02132`), Chrome asli Default, satu tab, jendela 0 → 1 → 0 tiap sesi. Alur IANA: Example Domains → Domains → Numbers. Angka berasal dari pesan di state.db H3.
+
+| Revisi | Pesan | Detik | API | Token masuk/keluar/cache dibaca | Byte keluaran alat | Hasil |
+|---|---|---:|---:|---:|---:|---|
+| 7882eb4 | 2217–2230 | 39,00 | 7 | 33648/335/25036 | 18585 | Dua aksi DOM terverifikasi, dua kandidat |
+| 7882eb4 | 2231–2244 | 27,91 | 7 | 26088/342/32855 | 18813 | Dua kontrol aktif, resep siap |
+| 7882eb4 | 2245–2256 | 26,51 | 6 | 24353/338/26615 | 19880 | #2254 invalid_intent sebelum aksi resep |
+| e950145 | 2257–2268 | 31,61 | 6 | 20580/350/30426 | 19909 | Resep 2/2, aksi 0,889 detik |
+| e950145 | 2269–2280 | 25,56 | 6 | 20548/348/30426 | 19909 | Resep 2/2, aksi 0,776 detik |
+| e950145 | 2281–2292 | 26,12 | 6 | 20568/353/30426 | 19909 | Resep 2/2, aksi 0,927 detik |
+
+Pada e950145, ketiga sesi memakai satu panggilan resep per sesi (6/6 langkah, median sesi 26,12 detik). Hitungan penggunaan tiap kontrol naik dari 2 ke 5. Hanya satu tugas; awal dingin berbeda revisi. Tidak membuktikan percepatan atau kelulusan penuh V38.
+
+Rincian 19.909 byte per sesi pada e950145: deskripsi alat 14.666, profil 1.221, buka 200, katalog 3.721, hasil resep 101. Dua hasil aksi DOM pada sesi pertama 7882eb4 berjumlah 214 byte. Satu hasil resep lebih kecil, tetapi total keluaran alat per sesi justru lebih besar.
+
+**V29/V35/V48–50.** Tablet USB SM-X135G, Telegram 13.4.6, WebView 159.0.8154.107, data seluler tervalidasi tanpa VPN. Dua Quick Tunnel sementara terdaftar tetapi Mac gagal menerjemahkan kedua nama (getaddrinfo 8, termasuk setelah 65 detik); tablet: unknown host. Keduanya dihentikan sebelum pengujian HTTPS atau Mini App. Tidak ada data privat dikirim. Temuan penanda pembuka di Chrome sebelum skrip bukan sandi dan bukan bukti WebView Android. Penyimpanan privat WebView belum terverifikasi.
+
+## 7ac12c5 · G5 belum lulus
+
+Kandidat lokal `7ac12c54a510ee63cb8c2a5dde5dc4313d814a2d`, pohon `40bcf006ebae6a0eaec5e17276e3254661e8c327`, MIT. Sejak 923c8ea hanya kanal Desktop, status formulir dan dua berkas uji.
+
+- **T30/T31/T43.** Saat pemeriksaan akhir tujuan belum kembali, menutup tampilan privat Desktop semula masih bisa menghasilkan `used`. Tenggat yang lewat juga masih melaporkan `processing`. Kedua regresi kini lulus: batal atau kedaluwarsa sebelum pengiriman; hasil aksi yang sudah dikirim tidak ditimpa. Dari sumber: 53/53 (`test_desktop_view`, `test_private_channels`, `test_exchange`). Bukan uji Desktop atau WebView nyata.
+- **H3 Main d790f951.** Instalasi resmi dari Git lokal 392/392 (5.603.982 byte), validasi 15/15 dengan tiga catatan. ChromeProvider independent; handler dan skema browser_exec serta browser_vault utuh. Empat tes terarah dari instalasi lulus. H3 kembali ke 2591725 (392/392), konfigurasi dan indeks paket semula, tanpa .env, gateway, job atau launcher uji.
+- **Batas.** V35 tetap gagal pada penanda pembuka sebelum skrip, bukan temuan sandi. Tidak ada perangkat pada `adb devices -l`. DNS publik kedua Mini App dan alur privat nyata belum terbukti. Bukti browser di bawah milik 923c8ea, bukan pin ini. Tanpa perubahan atau uji ulang R08 dan tanpa aktivasi harian.
+
+## 923c8ea · G5 belum lulus
+
+Kandidat lokal `923c8eace87a75511f5d9ad28720cb7f22c58883`, pohon `a23b672a3c0091f67da30090bf1bbae48c0a9229`, MIT. Sejak 068a5f5 hanya exchange dan uji terkait. Lihat/salin saat sumber lambat: pembatalan, tenggat server dan kedaluwarsa formulir semula membiarkan permintaan dalam status processing. Keenam kasus kini berakhir tepat waktu tanpa menampilkan atau menyalin nilai. Penulisan yang sudah dikirim tetap melaporkan hasil penyedia.
+
+Uji komponen dari sumber 44/44. H3 Main d790f951: instalasi dari Git lokal 392/392 (5.602.076 byte), validasi 15/15 dengan tiga catatan, ChromeProvider independent, alat bawaan tetap utuh. Empat uji terarah dari instalasi lulus. H3 kembali ke 2591725 (392/392), konfigurasi dan indeks paket identik, tanpa .env atau job uji. Bukan bukti kanal atau penyedia nyata. V35 tetap gagal; tanpa aktivasi harian.
+
+**V20/V38/V39 · IANA, H3 CLI dan 9Router → Flagship.** Chrome asli PID 461, Default, satu tab, 0 → 1 → 0 jendela per giliran. Kontrol Root Zone Management yang sudah ada terverifikasi 3/3 lewat katalog (8 → 11 keberhasilan). Waktu dari proses CLI sampai keluar, octet hasil alat dari pesan H3; bukan estimasi total konteks model.
+
+| Pesan H3 | Detik | Panggilan API | Token masuk / keluar / baca cache | Byte hasil alat | Hasil |
+|---|---:|---:|---:|---:|---|
+| 2167–2182 | 40,23 | 8 | 38928 / 406 / 32415 | 19902 | Label kedua singkat: no_control, tidak diklik |
+| 2183–2196 | 27,14 | 7 | 30861 / 362 / 25009 | 15605 | Baca terarah: Root Zone Database terdapat dalam deskripsi tautan Top-level Domains |
+| 2197–2216 | 35,67 | 9 | 40952 / 571 / 39331 | 19565 | Label lengkap: outcome_unknown pada aksi kedua, engine_lost saat inspeksi |
+
+Tidak mengulang aksi yang hasilnya belum pasti. Tidak ada resep IANA baru. Tiga instruksi berbeda, bukan seri dingin/hangat yang sebanding. Belum ada bukti penghematan V38 atau keberhasilan dua langkah. H3 dipulihkan tanpa menghapus pembelajaran.
+
+## 068a5f5 · G5 belum lulus
+
+Kandidat lokal `068a5f5ed8ecf135b12431fdd2b0ac877665f6cf`, pohon `597b05180be9f802f531b6423f06bd208208c89e`, MIT. Sejak 495b54f hanya dua modul dan regresinya.
+
+- **fe9b709 · Live Browser.** Gambar antrean, gambar saat konfirmasi penerimaan dan tangkapan tab latar tidak boleh mewakili keadaan setelah aksi agent berikutnya. Ketiga kasus gagal sebelum perbaikan. Komponen Live dan kontinuitas dari sumber: 46/46.
+- **068a5f5 · Formulir privat.** Pembatalan oleh pemilik saat pemeriksaan terakhir tujuan semula ditolak. Kini isian batal sebelum dikirim tanpa mengubah hasil tindakan yang sudah dikirim. Komponen kanal dan pengelolaan dari sumber: 38/38.
+- **H3 Main d790f951.** Instalasi Git lokal 392/392 (5.599.629 byte), validasi 15/15 dengan tiga catatan. ChromeProvider independent dimuat dari instalasi; handler dan skema kedua alat native tetap. Pemeriksaan terarah dari instalasi 23/23, termasuk identitas dan regresi di atas, bukan 23 uji tambahan yang seluruhnya unik. H3 kembali ke 2591725 (392/392), konfigurasi dan indeks paket sama, tanpa .env, job, launcher atau gateway uji aktif.
+- **V38.** Perbandingan `tests/catalog_inputs.py` dengan 5e47a2b, tiga kelompok alat × tiga konteks kanal: native sama. Di dua kelompok mandiri, skema awal sama tetapi panduan, hasil pencarian profil dan deskripsi alat berbeda. Tidak membawa skor 90/90 historis ke kandidat. Tanpa model, Chrome atau Telegram pada revisi ini. V35 tetap gagal pada penanda peluncuran WebView, bukan temuan sandi. G6 tidak dijalankan.
+
+## 495b54f · G5 belum lulus
+
+Kandidat lokal `495b54f1b799598153f34e3d966fbab575cf8423`, pohon `6d43e3b526a9dbb2e19a8369c34f8f6efd562cbc`. Perubahan sejak 77a15b7 hanya di job_worker dan uji: koneksi model terputus atau JSON tidak valid dilaporkan sebagai `model_unavailable`.
+
+- **H3 Main d790f951.** Pemasangan Git lokal cocok 392/392 (5.596.035 byte), ChromeProvider independent, validasi 15/15 dengan tiga catatan, 30/30 uji job dan otomasi lulus. H1, H2 dan H4: hanya regresi port model luring (1/1 per host), bukan instalasi ulang.
+- **Threads 7.5, Chrome asli, CLI 1.0.12.** H3 #2091–2110 memeriksa dua profil. Pembacaan awal tanpa draf. #2137–2166: satu DM uji dikirim dan diverifikasi. Pada penerima, `draf_balasan` membaca satu perubahan dan membuat satu draf lokal untuk pengirim yang benar, jawaban 12, tanpa balasan keluar. Rute 9Router → Flagship; jumlah panggilan model tidak terukur. Job dipanggil lewat scheduler tanpa jadwal aktif. Jendela diminimalkan sekitar detik 6,6 dan pulih otomatis sekitar detik 10,2. Hasil akhir setelah pemulihan bukan bukti bahwa draf selesai saat diminimalkan.
+- **Pemulihan.** Kunci sementara dan artefak job uji dihapus. Sidik konfigurasi serta indeks paket kembali sama, nol job, launcher dan jadwal uji. H3 kembali ke 2591725 (392/392), tanpa jendela uji tersisa. V35 tetap gagal. Tidak ada aktivasi harian.
+
+## 77a15b7 · G5 belum lulus
+
+Kandidat lokal `77a15b79eb7614b78b8ae01b9256d925a7d83470`, pohon `b6ebc1695563d4ff355d9441e6b70056029a4651`, MIT. Sejak fc719d0: 6 berkas produk dan 8 pengujian. B-Git b445451: +268, 25 berubah; B-Local f923cc99: +264, 22 berubah. Tidak ada berkas dihapus. Pemeriksaan pola jalur, token, kunci dan NUL pada 392 berkas hanya menandai contoh lama di tests/test_consent.py. Bukan bukti V35.
+
+- **H3 Main d790f951.** Pengelola resmi memasang SHA dari Git lokal. 392/392 berkas cocok (5.595.316 byte), 15/15 validasi, tiga catatan. Peringatan dependensi host tetap. ChromeProvider dimuat dari instalasi dalam mode independent, handler dan skema browser_exec serta browser_vault tetap. Uji komponen 137 + 41 = 178 lulus. Sintaks JS Mini App Kredensial lulus.
+- **H1 08a4f6f0, H2 5c38149c, H4 4f198968.** Masing-masing 6/6 regresi dari berkas kandidat terpasang: tenggat pilihan privat, status job terputus, hasil parsial, pemulihan jendela, pemeriksaan ulang tautan dan penggantian sambungan CDP. Bukan pemasangan atau uji Chrome pada tiga host ini.
+- **Perbaikan.** 695f053: Live Browser mengabaikan gambar dari koneksi lama saat tab sama tersambung kembali. 0094294: status paket `interrupted` tidak lagi menjadi `unconfirmed`. 77a15b7: pilihan privat di Telegram berakhir sesuai tenggat semula tanpa membatalkan permintaan lain. Pengujian komponen mencakup Stop, pemeriksaan terlambat dan tawaran Google, bukan TOTP atau penyimpanan nyata. Tidak menguji ulang R08.
+- **V38–V39.** H3 CLI 9Router → Flagship #2081–2090, instruksi baca G1/T08. Chrome asli PID 461, Default, 0 → 1 → 0 jendela, satu tab. Judul dan kalimat pertama example.org benar. Durasi respons alat open 5,683 dtk dan read_page 0,122 dtk. H3 mencatat 5 panggilan API, 28.152 token masuk, 193 keluar, 12.401 baca cache dan 18.803 byte hasil empat alat. Satu pengamatan, bukan median atau p95.
+- **Lima tab, bukti terdahulu.** H3 Telegram 86a8134 #206–219 dan CLI 2ac9fc1 #1999–2018: lima pembukaan 5,177/0,819/0,755/1,608/0,795 vs 7,198/1,051/0,843/0,950/0,963 detik; total 9,154 vs 11,005 detik, 834 vs 1.003 byte hasil lima alat. Inspeksi tab kedua 0,047 vs 0,077 detik. CLI: 10 panggilan API; sesi Telegram memuat 30 pesan pengguna sehingga total sesi tidak boleh diatribusikan ke satu tugas. Beda kanal, proses dan revisi, satu giliran tiap kondisi; bukan pembandingan hangat/dingin.
+- **Pemulihan.** Gateway sesi uji dihentikan sesudah nol agent aktif. H3 dan sumber instalasi lokal kembali ke 2591725 (392/392), sidik konfigurasi identik, Threads 7.5 dan YouTube 1.1 tetap, nol binding, launcher dan referensi jadwal. Tidak ada pemasangan harian.
+
+V35 tetap gagal pada penanda pembuka sebelum skrip; cache WebView Android belum terukur. T28: hanya metadata ekstensi Authenticator 8.0.1, tidak membaca OTP. DNS publik kedua Mini App, pemakaian lintas kanal dan penyedia, login/daftar, hasil situs, chatbot, tablet pada SHA ini dan perbandingan V38 belum terbukti lengkap. G6 tidak dijalankan.
+
+## 8f7aba5 · T21, V06/V20/V39 parsial
+
+H3 Main d790f951, kandidat lokal `8f7aba590b4f5bfdf9ef1628610f355b0228f079`, pohon `ef743ab9e9859c2af8ed1ccbf441577b3c6a3759`. Uji komponen job dan resolver 43/43. Instalasi resmi 392/392, provider mandiri dari instalasi, handler dan skema kedua alat bawaan tetap.
+
+Threads 7.5, Profile 9, job kode `pantau_pesan` via scheduler Hermes tanpa agent model. 6f7f141 memperjelas `partial` menjadi penyebab per daftar. 4029b97 menampilkan tautan yang terpotong, tetapi navigasi belum terverifikasi. Pada jendela diminimalkan, titik DOM sudah tepat tetapi tidak ada frame baru dalam 800 ms. 8f7aba5 menunggu frame sebelum klik, memulihkan hanya jendela tugas yang diminimalkan bila perlu, lalu memeriksa ulang sasaran.
+
+Chrome PID 461, jendela 1782433280 diminimalkan pada 6,62 detik, pulih pada 10,18. Selesai 11,95 detik: inbox `ok` (1 teramati, 0 berubah), requests `ok` (0 teramati, baseline baru), satu baseline per daftar. Tidak mengirim balasan atau mengaktifkan jadwal. Bukan bukti chatbot, pemicu jadwal atau V35. Jendela 0 → 1 → 0, indeks paket kembali identik, 0 binding/launcher/jadwal. H3 kembali ke 2591725 (392/392), konfigurasi tetap. G5 belum lulus.
+
+## d9d9192 · matriks T36 dan bukti G5
+
+Kandidat lokal `d9d919242c3b64da76f1e896ddf67551e5cf57e3`, pohon `71f86973f10fee01ee5ac70fda289a66da566ba1`. Sejak fc719d0: empat modul privat/Live dan lima berkas uji. Lisensi dan versi tetap.
+
+| Pin / lingkup | Terverifikasi | Batas bukti |
+|---|---|---|
+| H3 Main d790f951 · Hermes 1.0.6 | Instalasi Git resmi 392/392 (5.585.223 byte), validasi 15/15 dengan tiga catatan. ChromeProvider independent dimuat dari instalasi, handler dan skema browser_exec serta browser_vault tetap. 96/96 uji komponen, termasuk sembilan uji Live Browser. | Peringatan host ffmpeg, node, npm, pnpm dan ripgrep masih ada. Bukan klaim Main setelah pin ini. |
+| H1 Main 08a4f6f0, H2 Main 5c38149c, H4 target 4f198968 · Hermes 1.0.6 | Masing-masing 87/87 uji komponen private_identity, exchange, private_channels dan receipt dari berkas kandidat terpasang. Total H1–H4 357/357. | Bukan pemasangan atau uji Chrome baru pada ketiga pin tersebut. |
+| B-Git b445451 / B-Local f923cc99 | +268 diubah 25 / +264 diubah 22, tanpa penghapusan. Pemindaian pola jalur lokal, token, kunci dan NUL hanya cocok dengan jalur fiktif di tests/test_consent.py. | Bukan bukti kesetaraan runtime atau V35. |
+| V02 / T21 · 2ac9fc1 | Runtime Browser Use CLI 1.0.12 resmi, Harness 0.1.16, 47/47 uji paket, langkah dan job tanpa impor Hermes atau kunci model. | Bukan uji DOM, paket dan job nyata mandiri sekaligus. H3 tanpa monitor atau jadwal aktif; chatbot dan job saat minimize belum terbukti. |
+| V03–V04 / V36 · bukti per revisi | [G1](G1.md) b04d68e mode native dan mandiri. [G2](G2.md) 05f960c H4 → H3 dan CLI 1.0.11 → 1.0.12, de10ace dependensi dan instalasi terputus, 9cf6714 H2 → H3 saat tugas aktif, 6c4bed1 CLI 1.0.12 → 1.0.11 → 1.0.12 melalui relay, 2628241 Peekaboo 4.11.1 → 4.11.0 → 4.11.1. | Bukan pengulangan seluruh siklus pada d9d9192. Windows dilewati. |
+
+**T29–T35 / T46–T47.** 093a524 menjaga baris hasil tempel. 2ac9fc1 menyembunyikan pilihan saat WebView di latar. d9dd9b1 memeriksa kembali dokumen sebelum penerbitan: nol pemanggilan bila sudah dibatalkan. 72696fe membuang gambar lama saat A → B → A. d9d9192 menolak halaman formulir lama setelah proses berubah. Pada kandidat terpasang, private_restart: tiga proses diputus dan HTTPS tersambung kembali tiga kali, satu penerimaan sah, nol penerimaan usang. receipt_restart: delapan penghentian, 16 pemeriksaan proses baru, nol pengulangan efek. Tidak ada penanda di ruang uji yang diperiksa. Bukan uji hasil sekali tampil pada proyek nyata.
+
+**T38–T39 · 2ac9fc1, H3 9router → Flagship.** Pesan 1999–2018. Chrome asli Default PID 461, satu jendela tugas (0 → 1 → 0), lima tab example.com, example.net, example.org, kernel.org dan IANA. Tujuh operasi mandiri sukses, kembali dan membaca kalimat pertama di tab kedua yang sama. Buka 7,198 / 1,051 / 0,843 / 0,950 / 0,963 detik, pindah 0,077, baca 0,138. Giliran 48,53 detik, 10 panggilan model, 51.326 token masuk, 513 keluar, sembilan pesan alat 19.806 byte. Tidak ada tarif aktual. Tugas satu situs fc719d0 tidak sebanding; median, p95 dan manfaat katalog lintas revisi belum terbukti.
+
+**Batas T40.** V35 tetap gagal: penanda peluncuran WebView sebelum JavaScript. Pada 093a524 kedua tunnel uji terdaftar tetapi DNS gagal (getaddrinfo 8) sebelum HTTPS; tidak ada bukti seluler tanpa VPN atau TURN. T30 pada 2ac9fc1, pesan 2023: interactive_terminal_required dari gateway tanpa terminal, tidak ada nilai masuk. Belum ada bukti lengkap lintas kanal/penyedia, login, pendaftaran, OTP, hasil situs, popup dan kelanjutan tugas. R08 tetap beku. G5 belum lulus.
+
+**Pemulihan.** H3 dan sumber Git uji kembali ke 2591725, 392/392 berkas sesuai, sidik konfigurasi sama. Threads 7.5 dan YouTube 1.1 aktif, nol job, monitor dan peluncur. Chrome PID 461 tetap hidup, nol jendela. Tidak ada perubahan Hermes harian.
+
+## fc719d0 · TAHAN
+
+Kandidat lokal `fc719d025da07950bae12f87a53fdd9ba192f227`, pohon `70b3a847dc43d9386ddc23e376a54a1e6ed1788b`. [Petunjuk penggunaan](../../README.md) · [Kontrak aktif](CONTRACT.md) · [Bukti G3](G3.md) · [Bukti G4](G4.md). Plugin 0.22.0, Hermes 1.0.6, Browser Use CLI 1.0.12 dan Browser Harness 0.1.16: MIT. aiortc 1.18.0: BSD-3-Clause.
+
+| Lingkup | Hasil kandidat |
+|---|---|
+| T36 · H3 Main d790f951 | Pengelola plugin, Git lokal, SHA tepat. 392/392 berkas (5.579.706 byte), validasi 15/15 dengan 3 catatan. Provider terpasang, mode independent, handler dan skema browser_exec utuh. 190 tes komponen lulus, termasuk WebRTC lokal. Catatan host tentang ffmpeg, node, npm, pnpm dan ripgrep tetap ada. |
+| H1 08a4f6f0, H2 5c38149c, H4 4f198968 | Pada setiap pin, dua regresi T31 dan T46–T47 lulus: balasan setelah penyelesaian manual dan pemindahan tab saat inspeksi. Bukan uji instalasi penuh di ketiga pin. |
+| B-Git b445451 / B-Local f923cc99 | 268 tambahan dan 25 perubahan / 264 tambahan dan 22 perubahan, tanpa penghapusan berkas. Pemeriksaan nama, token, kunci privat dan NUL hanya menemukan jalur fiktif di tests/test_consent.py. Bukan bukti kesetaraan atau privasi runtime. |
+| T37 · Latihan data | scripts/check_migration.py: untuk setiap baseline, switch, intent, performed, proof dan recorded pulih tanpa mengulang efek. Dua launcher, satu jeda, efek held tetap ada saat belum pasti. scripts/check_restore.py: 1 → 2 → 1 pada kedua baseline, dua versi tersimpan. Tidak menjalankan jadwal harian. |
+| T39 · H3 CLI, 9router → Flagship | Pesan 1991–1998. Chrome asli Default PID 461, CDP 9222. Satu open example.org, satu read_page verified, judul Example Domain. Tidak ada submit. Agent tidak memanggil close_window: aksi itu milik chrome_profiles untuk jendela yang dipertahankan. Pemeriksaan di Mac membuktikan jendela biasa tertutup saat giliran selesai (0 → 1 → 0), CDP tugas terlepas, Chrome tetap hidup. |
+
+**Pemulihan H3.** Pasang kembali SHA awal `2591725ac9798d4838f08c16c078ce8524e36726` lewat pengelola yang sama. Hasil 392/392; sidik konfigurasi sama, Threads 7.5 dan YouTube 1.1 aktif, nol job. Proses gateway khusus sesi uji sudah berhenti dan berkas PID hilang; status terakhir di gateway_state.json masih menyebut running.
+
+**Batas keputusan T40.** V35 gagal pada bukti terdahulu: penanda peluncuran terlihat sebelum kode halaman berjalan, bukan temuan sandi pengguna. DNS publik kedua Mini App gagal pada uji seluler sebelumnya. Bukti perangkat melalui Tailscale tidak membuktikan jalur tanpa VPN. Belum ada bukti menyeluruh untuk T21 saat minimize, pertukaran privat semua kanal dan penyedia, konektor hasil situs nyata, TURN, serta perbandingan dingin/hangat dan biaya V38 pada kandidat ini. Tidak memakai data privat nyata, mengulang R08 atau menguji Windows. Belum memenuhi G5; tidak ada pemasangan harian.
+
+## Riwayat kandidat
+
 **TAHAN · cd99fe4 · pohon 3a9223b.** H3 Main d790f951 memuat handler terpasang mode independent. 383/383 berkas Git cocok (5.135.954 byte). Nol kecocokan pola token bot, ID bot uji, kunci privat PEM, direktori home lokal dan NUL. B-Git +259/modifikasi 23, B-Local +255/modifikasi 20, tanpa penghapusan. Lock 60/60 versi cocok, pip terpisah. Browser Use 1.0.12 dan Harness 0.1.16: MIT. Validasi resmi 15 pemeriksaan, 3 catatan. Host tetap melaporkan selisih ffmpeg, node, npm, pnpm dan ripgrep. Tidak ada instalasi tambahan.
 
 Inventaris H3: enam paket aktif, tujuh origin, nol binding, peluncur dan referensi jadwal. Gateway uji berhenti. [Hasil per revisi](G5.md): V06 lulus di 86a8134, uji katalog lanjutan di 8dbf9b0 dan cd99fe4. Gerbang kandidat: 2 lulus, 39 parsial, 2 terhalang (Windows dilewati dan G6 di luar cakupan), 1 gagal (V35), kode keluar 2. Tidak memindahkan hasil antarrevisi atau menganggap pemindaian berkas sebagai bukti privasi penuh.

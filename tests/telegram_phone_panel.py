@@ -8,6 +8,7 @@ import re
 import stat
 import sys
 import threading
+import time
 from collections import Counter
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -80,9 +81,25 @@ def exercise(client, config, provider, notice, *, window=None):
     targets = set()
     for index in range(5):
         info = ask('new_tab' if index else 'open', url='https://example.com/#' + str(index))
-        assert info.get('success'), 'test tab not ready'
+        if not info.get('success'):
+            error = info.get('error')
+            code = error if isinstance(error, str) and re.fullmatch('[a-z_]{2,60}', error) else 'unconfirmed'
+            raise AssertionError(f'test tab {index + 1} not ready: {code}')
         agent = info['target']
         targets.add(agent)
+        if window is not None:
+            # Wait on the same task before the next command; never retry a tab
+            # creation, dismiss the prompt, or navigate behind it.
+            (current,) = provider.independent.values()
+            assert current.engine.target == agent
+            if current.engine.surface.check(agent) == 'native_dialog_pending':
+                print(f'Owner panel: Chrome prompt on test tab {index + 1}', flush=True)
+                deadline = time.monotonic() + current.engine.dialog_wait
+                while current.engine.surface.check(agent) == 'native_dialog_pending':
+                    if time.monotonic() >= deadline:
+                        raise AssertionError(f'test tab {index + 1}: native_dialog_pending')
+                    time.sleep(0.25)
+                assert current.engine.target == agent and not current.engine.surface.status
     (task,) = provider.independent.values()
     assert len(targets) == 5 and targets == task._tabs == task.engine.relay.owned_pages
     proof = ScrollProof(window, task, targets) if window is not None else None
