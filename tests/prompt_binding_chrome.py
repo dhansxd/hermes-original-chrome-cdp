@@ -100,7 +100,10 @@ def exercise(client, provider, lab, folder, mode, *, parity=False):
         if wait_for_prompt:
             data['wait_for_prompt'] = True
         result = client.call('chrome_profiles', action='auth_prompt', expect_success=False, **data)
-        assert 'ada@example.org' not in json.dumps(result)
+        # Only the account labels in the visible picker may name the fixture account.
+        without_labels = dict(result, choices=[{k: v for k, v in row.items() if k != 'hint'}
+                                                for row in result.get('choices', [])])
+        assert 'ada@example.org' not in json.dumps(without_labels)
         assert str(lab.data) not in json.dumps(result)
         return result
 

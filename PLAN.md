@@ -2,6 +2,8 @@
 
 ## Active plan · PRD 1.3.1
 
+Show the agent the account labels Chrome displays, in order, without adding a mask.
+
 Implement one feature at a time. Verify normal use, fix observed failures and move on. Keep untested cases distinct from passes. Do not rerun the full matrix at every step.
 
 Dyra should use real Chrome as a person would, from start to finish. Use matching automations or controls directly. Read the current page and continue from what remains. Examples do not define special rules or limit the scope of Chrome's capabilities.

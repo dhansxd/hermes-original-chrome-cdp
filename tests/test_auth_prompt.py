@@ -185,10 +185,10 @@ class PromptTests(unittest.TestCase):
             args['password_manager'] = manager
         return self.provider.profiles(args, task_id=task, session_id='conversation', session_key='route')
 
-    def test_observe_passkey_without_selecting_or_exposing_an_account(self):
+    def test_observe_displayed_passkey_account_without_selecting_it(self):
         result = self.prompt()
         self.assertEqual(result.get('kind'), 'passkey', result)
-        self.assertNotIn(USER, json.dumps(result))
+        self.assertEqual([row['hint'] for row in result['choices']], [USER])
         self.assertEqual(self.button.presses, 0)
 
     def test_lost_session_binding_denies_tab_and_global_inspection_without_details(self):
@@ -305,8 +305,7 @@ class PromptTests(unittest.TestCase):
         self.window.children = [Node('AXList', Node('AXScrollArea', *rows), footer, title='Isi otomatis')]
         result = self.prompt()
         self.assertEqual(result['state'], 'account_required')
-        self.assertNotIn(USER, json.dumps(result))
-        self.assertEqual(len(result['choices']), 39)
+        self.assertEqual([row['hint'] for row in result['choices']], [f'{i}-{USER}' for i in range(39)])
         self.assertEqual(self.prompt(manager='google_password_manager')['choices'], result['choices'])
         self.assertEqual(self.prompt(manager='apple_passwords')['state'], 'provider_unavailable')
         self.assertEqual(self.prompt(choice=result['choices'][-1]['choice'])['state'], 'choice_pressed')
@@ -414,13 +413,13 @@ class PromptTests(unittest.TestCase):
         self.assertNotIn(USER, json.dumps(result))
         self.assertEqual((wrong.presses, self.button.presses), (0, 1))
 
-    def test_inspect_multiple_suggestions_requests_account_without_disclosing_them(self):
+    def test_inspect_multiple_suggestions_preserves_display_order(self):
         option = Node('AXStaticText', title=USER + ' Kunci sandi • Apple Passwords')
         other = Node('AXStaticText', title='other-' + USER + ' Kunci sandi • Apple Passwords')
         self.window.children = [Node('AXList', option, other)]
         result = self.prompt()
         self.assertEqual(result.get('state'), 'account_required')
-        self.assertNotIn(USER, json.dumps(result))
+        self.assertEqual([row['hint'] for row in result['choices']], [USER, 'other-' + USER])
         self.assertEqual((option.presses, other.presses), (0, 0))
         self.assertEqual(self.prompt(USER).get('step'), 'select')
         self.assertEqual((option.presses, other.presses), (1, 0))
@@ -440,7 +439,7 @@ class PromptTests(unittest.TestCase):
         options = self.prompt()['choices']
         self.assertEqual(len(options), len(rows))
         self.assertEqual(len({o['choice'] for o in options}), len(rows))
-        self.assertNotIn(USER, json.dumps(options))
+        self.assertEqual([o['hint'] for o in options], [f'{i}-{USER}' for i in range(23)])
         self.assertTrue(all(o['password_manager'] == 'apple_passwords' for o in options))
         self.assertFalse(any(row.presses for row in rows))
         self.assertEqual(self.prompt(choice=options[-1]['choice'])['state'], 'choice_pressed')
@@ -470,7 +469,7 @@ class PromptTests(unittest.TestCase):
         options = self.prompt()['choices']
         self.assertEqual([o['password_manager'] for o in options],
                          ['google_password_manager', 'apple_passwords', 'Example Manager'])
-        self.assertNotIn(USER, json.dumps(options))
+        self.assertEqual([o['hint'] for o in options], [USER] * 3)
         self.assertEqual(len({o['choice'] for o in options}), 3)
         self.assertEqual(self.prompt(USER)['state'], 'user_action_required')
         self.assertEqual(self.prompt(manager='Example')['state'], 'provider_unavailable')
@@ -536,8 +535,8 @@ class PromptTests(unittest.TestCase):
         self.assertEqual(len(options), 2)
         self.assertEqual(options[0]['password_manager'], 'apple_passwords')
         self.assertIsNone(options[1].get('password_manager'))
-        for text in ['sample-name', 'other-user', '••••']:
-            self.assertNotIn(text, json.dumps(options))
+        self.assertEqual([o['hint'] for o in options], ['sample-name', 'other-user'])
+        self.assertNotIn('••••', json.dumps(options))
         self.assertEqual(self.prompt(choice=options[1]['choice'])['state'], 'choice_pressed')
         self.assertEqual((name.presses, password.presses, footer.presses), (0, 1, 0))
 
@@ -581,13 +580,13 @@ class PromptTests(unittest.TestCase):
         self.assertEqual(self.prompt(choice=confirmation['choice'])['state'], 'choice_pressed')
         self.assertEqual((self.button.presses, self.cancel.presses), (1, 0))
 
-    def test_match_a_selected_passkey_across_prompts_with_identical_masked_hints(self):
+    def test_match_a_selected_passkey_across_prompts_with_similar_names(self):
         other = 'dino@example.org'
         rows = [Node('AXStaticText', title=name + ' Passkey • Apple Passwords')
                 for name in (other, USER)]
         self.window.children = [Node('AXList', *rows)]
         first, last = self.prompt()['choices']
-        self.assertEqual(first['hint'], last['hint'])
+        self.assertEqual((first['hint'], last['hint']), (other, USER))
         self.assertNotEqual(first.get('account_ref'), last.get('account_ref'))
         pressed = self.prompt(choice=last['choice'])
         self.assertEqual(pressed['state'], 'choice_pressed')
@@ -597,9 +596,9 @@ class PromptTests(unittest.TestCase):
         for name in (other, USER):
             self.passkey_sheet(f'Masuk ke “example.org” dengan kunci sandi Anda untuk “{name}”?')
             confirm, = self.prompt()['choices']
-            self.assertEqual(confirm['hint'], last['hint'])
+            self.assertEqual(confirm['hint'], name)
             self.assertNotEqual(confirm['choice'], last['choice'])
-            self.assertNotIn(name, json.dumps([first, last, pressed, confirm]))
+            self.assertNotIn(name, json.dumps(pressed))
             if confirm['account_ref'] == pressed['account_ref']:
                 self.assertEqual(self.prompt(choice=confirm['choice'])['state'], 'choice_pressed')
             self.assertEqual(self.button.presses, int(name == USER))
@@ -809,7 +808,7 @@ class PromptTests(unittest.TestCase):
         inspected = self.prompt()
         self.assertEqual(inspected.get('state'), 'account_required')
         self.assertEqual(inspected.get('step'), 'confirm')
-        self.assertNotIn(USER, json.dumps(inspected))
+        self.assertEqual([row['hint'] for row in inspected['choices']], [USER])
         self.assertEqual(self.button.presses, 0)
         result = self.prompt(USER)
         self.assertEqual(result.get('state'), 'choice_pressed')

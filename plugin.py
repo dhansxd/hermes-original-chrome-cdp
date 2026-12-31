@@ -1405,6 +1405,7 @@ def register(ctx):
                        'auth_prompt checks native sign-in UI in the same local Mac Chrome session. '
                        'Pass the tab’s current_tab() targetId in target for account choices. '
                        'Omit account and choice to see the current options in display order. '
+                       'Each hint is the displayed username or email. '
                        'For a saved password from the picker, fill an empty identifier-only step with '
                        'fill_input if the exact email or username is known. At an empty password field, '
                        'inspect the current picker. For a passkey or a requested row, use that choice. '

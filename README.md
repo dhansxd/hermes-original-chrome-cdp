@@ -311,7 +311,7 @@ This branch adds `auth_prompt` to `chrome_profiles` for native account choices
 outside the web page. It runs only on request. Use the same session and pass the
 initiating tab's `targetId` as `target`. Omit both `account` and `choice` to
 inspect the prompt without clicking. The returned `choices` follow the order
-of the account rows. Each has a masked hint, a `password_manager`, a
+of the account rows. Each has the displayed username or email in `hint`, a `password_manager`, a
 `credential_type` (`password`, `passkey` or `null` when unknown) and a `choice`
 reference. A mixed list reports `kind=saved_account`. The agent picks the requested row and
 passes its `choice` back. For example, the last row can be selected without
@@ -339,8 +339,8 @@ selected `credential_type`.
 The picker reports `step=select`. If a passkey sign-in sheet appears, inspect
 the same target again. Match the confirmation's `account_ref` to the value
 in `choice_pressed`. This opaque reference compares exact account identifiers
-on the same tab and host during the current plugin process. Two accounts can
-have the same masked hint. For `step=confirm`, pass the confirmation's own
+on the same tab and host during the current plugin process.
+For `step=confirm`, pass the confirmation's own
 `choice` or the matching `account` to press Continue when the named site
 matches the current host or a parent domain.
 The confirmation can also appear directly. Each call acts on one prompt.
@@ -350,8 +350,8 @@ through macOS Accessibility. It recognizes English and Indonesian credential
 markers. A manager that does not supply a recognizable source label cannot
 be selected by name through this picker. Inline page controls
 still use the native Hermes browser. An unlinked window or an ambiguous
-choice needs the user. The plugin does not store credentials or return full
-account identifiers. After a selection, verify sign-in in the same tab.
+choice needs the user. The picker reads account labels, not password fields.
+After a selection, verify sign-in in the same tab.
 
 When macOS attaches a secure verification sheet to the current passkey
 confirmation, `auth_prompt` with the original `target` reports

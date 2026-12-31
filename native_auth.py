@@ -205,12 +205,10 @@ def _option(target, host, step, index, name, manager, credential_type, site=None
     # Recreate references from the current prompt without storing account data.
     identity = repr((target, host, step, index, name, manager, credential_type, site)).encode()
     ref = hashlib.blake2s(identity, key=_CHOICE_KEY, digest_size=8).hexdigest()
-    # The picker and confirmation have different controls. Masked hints can collide.
+    # The picker and confirmation have different controls for the same account.
     account = repr((target, host, name)).encode()
     account_ref = hashlib.blake2s(account, key=_CHOICE_KEY, digest_size=8).hexdigest()
-    local, sep, domain = name.partition('@')
-    hint = (local[:1] + '…' + local[-1:] if len(local) > 2 else '…') + sep + domain
-    return {'choice': ref, 'account_ref': account_ref, 'hint': hint,
+    return {'choice': ref, 'account_ref': account_ref, 'hint': name,
             'password_manager': manager, 'credential_type': credential_type}
 
 

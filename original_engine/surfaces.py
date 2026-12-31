@@ -5,14 +5,14 @@ browser chrome, extension windows, or OS prompts; those have separate ownership 
 """
 
 _SURFACES = r"""((doc,identifyFrame=false)=>{
-  const referenced=(n,strict=true)=>{
+  const referenced=(n,strict=true,text=v=>v.textContent)=>{
     const ids=(n.getAttribute('aria-labelledby')||'').trim().split(/\s+/);
     if(!ids[0]||ids.length>8)return '';
     // ID references are local to the component; a document label can be a decoy.
     const scope=n.getRootNode();
     const items=ids.map(id=>scope.getElementById(id));
     if(items.some(v=>!v) || (strict&&ids.some(id=>scope.querySelectorAll('#'+CSS.escape(id)).length!==1)))return '';
-    return items.map(v=>v.textContent.trim()).join(' ');
+    return items.map(v=>text(v).trim()).join(' ');
   };
   const label=n=>(n.getAttribute('aria-label')||referenced(n,false)).trim();
   function inside(n,selector){

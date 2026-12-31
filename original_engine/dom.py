@@ -249,13 +249,23 @@ DOM = with_surfaces(r"""(spec => {
       : find(root,selector);
   }
   const links='a[href],[role=link]', buttons='button,[role=button]';
+  // CLI pointer helpers use CSS pixels in the current viewport. A control's
+  // geometric centre can be outside it even when part of the control is usable.
+  function viewportPoint(b){
+    const left=Math.max(0,b.left), right=Math.min(innerWidth,b.right);
+    const top=Math.max(0,b.top), bottom=Math.min(document.defaultView.innerHeight,b.bottom);
+    return left<right && top<bottom ? [(left+right)/2,(top+bottom)/2] : null;
+  }
   const publicControl=n=>!layers.inside(n,'form,[contenteditable],[role=textbox]')&&exposed(n,layers);
   // A decorative icon can contribute its ligature to innerText. Use the
   // same rendered caption for finding, pressing and verifying the control.
+  const caption=n=>publicText(n).join(' ');
+  const labelledBy=n=>layers.referenced(n,true,caption).trim().replace(/\s+/g,' ');
   function controlName(n){
-    if(n.hasAttribute('aria-label')||n.hasAttribute('aria-labelledby')||!n.querySelector('[aria-hidden=true]'))
+    if(n.hasAttribute('aria-labelledby')&&!n.hasAttribute('aria-label'))return labelledBy(n)||name(n);
+    if(n.hasAttribute('aria-label')||!n.querySelector('[aria-hidden=true]'))
       return name(n);
-    return publicText(n).join(' ')||name(n);
+    return caption(n)||name(n);
   }
   function results(){
     if(!spec.expect)return [];
@@ -279,11 +289,29 @@ DOM = with_surfaces(r"""(spec => {
   }
   if(spec.mode==='controls'){
     const query=spec.label.toLowerCase(), content=[];
-    for(const n of available(links+','+buttons)){
-      if(!publicControl(n))continue;
-      const label=controlName(n);
-      if(label && label.toLowerCase().includes(query))
-        content.push({role:n.matches(links)?'link':'button',label});
+    const fields='input:not([type=hidden]),textarea,select,[role=textbox],[role=searchbox],'+
+      '[contenteditable]:not([contenteditable=false i])';
+    const roles={search:'searchbox',checkbox:'checkbox',radio:'radio',range:'slider',number:'spinbutton',
+      button:'button',submit:'button',reset:'button',image:'button',file:'button'};
+    for(const n of available(links+','+buttons+','+fields)){
+      const point=viewportPoint(n.getBoundingClientRect());
+      if(!point || !n.contains(layers.point(n,...point)))continue;
+      const field=n.matches(fields);
+      // Never derive a field name from its value, editor text or selected option.
+      const role=field ? n.getAttribute('role') || (n.localName==='select'?'combobox':roles[n.type]||'textbox')
+                       : n.matches(links)?'link':'button';
+      const label=field ? (n.getAttribute('aria-label') || labelledBy(n) ||
+        Array.from(n.labels||[],caption).join(' ') || n.getAttribute('placeholder') || n.title || '')
+        .trim().replace(/\s+/g,' ') : controlName(n);
+      if(!label.toLowerCase().includes(query))continue;
+      const row={role,label};
+      // A frame's local coordinates are not top-level CLI coordinates.
+      if(!title)row.point=point;
+      if(n.getRootNode().activeElement===n)row.focused=true;
+      if(n.matches(':disabled')||layers.inside(n,'[aria-disabled=true]'))row.disabled=true;
+      if(n.readOnly||n.matches('[aria-readonly=true]'))row.readonly=true;
+      if(n.form && n.type==='submit')row.submit=true;
+      content.push(row);
     }
     return {status:'verified',content};
   }
@@ -317,12 +345,10 @@ DOM = with_surfaces(r"""(spec => {
   if(spec.mode==='preflight'){
     if(n.closest(':disabled,[aria-disabled=true],[inert]'))return status('disabled');
     if(spec.point){
-      const b=n.getBoundingClientRect();
-      const x=(Math.max(0,b.left)+Math.min(innerWidth,b.right))/2;
-      const y=(Math.max(0,b.top)+Math.min(window.innerHeight,b.bottom))/2;
-      if(x<=0||y<=0||x>=innerWidth||y>=window.innerHeight)return status('offscreen');
-      if(!n.contains(layers.point(n,x,y)))return status('obscured');
-      return {status:'page',page,point:[x,y]};
+      const point=viewportPoint(n.getBoundingClientRect());
+      if(!point)return status('offscreen');
+      if(!n.contains(layers.point(n,...point)))return status('obscured');
+      return {status:'page',page,point};
     }
     for(const selector of control.selectors){
       const nodes=document.querySelectorAll(selector);
@@ -362,12 +388,13 @@ DOM = with_surfaces(r"""(spec => {
       return status('ambiguous_control');
     if (results().length) return status('state_changed');
     if (locator!==spec.resolved) return status('document_changed');
-    const b=n.getBoundingClientRect(), x=b.x+b.width/2, y=b.y+b.height/2;
-    const hit=layers.point(n,x,y);
+    const b=n.getBoundingClientRect(), point=viewportPoint(b);
+    const hit=point && layers.point(n,...point);
     // An offscreen link isn't an overlay. Reveal once, never scroll past a
     // failed in-viewport hit test, and never press in the scroll dispatch.
     const outside=b.bottom<=0 || b.top>=window.innerHeight;
     if(spec.afterReveal || (spec.reveal && outside)){
+      const x=b.x+b.width/2;
       if(!spec.reveal || title || form || spec.effect!=='navigate' || spec.role!=='link' ||
          location.protocol!=='https:' || !crypto.subtle ||
          !n.matches('a[href]') || n.username || n.password ||
@@ -403,8 +430,8 @@ DOM = with_surfaces(r"""(spec => {
     if(title){
       const f=document.defaultView.frameElement;
       const frame=f.getBoundingClientRect();
-      if(top.document.elementFromPoint(frame.x+f.clientLeft+b.x+b.width/2,
-          frame.y+f.clientTop+b.y+b.height/2)!==f)return status('obstructed');
+      if(top.document.elementFromPoint(frame.x+f.clientLeft+point[0],
+          frame.y+f.clientTop+point[1])!==f)return status('obstructed');
     }
     n.click();
     if(!title && spec.role==='button' && spec.effect==='navigate'){
