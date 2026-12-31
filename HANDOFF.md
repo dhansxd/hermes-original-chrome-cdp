@@ -8,6 +8,10 @@ Pertahankan otomatisasi, profil, data dan jendela tiap agent. Pembekuan R08 dica
 
 **T10, T13 dan T15.** T10 mencatat distribusi, bukan kesetaraan seluruh mesin. Ikuti [cara pembandingan](docs/prd-1.3/TESTING.md) sebelum membuat ulang fungsi. Pada `06ffd33` pengamatan empat bidang menguji daftar kontrol; label pemilih akun diuji dengan contoh. Jangan menyimpulkan kemampuan CLI dari daftar itu atau menyamakan kandidat dengan instalasi harian. Daftar jendela lintas sesi berlaku pada mode mandiri. Melihat daftar tidak memindahkan kendali.
 
+**Bukti kandidat lokal `a7415b5` · 31 Desember 2026.** 513/513 uji komponen pada 13 modul. Nama dan parameter cocok di kedua revisi; 8/8 operasi CLI dengan peramban simulasi cocok pada kandidat, sebelumnya 6/8 pada `06ffd33`. Pembacaan `current_tab` dan `list_tabs` tanpa konteks situs tidak lagi memerlukan DOM. Di Chrome asli melalui Hermes Main terpisah (393/393 berkas), `read_controls` kosong. Agent memeriksa panel lewat DOM, mengeklik sekali dan membaca hasil di tab yang sama. Profil uji dibersihkan. Ini bukan bukti seluruh CLI atau instalasi harian.
+
+**V28 tetap parsial.** Pada `89946fc`, dua uji login belum mencapai dialog sandi macOS. Pada situs lokal dengan kunci uji, satu pengiriman per kasus: verifikasi diterima menghasilkan satu laporan, ditolak tidak menghasilkan laporan. Bukan bukti CAPTCHA produksi. Lihat bagian G2 pada 05-Verifikasi di PRD. T13, T15 dan T28 masih terbuka.
+
 ## Arsip Site Extensions
 
 Catatan berikut merekam cara kerja dan hasil pada tanggalnya, bukan urutan tugas, pilihan model, prosedur uji atau status instalasi saat ini.
