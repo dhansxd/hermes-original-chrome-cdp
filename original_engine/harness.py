@@ -8,7 +8,7 @@ import subprocess
 import tempfile
 import threading
 import time
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
 
 from .fixed import ACTIONS, FixedClient
@@ -97,13 +97,47 @@ class BrowserUse:
         fresh.dispatch = self.dispatch
         return fresh
 
+    @contextmanager
+    def _window_access(self, *, opening):
+        # Starting a local task can change Chrome focus midway through another
+        # task's inspection. Queue before dispatch, never retry a failed check.
+        root = getattr(getattr(self.relay, 'ledger', None), 'root', None)
+        if not isinstance(root, Path) or (opening and self.relay.wire is not None):
+            yield
+            return
+        import fcntl
+
+        mode = fcntl.LOCK_EX if opening else fcntl.LOCK_SH
+        deadline = time.monotonic() + self.timeout
+        try:
+            root.mkdir(mode=0o700, parents=True, exist_ok=True)
+            fd = os.open(root / '.window-start', os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+        except OSError:
+            raise EngineError('focus_unavailable') from None
+        with os.fdopen(fd, 'r+') as lock:
+            while not self.aborted.is_set():
+                try:
+                    fcntl.flock(lock, mode | fcntl.LOCK_NB)
+                    break
+                except BlockingIOError:
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        raise EngineError('focus_busy') from None
+                    self.aborted.wait(min(remaining, .05))
+                except OSError:
+                    raise EngineError('focus_unavailable') from None
+            if self.aborted.is_set():
+                raise EngineError('task_cancelled')
+            yield
+
     def __enter__(self):
         with self.lock:
             if getattr(self.relay, 'private_residue', False) is True:
                 raise EngineError('private_pending')
             if self.aborted.is_set() or self.proc is not None:
                 raise EngineError('invalid_engine_lifecycle')
-            self.relay._start()
+            with self._window_access(opening=True):
+                self.relay._start()
             self.target = self.target or self.relay.initial_target or self.relay.kept_target
             if not self.target:
                 raise EngineError('no_verified_target')
@@ -466,7 +500,8 @@ class BrowserUse:
         return self._call('ui', spec=spec)['state']
 
     def inspect(self, target=None):
-        return self._call('inspect', target=target)
+        with self._window_access(opening=False):
+            return self._call('inspect', target=target)
 
     def read_page(self, page, area):
         frame = page['frame'].partition(':')[2]

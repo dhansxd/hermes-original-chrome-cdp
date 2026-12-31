@@ -61,6 +61,77 @@ class IndependentTests(unittest.TestCase):
             task.perform('inspect')
         session._start.assert_not_called()
 
+    def test_inspection_waits_for_peer_start_and_can_be_cancelled(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from tempfile import TemporaryDirectory
+        from threading import Event
+
+        from original_engine.windows import Windows
+
+        def check(cancel):
+            with TemporaryDirectory() as root, ThreadPoolExecutor(1) as pool:
+                opening = Harness(sys.executable, Mock(ledger=Windows(root), wire=None))
+                reader = Harness(sys.executable, Mock(ledger=Windows(root)))
+                reader._call = Mock(return_value={'target': 'first'})
+                queued = Event()
+                wait = reader.aborted.wait
+
+                def waiting(seconds):
+                    queued.set()
+                    return wait(seconds)
+
+                def start():
+                    nonlocal result
+                    result = pool.submit(reader.inspect, 'first')
+                    self.assertTrue(queued.wait(1))
+                    reader._call.assert_not_called()
+                    if cancel:
+                        reader.close()
+                    raise EngineError('end_of_start')
+
+                reader.aborted.wait = waiting
+                opening.relay._start.side_effect = start
+                result = None
+                with self.assertRaisesRegex(EngineError, '^end_of_start$'):
+                    opening.__enter__()
+                if cancel:
+                    with self.assertRaisesRegex(EngineError, '^task_cancelled$'):
+                        result.result(timeout=2)
+                    reader._call.assert_not_called()
+                else:
+                    self.assertEqual(result.result(timeout=2), {'target': 'first'})
+                    reader._call.assert_called_once_with('inspect', target='first')
+
+        check(cancel=False)
+        check(cancel=True)
+
+    def test_peer_inspection_blocks_new_window_not_other_reads(self):
+        from tempfile import TemporaryDirectory
+
+        from original_engine.windows import Windows
+
+        with TemporaryDirectory() as root:
+            reader = Harness(sys.executable, Mock(ledger=Windows(root)))
+            peer = Harness(sys.executable, Mock(ledger=Windows(root)), timeout=0)
+            opening = Harness(sys.executable, Mock(ledger=Windows(root), wire=None), timeout=0)
+            opening.relay._start.side_effect = EngineError('end_of_start')
+            peer._call = Mock(return_value={'target': 'other'})
+
+            def inspect(operation, target):
+                self.assertEqual(peer.inspect('other'), {'target': 'other'})
+                with self.assertRaisesRegex(EngineError, '^focus_busy$'):
+                    opening.__enter__()
+                opening.relay._start.assert_not_called()
+                raise EngineError('native_surface_unverified')
+
+            reader._call = Mock(side_effect=inspect)
+            with self.assertRaisesRegex(EngineError, '^native_surface_unverified$'):
+                reader.inspect('first')
+            reader._call.assert_called_once_with('inspect', target='first')
+            with self.assertRaisesRegex(EngineError, '^end_of_start$'):
+                opening.__enter__()
+            opening.relay._start.assert_called_once_with()
+
     def test_registration_is_additive_only(self):
         ctx, provider = Mock(), Mock()
         ctx.get_config.return_value = 'native'
