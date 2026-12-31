@@ -68,10 +68,16 @@ def desktop(request):
 
 
 class Channels:
-    def __init__(self, settings, post, *, workspace=None):
+    def __init__(self, settings, post, *, workspace=None, connectors=None):
         self.settings = settings
         self.post = post
         self.stores = Stores(workspace)
+        self.sites = {}
+        self.verification = {}
+        self.presenters = {}
+        if isinstance(connectors, dict) and connectors:
+            from .connectors import connect
+            connect(self, connectors, workspace)
         self.pending = {}
         self._app = None
         self._live = None
@@ -134,9 +140,38 @@ class Channels:
             return actor, config
         if platform in ('cli', 'tui', 'desktop'):
             return 'local:' + str(os.getuid()), None
-        if direct and platform and actor and chat_type in ('dm', 'private'):
+        if (platform and actor and chat_type in ('dm', 'private')
+                and (direct or (chat_id and platform in self.presenters))):
             return platform + ':' + actor, None
         raise EngineError('unsupported_channel')
+
+    def presenter(self, context, config):
+        platform = context['platform']
+        if platform == 'telegram':
+            app = self._telegram(config)
+            return lambda request: app.present(request, self.post)
+        if platform == 'desktop':
+            return desktop
+        if platform in ('cli', 'tui'):
+            if not sys.stdin or not sys.stdin.isatty():
+                raise EngineError('interactive_terminal_required')
+            return terminal
+        adapter = self.presenters.get(platform)
+        if adapter is None:
+            raise EngineError('unsupported_channel')
+
+        def present(request):
+            try:
+                adapter.present(request, actor=context['actor'], chat_id=context['chat_id'])
+            except Exception:
+                pass
+            # A transport's return value or diagnostics must never reach the tool.
+            if request.status in ('waiting', 'showing'):
+                if request.receive(request.destination.owner, 'cancel') == 'cancelled':
+                    return 'channel_offline'
+            return request.status
+
+        return present
 
     def _telegram(self, config):
         with self.lock:
@@ -185,13 +220,11 @@ class Channels:
                 raise EngineError('channel_offline')
             self.pending[request] = route
         try:
-            if context['platform'] == 'telegram':
-                status = self._telegram(config).present(request, self.post)
-            elif context['platform'] == 'desktop':
-                status = desktop(request)
-            elif sys.stdin and sys.stdin.isatty():
-                status = terminal(request)
-            else:
+            try:
+                status = self.presenter(context, config)(request)
+            except EngineError as error:
+                if str(error) != 'interactive_terminal_required':
+                    raise
                 status = 'interactive_terminal_required'
             return dict(success=status in ('saved', 'updated', 'deleted', 'viewed'),
                         operation=request.destination.operation, status=status)
@@ -206,22 +239,18 @@ class Channels:
             raise EngineError('channel_offline')
         if observe:
             return wait_for(task, spec)
-        direct = isinstance(spec, dict) and spec.get('source') == 'stored'
-        owner, config = self.principal(platform=platform, actor=actor, chat_id=chat_id,
-                                       chat_type=chat_type, direct=direct)
-        if direct:
-            return prompt(task, owner, spec, None, proof=proof, stores=self.stores, expected_target=expected_target)
-        if platform == 'telegram':
-            app = self._telegram(config)
-            return prompt(task, owner, spec, lambda r: app.present(r, self.post), proof=proof,
-                          stores=self.stores, expected_target=expected_target)
-        if platform != 'desktop' and (not sys.stdin or not sys.stdin.isatty()):
-            raise EngineError('interactive_terminal_required')
+        context = dict(platform=platform, actor=actor, chat_id=chat_id, chat_type=chat_type)
+        source = spec.get('source') if isinstance(spec, dict) else None
+        verify = source in ('totp', 'email', 'magic_link')
+        owner, config = self.principal(**context, direct=verify or source == 'stored')
+        if verify:
+            from .connectors import verify_step
+            return verify_step(task, owner, spec, proof, expected_target, self.verification)
         return prompt(
             task,
             owner,
             spec,
-            desktop if platform == 'desktop' else terminal,
+            None if source == 'stored' else self.presenter(context, config),
             proof=proof,
             stores=self.stores,
             expected_target=expected_target,

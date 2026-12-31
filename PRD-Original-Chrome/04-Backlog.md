@@ -13,9 +13,9 @@ Audit `f993096` · Rincian di bawah memakai ID tugas yang ada. Status implementa
 | G2 · T11/T13 | Menu, tombol di toolbar dan panel, isian nonprivat serta gulir terarah lewat Peekaboo | Selisih kode kontrol aplikasi sudah ditangani. [Batas bukti G2](#kontrol-aplikasi-chrome). |
 | G3 · T15/T16 | Pemilihan otomasi dan kontrol yang dikenali, pencatatan efek CLI dan pemeriksaan hasil | [Batas pencocokan dan bukti](#implementasi-katalog-dan-efek). CLI bebas tetap tersedia. |
 | G3 · T19 | Pemulihan versi, ekspor dan impor mencakup otomasi hasil belajar. Persetujuan untuk menonaktifkan atau menghapus tetap berlaku. | Impor bukan aktivasi. [Cakupan implementasi](#implementasi-katalog-dan-efek). |
-| G4 · T26/T27/T33 | Penyimpanan lokal, antarmuka penyedia dan penerimaan hasil privat | Hubungkan penyedia pilihan dan sumber hasil dari ekstensi situs ke penyimpanan atau tampilan privat. |
-| G4 · T28/T31 | Input kode privat dan mekanisme melanjutkan tugas | Hubungkan authenticator tersimpan, email atau tautan verifikasi yang diminta ke langkah tugas yang sesuai. |
-| G4 · T30 | Formulir Telegram, Desktop dan CLI/TUI | Lengkapi input dan tampilan privat pada kanal Hermes lain, bukan sekadar pemakaian item tersimpan. |
+| G4 · T26/T27/T33 | Pemuatan penyedia pilihan dan ekstensi hasil situs, simpan atau tampil privat | [Koneksi privat](#implementasi-koneksi-privat). Perlu adaptor terpasang untuk sumber eksternal. |
+| G4 · T28/T31 | Verifikasi dari sumber yang dipilih, pemeriksaan hasil pada tab asal | [Koneksi privat](#implementasi-koneksi-privat). Ketersediaan authenticator dan kotak masuk bergantung pada integrasi yang dipilih. |
+| G4 · T30 | Input dan tampilan privat pada DM Hermes melalui adaptor kanal | [Koneksi privat](#implementasi-koneksi-privat). Bukan dukungan otomatis semua platform. |
 
 ## Status kode 0021130
 
@@ -168,6 +168,14 @@ Urutan paket terpasang menjelaskan batas bukti ini. Di `threads/7.5/automation.p
 - [x] **T23 · Langkah model opsional** (bukti komponen model lama; integrasi T21 pada CLI belum terbukti). Berikan model hanya input yang disetujui untuk langkah tersebut, dengan pemisahan job dan masa berlaku tiket. Lulus: tiket salah/kedaluwarsa tidak dipakai; outage tidak mengirim draf kosong atau memanggil model pada job kode. V21, V35.
 
 ## G4 · Kredensial privat, mandiri atau dalam tugas browser
+
+### Implementasi koneksi privat
+
+- [x] **Penyedia dan hasil situs (T26/T27/T33).** [Konfigurasi profil](../docs/prd-1.3/G4.md#konektor-privat-di-mode-independent) menghubungkan penyimpanan dan ekstensi situs tepercaya ke jalur yang ada. Hasil baru mengikuti origin, akun, proyek, kejadian dan pilihan simpan atau tampil. Tidak ada penggantian penyedia atau pembuatan ulang.
+- [x] **Kelanjutan verifikasi (T28/T31).** [Konektor](../original_engine/connectors.py) mengikat permintaan authenticator, kode email atau konfirmasi tautan ke tugas dan akun. Periksa masa berlaku dan hasil pada tab asal. Kode manual tetap melalui isian privat.
+- [x] **Kanal tambahan (T30).** [Kanal](../original_engine/channels.py) memakai konteks DM Hermes untuk isian, tampilan dan pembatalan lewat adaptor privat yang dipilih. Tanpa adaptor, nilai tidak dialihkan ke chat atau terminal.
+
+**Bukti komponen setelah `78cc402`.** 178 tes lulus di lingkungan H3, termasuk [8 kasus konektor](../tests/test_connectors.py). Data sintetis, bukan bukti sambungan penyedia, kotak masuk, ekstensi situs atau kanal eksternal nyata. Status pengujian langsung dan V35 tidak berubah.
 
 **T29/T35/T46–47 · 7882eb4.** Live Browser membuang gambar yang sudah kedaluwarsa akibat aksi baru sebelum dikirim; 47/47 uji komponen lulus. Tablet USB terhubung lewat seluler tanpa VPN. Kedua nama Quick Tunnel gagal ditemukan di tablet dan Mac meski tunnel terdaftar. Keduanya dihentikan. Belum masuk HTTPS atau Telegram; tidak ada nilai privat dikirim. V35 tetap terbuka.
 

@@ -46,6 +46,10 @@ config_schema:
     type: dict
     default: {}
     description: Optional owner DM and private HTTPS Mini App settings. Disabled unless configured.
+  private_connectors:
+    type: dict
+    default: {}
+    description: Trusted installed private adapters by alias (stores, verification), exact HTTPS origin (sites) or Hermes DM platform (channels). Names only, never values.
   live_telegram:
     type: dict
     default: {}

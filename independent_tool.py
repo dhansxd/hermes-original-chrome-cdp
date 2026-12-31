@@ -179,8 +179,9 @@ SCHEMA = {
                 'type': 'object',
                 'description': 'Public destination metadata only. An optional top-level target must match the current tab. Never put a secret value here.',
                 'properties': {
-                    'source': {'type': 'string', 'enum': ['stored'],
-                               'description': 'Use the selected stored item directly on the requested field. Omit for manual input.'},
+                    'source': {'type': 'string', 'enum': ['stored', 'totp', 'email', 'magic_link'],
+                               'description': 'Omit for manual input. For requested verification use provider, account, event and matching proof. For codes use kind=otp; for magic_link use kind=magic_link and field=pending heading.'},
+                    'event': {'type': 'string', 'description': 'Stable public ID of the requested verification, never the code or link.'},
                     'manager': {
                         'type': 'string',
                         'enum': ['google_save', 'google_update'],
@@ -545,9 +546,10 @@ def register_independent(ctx, provider, *, mode=None):
 
     provider.run_bound_job = run_bound_job
 
-    channels = Channels(lambda: ctx.get_config('private_telegram'), TelegramButtons(ctx), workspace=ctx.state.data_dir)
+    channels = Channels(lambda: ctx.get_config('private_telegram'), TelegramButtons(ctx), workspace=ctx.state.data_dir,
+                        connectors=ctx.get_config('private_connectors'))
     provider.credential_stores = channels.stores
-    provider.private_result_sources = {}
+    provider.private_result_sources = channels.sites
     provider.cancel_exchange = channels.cancel
     ctx.on_unload(channels.close)
 
@@ -639,12 +641,7 @@ def register_independent(ctx, provider, *, mode=None):
         destination = {}
         if operation == 'view':
             route = get_session_env('HERMES_SESSION_KEY', '') or session_id
-            if config:
-                channels._telegram(config)
-            elif context['platform'] != 'desktop':
-                import sys
-                if not sys.stdin or not sys.stdin.isatty():
-                    raise EngineError('interactive_terminal_required')
+            channels.presenter(context, config)
             destination['display'] = lambda reveal: channels.show_result(order, reveal, task, route, context)
         else:
             store, item = channels.stores.resolve(spec['provider'], order.kind, order.label, operation='save')
