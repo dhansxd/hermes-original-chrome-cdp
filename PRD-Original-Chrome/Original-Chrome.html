@@ -448,7 +448,7 @@ Satu plugin untuk Hermes Main: Original Chrome / Site Extensions, ID tetap <code
 <ol>
 <li><strong>Ruang lingkup.</strong> Hanya permintaan Dani dan bagian PRD yang disetujui. Instruksi terbaru Dani mengoreksi arahan lama. “Lanjut”, “silakan”, izin akses, riset, saran, daftar tugas atau hasil gagal tidak memberi izin menambah fitur, pembatasan, eksperimen, jalur pengganti atau pekerjaan lain.
 <strong>Izin kerja rutin.</strong> Untuk pekerjaan proyek yang sudah diminta, Dani tidak ingin ditanya ulang setiap kali perlu commit lokal, memasang kandidat di lingkungan uji, memakai Chrome atau fasilitas macOS yang relevan, login pada akun yang ditentukan, atau menjalankan uji terkait. Izin teknis ini bukan perintah memulai pekerjaan baru atau menjalankan transaksi dari contoh. Tetap pisahkan pengujian dari publikasi dan aktivasi harian.</li>
-<li><strong>Yang dipisah adalah Hermes, bukan Chrome.</strong> Pasang SHA kandidat ke <code>HERMES_HOME</code> sementara lewat pengelola plugin Hermes Main. Pertahankan HOME pengguna agar Chrome tetap memakai data aslinya. Verifikasi berkas yang dimuat, provider dan mode sebelum uji. Jangan mengubah plugin, konfigurasi, jadwal, gateway atau layanan harian saat pengujian. Pemeriksaan audit hanya-baca dibedakan dari aktivasi.</li>
+<li><strong>Yang dipisah adalah Hermes, bukan Chrome.</strong> Pasang SHA kandidat ke <code>HERMES_HOME</code> sementara lewat pengelola plugin Hermes Main. Pertahankan HOME pengguna agar Chrome tetap memakai data aslinya. Sebelum uji, periksa berkas yang dimuat, provider yang dipilih, serta mode eksekusinya. Jangan mengubah plugin, konfigurasi, jadwal, gateway atau layanan harian saat pengujian. Pemeriksaan audit hanya-baca dibedakan dari aktivasi.</li>
 <li><strong>Batas pengujian Chrome.</strong> Untuk uji web, gunakan Chrome yang sudah berjalan: sambungkan profil asli lewat CDP Chrome itu sendiri. Jendela tugas di proses yang sama bukan instance baru. Jangan meluncurkan Chrome, membuat profil browser, menyalin profil atau cookie, atau memakai Chrome kedua, headless, simulasi maupun endpoint pengganti. Jika proses, profil atau endpoint tidak cocok, hentikan langkah itu tanpa menjalankan Chrome. Batas metode uji ini tidak menghapus kewajiban produk untuk membuka kembali Chrome jika berhenti di tengah tugas aktif (<a class="ref" href="#R03">R03</a>).</li>
 <li><strong><a class="ref" href="#R08">R08</a> · Pertahankan alur yang sudah jadi.</strong> Lihat <a href="#dialog">Apple Passwords</a>. Jangan memperluasnya ke jendela verifikasi sistem atau menjadikannya tugas implementasi dan pengujian ulang.</li>
 <li><strong>Uji nyata.</strong> Izin terdahulu untuk login, pendaftaran dan penggunaan akun melalui password manager hanya berlaku bagi tujuan uji yang diminta, bukan pemicu pengujian pada audit ini. Jangan meminta izin itu lagi. Tetap ikuti <a class="ref" href="#T25">T25</a> dan <a class="ref" href="#V35">V35</a>, jangan mencatat rahasia. Jangan menebak akun atau sasaran. Windows dilewati, bukan lulus. Gunakan hanya 9router → Flagship untuk uji model; bila tidak tersedia, laporkan tanpa mengganti model.</li>
@@ -2384,7 +2384,7 @@ Satu plugin untuk Hermes Main: Original Chrome / Site Extensions, ID tetap <code
 <td>Tindakan sesuai akun, tujuan dan kemampuan sumber yang diminta. Jika hasil tidak terbukti, jangan mengklaim tersimpan.</td>
 </tr>
 <tr id="V43"><td><a class="ref" href="#V43">V43</a></td>
-<td>Tugas A menunggu respons saat B bekerja. Bedakan giliran aktif dari jendela yang dipertahankan sesudah balasan; keduanya menjaga CDP. Uji balasan sebelum dan sesudah TTL, pengaturan waktu tunggu dan mode OTP native tersedia/tidak.</td>
+<td>Tugas A menunggu respons saat B bekerja. Bedakan giliran aktif dari jendela yang dipertahankan sesudah balasan; keduanya menjaga CDP. Uji balasan sebelum dan sesudah TTL, pengaturan waktu tunggu, serta kondisi saat mode OTP native tersedia maupun tidak tersedia.</td>
 <td>B berjalan. A hanya lanjut otomatis dengan bukti valid. Formulir kedaluwarsa tidak dipakai lagi. Pesan biasa hanya untuk kanal dan tipe yang didukung host, terpisah dari pengujian formulir privat.</td>
 </tr>
 <tr id="V44"><td><a class="ref" href="#V44">V44</a></td>
@@ -3852,7 +3852,7 @@ Pilihan: periksa kembali · koreksi · jeda · lupakan</p>
 <tbody>
 <tr>
 <td>G0 · Acuan</td>
-<td>Gunakan dua baseline dan tambahan lokal. Di repo, <code>AGENTS.md</code>, <code>PLAN.md</code>, <code>HANDOFF.md</code>, <code>README.md</code>, <code>skills/chrome-profiles/SKILL.md</code>, <code>skills/independent/chrome-profiles.md</code> serta catatan <code>docs/prd-1.3/</code> perlu dibedakan antara arahan aktif dan arsip. Tidak diedit dalam audit ini.</td>
+<td>Gunakan dua baseline dan tambahan lokal. Di repo, <a href="../AGENTS.md">Panduan kontributor (AGENTS.md)</a>, <code>PLAN.md</code>, <code>HANDOFF.md</code>, <code>README.md</code>, <code>skills/chrome-profiles/SKILL.md</code>, <code>skills/independent/chrome-profiles.md</code> serta catatan <code>docs/prd-1.3/</code> perlu dibedakan antara arahan aktif dan arsip. Tidak diedit dalam audit ini.</td>
 </tr>
 <tr>
 <td>G1 · Mesin</td>
@@ -4297,7 +4297,7 @@ Pilihan: periksa kembali · koreksi · jeda · lupakan</p>
 <tbody>
 <tr>
 <td>U1, U2, U3, U4</td>
-<td>Registrasi dan mode, proses, kepemilikan, katalog serta interaksi. <code>tests/compare_engines.py:10–26</code> membandingkan pada lingkungan uji lama.</td>
+<td>Registrasi, mode eksekusi, proses, kepemilikan, katalog serta interaksi. <code>tests/compare_engines.py:10–26</code> membandingkan pada lingkungan uji lama.</td>
 <td>Bukti komponen bukan bukti suatu perintah Hermes memilih CLI. Simpan tes dasar; jangan menjalankan ulang metode uji lama pada profil asli.</td>
 </tr>
 <tr>
@@ -4322,7 +4322,7 @@ Pilihan: periksa kembali · koreksi · jeda · lupakan</p>
 </tr>
 <tr>
 <td>Q3, Q4, Q5</td>
-<td><code>AGENTS.md</code>, <code>PLAN.md</code>, <code>HANDOFF.md</code>, README, skill, tutorial dan <code>docs/prd-1.3/CONTRACT.md</code> mewakili fase berbeda. <code>STATUS.md</code> berisi 32 dari 45 centang lama. <code>VERIFICATION.md</code> memuat 35 lulus, 9 parsial, 2 terhalang dan 1 gagal.</td>
+<td><a href="../AGENTS.md">Panduan kontributor (AGENTS.md)</a>, <code>PLAN.md</code>, <code>HANDOFF.md</code>, README, skill, tutorial dan <code>docs/prd-1.3/CONTRACT.md</code> mewakili fase berbeda. <code>STATUS.md</code> berisi 32 dari 45 centang lama. <code>VERIFICATION.md</code> memuat 35 lulus, 9 parsial, 2 terhalang dan 1 gagal.</td>
 <td>Hanya bukti sesuai versi; pedoman lama tidak mengalahkan instruksi Dani. Perbedaan kontrak instalasi dan pengujian harus dipisahkan dari sasaran produk. Arsip repo tidak diedit.</td>
 </tr>
 </tbody>

@@ -134,7 +134,7 @@ Audit statis pada cabang `dev/prd-1.3`. Perbandingan dengan kontrak 03 §7, buka
 
 | Peta | Pemeriksaan | Kesimpulan |
 |---|---|---|
-| U1, U2, U3, U4 | Registrasi dan mode, proses, kepemilikan, katalog serta interaksi. `tests/compare_engines.py:10–26` membandingkan pada lingkungan uji lama. | Bukti komponen bukan bukti suatu perintah Hermes memilih CLI. Simpan tes dasar; jangan menjalankan ulang metode uji lama pada profil asli. |
+| U1, U2, U3, U4 | Registrasi, mode eksekusi, proses, kepemilikan, katalog serta interaksi. `tests/compare_engines.py:10–26` membandingkan pada lingkungan uji lama. | Bukti komponen bukan bukti suatu perintah Hermes memilih CLI. Simpan tes dasar; jangan menjalankan ulang metode uji lama pada profil asli. |
 | U5–U6 | Isian, kanal, privasi, popup, bukti dan pembatalan. Ada berkas yang menguji panel bersamaan dengan isian seperti `tests/main_private_stop.py` dan `tests/telegram_gestures.py`. | Jangan mencabut cakupan nonpanel. `tests/telegram_launch_boundary.py` bukan bukti WebView Telegram asli. Pertahankan kegagalan V35. |
 | U7 | `docs/prd-1.3/SELECTION-5E47A2B.csv`: 90 baris, tiga kelompok berbeda masing-masing 30, kolom writer, resolved dan url bernilai 1. `tests/probe_visible.py` menyusun permintaan pengukuran sendiri. | Hasil itu terikat pada revisi dan susunan alat lama; bukan 90 tugas web selesai, bukan bukti kandidat CLI. Pengukuran model lama hanya arsip; pilihan tetap 9router → Flagship. |
 | U8, UX | Kasus pelestarian R08 dipisahkan dari kasus panel historis. | R08 tetap beku. R14, T44–T45 dan V45–V47 ditarik, bukan lulus. Jangan membuang bukti lama atau perubahan kerja pengguna. |
