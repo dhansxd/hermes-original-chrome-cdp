@@ -5,7 +5,7 @@ import time
 from contextlib import contextmanager, suppress
 from urllib.parse import urlsplit
 
-from .harness import EngineError
+from .harness import EngineError, SelectionRejected
 from .dialog_events import dialog_events
 from .private_session import PRIVATE_WORLD, private_page, same_destination, clear_protection
 from .surfaces import with_surfaces
@@ -105,24 +105,41 @@ def public_observer(task):
             raise EngineError('open_site_first')
         if task.router.decisions.pending:
             raise EngineError('dialog_outcome_pending')
-        task.engine._check(target)
-        if relay.private_phase or relay.private_residue or relay.dialog_sessions:
-            raise EngineError('private_unavailable')
-        if target not in relay.owned_pages:
-            raise EngineError('target_lost')
-        sid = relay.wire.call('Target.attachToTarget', dict(targetId=target, flatten=True), timeout=2)['sessionId']
+        epoch = task.pause_epoch
+        sid = None
         try:
+            task.engine._check(target)
+            if relay.private_phase or relay.private_residue or relay.dialog_sessions:
+                raise EngineError('private_unavailable')
+            if target not in relay.owned_pages:
+                raise EngineError('target_lost')
+            sid = relay.wire.call('Target.attachToTarget', dict(targetId=target, flatten=True), timeout=2)['sessionId']
             # The relay tracks modal events for this attachment outside its CLI clients.
             with relay.lock:
                 relay.private_observer = sid
             relay.wire.call('Page.enable', {}, sid, timeout=2)
             yield relay, sid, target
+        except EngineError as error:
+            # A read-only wait can lose its popup before attach or while polling.
+            # Keep explicit inspection of the live opener possible, never select it here.
+            with task._state, relay.lock:
+                if (str(error) == 'target_lost' and task._phase in ('active', 'unconfirmed')
+                        and epoch == task.pause_epoch and task.engine.target == target
+                        and task.engine.relay is relay and not relay.closed and not relay.disconnected
+                        and not relay.dialog_sessions and not relay.private_phase and not relay.private_residue
+                        and not task._private_binding and not task.pending
+                        and not task.router.outstanding and not task.router.decisions.pending
+                        and task._surviving_opener(target)):
+                    task._phase = 'active'
+                    raise SelectionRejected('target_lost') from error
+            raise
         finally:
-            with suppress(Exception):
-                relay.wire.call('Target.detachFromTarget', dict(sessionId=sid), timeout=2)
-            with relay.lock:
-                relay.private_observer = None
-                relay.dialog_sessions.discard(sid)
+            if sid is not None:
+                with suppress(Exception):
+                    relay.wire.call('Target.detachFromTarget', dict(sessionId=sid), timeout=2)
+                with relay.lock:
+                    relay.private_observer = None
+                    relay.dialog_sessions.discard(sid)
 
 
 def wait_for(task, spec, *, announce=None, interval=0.35):
@@ -133,6 +150,10 @@ def wait_for(task, spec, *, announce=None, interval=0.35):
         epoch = task.pause_epoch
         try:
             result = observe_attached(task, relay, sid, spec, announce=announce, interval=interval, wake=wake)
+            # A public tab can disappear between the last poll and the final ownership check.
+            if (not held and result['status'] == 'unconfirmed' and task.engine.target == target
+                    and target not in relay.owned_pages):
+                raise EngineError('target_lost')
         except EngineError as error:
             # Losing a public read is not an uncertain write. Release the observer
             # before recovering the page; the requested site proof still failed.
@@ -159,7 +180,8 @@ def observe_attached(task, relay, sid, spec, *, announce=None, interval=0.35, re
     with task._state:
         if task.phase != 'active' and not (task.phase == 'unconfirmed' and task._private_binding):
             raise EngineError('task_cancelled')
-        if not same_destination(task, task.engine.target, spec):
+        target = task.engine.target
+        if not same_destination(task, target, spec):
             raise EngineError('private_destination_changed')
         deadline = task.clock() + spec.get('seconds', MAX_WAIT)
         task.observation_end = deadline
@@ -204,12 +226,12 @@ def observe_attached(task, relay, sid, spec, *, announce=None, interval=0.35, re
                         break
                 if state in ('verified', 'site_rejected'):
                     sample = (state, doc, epoch)
-                    if (
-                        doc
-                        and last == sample
-                        and not task.popup()
-                        and not task.engine.surface.check(task.engine.target)
-                    ):
+                    if not doc or last != sample:
+                        last = sample
+                    elif task.popup() or task.engine.surface.check(target):
+                        # A late interruption invalidates both samples, even on the same document.
+                        last = None
+                    else:
                         relay.check_device()
                         with task._state, relay.lock:
                             if relay.closed or relay.disconnected:
@@ -223,8 +245,6 @@ def observe_attached(task, relay, sid, spec, *, announce=None, interval=0.35, re
                                 status = state
                                 break
                         last = None
-                    else:
-                        last = sample
                 else:
                     last = None
                     if not notified and announce:
@@ -252,9 +272,10 @@ def observe_attached(task, relay, sid, spec, *, announce=None, interval=0.35, re
                     or relay.disconnected
                     or relay.closed
                     or task.engine.relay is not relay
-                    or relay.owned_pages - (task._tabs or {task.engine.target})
-                    or not same_destination(task, task.engine.target, spec)
-                    or (task._private_binding and task.engine.target not in relay.owned_pages)
+                    or task.engine.target != target
+                    or target not in relay.owned_pages
+                    or relay.owned_pages - (task._tabs or {target})
+                    or not same_destination(task, target, spec)
                     or task.clock() >= deadline
                 ):
                     status = 'unconfirmed'

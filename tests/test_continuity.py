@@ -345,6 +345,104 @@ class Controls(unittest.TestCase):
         self.assertTrue(out['success'])
         self.assertEqual(out['submits'], 0)
 
+    def test_late_dialog_or_popup_requires_two_fresh_checks_without_resubmission(self):
+        for cause in ('dialog', 'popup'):
+            with self.subTest(cause=cause):
+                with (
+                    patch('original_engine.continuity.page_status', return_value=('verified', 'same')) as check,
+                    patch.object(self.task, 'popup', side_effect=[cause == 'popup', False]),
+                    patch.object(self.task.engine.surface, 'check',
+                                 side_effect=['native_dialog_pending', None] if cause == 'dialog' else [None]),
+                ):
+                    out = wait_for(self.task, dict(origin='https://example.com', expect='Ready'), interval=0)
+                self.assertEqual(check.call_count, 4)
+                self.assertTrue(out['success'])
+                self.assertEqual(out['submits'], 0)
+                self.assertEqual(self.task.phase, 'active')
+                self.assertIsNone(self.relay.private_observer)
+
+    def test_late_native_dialog_cannot_release_private_hold_on_one_fresh_sample(self):
+        from original_engine.continuity import observe_attached
+
+        proof = self.protect()
+        samples = [('verified', 'doc')] * 3 + [('account_mismatch', 'doc')]
+        with (
+            patch('original_engine.continuity.page_status', side_effect=samples),
+            patch.object(self.task.engine.surface, 'check', side_effect=['native_dialog_pending', None]),
+        ):
+            out = observe_attached(self.task, self.relay, 'sid', proof, interval=0)
+        self.assertEqual(out['site_result'], 'account_mismatch')
+        self.assertTrue(self.relay.private_residue)
+        self.assertIsNotNone(self.task._private_binding)
+
+    def check_target_changed(self, change):
+        self.task._tabs.add('peer')
+        self.relay.owned_pages.add('peer')
+        self.task._navigation['tab'] = 'https://example.com/'
+        self.relay.manual_window = False
+        with (
+            patch('original_engine.continuity.page_status', return_value=('verified', 'doc')),
+            patch.object(self.task.engine.surface, 'check', side_effect=change),
+        ):
+            out = wait_for(self.task, dict(origin='https://example.com', expect='Ready'), interval=0)
+        self.assertFalse(out['success'])
+        self.assertEqual(out['site_result'], 'unconfirmed')
+        self.assertEqual(out['submits'], 0)
+        return out
+
+    def test_public_wait_loses_tab_at_final_check(self):
+        out = self.check_target_changed(self.relay.owned_pages.remove)
+        self.assertEqual(out.get('interrupted_target'), 'tab')
+        self.assertEqual(self.task.phase, 'active')
+
+    def test_public_wait_cannot_confirm_a_different_task_tab(self):
+        out = self.check_target_changed(lambda _: setattr(self.task.engine, 'target', 'peer'))
+        self.assertNotIn('interrupted_target', out)
+        self.assertEqual(self.task.phase, 'unconfirmed')
+
+    def check_popup_wait(self, *, before=False, pending=False):
+        self.task.engine.target = 'popup'
+        self.task.engine.proc = Mock()
+        self.task._popup_chain = ['popup', 'tab']
+        self.relay.manual_window = False
+        self.relay.private_observer = None
+        self.relay.owned_pages.add('popup')
+        pages = self.relay._inventory.return_value
+        pages.append(dict(type='page', targetId='popup', openerId='tab'))
+        if pending:
+            self.task.router.outstanding = Mock()
+
+        def close(_):
+            pages.pop()
+            self.relay.owned_pages.remove('popup')
+
+        if before:
+            close(0)
+        with (
+            patch('original_engine.continuity.time.sleep', side_effect=close),
+            self.assertRaisesRegex(EngineError, '^target_lost$'),
+        ):
+            wait_for(self.task, dict(origin='https://example.com', expect='Ready'))
+        self.assertEqual(self.task.engine.target, 'popup')
+        self.assertIsNone(self.relay.private_observer)
+        if pending:
+            self.assertEqual(self.task.phase, 'unconfirmed')
+            return
+        self.assertEqual(self.task.phase, 'active')
+        with patch.object(self.task.engine, 'inspect', return_value=dict(target='tab', state={})):
+            result = self.task.perform('inspect', target='tab')
+        self.assertEqual(self.task.engine.target, 'tab')
+        self.assertNotIn('site_result', result)
+
+    def test_popup_closed_before_public_wait_leaves_opener_inspectable(self):
+        self.check_popup_wait(before=True)
+
+    def test_popup_closed_during_public_wait_leaves_opener_inspectable(self):
+        self.check_popup_wait()
+
+    def test_popup_lost_during_wait_never_clears_pending_effect(self):
+        self.check_popup_wait(pending=True)
+
     def lost_during_wait(self, error, proof=None):
         self.task._navigation['tab'] = 'https://example.com/'
         self.relay.clients = set()
