@@ -31,7 +31,7 @@ class Live(unittest.IsolatedAsyncioTestCase):
         for tab in ('a', 'b'):
             relay = SimpleNamespace(wire=None, window_key=tab, private_phase=False,
                                     private_residue=False, dialog_sessions=set(), live_casts={})
-            tasks[tab] = SimpleNamespace(engine=SimpleNamespace(relay=relay, target=tab),
+            tasks[tab] = SimpleNamespace(phase='active', engine=SimpleNamespace(relay=relay, target=tab),
                                          _private_binding=None, pending=None, _view_epoch=0), (tab,)
         orders, pages = [], []
 
@@ -59,9 +59,14 @@ class Live(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(orders[0], orders[1])
 
     async def test_gallery_withdraws_a_released_window_before_sending_its_last_picture(self):
+        for change in ('release', 'stop'):
+            with self.subTest(change=change):
+                await self.check_withdrawal(change)
+
+    async def check_withdrawal(self, change):
         relay = SimpleNamespace(wire=None, window_key='w', private_phase=False,
                                 private_residue=False, dialog_sessions=set())
-        task = SimpleNamespace(engine=SimpleNamespace(relay=relay, target='a'),
+        task = SimpleNamespace(phase='active', engine=SimpleNamespace(relay=relay, target='a'),
                                _private_binding=None, pending=None, _view_epoch=0)
         channel = SimpleNamespace(readyState='open', bufferedAmount=0)
         gallery = Gallery(None, channel)
@@ -76,7 +81,10 @@ class Live(unittest.IsolatedAsyncioTestCase):
 
         def sample(cast, *, selected):
             cast.frame = ('frame', ('https://example.org', None, None, None, ['']), 0)
-            relay.window_key = None  # Released after capture; the CDP socket is still the same.
+            if change == 'release':
+                relay.window_key = None
+            else:
+                task.phase = 'stopped'  # Stop precedes release of the Chrome window.
             return 'live', 'old'
 
         channel.send = send
@@ -102,7 +110,7 @@ class Live(unittest.IsolatedAsyncioTestCase):
     async def test_gallery_return_drops_a_capture_started_before_the_viewer_was_hidden(self):
         relay = SimpleNamespace(wire=None, window_key='w', private_phase=False,
                                 private_residue=False, dialog_sessions=set())
-        task = SimpleNamespace(engine=SimpleNamespace(relay=relay, target='tab'),
+        task = SimpleNamespace(phase='active', engine=SimpleNamespace(relay=relay, target='tab'),
                                _private_binding=None, pending=None, _view_epoch=0)
         sent = []
         channel = SimpleNamespace(readyState='open', bufferedAmount=0)
@@ -137,7 +145,7 @@ class Live(unittest.IsolatedAsyncioTestCase):
     async def test_reconnected_task_replaces_capture_without_replaying_old_frame(self):
         relay = SimpleNamespace(wire=object(), window_key='w', private_phase=False,
                                 private_residue=False, dialog_sessions=set())
-        task = SimpleNamespace(engine=SimpleNamespace(relay=relay, target='a'),
+        task = SimpleNamespace(phase='active', engine=SimpleNamespace(relay=relay, target='a'),
                                _private_binding=None, pending=None, _view_epoch=0)
         captures, images = [], []
         channel = SimpleNamespace(readyState='open', bufferedAmount=0)
@@ -165,7 +173,7 @@ class Live(unittest.IsolatedAsyncioTestCase):
     async def test_new_agent_action_between_sampling_and_sending_retires_image(self):
         relay = SimpleNamespace(wire=None, window_key='w', private_phase=False,
                                 private_residue=False, dialog_sessions=set())
-        task = SimpleNamespace(engine=SimpleNamespace(relay=relay, target='a'),
+        task = SimpleNamespace(phase='active', engine=SimpleNamespace(relay=relay, target='a'),
                                _private_binding=None, pending=None, _view_epoch=0)
         channel = SimpleNamespace(readyState='open', bufferedAmount=0)
         images, pages = [], []
@@ -194,7 +202,7 @@ class Live(unittest.IsolatedAsyncioTestCase):
     async def test_delayed_image_does_not_outlive_its_selection(self):
         relay = SimpleNamespace(wire=None, window_key='w', private_phase=False,
                                 private_residue=False, dialog_sessions=set())
-        task = SimpleNamespace(engine=SimpleNamespace(relay=relay, target='a'),
+        task = SimpleNamespace(phase='active', engine=SimpleNamespace(relay=relay, target='a'),
                                _private_binding=None, pending=None, _view_epoch=0)
         sent = []
         channel = SimpleNamespace(readyState='open', bufferedAmount=0)

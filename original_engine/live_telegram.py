@@ -154,9 +154,9 @@ class Gallery:
                     status, image = await asyncio.to_thread(cast.sample, selected=selected)
                     if not self.visible or view != self.view:
                         break
-                    # Releasing a window need not disconnect Chrome. Retire the old tile
-                    # before its last image can reach the viewer under another owner's lease.
-                    if ids.get(cast.lease) != key or cast.lease != task.engine.relay.window_key:
+                    # Stop can precede release of the window and its CDP connection.
+                    if (task.phase == 'stopped' or ids.get(cast.lease) != key
+                            or cast.lease != task.engine.relay.window_key):
                         del self.windows[key]
                         if self.selected and self.selected[0] == key:
                             self.selected = None
