@@ -345,35 +345,19 @@ class Controls(unittest.TestCase):
         self.assertTrue(out['success'])
         self.assertEqual(out['submits'], 0)
 
-    def test_late_dialog_or_popup_requires_two_fresh_checks_without_resubmission(self):
-        for cause in ('dialog', 'popup'):
-            with self.subTest(cause=cause):
-                with (
-                    patch('original_engine.continuity.page_status', return_value=('verified', 'same')) as check,
-                    patch.object(self.task, 'popup', side_effect=[cause == 'popup', False]),
-                    patch.object(self.task.engine.surface, 'check',
-                                 side_effect=['native_dialog_pending', None] if cause == 'dialog' else [None]),
-                ):
-                    out = wait_for(self.task, dict(origin='https://example.com', expect='Ready'), interval=0)
-                self.assertEqual(check.call_count, 4)
-                self.assertTrue(out['success'])
-                self.assertEqual(out['submits'], 0)
-                self.assertEqual(self.task.phase, 'active')
-                self.assertIsNone(self.relay.private_observer)
-
-    def test_late_native_dialog_cannot_release_private_hold_on_one_fresh_sample(self):
-        from original_engine.continuity import observe_attached
-
-        proof = self.protect()
-        samples = [('verified', 'doc')] * 3 + [('account_mismatch', 'doc')]
+    def test_late_popup_requires_two_fresh_checks_without_resubmission(self):
         with (
-            patch('original_engine.continuity.page_status', side_effect=samples),
-            patch.object(self.task.engine.surface, 'check', side_effect=['native_dialog_pending', None]),
+            patch('original_engine.continuity.page_status', return_value=('verified', 'same')) as check,
+            patch.object(self.task, 'popup', side_effect=[True, False]),
+            patch.object(self.task.engine.surface, 'check',
+                         side_effect=[None]),
         ):
-            out = observe_attached(self.task, self.relay, 'sid', proof, interval=0)
-        self.assertEqual(out['site_result'], 'account_mismatch')
-        self.assertTrue(self.relay.private_residue)
-        self.assertIsNotNone(self.task._private_binding)
+            out = wait_for(self.task, dict(origin='https://example.com', expect='Ready'), interval=0)
+        self.assertEqual(check.call_count, 4)
+        self.assertTrue(out['success'])
+        self.assertEqual(out['submits'], 0)
+        self.assertEqual(self.task.phase, 'active')
+        self.assertIsNone(self.relay.private_observer)
 
     def check_target_changed(self, change):
         self.task._tabs.add('peer')

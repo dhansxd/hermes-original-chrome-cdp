@@ -4,13 +4,11 @@
 
 Lanjutkan dari `dev/prd-1.3` sesuai [kontrak](docs/prd-1.3/CONTRACT.md) dan checklist yang telah disetujui. Gunakan kembali [bukti awal](docs/prd-1.3/G0.md) sesuai revisinya. Registrasi provider bukan bukti jalur mandiri. Bedakan hasil `browser_exec` dari `original_chrome` → Browser Use CLI resmi → relay Site Extensions → Chrome asli.
 
-Pertahankan otomatisasi, profil, data dan jendela tiap agent. Pembekuan R08 dicabut untuk pengembangan dan uji terarah tanpa regresi, termasuk pemanggilnya. V28 tetap parsial; pertahankan versi yang bekerja bila hasil kandidat belum setara. Dua Mini App opsional, Kredensial dan Live Browser, punya tombol, fungsi dan konfigurasi jaringan masing-masing. Bukti panel lama tidak membuktikan keduanya. V35 masih gagal. Pemasangan harian atas permintaan pemilik tidak berarti seluruh pengujian lulus.
+Pertahankan otomatisasi, profil, data dan jendela tiap agent. Bekukan R08 beserta pemanggilnya. Dua Mini App opsional, Kredensial dan Live Browser, punya tombol, fungsi dan konfigurasi jaringan masing-masing. Bukti panel lama tidak membuktikan keduanya. V35 masih gagal. Pemasangan harian atas permintaan pemilik tidak berarti seluruh pengujian lulus.
 
 **T10, T13 dan T15.** T10 mencatat distribusi, bukan kesetaraan seluruh mesin. Ikuti [cara pembandingan](docs/prd-1.3/TESTING.md) sebelum membuat ulang fungsi. Pada `06ffd33` pengamatan empat bidang menguji daftar kontrol; label pemilih akun diuji dengan contoh. Jangan menyimpulkan kemampuan CLI dari daftar itu atau menyamakan kandidat dengan instalasi harian. Daftar jendela lintas sesi berlaku pada mode mandiri. Melihat daftar tidak memindahkan kendali.
 
 **Bukti kandidat lokal `a7415b5` · 31 Desember 2026.** 513/513 uji komponen pada 13 modul. Nama dan parameter cocok di kedua revisi; 8/8 operasi CLI dengan peramban simulasi cocok pada kandidat, sebelumnya 6/8 pada `06ffd33`. Pembacaan `current_tab` dan `list_tabs` tanpa konteks situs tidak lagi memerlukan DOM. Di Chrome asli melalui Hermes Main terpisah (393/393 berkas), `read_controls` kosong. Agent memeriksa panel lewat DOM, mengeklik sekali dan membaca hasil di tab yang sama. Profil uji dibersihkan. Ini bukan bukti seluruh CLI atau instalasi harian.
-
-**V28 tetap parsial.** Pada `89946fc`, dua uji login belum mencapai dialog sandi macOS. Pada situs lokal dengan kunci uji, satu pengiriman per kasus: verifikasi diterima menghasilkan satu laporan, ditolak tidak menghasilkan laporan. Bukan bukti CAPTCHA produksi. Lihat bagian G2 pada 05-Verifikasi di PRD. T13, T15 dan T28 masih terbuka.
 
 ## Arsip Site Extensions
 

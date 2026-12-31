@@ -228,10 +228,9 @@ def observe_attached(task, relay, sid, spec, *, announce=None, interval=0.35, re
                     sample = (state, doc, epoch)
                     if not doc or last != sample:
                         last = sample
-                    elif task.popup() or task.engine.surface.check(target):
-                        # A late interruption invalidates both samples, even on the same document.
+                    elif task.popup():
                         last = None
-                    else:
+                    elif not task.engine.surface.check(task.engine.target):
                         relay.check_device()
                         with task._state, relay.lock:
                             if relay.closed or relay.disconnected:
@@ -245,6 +244,8 @@ def observe_attached(task, relay, sid, spec, *, announce=None, interval=0.35, re
                                 status = state
                                 break
                         last = None
+                    else:
+                        last = sample
                 else:
                     last = None
                     if not notified and announce:
