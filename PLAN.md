@@ -12,9 +12,9 @@ Remote use is the primary scenario. A chat request should lead to a verified res
 
 For requested project work, do not repeatedly ask about routine local commits, candidate installation in the isolated test environment, relevant macOS and Chrome use, or sign-in and testing on designated accounts. Do not infer a new task, purchase or release from an example.
 
-Continue on `dev/prd-1.3` from the existing Site Extensions work. Follow the [mode contract](docs/prd-1.3/CONTRACT.md) and the approved checklist, one stage at a time. Retain matching evidence with its revision. Do not treat a plan, example, prior result or skipped test as acceptance.
+Continue on `dev/prd-1.3` from the existing Site Extensions work. Follow the [PRD](PRD-Original-Chrome/PRD.md), [mode contract](docs/prd-1.3/CONTRACT.md) and [approved checklist](PRD-Original-Chrome/04-Backlog.md), one stage at a time. Retain matching evidence with its revision. Do not treat a plan, example, prior result or skipped test as acceptance.
 
-At every stage, preserve Site Extensions behavior and approved local improvements, including capabilities not individually listed here. Changing the executor does not authorize a narrower feature, a new manual step or any other regression. R08 remains frozen.
+At every stage, preserve Site Extensions behavior and approved local improvements, including capabilities not individually listed here. Changing the executor does not authorize a narrower feature, a new manual step or any other regression. Preserve the existing [Apple Passwords passkey flow](PRD-Original-Chrome/07-Apple-Passwords.md). Separate system prompts and CAPTCHA are not development tasks.
 
 | Stage | Required outcome |
 |---|---|

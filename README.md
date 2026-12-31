@@ -2,6 +2,8 @@
 
 Use your existing signed-in Chrome profile with Hermes Main. This development branch keeps the Site Extensions provider `original-chrome-default`. See the [PRD 1.3.1 contract](docs/prd-1.3/CONTRACT.md) for requirements and [candidate evidence](docs/prd-1.3/VERIFICATION.md) for what has actually been tested.
 
+[PRD](PRD-Original-Chrome/PRD.md) · [Checklist](PRD-Original-Chrome/04-Backlog.md) · [Verification](PRD-Original-Chrome/05-Verifikasi.md) · [Evidence matrix](PRD-Original-Chrome/14-Matriks-Audit.csv) · [HTML overview](PRD-Original-Chrome/Original-Chrome.html)
+
 ## Which tool controls the page?
 
 | `execution_mode` | Page actions | Guide |
@@ -346,93 +348,14 @@ still use the native Hermes browser. An unlinked window or an ambiguous
 choice needs the user. The plugin does not store credentials or return full
 account identifiers. After a selection, verify sign-in in the same tab.
 
-When macOS attaches a secure verification sheet to the current passkey
-confirmation, `auth_prompt` with the original `target` reports
-`state=user_action_required`, `kind=device_verification` and `scope=tab`.
-Recheck that target in the same turn. Resolve the dialog yourself: use the
-matching stored Keychain service name when available, otherwise the Mac
-password the user entered through the Kredensial Mini App. After verification
-clears, check the page and continue the task.
-
-During sign-in, `auth_prompt` also checks for a separate macOS verification dialog.
-A tab result can include a separate `chrome_prompt` with
-`kind=device_verification` and `scope=chrome`, even on `no_prompt` or
-`choice_pressed`. The tab result still describes that tab. Another window
-may have triggered the system dialog. A blocked tab inspection can still
-return `user_action_required` with the same kind and scope.
-
-To inspect only the system dialog in a live local task session, call
-`{"action":"auth_prompt","session":"work"}` using your session name. This
-reads the current macOS UI without contacting Chrome or changing focus.
-It reports `visible` or `no_prompt` at Chrome scope. This check cannot see
-the sheet inside a tab's passkey confirmation. An unavailable check
-returns an error. The plugin looks for a supported English or Indonesian
-request naming Google Chrome together with a secure field in the same system
-dialog. Ordinary browsing runs no such checks.
-
-If a native prompt may appear late, inspect with `wait_for_prompt=true`.
-This watches for its arrival for up to five seconds. Include the original
-`target` for a tab prompt. Omit it and the manager for a separate system
-dialog. This option cannot be combined with actions, verification inputs
-or another wait. A dialog without a secure field is not a matching
-verification prompt.
-
-For recognized English or Indonesian wording, `request=password_autofill`
-means Chrome is asking to fill a password. Match it to the current task.
-The same field can appear inside `chrome_prompt` or on a blocked inspection.
-A missing `request` gives no information about the purpose.
-For `request=password_display`, SecurityAgent is asking to reveal a saved
-password. The agent resolves this dialog itself with the Mac password: use the
-stored Keychain service name when one is given, or the Mac password the user
-entered through the Kredensial Mini App when no stored one exists. It does not
-leave the task waiting for the user. Any remaining `user_action_required` is
-an observation, not the end of the turn.
-This dialog also counts when checking for multiple Chrome requests.
-
-Use `wait_for_verification=true` in the same turn only while verification
-is in progress and no other step is available. For a separate system dialog use
-`{"action":"auth_prompt","session":"work","wait_for_verification":true}`.
-For a passkey sheet include the original `target` and any requested manager.
-The plugin checks the requested scope every half second with a 10-second
-polling budget. A change in request or verification method returns immediately
-for reassessment. It uses the previous inspection time to decide whether
-another check can finish. If the budget expires mid-read, the result is
-unknown. Recheck the original page while still owned without repeating
-the prior action. Reassess after each wait. A focus or selection request runs once. After dismissal, verify
-the account on the original page.
-
-Verification actions accept a user-supplied Keychain service name
-(`verification_keychain`) or a value supplied for this task
-(`verification_secret`). Use the stored Keychain service first; when no stored
-secret exists, take the Mac password the user typed into the Kredensial Mini
-App. Omit `account`, `choice`, `focus` and `wait_for_verification` for that
-action. A request with a `target` stays
-on that tab. If the tab starts empty, the plugin watches the original
-document for up to five seconds. A newly observed verification sheet
-returns `user_action_required` without applying the earlier credential.
-`no_prompt` refers only to the requested scope.
+The [macOS requirement](PRD-Original-Chrome/07-Apple-Passwords.md) concerns only the Mac password sheet inside an Apple Passwords passkey confirmation on the initiating tab. The existing flow confirms it once and checks the resulting sign-in and account on that tab. A closed sheet alone is not evidence of success.
 
 After a press, `verification_submitted` means the prompt closed.
 `verification_pending` means closure could not be confirmed. In either
 case check the original page before doing anything else. A separate
 ambiguous system observation cannot undo or replace a tab selection.
 
-For a nested passkey sheet, Chrome must own the dialog and confirmation
-button. A requested manager must match a single displayed source, including
-on a recheck. A missing, conflicting or different source returns
-`provider_unavailable` before any credential lookup. The secure field may
-belong to Chrome or to Apple's signed AuthenticationServices helper.
-The plugin checks both controls before looking up the password. Before
-writing and again before pressing, it rechecks their owners and the
-account, site and source shown on the passkey sheet. A change cancels
-the pending action. It never redirects the password to the focused application.
-
-The system dialog identifies Chrome without identifying the requesting tab.
-Inspection remains available when multiple sessions share this provider.
-The provider declines a system action while another session owns a window
-or the system inspection is ambiguous or incomplete. This check cannot
-identify manual windows or tasks in another Hermes process. A separate
-`chrome_prompt` alone never authorizes a tab action.
+The native implementation also contains a separate, Chrome-wide system path. This is not the passkey sheet or a requirement of R08. Its presence does not establish which tab made a request. A private Mini App handoff to that native path is not established by the historical passkey result.
 
 If the user asks to keep the window, pass the same `session` and `target` to
 `keep_window`. Only an owned page can be retained as the target, even while

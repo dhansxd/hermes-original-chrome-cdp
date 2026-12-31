@@ -1,6 +1,6 @@
 # Uji pengembangan terisolasi
 
-**Aturan uji nyata terbaru:** ikuti [kontrak](CONTRACT.md). Hanya agen Hermes Main asli yang bertindak di situs. Pasang SHA kandidat lewat pengelola plugin Hermes Main di `HERMES_HOME` uji terpisah; pertahankan `HOME` pengguna, Chrome asli yang sudah berjalan, profil yang sudah login dan endpoint CDP aslinya. Skrip hanya untuk prasyarat, pengamatan dan pemulihan. Instruksi lama yang meluncurkan Chrome, membuat profil browser, memakai simulasi atau menjalankan aksi langsung melalui dispatcher adalah arsip, bukan prosedur penerimaan. Jangan mengubah atau menguji ulang kedua jalur R08. Windows dilewati. Gunakan penanda sesuai T25/V35 sebelum data privat nyata.
+**Aturan uji nyata terbaru:** ikuti [kontrak](CONTRACT.md). Hanya agen Hermes Main asli yang bertindak di situs. Pasang SHA kandidat lewat pengelola plugin Hermes Main di `HERMES_HOME` uji terpisah; pertahankan `HOME` pengguna, Chrome asli yang sudah berjalan, profil yang sudah login dan endpoint CDP aslinya. Skrip hanya untuk prasyarat, pengamatan dan pemulihan. Instruksi lama yang meluncurkan Chrome, membuat profil browser, memakai simulasi atau menjalankan aksi langsung melalui dispatcher adalah arsip, bukan prosedur penerimaan. Jangan mengubah atau menguji ulang [alur Apple Passwords](../../PRD-Original-Chrome/07-Apple-Passwords.md). Windows dilewati. Gunakan penanda sesuai T25/V35 sebelum data privat nyata.
 
 **Kebijakan aktif pengujian model:** gunakan hanya **Flagship**, provider **9router** sesuai konfigurasi Hermes pemilik, dari profil Hermes uji. Jika gagal akses, hentikan pengujian model dan laporkan; tanpa penggantian. Seluruh instruksi MLX, Qwen, jalur model lokal dan --offline di dokumen ini adalah arsip protokol lama, bukan langkah yang dijalankan lagi. Lihat [catatan Flagship](#flagship) sesuai revisinya. Kontrol transport yang tidak memakai model tetap terpisah.
 
@@ -8,7 +8,7 @@
 
 ## Arsip prosedur per revisi
 
-Perintah berikut merekam metode lama, bukan daftar langkah yang harus dijalankan. Untuk penerimaan, ikuti metode A1–A2 di matriks 05 PRD-Original-Chrome. Bukti panel Telegram lama bukan bukti Mini App Kredensial atau Live Browser.
+Perintah berikut merekam metode lama, bukan daftar langkah yang harus dijalankan. Untuk penerimaan, ikuti metode A1–A2 di [matriks 05](../../PRD-Original-Chrome/05-Verifikasi.md). Bukti panel Telegram lama bukan bukti Mini App Kredensial atau Live Browser.
 
 Jalankan dari root salinan pengembangan. Alat di bawah ini hanya untuk pengujian, bukan instruksi mengganti instalasi harian. Pin [G5](G5.md), kedua arsip [G0](G0.md), mesin [G2](G2.md). Host uji macOS arm64, Chrome di /Applications, Python 3.14, uv. Semua perintah berikut dipakai dalam shell Bash dengan direktori uji privat. Buat lingkungan baru; jangan arahkan HOME, Chrome atau HERMES_HOME ke instalasi aktif.
 

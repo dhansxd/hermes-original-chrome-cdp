@@ -1,5 +1,7 @@
 # Original Chrome 1.3.1 · berkas peninjauan G5
 
+**Catatan versi.** [Status implementasi pada `0021130`](../../PRD-Original-Chrome/04-Backlog.md#status-kode-0021130) dan [kriteria aktif](../../PRD-Original-Chrome/05-Verifikasi.md) berada di repo ini. Laporan di bawah berlaku untuk revisi masing-masing. Publikasi cabang bukan pengujian ulang atau pemasangan ke Hermes harian.
+
 ## 6378203 · G5 belum lulus
 
 Kandidat lokal MIT `6378203185f81508a67c940ff1a51a65897b4400`, pohon `0799a78cbf05a9bc27651978ddcdf311016b0283`. Perubahan sejak e950145 hanya di Live Browser dan uji terkait.

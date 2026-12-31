@@ -1,6 +1,6 @@
 # PRD 1.3.1 · Bukti kandidat sebelum penambahan Live Browser
 
-Tabel ini merekam 44 skenario yang berlaku pada revisi yang diuji, ditambah baris yang ditarik. Untuk kriteria aktif gunakan [kontrak](CONTRACT.md) dan matriks 05 di PRD-Original-Chrome. V29–V35 mencakup pertukaran privat. V48–V50 untuk Live Browser belum diuji; hasil panel lama tidak berlaku untuk ketiganya.
+Tabel ini merekam 44 skenario yang berlaku pada revisi yang diuji, ditambah baris yang ditarik. Untuk kriteria aktif gunakan [kontrak](CONTRACT.md) dan [matriks 05](../../PRD-Original-Chrome/05-Verifikasi.md). V29–V35 mencakup pertukaran privat. V48–V50 untuk Live Browser belum diuji; hasil panel lama tidak berlaku untuk ketiganya.
 
 LULUS = bukti pada ruang lingkup skenario di bawah. PARSIAL = ada pengujian tetapi ada kriteria yang belum dibuktikan. TERHALANG = lingkungan atau otorisasi terpisah tidak tersedia. GAGAL = terdapat hasil negatif yang belum dipulihkan. Hanya LULUS yang dapat dihitung untuk rilis. Bukti tereduksi; tidak menyimpan log pengguna.
 

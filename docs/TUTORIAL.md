@@ -126,11 +126,7 @@ A new session or gateway restart clears the temporary details.
 
 ### Check a Mac prompt
 
-For a separate macOS dialog that may appear after a Chrome action, call
-`chrome_profiles` with `{"action":"auth_prompt","session":"work","wait_for_prompt":true}`
-using the original session name. Include `target` only for a tab-specific check.
-This waits up to five seconds for arrival. Use `wait_for_verification=true`
-separately during an ongoing check. After dismissal, inspect the original page in the same session.
+The [Apple Passwords flow](../PRD-Original-Chrome/07-Apple-Passwords.md) uses the passkey confirmation in the initiating tab. When the nested sheet asks for the Mac password, the existing flow confirms it and resumes on that tab. Check the signed-in account on the site. A separate system prompt is not that sheet.
 
 ## Use another Chrome profile
 

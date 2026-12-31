@@ -112,9 +112,9 @@ if __name__ == '__main__':
     args = parser.parse_args()
     if (args.prd or args.results) and args.archive:
         parser.error('select only one checklist source')
-    sibling = DOCS.parents[2] / 'PRD-Original-Chrome'
-    if args.prd or (not args.archive and sibling.is_dir()):
-        summary = read_active(args.prd or sibling, args.results)
+    active_prd = DOCS.parents[1] / 'PRD-Original-Chrome'
+    if args.prd or (not args.archive and active_prd.is_dir()):
+        summary = read_active(args.prd or active_prd, args.results)
     else:
         if args.results:
             parser.error('--results needs the active PRD')
