@@ -31,7 +31,7 @@ The results of `read_controls` are hints, not a complete list. An empty list doe
 
 For Browser Use CLI use `act` with `intent.cli`. Supply either `helper` with its `args`/`kwargs` or `code` containing one or more Python steps with preloaded helpers. Use `print` for script results. No invented action name, label or expected heading is needed. `executed` means the CLI ran, not that the site accepted a change. Check the result before continuing. Keep the same task tab unless switching deliberately; switching does not require activating the tab.
 
-Typing ordinary text with the CLI does not require a catalog or package. For an intended external effect (saving a draft, submitting or transferring), use the matching `effect`, public `account`, `object`, original `event` ID and observable `expect` even with a CLI helper or code. After a lost receipt, supply the same intent to reconcile; do not repeat the write by another route or invent a new event.
+Direct public CLI calls (helper or code) still work with a `draft`, `submit` or `transfer` label alone. Do not invent metadata. To track an external effect across retries, supply the public `account`, `object`, original `event` ID and observable `expect` together. If the receipt is lost, reconcile the same tracked intent. Never repeat an uncertain write.
 
 For the Chrome application's own UI on Mac, use the same task and `act` with
 `intent={"surface":"chrome","action":"read_controls"}`. For items under a menu, include its title as

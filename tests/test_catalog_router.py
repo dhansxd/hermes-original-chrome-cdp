@@ -816,14 +816,35 @@ class Cases(unittest.TestCase):
             with self.assertRaisesRegex(EngineError, 'invalid_intent'):
                 Intent.parse(bad)
 
-    def test_cli_external_effects_do_not_bypass_the_shared_scope(self):
+    def test_public_cli_effect_labels_work_without_event_metadata(self):
+        for kind in ('draft', 'submit', 'transfer'):
+            for cli in (dict(helper='type_text', args=['text']), dict(code='print(page_info())')):
+                for expect in ('', 'Saved'):
+                    with self.subTest(effect=kind, cli=next(iter(cli)), expect=expect):
+                        engine = Mock(target='tab')
+                        router = Router(Identity(self.home, 'chat', 'cli', 'local', 'Default'), engine)
+                        page = dict(status='page', page=self.page)
+                        engine.ui.side_effect = [page, page, dict(status='verified')]
+                        engine.upstream.return_value = dict(status='dispatched')
+                        args = dict(effect=kind, cli=cli)
+                        if expect:
+                            args['expect'] = expect
+                        result = router.run(Intent.parse(args))
+                        self.assertEqual(result['route'], 'browser_use')
+                        self.assertEqual(result['status'], 'verified' if expect else 'dispatched')
+                        engine.upstream.assert_called_once()
+                        self.assertEqual(engine.upstream.call_args.args, (self.page, cli))
+                        self.assertIsNone(router.outstanding)
+
+    def test_cli_tracked_effects_reject_partial_scope(self):
         from original_engine.harness import EngineError
 
         for kind in ('draft', 'submit', 'transfer'):
             for cli in (dict(helper='type_text', args=['example']), dict(code='print(page_info())')):
                 args = dict(cli=cli, effect=kind, expect='Saved', account='editor', object='report', event='one')
                 with self.subTest(effect=kind, cli=next(iter(cli))):
-                    for missing in (('account', 'object', 'event'), ('event',), ('account',), ('object',)):
+                    for missing in (('account', 'object'), ('account', 'event'), ('object', 'event'),
+                                    ('event',), ('account',), ('object',)):
                         with self.assertRaisesRegex(EngineError, 'missing_effect_scope'):
                             Intent.parse({k: v for k, v in args.items() if k not in missing})
                     self.assertEqual(Intent.parse(args).cli, cli)

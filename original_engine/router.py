@@ -139,7 +139,7 @@ class Intent:
             or (item.effect == 'read' and item.expect not in ('ready', 'verified'))
         ):
             raise EngineError('invalid_intent')
-        if item.effect in ('draft', 'submit', 'transfer') and not all(
+        if item.effect in ('draft', 'submit', 'transfer') and not (cli and public and not item.event) and not all(
             v.strip() for v in (item.account, item.object, item.event)
         ):
             raise EngineError('missing_effect_scope')
@@ -952,7 +952,7 @@ class Router:
             spec['effect'] = intent.effect
             if intent.expect_role:
                 spec['expect_role'] = intent.expect_role
-        external = intent.effect in ('draft', 'submit', 'transfer')
+        external = intent.effect in ('draft', 'submit', 'transfer') and bool(intent.event)
 
         def valid():
             return active() and self.engine.target == target and self._packages(page) == packages
