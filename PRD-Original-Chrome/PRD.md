@@ -12,7 +12,7 @@ Satu plugin untuk Hermes Main: Original Chrome / Site Extensions, ID tetap `orig
 1. **G2 — Aplikasi Chrome.** Di jendela tugas yang sama, gunakan Peekaboo untuk menemukan dan menekan kontrol aplikasi, mengisi bidang yang dapat disunting dan menggulir area yang tersedia. Kenali ulang kontrol saat tampilan berubah, bukan lewat koordinat tersimpan. Untuk isi halaman tetap gunakan Browser Use CLI utuh.
 2. **G3 — Ekstensi dinamis.** Dahulukan otomasi dan kontrol yang cocok bila tujuan dapat dikenali. Pertahankan CLI langsung untuk langkah yang belum tercakup. Periksa hasil sebelum mengulang tindakan. Kelola versi dan pertukaran ekstensi beserta otomasinya.
 3. **G4 — Pertukaran privat.** Lengkapi sambungan penyedia dan hasil situs, kelanjutan verifikasi serta akses dua arah di kanal Hermes. Pertahankan dua Mini App terpisah dan opsional.
-4. **G5 — Integrasi akhir.** Catat hasil yang benar-benar tersedia. Publikasi Git tidak mengubah instalasi harian.
+4. **G5 — Integrasi akhir.** Catat hasil yang benar-benar tersedia. Publikasi Git tidak mengubah instalasi harian. [Hasil kandidat 663a13c dan batas bukti](../docs/prd-1.3/RELEASE.md#kandidat-663a13c--1-januari-2027).
 
 **Keadaan kode pada `0021130`.** Ini revisi kode yang ditelaah, bukan nomor versi instalasi. [Status per tugas](04-Backlog.md#status-kode-0021130) membedakan perilaku yang tersedia dari bukti yang belum ada. Salinan plugin di disk Hermes harian saat audit adalah `b445451` (Site Extensions). Catatan `c6d76df` di bawah adalah riwayat instalasi sebelumnya.
 

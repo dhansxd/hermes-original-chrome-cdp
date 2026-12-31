@@ -1,5 +1,38 @@
 # Original Chrome 1.3.1 · berkas peninjauan G5
 
+## Kandidat 663a13c · 1 Januari 2027
+
+**Keputusan G5: laporan selesai, kelayakan penuh belum terbukti.** Hermes Main memasang kandidat, menyelesaikan satu tugas nyata dan kembali ke versi lab sebelumnya. V38 dan V39 parsial. Tidak ada aktivasi atau observasi G6. Hasil ini bukan syarat tambahan untuk publikasi atau pemasangan yang diminta terpisah.
+
+**Artefak.** MIT, ID `original-chrome-default`, manifest 0.22.0, [commit 663a13c17cdd8f331064268b5583c03ba8e26a0d](https://github.com/dhansxd/hermes-original-chrome-cdp/tree/663a13c17cdd8f331064268b5583c03ba8e26a0d), pohon `dd977080d91bddb5c834f18350c663af710337a7`. Kode produk sama dengan `412d628`. Pada pin itu Plugin Guard H3 memblokir pemasangan karena sembilan temuan kritis pada redaksi Indonesia dan rujukan dokumen HTML. Setelah memperjelas teks dan tautan: **safe**, nol kritis, 68 sedang, 52 rendah. Pemindai dan kebijakan host tidak diubah. Kelima arsip ZIP PRD tetap di repo. Pemeriksaan pola pada berkas terpasang hanya menemukan contoh, aturan domain dan data uji pada enam berkas teks; bukan bukti V35.
+
+| Lingkup | Bukti dan batas |
+|---|---|
+| V01 · B-Git `b445451`, B-Local `f923cc99` | Berkas acuan cocok 124/124 dan 128/128. Delta Git berturut-turut: +293, 26 berubah, 0 dihapus; +291, 26 berubah, 2 dihapus sebelumnya di `0021130`. Tidak ada penghapusan pada G5. |
+| T36 · H1 `08a4f6f0`, H2 `5c38149c`, H3 `d790f951`, H4 `4f198968` | 125/125 tes komponen per pin dari berkas kandidat yang dipasang di H3: manifest, UI Chrome, katalog, konektor, pemeriksa rilis dan inventaris. Bukan empat instalasi atau 500 skenario berbeda. Hanya H3 diuji di Chrome. Siklus pembaruan mesin dan host terdahulu tetap [per revisi](G2.md), bukan bukti baru V36. |
+| R01–R04 · H3 | Pengelola resmi, Git lokal pada SHA di atas, 417/417 berkas cocok (9.195.959 byte). Validasi direktori lulus. Mode `independent`, Browser Use CLI 1.0.12 siap. Validator mencatat perbedaan deklarasi alat dan hook saat registrasi serta impor internal di peluncur monitor. Giliran nyata memakai `original_chrome`. Host melaporkan ffmpeg, node, npm, pnpm dan ripgrep tidak tersedia atau kedaluwarsa. |
+| R05–R07, R09–R11, R13, R15 | Bukti komponen [G2–G4](../../PRD-Original-Chrome/04-Backlog.md#selisih-implementasi) bukan kesetaraan di seluruh situs. Konektor diuji dengan data sintetis. V35 masih punya temuan penanda per revisi lama; belum ada bukti baru penutupan. Akses seluler tanpa VPN sebelumnya terhalang DNS. Tidak menguji ulang data privat, perangkat, jalur yang dikecualikan atau Windows. |
+| R12 · T37 | [Migrasi](../../scripts/check_migration.py) pada data latihan: 10/10 interupsi pulih (dua baseline × lima tahap), dua peluncur, satu jeda, efek belum pasti dipertahankan, tanpa aksi ganda. [Pemulihan paket](../../scripts/check_restore.py) 2/2: kedua versi tetap tersedia, versi awal aktif kembali. Bukan uji jadwal produksi. |
+
+### T38–T39 · satu tugas publik di Chrome asli
+
+H3 CLI, 9router → Flagship, profil Default. Chrome sudah berjalan tanpa jendela. Instruksi baca biasa tanpa nama alat: judul, kalimat pertama dan teks tautan utama di example.org. Hasil benar, dua panggilan `original_chrome` berhasil, pembacaan lewat DOM dengan status `verified`. Nol jendela sebelum dan sesudah. Tidak ada operasi klik, tangkapan layar atau aksesibilitas untuk membaca halaman.
+
+| Revisi | Durasi buka / baca (detik) | Panggilan API | Token masuk / keluar / baca cache | Byte hasil empat alat |
+|---|---:|---:|---:|---:|
+| `663a13c` · satu giliran, 34,30 detik proses CLI | 7,296 / 0,136 | 5 | 37.842 / 227 / 2.827 | 18.318 |
+| [`77a15b7`](#77a15b7--g5-belum-lulus) · pengamatan lama, tanpa permintaan teks tautan | 5,683 / 0,122 | 5 | 28.152 / 193 / 12.401 | 18.803 |
+
+Durasi alat dihitung dari jarak pesan permintaan dan hasil H3. Kedua langkah pada sampel baru lebih lambat. Instruksi berbeda dan hanya satu putaran per revisi: tidak ada dasar menyimpulkan percepatan atau regresi umum, median, p95 atau perbandingan dingin/hangat. Tugas ini tidak membuktikan seluruh corpus V38, lima paket, lima tab, alur dari ponsel atau seluruh interaksi V39.
+
+### T40 · pemakaian dan pemulihan
+
+Ikuti [panduan penggunaan](../../README.md) serta [konfigurasi konektor](G4.md#konektor-privat-di-mode-independent). Untuk memeriksa profil uji: `hermes plugins validate <direktori-plugin>`, lalu `hermes original-chrome-engine status`. Gunakan satu penulis. Setelah tugas selesai, pasang kembali SHA awal dari sumber Git yang sama melalui pengelola Hermes tanpa mengembalikan ledger lama. [Prosedur pemulihan](#pemakaian-dan-pemulihan).
+
+H3 kembali ke `2591725ac9798d4838f08c16c078ce8524e36726`. Hash konfigurasi dan metadata instalasi sama dengan sebelum uji. Inventaris tetap dua paket aktif, tiga versi, nol binding, peluncur dan referensi jadwal, tanpa ledger efek. Profil harian tidak diubah.
+
+[Hasil kandidat](G5-663a13c.csv) untuk `python3 -B scripts/release_gate.py --results docs/prd-1.3/G5-663a13c.csv`. Kode keluar 2 menyatakan masih ada kesenjangan. `UNASSESSED` berarti tidak dinilai pada pin ini, bukan lulus atau pembatalan bukti lama. V40 parsial karena observasi G6 terpisah.
+
 **Catatan versi.** [Status implementasi pada `0021130`](../../PRD-Original-Chrome/04-Backlog.md#status-kode-0021130) dan [kriteria aktif](../../PRD-Original-Chrome/05-Verifikasi.md) berada di repo ini. Laporan di bawah berlaku untuk revisi masing-masing. Publikasi cabang bukan pengujian ulang atau pemasangan ke Hermes harian.
 
 ## 6378203 · G5 belum lulus

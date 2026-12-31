@@ -2,7 +2,7 @@
 
 [PRD](PRD.md) · [Kontrak](03-Kontrak.md) · [Matriks pengujian](05-Verifikasi.md)
 
-**Rencana, bukan perintah implementasi.** Riwayat 32 centang dipertahankan di [peta 08](08-Audit-Pemetaan.md). Kotak yang dibuka kembali menandai kontrak yang berubah atau bukti yang belum mencakup jalur baru, bukan perintah menulis ulang. Centang yang tetap berarti hasil bagian tersebut tersedia, bukan kelulusan seluruh integrasi. Gerbang dan bukti aktual terpisah di [verifikasi](05-Verifikasi.md). [Audit kode 09](09-Audit-Kode.md) menunjukkan lokasi dan dampak; [indeks 10](10-Indeks-Kode.csv) merinci blok dan simbol. Per 31 Desember 2026: **45 tugas aktif, 19 dicentang menurut lingkupnya, 26 terbuka** termasuk T41 (pemasangan sudah dilakukan, keputusan G6 terpisah). T44–T45 ditarik. Bukti komponen tidak membuktikan integrasi atau jalur harian. Ini bukan persentase penyelesaian plugin.
+**Rencana, bukan perintah implementasi.** Riwayat 32 centang dipertahankan di [peta 08](08-Audit-Pemetaan.md). Kotak yang dibuka kembali menandai kontrak yang berubah atau bukti yang belum mencakup jalur baru, bukan perintah menulis ulang. Centang yang tetap berarti hasil bagian tersebut tersedia, bukan kelulusan seluruh integrasi. Gerbang dan bukti aktual terpisah di [verifikasi](05-Verifikasi.md). [Audit kode 09](09-Audit-Kode.md) menunjukkan lokasi dan dampak; [indeks 10](10-Indeks-Kode.csv) merinci blok dan simbol. Setelah laporan G5 untuk `663a13c`: **45 tugas aktif, 20 dicentang menurut lingkupnya, 25 terbuka** termasuk T41 (keputusan G6 terpisah). T44–T45 ditarik. Bukti komponen tidak membuktikan integrasi atau jalur harian. Ini bukan persentase penyelesaian plugin.
 
 ## Selisih implementasi
 
@@ -234,6 +234,10 @@ Urutan paket terpasang menjelaskan batas bukti ini. Di `threads/7.5/automation.p
 
 ## G5 dan G6 · Kelayakan rilis, pemulihan, pemasangan
 
+**[T36–T40 · kandidat 663a13c](../docs/prd-1.3/RELEASE.md#kandidat-663a13c--1-januari-2027).** Pemasangan H3 berhasil sesudah koreksi dokumentasi. 417/417 berkas cocok, 125/125 tes per pin H1–H4, 10/10 latihan interupsi dan 2/2 pemulihan paket berhasil. H3 membaca halaman publik melalui DOM di Chrome asli, lalu instalasi uji kembali ke `2591725`. T38 dan T39 tetap parsial. T40 mencatat keputusan, bukan kelulusan seluruh kandidat. G6 belum dimulai.
+
+**Bukti historis per revisi**
+
 **[T40 · 6378203](../docs/prd-1.3/RELEASE.md).** H3 terpasang 392/392 dan dipulihkan. T30: masukan tersembunyi SDK H3 tersedia untuk perintah CLI, bukan pada alat di percakapan aktif. T25/V35 dan DNS publik masih menghalangi verifikasi. G5 belum lulus.
 
 **T38–40 · e950145.** H3 terpasang dan dipulihkan, tiga sesi IANA berhasil (median 26,12 detik). Satu tugas bukan keseluruhan V38. Rincian per sesi dan per revisi di `docs/prd-1.3/RELEASE.md`. G5 belum lulus; tidak ada aktivasi harian.
@@ -250,7 +254,7 @@ Urutan paket terpasang menjelaskan batas bukti ini. Di `threads/7.5/automation.p
 - [x] **T37 · Latihan migrasi dan rollback** (T36; data). Latih pemulihan setelah kegagalan di tengah perubahan versi dan selama status belum pasti. Lulus: inventaris sesuai, tidak ada data operasi yang hilang, jadwal dan efek tidak ganda. V37. Pada fc719d0, 10/10 interupsi di data latihan kedua baseline pulih dengan inventaris, status jeda dan efek sesuai; pemulihan versi paket 2/2. Bukan uji penjadwal harian.
 - [ ] **T38 · Ukur manfaat dan regresi** (T36; QA). Ukur waktu siap, operasi DOM, biaya model, jumlah tab/jendela dan kualitas pilihan. Lulus: target V38 terpenuhi tanpa kemunduran per langkah dan per kondisi hangat/dingin. Jangan merata-ratakan regresi dengan keuntungan langkah lain. V38.
 - [ ] **T39 · Uji nyata terbatas** (T35–T38, T42–T43, T46–T47; QA). Uji plugin terpasang di Hermes Main terpisah pada Chrome asli Dani, akun dan proyek yang diminta, perintah dari ponsel, pertukaran kredensial mandiri dan saat login, Live Browser lintas jaringan, situs baru dan paket contoh. Bagian Windows tetap tercatat belum diuji. Lulus: bukti setiap kemampuan yang diklaim, bukan sekadar fixture atau script. V39, V48–V50. Ukur kemampuan interaksi umum sesuai rincian V39, termasuk observasi visual dan aksesibilitas. Nilai R08 secara terpisah sesuai V28.
-- [ ] **T40 · Berkas rilis dan keputusan G5** (T39; maintainer). Catat pin, lisensi, matriks dukungan, selisih fitur, petunjuk penggunaan, cara memulihkan dan masalah terbuka. Catat bukti P0/P1 sesuai revisinya dan jangan sertakan data rahasia di artefak. Bedakan laporan kelayakan dari observasi pascaaktivasi G6. Kesenjangan tidak dicentang lulus. V40.
+- [x] **T40 · Berkas rilis dan keputusan G5** (T39; maintainer). Catat pin, lisensi, matriks dukungan, selisih fitur, petunjuk penggunaan, cara memulihkan dan masalah terbuka. Catat bukti P0/P1 sesuai revisinya dan jangan sertakan data rahasia di artefak. Bedakan laporan kelayakan dari observasi pascaaktivasi G6. Kesenjangan tidak dicentang lulus. V40.
 - [ ] **T41 · Aktivasi harian dan keputusan G6** (T40; pemilik instalasi). Riwayat instalasi di bawah tidak menunjukkan versi yang sedang dipakai. Saat audit 1 Januari 2027 ditemukan `b445451` di folder plugin harian. Tidak ada pemasangan, pemantauan atau rollback dalam sinkronisasi Git ini. V37, V40.
 
   - Riwayat 31 Desember 2026 — GitHub `dev/prd-1.3` dan instalasi saat itu: `c6d76dffc704d8ecd11b3649e028c0fbaa96ab7f`, sebelumnya `f923cc991db50f2e4d7890484430a7b9b88158b1`. Browser Use CLI 1.0.12 dan Peekaboo 4.11.1 siap. Hanya `execution_mode` berubah ke `independent`. Gateway memuat ulang plugin tanpa restart, alat `original_chrome` terdaftar untuk sesi baru. Inventaris tetap 5 paket aktif, 26 versi, 1 binding dijeda, 1 peluncur, 1 referensi jadwal dan 2 efek tercatat.
