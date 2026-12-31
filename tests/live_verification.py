@@ -74,10 +74,10 @@ assert not js("document.querySelector('#normal').checked")
 """)
         plugin = sys.modules[type(self.provider).__module__]
         auth = sys.modules[plugin.auth_prompt.__module__]
-        biometric = {'request': 'password_autofill', 'touch_only': True}
+        biometric = {'request': 'password_autofill'}
         with patch.object(auth, '_chrome_dialog', side_effect=[False, biometric, biometric, False]):
             result = self.task.call('chrome_profiles', action='auth_prompt', wait_for_prompt=True)
-            self.assertEqual((result['scope'], result['state'], result['method']), ('chrome', 'visible', 'touch_id'))
+            self.assertEqual((result['scope'], result['state']), ('chrome', 'visible'))
             cleared = self.task.call('chrome_profiles', action='auth_prompt', wait_for_verification=True)
             self.assertEqual(cleared['state'], 'no_prompt')
         self.assertEqual(self.task.run(document), original)

@@ -1407,7 +1407,7 @@ class PromptTests(unittest.TestCase):
         self.assertEqual([entry[0] for entry in self.ui.typed], [self.secure])
         self.assertEqual(self.confirm.presses, 1)
 
-    def test_password_display_stays_visible_without_applying_a_login_secret(self):
+    def test_password_display_is_resolved_with_the_mac_password(self):
         for text in ('Google Chrome sedang mencoba menampilkan sandi',
                      'Google Chrome mencoba menampilkan kata sandi.',
                      'Google Chrome is trying to show passwords.',
@@ -1415,13 +1415,17 @@ class PromptTests(unittest.TestCase):
                      'Google Chrome ingin menampilkan sandi.'):
             with self.subTest(text=text), patch('native_auth._VERIFICATION_WAIT', 0), \
                     patch('native_auth._keychain_secret', return_value=USER) as read:
-                self.system_dialog().children[0].attrs['AXValue'] = text
+                dialog = self.system_dialog()
+                dialog.children[0].attrs['AXValue'] = text
+                typed = len(self.ui.typed)
+                presses = self.confirm.presses
                 self.assertEqual(self.prompt(target=None)['state'], 'visible')
                 result = self.prompt(target=None, keychain='test-service')
                 self.assertEqual(result, dict(success=True, scope='chrome',
-                                 kind='device_verification', state='user_action_required', request='password_display'))
-                read.assert_not_called()
-                self.assertEqual((self.ui.typed, self.confirm.presses), ([], 0))
+                                 kind='device_verification', state='verification_submitted', request='password_display'))
+                read.assert_called_once_with('test-service')
+                self.assertEqual(len(self.ui.typed), typed + 1)
+                self.assertEqual(self.confirm.presses, presses + 1)
 
     def test_password_display_replacing_verification_before_input_is_left_alone(self):
         label = self.system_dialog().children[0]
@@ -1718,37 +1722,6 @@ class PromptTests(unittest.TestCase):
         self.assertEqual((self.ui.typed, self.confirm.presses, self.button.presses, self.activations),
                          ([], 0, 0, []))
 
-    def test_touch_id_only_is_visible_and_never_accepts_input(self):
-        system = self.system_dialog()
-        system.children[1] = Node('AXStaticText', title='Gunakan Touch ID untuk melanjutkan.')
-        with patch('native_auth._keychain_secret') as read:
-            result = self.prompt(target=None)
-            self.assertEqual((result.get('state'), result.get('method')), ('visible', 'touch_id'))
-            self.assertEqual(self.prompt()['chrome_prompt']['method'], 'touch_id')
-            self.assertEqual(self.prompt(target=None, keychain='test-service')['state'], 'user_action_required')
-            read.assert_not_called()
-        system.children[0].attrs['AXValue'] = 'Another App wants to use Google Chrome.'
-        self.assertEqual(self.prompt(target=None)['state'], 'no_prompt')
-        self.assertEqual((self.ui.typed, self.confirm.presses), ([], 0))
-
-    def test_touch_id_in_a_passkey_sheet_stays_on_its_tab_until_the_method_changes(self):
-        self.passkey_sheet(f'Sign in to "example.org" with your passkey for "{USER}"?', 'Sign In', 'Continue')
-        biometric = Node('AXSheet', Node('AXStaticText', title='Use Touch ID to continue.'))
-        self.dialog.children.append(biometric)
-        with patch('native_auth._keychain_secret') as read:
-            result = self.prompt(keychain='test-service')
-            self.assertEqual(result, dict(success=True, scope='tab', state='user_action_required',
-                                          kind='device_verification', method='touch_id'))
-            read.assert_not_called()
-        self.assertEqual(self.prompt(target=None)['state'], 'no_prompt')
-        with patch('native_auth.time.sleep', side_effect=lambda _: biometric.children.append(
-                Node('AXSecureTextField'))) as sleep:
-            result = self.prompt(wait_for_verification=True)
-            sleep.assert_called_once()
-        self.assertEqual(result['kind'], 'device_verification')
-        self.assertNotIn('method', result)
-        self.assertEqual((self.ui.typed, self.button.presses, self.activations), ([], 0, []))
-
     def test_wait_stops_if_the_system_request_changes_in_place(self):
         label = self.system_dialog().children[0]
         label.attrs['AXValue'] = 'Google Chrome is trying to autofill passwords.'
@@ -1759,18 +1732,22 @@ class PromptTests(unittest.TestCase):
         self.assertEqual(result['request'], 'password_display')
         self.assertEqual((self.ui.typed, self.confirm.presses), ([], 0))
 
-    def test_extended_password_display_labels_never_enter_a_login_secret(self):
-        system = self.system_dialog()
+    def test_extended_password_display_labels_are_resolved_with_the_mac_password(self):
         for label in ('Google Chrome wants to show your saved password.',
                       '“Google Chrome” is trying to reveal a password.',
                       'Google Chrome ingin melihat kata sandi tersimpan.'):
-            system.children[0].attrs['AXValue'] = label
-            with self.subTest(label=label), patch('native_auth._keychain_secret') as read:
+            with self.subTest(label=label), patch('native_auth._VERIFICATION_WAIT', 0), \
+                    patch('native_auth._keychain_secret', return_value=USER) as read:
+                dialog = self.system_dialog()
+                dialog.children[0].attrs['AXValue'] = label
+                typed = len(self.ui.typed)
+                presses = self.confirm.presses
                 result = self.prompt(target=None, keychain='test-service')
                 self.assertEqual(result.get('request'), 'password_display')
-                self.assertEqual(result['state'], 'user_action_required')
-                read.assert_not_called()
-        self.assertEqual((self.ui.typed, self.confirm.presses), ([], 0))
+                self.assertEqual(result['state'], 'verification_submitted')
+                read.assert_called_once_with('test-service')
+                self.assertEqual(len(self.ui.typed), typed + 1)
+                self.assertEqual(self.confirm.presses, presses + 1)
 
     def test_wait_for_chrome_verification_rechecks_without_contacting_chrome(self):
         system = self.system_prompt()

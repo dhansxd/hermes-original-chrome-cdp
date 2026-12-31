@@ -63,7 +63,7 @@ For a matching `chrome_recipes` entry, pass `surface=chrome`, its `recipe` ID an
 - For a sign-in sheet use `chrome_profiles` with `action=auth_prompt`, the same session and target. For a Chrome-wide macOS prompt use the same session without a target. Never infer ownership from foreground focus. Use `wait_for_prompt=true` for a late prompt (inspection only), not as an action.
 - Honor the requested password manager on each tab-specific check. Reinspect the displayed passkey row before acting. Match the site, manager, credential type and requested account, then use the current choice once.
 - After `choice_pressed`, a lingering selection list or a transient Accessibility read error is not a confirmation. Recheck the same tab without pressing again. For `step=confirm`, match the same `account_ref` and use the confirmation's fresh choice, not the selection's. A passkey confirmation, a vault unlock and an actual fill are different outcomes.
-- Keep the existing provider's verification rules. For a pending device check, `wait_for_verification=true` observes that scope. Reassess a changed method, a second sheet or a timeout instead of replaying the previous action. Neither `verification_submitted` nor `no_prompt` proves login.
+- Keep the existing provider's verification rules. For a pending device check, `wait_for_verification=true` observes that scope. The agent completes the macOS dialog itself with the stored Keychain service name, or with the Mac password the user entered through the Kredensial Mini App when no stored secret exists. Reassess a changed request, a second sheet or a timeout instead of replaying the previous action. Neither `verification_submitted` nor `no_prompt` proves login.
 
 ## CAPTCHA and continuation
 

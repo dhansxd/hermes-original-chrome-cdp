@@ -148,9 +148,8 @@ in native `browser_exec` on the original task tab. The agent solves interactive
 challenges itself in the same turn, including the challenge frame and response
 field, and resumes from the site's observed state. Never hand the puzzle to the user.
 Keep the existing retention and cleanup rules. For late native prompts use
-`auth_prompt` with `wait_for_prompt=true` for passive inspection. A Touch ID
-instruction without a secure field requires the user on the Mac. Reassess
-the next prompt when the request or method changes.
+`auth_prompt` with `wait_for_prompt=true` for passive inspection. Reassess
+the next prompt when the request changes.
 
 For a passkey confirmation following account selection, compare the
 `account_ref` on the same tab and host with the selection result. Masked
@@ -176,18 +175,24 @@ native browser input. Existing manager autofill, saved logins, TOTP,
 interactive code prompts, passkeys and Chrome-triggered macOS verification
 remain in scope. Registration with an available manager can still proceed.
 
-### Current macOS limitation
+### macOS dialog
 
 On 21 December 2026 Dani confirmed that the separate SecurityAgent
 dialog is part of the implementation. The earlier pause applied to a
 live test. Keep simulated verification, live inspection and actual
-submission to that dialog as separate results.
+submission to that dialog as separate results. The agent resolves this
+dialog itself with the Mac password from a stored Keychain service, or
+with the Mac password the user entered through the Kredensial Mini App
+when no stored secret exists. It never waits for the user to act in the
+dialog. This machine is a Mac Mini: no Touch ID, password only.
 
 A recognized Chrome autofill request reports `request=password_autofill`.
-A request to reveal saved passwords reports `request=password_display`
-and does not receive a login credential. Both signals can accompany a
-tab result or a blocked Chrome inspection. Neither identifies the tab.
-The plugin rechecks the request type and controls before each action.
+A request to reveal saved passwords reports `request=password_display`.
+The agent resolves both with the Mac password from the stored Keychain
+service or the Kredensial Mini App, never by waiting for the user. Both
+signals can accompany a tab result or a blocked Chrome inspection. Neither
+identifies the tab. The plugin rechecks the request type and controls
+before each action.
 
 The macOS scope is limited to verification triggered by Google Chrome
 for the requested task. Other applications and unrelated system prompts
@@ -208,7 +213,7 @@ two-task simulation both tasks received the same Chrome-wide signal. That
 test did not evaluate timing.
 
 Each `auth_prompt` call checks the current macOS UI for a SecurityAgent
-dialog with a secure field or Touch ID instruction and supported English or Indonesian text naming
+dialog with a secure field and supported English or Indonesian text naming
 Chrome as the requester. A responsive tab keeps its own result, with a
 separate `chrome_prompt` when visible. After a timeout or Chrome Accessibility
 error `-25204`, a matching dialog still yields `user_action_required`.
@@ -228,18 +233,20 @@ manager must match a single source on that confirmation. A verification
 action on an empty tab watches the original document for up to five seconds.
 A late sheet is reported without applying credentials from the earlier call.
 
-Treat `user_action_required` as an observation. Check the request and
-available steps in the same task before asking for help. A past Keychain
-reference alone does not authorize its use. An inspection returns
+Treat `user_action_required` as an observation. The agent resolves the macOS
+dialog itself with the stored Keychain service name, or with the Mac password
+the user entered through the Kredensial Mini App when no stored one exists.
+Check the request and available steps in the same task. An inspection returns
 immediately by default. In the same turn, use
 `wait_for_verification=true` only while verification is in progress and
 no other step is available. Reassess after each wait of up to 10 seconds.
 If the final inspection times out, recheck the original page while still
 owned. Do not assume dismissal or replay the action.
-A separate `chrome_prompt` on a tab result never triggers waiting. Leave
-password-display requests alone and continue on the sign-in form when
-usable. After a verification press, check the original page first and
-verify the account without repeating the press.
+A separate `chrome_prompt` on a tab result never triggers waiting.
+`password_display` requests are resolved by the agent with the Mac password
+from the Keychain or the Kredensial Mini App, not left to the user. After a
+verification press, check the original page first and verify the account
+without repeating the press.
 
 ### One-request login with the Hermes agent on 2026-12-15
 

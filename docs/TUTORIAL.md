@@ -154,9 +154,8 @@ account state to verify the outcome.
 For a separate macOS dialog that may appear after a Chrome action, call
 `chrome_profiles` with `{"action":"auth_prompt","session":"work","wait_for_prompt":true}`
 using the original session name. Include `target` only for a tab-specific check.
-This waits up to five seconds for arrival. For `method=touch_id`, let the user
-verify on the Mac. Use `wait_for_verification=true` separately during an
-ongoing check. After dismissal, inspect the original page in the same session.
+This waits up to five seconds for arrival. Use `wait_for_verification=true`
+separately during an ongoing check. After dismissal, inspect the original page in the same session.
 
 ## Use another Chrome profile
 

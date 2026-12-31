@@ -219,15 +219,11 @@ def _secure_field(ax, node, role):
         role == 'AXTextField' and ax.text(node, 'AXSubrole') == 'AXSecureTextField')
 
 
-_TOUCH_ID = re.compile(r'\bTouch ID\b', re.IGNORECASE)
-
-
 def _inspect(ax, dialog, account, host, password_manager, target, choice):
     # Read native labels only. Never read input values or walk a website.
     headings, sign_in = [], []
     confirmations, proceed = [], []
     verification_parents = set()
-    touch_parents = set()
     sources = {}
     password_rows = {}
     credential_types = {}
@@ -267,8 +263,6 @@ def _inspect(ax, dialog, account, host, password_manager, target, choice):
                 marker = text in ('passkey from', 'kunci sandi dari')
                 short = text in ('passwords', 'kata sandi')
                 sheet_labels.setdefault(sheets[-1], []).append('from' if marker else 'apple' if short else None)
-            if len(sheets) >= 2 and _TOUCH_ID.search(label):
-                touch_parents.add(sheets[-2])
             message = _passkey_message(label)
             if message:
                 confirmations.append((*message.groups(), sheets[-1] if sheets else None))
@@ -411,13 +405,12 @@ def _inspect(ax, dialog, account, host, password_manager, target, choice):
             if (parts.count('from') == parts.count('apple') == 1
                     and parts.index('apple') == parts.index('from') + 1):
                 sources[None] = {'apple_passwords'}
-        if sign_in_matches and (sheet in verification_parents or sheet in touch_parents):
+        if sign_in_matches and sheet in verification_parents:
             labels = sources.get(None, ())
             if password_manager is not None and (len(labels) != 1 or not matches_manager(next(iter(labels)))):
                 return 'passkey', 'provider_unavailable', [], None
             # The sheet and its controls may survive an account or relying party change.
-            method = 'touch_id' if sheet not in verification_parents else None
-            return 'device_verification', 'confirm', [], (site, user, frozenset(labels), method)
+            return 'device_verification', 'confirm', [], (site, user, frozenset(labels), None)
         valid = sign_in_matches and len(proceed) == 1 and not (protected or choices or named or sign_in)
         return matched('passkey', 'confirm', proceed if valid else [], user, site)
     if re.search(r'\b(passkeys?|kunci sandi)\b', title):
@@ -479,7 +472,7 @@ def _chrome_dialog(ax, *, observe_only=False):
             if not process.exe().startswith('/System/Library/'):
                 continue
             for window in ax.roots(process.pid):
-                chrome = secure = touch_id = False
+                chrome = secure = False
                 request = None
                 for node in ax.nodes(window):
                     role = ax.text(node, 'AXRole')
@@ -487,7 +480,6 @@ def _chrome_dialog(ax, *, observe_only=False):
                         label = ax.text(node, 'AXTitle') or ax.text(node, 'AXValue')
                         # Match the requesting app, not an item named in another app's request.
                         label = ' '.join(label.split())
-                        touch_id = touch_id or bool(_TOUCH_ID.search(label))
                         if request == 'password_display':
                             continue
                         if re.match(_PASSWORD_DISPLAY, label):
@@ -499,9 +491,8 @@ def _chrome_dialog(ax, *, observe_only=False):
                     elif not secure and _secure_field(ax, node, role):
                         secure = True
                 # Inspection and actions must count the same windows before choosing one.
-                if (chrome or request) and (secure or touch_id):
-                    matches.append({'window': window, 'pid': process.pid, 'request': request,
-                                    'touch_only': not secure})
+                if (chrome or request) and secure:
+                    matches.append({'window': window, 'pid': process.pid, 'request': request})
         except (psutil.Error, OSError, ConsentError):
             unreadable = True
     if len(matches) > 1:
@@ -516,8 +507,6 @@ def _chrome_dialog(ax, *, observe_only=False):
 
 def _chrome_prompt_info(dialog):
     info = {'kind': 'device_verification', 'scope': 'chrome'}
-    if dialog.get('touch_only'):
-        info['method'] = 'touch_id'
     if dialog['request']:
         info['request'] = dialog['request']
     return info
@@ -643,7 +632,7 @@ def auth_prompt(session, target, owns_target, account, password_manager=None, ch
             break
         if result.get('kind') != 'device_verification' or result.get('scope') != scope:
             break
-        # Let the caller reassess a different request or a fallback from Touch ID.
+        # Let the caller reassess a different request.
         current = result.get('request'), result.get('method')
         if previous is not None and current != previous:
             break
@@ -708,8 +697,6 @@ def _auth_prompt_once(session, target, owns_target, account, password_manager, c
         info = _chrome_prompt_info(dialog)
         if read_secret is None:
             return {'success': True, 'state': 'visible', **info}
-        if dialog['request'] == 'password_display' or dialog.get('touch_only'):
-            return {'success': True, 'state': 'user_action_required', **info}
 
         def still():
             return chrome_verification() is not False
@@ -843,8 +830,6 @@ def _auth_prompt_once(session, target, owns_target, account, password_manager, c
         window, dialog, kind, step, options, verification = match
         if kind == 'device_verification':
             state = 'user_action_required'
-            if verification[-1] == 'touch_id':
-                return tab_result(kind=kind, state=state, scope='tab', method='touch_id')
             if read_secret is not None:
                 def still():
                     # The tab keeps its own verdict: only its own sheet decides.

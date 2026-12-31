@@ -75,14 +75,15 @@ class SignInSkill(unittest.TestCase):
                     self.assertRegex(text, r'no_prompt[^.]*edit[^.]*fill_input')
                 for topic in ('SecurityAgent', 'request=password_display', 'request=password_autofill', 'user_action_required', 'verification_pending',
                               'verification_submitted', 'wait_for_verification', 'scope=tab', 'scope=chrome',
-                              'captcha_status', 'wait_for_prompt', 'method=touch_id'):
+                              'captcha_status', 'wait_for_prompt'):
                     with self.subTest(source=source, topic=topic):
                         self.assertIn(topic, text)
                 with self.subTest(source=source, topic='keep working after a verification observation'):
-                    self.assertRegex(text, r'user_action_required[^.]*before asking for help')
-                    self.assertRegex(text, r'(?i)history[^.]*authorization')
+                    self.assertRegex(text, r'user_action_required[^.]*resolve the macOS dialog yourself')
+                    self.assertRegex(text, r'Kredensial Mini App')
                     self.assertRegex(text, r'(?i)wait expires[^.]*original page')
                     self.assertIn('verification_keychain', text)
+                    self.assertIn('verification_secret', text)
                 with self.subTest(source=source, topic='window retention'):
                     self.assertRegex(text, r'keep_window only (?:when|if) the user (?:asks|requests)')
                     self.assertNotIn('or the task needs one to stay available', text)
