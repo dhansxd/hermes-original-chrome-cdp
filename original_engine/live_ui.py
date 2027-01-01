@@ -78,14 +78,23 @@ function telegram(event,data={}){
  try{window.TelegramWebviewProxy?.postEvent(event,JSON.stringify(data))}catch{}
 }
 function clearImage(el){el.hidden=true;el.removeAttribute('src')}
+function tabLabel(origin){
+ const i=tabs.selectedIndex, option=tabs.options[i];
+ if(!option)return;
+ const name='Tab '+(i+1)+(origin?' · '+origin:'');
+ if(option.textContent!==name)option.textContent=name;
+}
 function reset(){
+ tabLabel();
  clearImage(page);page.dataset.frame=page.dataset.focus='';start=null;$('text').value='';$('keys').hidden=true;$('type').disabled=true;
  $('note').textContent=$('health').textContent=states.opening;
 }
 function gallery(){
  const old=active;active=null;reset();$('viewer').hidden=true;
  telegram('web_app_setup_swipe_behavior',{allow_vertical_swipe:true});
- send({action:'gallery'});rows.get(old?.window)?.tile.focus({preventScroll:true});
+ send({action:'gallery'});
+ const tile=rows.get(old?.window)?.tile;
+ tile?.focus({preventScroll:true});tile?.scrollIntoView({block:'nearest'});
 }
 function select(key,tab){
  const row=rows.get(key);if(!row||!tab)return;
@@ -135,6 +144,7 @@ function paint(r){
  }
  tabs.value=m.tab;
  if(!ok||page.dataset.focus!==m.focus)reset();
+ if(ok)tabLabel(m.origin);
  if(!ok){$('note').textContent=label}
  else if(page.dataset.frame!==r.frame){
    page.dataset.focus=m.focus;
@@ -180,23 +190,32 @@ function receive(event){
    $('rail').hidden=rows.size<2;
  }else if(m.event==='page'){
    const r=rows.get(m.window);if(!r)return;
-   r.meta=m;r.last=last;
+   const previous=r.meta;r.meta=m;
    // Never hand late bytes from the previous frame to an image decoder.
    if(incoming?.window===m.window)incoming=null;
-   if(m.status==='live'&&m.size){incoming={...m,raw:''};return}
+   if(m.status==='live'&&m.size){
+     if(previous&&(previous.tab!==m.tab||previous.origin!==m.origin))paint(r);
+     if(!r.frame)r.last=last;
+     incoming={...m,raw:''};return;
+   }
+   r.last=last;
    if(m.status==='live'&&m.frame&&r.frame!==m.frame)
      send({action:'refresh',window:m.window,tab:m.tab,frame:m.frame});
    paint(r);
  }else if(m.event==='changed'){
    const r=rows.get(m.window);
-   if(r)wipe(r);
+   if(r?.meta?.status==='live'){r.meta.status='opening';paint(r)}
+   else if(r)wipe(r);
    if(active?.window===m.window){reset();$('note').textContent='Halaman berubah. Menunggu gambar baru…'}
  }
 }
 // Activity on a different window cannot keep a stalled preview live.
 function fresh(row){return row?.meta?.status==='live'&&Date.now()-row.last<=5000}
 function input(data){
- if(!active||!fresh(rows.get(active.window)))return;
+ const row=rows.get(active?.window);
+ if(!active||!fresh(row)||row.meta.tab!==active.tab)return;
+ const typing=data.action==='text'||data.action==='key';
+ if(typing?row.meta.focus!==page.dataset.focus:row.meta.frame!==page.dataset.frame)return;
  if(!page.hidden&&page.complete&&page.naturalWidth&&page.dataset.frame&&!hidden&&!document.hidden)
     return send({...data,...active,frame:page.dataset.frame,focus:page.dataset.focus});
 }

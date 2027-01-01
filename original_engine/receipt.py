@@ -35,7 +35,7 @@ class Creation:
 
 
 def receive_new(identity, target, document, order, source, *, active, vault=None, item=None,
-                display=None, before_issue=None):
+                display=None, before_issue=None, reconcile_only=False):
     """Call only inside the private boundary with an owner-authorized provisioning connector.
 
     source.state(order) returns ready / verified / unavailable for this exact request.
@@ -97,6 +97,11 @@ def receive_new(identity, target, document, order, source, *, active, vault=None
             )
             return row[1] if row[1] in known else 'unconfirmed'
 
+        offline = display is None and item is not None and vault.backend is None
+        if (reconcile_only or offline) and status() in ('not_received', 'different_destination'):
+            return dict(success=False, creation='not_attempted', storage='unavailable' if offline else 'not_received',
+                        current_storage='unavailable' if offline else 'unverified')
+
         def record(value):
             with db:
                 db.execute(
@@ -122,7 +127,7 @@ def receive_new(identity, target, document, order, source, *, active, vault=None
                 return 'unavailable'
             # Ready means the connector currently has no evidence of creation.
             # Never reinterpret a previous receipt as authorization to issue again.
-            if status() != 'not_received':
+            if reconcile_only or status() != 'not_received':
                 return 'held'
             return 'not_attempted' if display is None and vault.backend is None else 'ready'
 
@@ -240,9 +245,13 @@ def provision(task, order, source, *, vault=None, item=None, display=None, from_
     from .continuity import page_status
 
     spec = dict(origin=order.origin, expect=order.project, account=order.account)
-    with private_page(task) as (relay, sid, target):
+    with private_page(task, destination=spec if from_tool else None) as (relay, sid, target):
         with task._state:
             epoch = task.pause_epoch
+            # A protected page can reconcile the same result, never issue another one.
+            binding = task._private_binding if from_tool else None
+            if binding and (binding.account_key != key(order.account) or order.field not in binding.labels):
+                return dict(success=False, creation='not_authorized', storage='not_received', current_storage='unverified')
 
         def current():
             with task._state:
@@ -273,4 +282,4 @@ def provision(task, order, source, *, vault=None, item=None, display=None, from_
 
         return receive_new(task.identity, target, key(*document), order, source, active=matches, vault=vault,
                            item=item, display=private_view if from_tool and display is not None else display,
-                           before_issue=protect_result if from_tool else None)
+                           before_issue=protect_result if from_tool else None, reconcile_only=binding is not None)

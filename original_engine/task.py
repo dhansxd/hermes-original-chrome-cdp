@@ -869,6 +869,9 @@ class Task:
                     ):
                         result = dict(result, handback=self._handback)
                         self._handback = None
+            # A first task may end here. Use the public landing origin, never the requested URL.
+            if self.phase == 'active' and not result['state'].get('interruption'):
+                self.router.observe(result['state'].get('origin'))
             if result['state'].get('interruption') != 'private_or_verification':
                 result['state'].pop('private_fields', None)
                 result['state'].pop('private_form', None)

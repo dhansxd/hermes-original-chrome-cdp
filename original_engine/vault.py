@@ -42,11 +42,11 @@ class Reference:
 
 
 class Vault:
-    def __init__(self, workspace, backend=None, *, can_read_back=True):
+    def __init__(self, workspace, backend=None, *, can_read_back=True, use_keychain=True):
         self.workspace = workspace.resolve()
         self.backend = backend
         self.can_read_back = can_read_back
-        if backend is None:
+        if backend is None and use_keychain:
             try:
                 self.backend = Keychain()
             except (OSError, RuntimeError, AttributeError):

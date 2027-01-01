@@ -289,6 +289,10 @@ class Router:
             raise EngineError('unsupported_page')
         return page
 
+    def observe(self, origin):
+        if isinstance(origin, str) and origin not in self._visited:
+            self.visit(origin)
+
     def visit(self, origin):
         """Only the browser-observed public origin can start a local site extension."""
         if not isinstance(origin, str) or not origin.startswith(('https://', 'http://')):
@@ -743,8 +747,8 @@ class Router:
         self.last_landing = None
         if intent.origin != page['origin']:
             return {'status': 'origin_changed'}
-        if not page.get('front') and not intent.frame and intent.origin not in self._visited:
-            self.visit(page['origin'])
+        if not page.get('front') and not intent.frame:
+            self.observe(page['origin'])
         click = (intent.cli and not intent.action and intent.effect == 'navigate'
                  and not (intent.frame or intent.account or intent.object) and intent.cli.get('helper') == 'click_at_xy')
         if (intent.cli and not click and not intent.action and not intent.expect

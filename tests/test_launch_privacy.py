@@ -127,15 +127,37 @@ const node=()=>({remove(){},removeAttribute(){this.image=''},querySelector(){ret
                  set src(v){assigned++;this.image=v},get src(){return this.image}});
 const row={thumb:node(),mini:node(),tile:node(),rail:node()};
 const page=node(), text={value:marker}, controls={text};
-const receiver=code.slice(code.indexOf('function clearImage('),code.indexOf('function fresh('));
+const receiver=code.slice(code.indexOf('function clearImage('),code.indexOf('page.onpointerdown='));
 const state={status:{},
   page, rows:new Map([['w',row]]), active:{window:'w',tab:'a'}, $:k=>controls[k]??{},
   peer:{connectionState:'connected'}, hidden:false, document:{}, awaitingView:0, last:0,
-  tabs:{options:[{value:'a'}]}, states:{private:'private'}, TextDecoder, incoming:null
+  tabs:{selectedIndex:0,options:[{value:'a'}]}, states:{private:'private',live:'live',opening:'opening'}, TextDecoder, incoming:null
 };
-const receive=vm.runInNewContext('(()=>{'+receiver+';return receive})()',state);
+const {receive,input}=vm.runInNewContext('(()=>{'+receiver+';return {receive,input}})()',state);
 const send=(status,size)=>receive({data:JSON.stringify({event:'page',window:'w',tab:'a',tabs:['a'],status,size})});
 """ + check)
+
+    def test_live_tab_label_and_input_follow_the_displayed_frame(self):
+        self.live_receiver("""
+const option=state.tabs.options[0], actions=[];
+state.send=data=>actions.push(data);
+const frame=id=>receive({data:JSON.stringify({event:'page',window:'w',tab:'a',tabs:['a'],
+    origin:'https://example.org',status:'live',frame:id,focus:'field',size:marker.length})});
+frame('one');receive({data:Buffer.from(marker)});
+assert.equal(option.textContent,'Tab 1 · https://example.org');
+page.complete=true;page.naturalWidth=100;
+input({action:'tap'});
+frame('two');input({action:'tap'});
+receive({data:Buffer.from(marker)});input({action:'tap'});
+assert.deepEqual(actions.map(a=>a.frame),['one','two']);
+receive({data:JSON.stringify({event:'changed',window:'w'})});
+assert.equal(row.meta.status,'opening');
+assert.equal(option.textContent,'Tab 1');
+frame('three');receive({data:Buffer.from(marker)});
+send('private',0);
+assert.equal(option.textContent,'Tab 1');
+assert.ok(!page.src && !row.thumb.src && !row.mini.src);
+""")
 
     def test_private_status_discards_an_incomplete_live_frame(self):
         self.live_receiver("""

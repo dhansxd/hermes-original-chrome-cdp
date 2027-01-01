@@ -81,7 +81,26 @@ class Connectors(unittest.TestCase):
             return json.loads(raw)
 
         self.assertEqual(call(action='private_result', session='task', result=result)['storage'], 'verified')
-        call(action='private_result', session='task', result=result)
+        again = call(action='private_result', session='task', result=result)
+        self.assertEqual((again['creation'], again['storage'], again['current_storage']),
+                         ('verified', 'verified', 'not_rechecked'))
+        self.assertTrue(self.relay.private_residue)
+        unrelated = call(action='private_result', session='task', result=result | dict(field='Other'))
+        self.assertEqual(unrelated['creation'], 'not_authorized')
+        with patch.object(self.issuer, 'state', return_value='ready'):
+            other = call(action='private_result', session='task', result=result | dict(event='other'))
+            self.assertEqual(other['creation'], 'not_attempted')
+        with (patch.object(self.store, 'configured', False, create=True),
+              patch('original_engine.vault.Keychain') as keychain):
+            offline = call(action='private_result', session='task', result=result)
+            self.assertFalse(offline['success'])
+            self.assertEqual(offline['error'], 'provider_configuration_required')
+            self.assertEqual((offline['creation'], offline['storage'], offline['current_storage']),
+                             ('verified', 'verified', 'unavailable'))
+            for change in (dict(event='other'), dict(label='other'), dict(provider='absent')):
+                missing = call(action='private_result', session='task', result=result | change)
+                self.assertEqual((missing['creation'], missing['storage']), ('not_attempted', 'unavailable'))
+            keychain.assert_not_called()
         self.assertEqual(self.issuer.calls, 1)
         self.surface.present.assert_not_called()
         shown = []

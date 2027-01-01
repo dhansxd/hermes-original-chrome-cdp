@@ -651,15 +651,19 @@ def register_independent(ctx, provider, *, mode=None):
         except ValueError:
             raise EngineError('invalid_receipt') from None
         destination = {}
+        provider_error = None
         if operation == 'view':
             route = get_session_env('HERMES_SESSION_KEY', '') or session_id
             channels.presenter(context, config)
             destination['display'] = lambda reveal: channels.show_result(order, reveal, task, route, context)
         else:
-            store, item = channels.stores.resolve(spec['provider'], order.kind, order.label, operation='save')
+            store, item, provider_error = channels.stores.for_result(spec['provider'], order.kind, order.label)
             destination.update(vault=store, item=item)
         try:
-            return provision(task, order, source, from_tool=True, **destination)
+            result = provision(task, order, source, from_tool=True, **destination)
+            if provider_error:
+                result.update(success=False, error=provider_error)
+            return result
         except Exception:
             return dict(success=False, creation='unconfirmed', storage='unconfirmed', current_storage='unverified')
 

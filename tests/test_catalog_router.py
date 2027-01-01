@@ -406,6 +406,30 @@ class Cases(unittest.TestCase):
         )
         action.assert_called_once()
 
+    def test_first_navigation_learns_only_the_public_landing_origin(self):
+        task = Task(Identity(self.home, 'chat', 'run', 'local', 'Default'), sys.executable, Mock())
+        engine = task.engine
+        engine.proc = Mock()
+        engine.target = 'first'
+        engine.relay.dialog_sessions = set()
+        engine.relay._inventory.return_value = [dict(type='page', targetId='first')]
+        engine.surface = Mock()
+        engine.surface.check.return_value = None
+        engine.ui = Mock(return_value=dict(status='page', page=self.page))
+        engine.navigate = Mock(return_value=dict(target='first', state=dict(origin=self.origin)))
+        task.perform('open', url=self.other + '/redirect')
+        first = self.catalog.extension(self.origin)
+        self.assertEqual(first['version'], '1')
+        self.assertIsNone(self.catalog.extension(self.other))
+        engine.inspect = Mock(return_value=dict(target='first', state=dict(
+            origin=self.other, interruption='private_or_verification')))
+        task.perform('inspect')
+        self.assertIsNone(self.catalog.extension(self.other))
+        engine.inspect.return_value = dict(target='first', state=dict(origin=self.other))
+        task.perform('inspect')
+        self.assertEqual(self.catalog.extension(self.other)['version'], '1')
+        self.assertEqual(self.catalog.extension(self.origin), first)
+
     def test_recipes_do_not_skip_an_open_or_join_different_tabs(self):
         task = Task(Identity(self.home, 'chat', 'run', 'local', 'Default'), sys.executable, Mock())
         engine = task.engine

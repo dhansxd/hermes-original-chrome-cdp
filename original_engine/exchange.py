@@ -44,6 +44,17 @@ class Stores:
             raise EngineError('provider_operation_unavailable')
         return store, ref
 
+    def for_result(self, name, kind, label):
+        try:
+            store, ref = self.resolve(name, kind, label, operation='save')
+            return store, ref, None
+        except EngineError as exc:
+            if str(exc) not in PROVIDER_FAILURES:
+                raise
+            # Rebuild only the original receipt binding. Never switch storage providers.
+            store = Vault(self.workspace, use_keychain=False)
+            return store, store.item(kind, label, provider=name), str(exc)
+
     def for_site(self, name, kind, label):
         store, ref, allowed = self._item(name, kind, label)
         use, save = (allowed is None or op in allowed for op in ('use', 'save'))
