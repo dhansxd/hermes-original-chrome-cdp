@@ -1,5 +1,25 @@
 # Original Chrome 1.3.1 · berkas peninjauan G5
 
+## Audit H3 7e5be2b
+
+**T25, T34 dan T35 selesai untuk konfigurasi uji H3.** Provider mandiri, satu bot dengan `private_telegram.signed_start: true`, dua Mini App terpisah, data sintetis. Kode `7e5be2b` terpasang di H3; gateway uji memuat ulang plugin. Tidak ada perubahan pada Hermes harian.
+
+**Perbaikan T46.** Saat jendela dipilih di antara dua potongan gambar pertama, galeri menghapus potongan awal sehingga layar besar tetap kosong. [Pemilihan jendela](../../original_engine/live_ui.py) sekarang mempertahankan potongan gambar yang masih berlaku. Perubahan halaman, status privat, jendela hilang atau koneksi putus tetap membuangnya. [Uji regresi](../../tests/test_launch_privacy.py) gagal sebelum perbaikan, lulus sesudahnya dan lulus dari instalasi H3.
+
+| Putusan | Dasar dan batas bukti |
+|---|---|
+| V30 · LULUS | [Identitas](../../tests/test_private_identity.py), [kanal](../../tests/test_private_channels.py) dan [pertukaran](../../tests/test_exchange.py): pemilik, profil, tujuan, masa berlaku, tautan diteruskan, pembatalan dan respons terlambat. Dari lima klaim serentak hanya satu mendapat akses. Klaim bersamaan diuji lewat klien terpisah, bukan dua tablet fisik. [Bukti perubahan akun, tab dan formulir](G4.md#akses-mini-app-saat-respons-terlambat) tetap berlaku untuk pemeriksaan tujuan yang sama. |
+| V34 · LULUS | [Pada proyek uji](G4.md#t33t34--penghubung-provider-pada-main), label bentrok, penyimpanan gagal dan hasil tersamarkan tidak memicu penerbitan kedua. Pada `ecc764c`, [hentikan proses lalu periksa ulang](../../tests/receipt_restart.py): 8 interupsi, 16 pemeriksaan, 6 hasil parsial, 2 tanpa perubahan, nol pengulangan atau penanda di berkas. Kode rekonsiliasi tidak berubah pada `7e5be2b`. Bukan klaim untuk penyedia luar yang tidak dikonfigurasi. |
+| V35 · LULUS di H3 | **Nilai:** nol temuan pada keluaran yang diperiksa. [Audit kanal](G4.md#v35--penanda-pada-jalur-sukses-batal-salah-akun-dan-kedaluwarsa) membedakan penanda CLI, Desktop dan Telegram pada sukses, batal, salah akun dan timeout. [Audit adapter](G5.md) mencakup 80 penanda isian dan 32 izin sesi, transkrip, hasil alat, telemetri, log, pesan keluar dan berkas. [Bukti Android satu bot](#evaluasi-v35-di-h3) mencakup tampilan dan perpindahan aplikasi. Uji tambahan mencakup input tersembunyi, perubahan tujuan, galat sumber, penutupan Desktop, penolakan penulis lain, gambar terlambat dan pembersihan draf. **Sesi:** nol akses silang atau penggunaan ulang tanpa hak, termasuk sesudah penghentian proses. |
+
+[Uji pemulihan HTTPS](../../tests/private_restart.py) kini juga menjalankan `--signed-start` sesuai H3. Dengan penerbit sintetis dan alamat lokal yang sama, proses dihentikan sebelum klaim, setelah klaim dan setelah penyerahan. Tiap mode (bertanda tangan dan lama) menghasilkan tiga pemulihan, satu penyerahan sah, nol penyerahan dari sesi lama dan nol penanda nilai, pembuka lengkap atau izin sesi di berkas uji. Hasil mode lama **bukan** kelulusan dua tombol inline dalam satu bot.
+
+**Cakupan T35.** Audit menggabungkan bukti per revisi, bukan pengulangan semua pengujian. Di lab H3, 37 kasus berbeda lulus: 20 untuk kanal, pertukaran, konektor dan pratinjau pada `ecc764c`, 12 untuk antarmuka termasuk regresi, serta 5 tambahan untuk identitas dan kanal pada `7e5be2b`. Uji proses di atas terpisah. Jejak sebelum skrip, cache internal Android yang tak terbaca dan sampel proses yang luput tetap dibatasi sesuai [evaluasi terdahulu](#evaluasi-v35-di-h3); tidak dinyatakan bersih. R08 memakai [bukti terpisah](../../PRD-Original-Chrome/07-Apple-Passwords.md), tanpa perubahan atau uji ulang.
+
+**Bukti lain.** Pada `ecc764c` Hermes H3 (9Router → Flagship) membaca judul, kalimat pertama dan teks tautan di example.net lewat Chrome asli. Kunjungan pertama membentuk satu ekstensi versi 1 dari nol. Hook H3 untuk lima cakupan penonaktifan/penghapusan menolak lima permintaan tanpa jawaban dan lima penolakan. Lima persetujuan sintetis sesuai cakupan lolos pemeriksaan tanpa menjalankan penghapusan. Satu tugas 28,69 detik bukan perbandingan V38 atau cakupan penuh V39.
+
+**Publikasi kandidat, bukan aktivasi harian.** [Hasil kandidat](G5-7e5be2b.csv) untuk `scripts/release_gate.py --prd PRD-Original-Chrome --results docs/prd-1.3/G5-7e5be2b.csv`: G5/G6 `hold`. V38/V39 parsial; `UNASSESSED` berarti tidak dinilai pada audit ini, bukan kegagalan atau fitur hilang. `failed_in_audit` merujuk ke matriks historis 14, bukan putusan V35 kandidat.
+
 ## Evaluasi V35 di H3
 
 **Kandidat `0499e40` · [V35](../../PRD-Original-Chrome/05-Verifikasi.md#penilaian-v35) LULUS pada konfigurasi H3 yang diuji · produksi TAHAN.** Satu bot, dua Mini App, data sintetis. Bukan persetujuan untuk profil lain atau untuk dua tombol inline lama.
