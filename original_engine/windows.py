@@ -763,7 +763,7 @@ class Windows:
                 # A timed window can outlive a CLI turn or a gateway restart.
                 # The child rechecks the current deadline under the same lock.
                 subprocess.Popen(
-                    window_wire.worker_args(__file__, str(self.root), str(data), name,
+                    window_wire.worker_args(__file__, '--watch', str(self.root), str(data), name,
                                             str(row['window']), json.dumps(row['chrome'])),
                     start_new_session=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                     stderr=subprocess.DEVNULL, close_fds=True,
@@ -783,8 +783,28 @@ class Windows:
             del rows[name]
             return None
 
+    def watch_deadline(self, command, name, window, chrome):
+        """Restart a lost timer, not a close whose outcome is unknown."""
+        for attempt in range(3):
+            if attempt:
+                time.sleep(1)
+            try:
+                child = subprocess.run(command, stdout=subprocess.PIPE)
+            except OSError:
+                continue
+            if child.returncode == 0:
+                return
+            if child.stdout:  # The child signalled before sending a close or leave decision.
+                break
+        # Never leave an expired reservation blocking a surviving window forever.
+        with self.transaction() as rows:
+            row = rows.get(name)
+            if (row and row['chrome'] == chrome and row['window'] == window
+                    and row['deadline'] is not None and row['deadline'] <= time.time()):
+                row.update(deadline=None, progress='countdown_unconfirmed')
 
-def close_physical(wire, window, *, only=None, children=None, countdown=False):
+
+def close_physical(wire, window, *, only=None, children=None, countdown=False, before_close=None):
     # Recheck the containing window immediately before closing each tab. No
     # Browser.close, no front-window selection, no following a moved target.
     def targets():
@@ -804,6 +824,12 @@ def close_physical(wire, window, *, only=None, children=None, countdown=False):
     selected = [target for target in targets() if belongs(target)]
     confirmations = set()
     observers = {}
+
+    def mark_close():
+        nonlocal before_close
+        if before_close:
+            before_close()
+            before_close = None
 
     def timer_call(method, params, sid=None):
         # A page waiting for a leave decision may not acknowledge a command
@@ -834,12 +860,14 @@ def close_physical(wire, window, *, only=None, children=None, countdown=False):
             if not countdown:
                 wire.call('Target.closeTarget', {'targetId': target})
             elif not any(observers.get(sid) == target for sid in confirmations.copy()):
+                mark_close()
                 timer_call('Target.closeTarget', {'targetId': target})
     end = time.monotonic() + 5
     while any(belongs(target) for target in targets()):
         for sid in confirmations.copy():
             confirmations.discard(sid)
             if sid in observers and belongs(observers[sid]):
+                mark_close()
                 wire.call('Page.handleJavaScriptDialog', dict(accept=True), sid)
         if time.monotonic() >= end:
             raise RuntimeError('Window closure is not confirmed.')
@@ -851,6 +879,12 @@ if __name__ == '__main__':
     from original_engine import window_wire
     from relay import consent_guard, startup
 
+    if sys.argv[1] == '--watch':
+        root, data, name, window, chrome = sys.argv[2:]
+        Windows(root).watch_deadline(window_wire.worker_args(__file__, *sys.argv[2:]),
+                                     name, int(window), json.loads(chrome))
+        sys.exit(0)
+
     def expire(row):
         identity = startup.endpoint_identity(Path(sys.argv[2]))
         if process(identity) == row['chrome']:
@@ -858,7 +892,8 @@ if __name__ == '__main__':
             if not channel and not row['manual'] and row.get('ax_key'):
                 _minimized_windows(identity, restore=row['ax_key'])
             with _connection(Path(sys.argv[2]), identity, channel) as wire:
-                close_physical(wire, row['window'], countdown=True)
+                close_physical(wire, row['window'], countdown=True,
+                               before_close=lambda: print('closing', flush=True))
 
     ledger = Windows(sys.argv[1])
     while True:

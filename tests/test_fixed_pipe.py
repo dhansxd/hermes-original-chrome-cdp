@@ -148,6 +148,16 @@ class UpstreamArguments(unittest.TestCase):
             self.assertEqual(worker['reply']['state']['status'], outcome)
             self.assertEqual(len(calls), int(outcome == 'dispatched'))
 
+    def test_scoped_cli_change_after_startup_is_not_a_submission(self):
+        page = {'document': 'a'}
+        request = dict(operation='cli', target='task', page=page, call={'code': 'advance()'},
+                       preflight=dict(mode='preflight', page=page, account='acct', object='file'))
+        worker = dict(request=request, json=json, print=lambda _: None, advance=lambda: self.fail('dispatched'),
+                      switch_tab=lambda _: None, current_tab=lambda: {'targetId': 'task'},
+                      js=lambda _: dict(status='account_mismatch'))
+        exec(_CLIENT, worker)
+        self.assertEqual(worker['reply']['state'], dict(status='account_mismatch', not_dispatched=True))
+
     def test_type_error_inside_a_running_helper_is_not_a_binding_error(self):
         calls = []
 

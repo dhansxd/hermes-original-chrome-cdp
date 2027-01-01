@@ -1016,6 +1016,36 @@ class WindowState(unittest.TestCase):
         close.assert_called_once()
         self.assertEqual(close.call_args.args[0]['window'], 7)
 
+    @patch('original_engine.windows.time.sleep')
+    @patch('original_engine.windows.subprocess.run')
+    def test_countdown_restarts_a_lost_worker_and_rechecks_the_ledger(self, run, sleep):
+        with self.book.transaction() as rows:
+            rows['first']['deadline'] = 1
+        close = Mock()
+        def restarted(*args, **kwargs):
+            if run.call_count == 1:
+                return SimpleNamespace(returncode=-9, stdout=b'')
+            self.book.remaining('first', 7, [22, 10], close)
+            return SimpleNamespace(returncode=0)
+        run.side_effect = restarted
+        self.book.watch_deadline(['timer'], 'first', 7, [22, 10])
+        self.assertEqual(run.call_count, 2)
+        close.assert_called_once()
+        with self.book.transaction() as rows:
+            self.assertNotIn('first', rows)
+
+    @patch('original_engine.windows.subprocess.run')
+    def test_countdown_never_replays_an_uncertain_close_or_locks_out_the_window(self, run):
+        self.book.checkpoint(self.relay, keep=True, release=True)
+        with self.book.transaction() as rows:
+            rows['first']['deadline'] = 1
+        run.return_value = SimpleNamespace(returncode=1, stdout=b'closing')
+        self.book.watch_deadline(['timer'], 'first', 7, [22, 10])
+        run.assert_called_once()
+        row = self.book.lookup('first')[1]
+        self.assertIsNone(row['deadline'])
+        self.assertEqual(row['progress'], 'countdown_unconfirmed')
+
     def test_timer_closes_only_current_tabs_in_that_window(self):
         tabs = {'agent': 7, 'human': 7, 'other': 8, 'moved': 9}
         def command(method, args=None):

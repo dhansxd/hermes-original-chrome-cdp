@@ -678,9 +678,24 @@ class Task:
                             if self.engine.target not in closed:
                                 result['target'] = self.engine.target
                             return dict(success=True, executor='independent', **result)
+                        if (request.cli.get('helper') == 'new_tab' and self.engine.target != before
+                                and self.engine.target in self.engine.relay.owned_pages):
+                            from .preview import display_origin
+
+                            opened = self.engine.target
+                            self._tabs.add(opened)
+                            args = request.cli.get('args', [])
+                            address = args[0] if args else request.cli.get('kwargs', {}).get('url')
+                            # Only recover an explicit navigation, never a blank tab or script.
+                            if address and address != 'about:blank':
+                                try:
+                                    self.engine.validate_navigation(address)
+                                except (EngineError, ValueError):
+                                    pass
+                                else:
+                                    self._navigation[opened] = address
+                                    self._origins[opened] = display_origin(address)
                         if result['status'] == 'dispatched':
-                            if request.cli.get('helper') == 'new_tab':
-                                self._tabs.add(self.engine.target)
                             # A completed CLI invocation is not a website receipt.
                             status = 'unconfirmed' if request.expect else 'executed'
                             result.update(target=self.engine.target, status=status, dispatched=True)

@@ -6,6 +6,15 @@
 
 ## Selisih implementasi
 
+**Empat perbaikan audit setelah `ea0fbc0` · H3.** Centang di sini hanya untuk perilaku berikut, bukan untuk seluruh tahap atau rilis harian.
+
+- [x] **T11–T12** — Pulihkan alamat tab CLI yang hilang tanpa mengulang `new_tab`. Jangan menebak alamat tab kosong.
+- [x] **T12** — Jalankan kembali pekerja timer yang berhenti sebelum perintah tutup. Bila hasil penutupan tidak pasti, tandai `countdown_unconfirmed` dan lepaskan tenggat kedaluwarsa tanpa mengirim ulang.
+- [x] **T21** — Periksa akun dan objek tindakan CLI sebelum eksekusi dan saat mencocokkan bukti, termasuk tanpa paket. Jangan memakai hasil milik objek lain.
+- [x] **T46–T47** — Tolak input dari gambar kedaluwarsa. Saat siaran diam, ambil gambar terkini dengan pemeriksaan privasi yang sama. Jika gagal, jangan terus tampilkan status langsung.
+
+**Bukti:** 262 tes komponen relevan lulus di lingkungan H3. DOM lokal membedakan akun salah, objek tidak ditemukan, hasil di luar objek, dan hasil yang sesuai. Pemeriksaan ini bukan pengujian situs langsung. Di H3, izin pemulihan gateway diaktifkan untuk plugin ini saja. Paket Facebook, Instagram dan TikTok ditambahkan tanpa menjalankan otomasi atau mengaktifkan jadwal. Threads dan YouTube tetap pada versi aktif sebelumnya.
+
 **Pembaruan H3 · `ecc764c`.** Tiga selisih berikut sudah ditangani di kode:
 
 - **T19:** membuka atau memeriksa halaman publik pertama sudah membentuk ekstensi untuk asal halaman setelah pengalihan, tanpa menunggu aksi kedua. Halaman privat, interupsi, cakupan paket dan jeda belajar tetap dihormati.

@@ -853,7 +853,9 @@ class Router:
                     return {'status': field + '_scope_mismatch'}
         if control and not flows and intent.cli and intent.effect != 'navigate':
             if 'code' in intent.cli:
-                return self._cli(intent, page, packages, active)
+                # A script supplies its own action, not its own proof of the account or item.
+                scope_only = {k: control[k] for k in ('account', 'target') if k in control}
+                return self._cli(intent, page, packages, active, control=scope_only or None)
             reply = self._cli(intent, page, packages, active, control=control)
             return dict(reply, package=package['id'], version=package['version'], control=intent.action)
         if reading and not flows:
@@ -1236,13 +1238,15 @@ class Router:
         """Call the upstream helper directly or with the package's live target."""
         target = self.engine.target
         spec = dict(mode='proof', page=page, area=intent.area, expect=intent.expect)
+        external = intent.effect in ('draft', 'submit', 'transfer')
         if control:
             spec.update(control=control, account=intent.account, object=intent.object)
+        elif external and intent.event:
+            spec.update(account=intent.account, object=intent.object)
         if intent.effect in ('navigate', 'interact') and not (intent.account or intent.object):
             spec['effect'] = intent.effect
             if intent.expect_role:
                 spec['expect_role'] = intent.expect_role
-        external = intent.effect in ('draft', 'submit', 'transfer')
 
         def valid():
             return active() and self.engine.target == target and self._packages(page) == packages
@@ -1278,7 +1282,7 @@ class Router:
                 reply.update(self.engine.upstream(page, intent.cli))
             else:
                 check = dict(spec, mode='preflight')
-                if control and intent.cli['helper'] == 'click_at_xy':
+                if control and intent.cli.get('helper') == 'click_at_xy':
                     check['point'] = True
                 if intent.effect == 'read':
                     check['expect'] = ''

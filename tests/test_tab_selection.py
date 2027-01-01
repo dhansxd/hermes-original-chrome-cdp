@@ -514,6 +514,32 @@ class TabSelection(unittest.TestCase):
                         self.engine.upstream({}, dict(code='print("custom")'))
                 self.engine._exchange.assert_called_once()
 
+    def test_cli_new_tab_recovers_its_own_url_without_replaying_the_helper(self):
+        relay, fresh = self.recovery()
+        self.task._tabs = {'active'}
+        pages = [self.current]
+        relay._inventory.return_value = pages
+        relay.owned_pages = {'active'}
+        self.engine.surface.check = Mock(return_value=None)
+
+        def open_tab(page, call):
+            pages.append(self.other)
+            relay.owned_pages.add('own')
+            self.engine.target = 'own'
+            return dict(status='dispatched', output='own')
+
+        self.engine.upstream = Mock(side_effect=open_tab)
+        url = 'https://example.net/'
+        reply = self.task.perform('act', intent=dict(cli=dict(helper='new_tab', args=[url])))
+        self.assertEqual(reply['status'], 'executed')
+        pages.pop()
+        relay.owned_pages.remove('own')
+        relay.reconnect_active.return_value = pages
+        self.assertFalse(self.task.recover_page()['window_replaced'])
+        fresh.navigate.assert_called_once_with(url)
+        self.engine.upstream.assert_called_once()
+        self.assertEqual(self.task._navigation['active'], 'https://example.org/')
+
     def test_cli_new_tab_is_a_task_tab_not_a_blocking_popup(self):
         self.task._tabs = {'active'}
         pages = [self.current]
@@ -534,6 +560,7 @@ class TabSelection(unittest.TestCase):
         self.assertEqual(reply['status'], 'unconfirmed')
         self.assertEqual(reply['target'], 'own')
         self.assertTrue(reply['dispatched'])
+        self.assertNotIn('own', self.task._navigation)
         self.assertFalse(self.task.popup())
         self.engine._fixed_call.return_value = dict(target='own', state=dict(ready='complete'))
         self.task.perform('inspect', target='own')

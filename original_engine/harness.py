@@ -545,7 +545,8 @@ if request['operation']=='cli':
     if request['page'] is not None:
         check=js(_OC_QUERY + '(' + json.dumps(preflight or {'mode':'page'}) + ')')
     if preflight and check.get('status') != 'page':
-        reply=dict(target=target,state=dict(check,not_dispatched=True) if preflight.get('control') else check)
+        scoped=preflight.get('control') or preflight.get('account')
+        reply=dict(target=target,state=dict(check,not_dispatched=True) if scoped else check)
     elif check.get('status') != 'page' or check['page'] != request['page']:
         reply=dict(target=target,state={'status':'document_changed'})
     elif 'code' in request['call']:

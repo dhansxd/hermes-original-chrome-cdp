@@ -196,10 +196,21 @@ DOM = with_surfaces(r"""(spec => {
     const accounts=find(document,control.account.selector);
     if (accounts.length!==1 || accounts[0].getAttribute(control.account.attribute)!==spec.account)
       return status('account_mismatch');
+  } else if (!spec.control && spec.account) {
+    // A public result heading alone cannot confirm a scoped CLI operation.
+    const accounts=layers.across('[data-account],[aria-label="Account"],[aria-label="Akun"]').filter(layers.visible);
+    if(accounts.length!==1 || (accounts[0].getAttribute('data-account')??accounts[0].innerText.trim())!==spec.account)
+      return status('account_mismatch');
   }
   if (control.target) {
     const items=find(document,control.target.selector).filter(n=>n.getAttribute(control.target.attribute)===spec.object);
     if (items.length!==1) return status(items.length?'ambiguous_target':'missing_target');
+    root=items[0];
+  } else if (!spec.control && spec.object) {
+    const items=layers.across('[data-id],[data-object],[id],article[aria-label],[role=group][aria-label]')
+      .filter(n=>layers.visible(n) &&
+        (n.getAttribute('data-id')??n.getAttribute('data-object')??n.getAttribute('aria-label')??n.id)===spec.object);
+    if(items.length!==1)return status(items.length?'ambiguous_target':'missing_target');
     root=items[0];
   }
   if (spec.area) {

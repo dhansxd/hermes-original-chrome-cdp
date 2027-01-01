@@ -1284,6 +1284,31 @@ class Cases(unittest.TestCase):
                 if cli:
                     fresh.upstream.assert_not_called()
 
+    def test_cli_effect_requires_account_and_object_for_its_receipt_without_a_package(self):
+        engine = Mock(target='tab')
+        state = 'account_mismatch'
+
+        def inspect(spec):
+            if spec['mode'] == 'page':
+                return dict(status='page', page=self.page)
+            self.assertEqual((spec.get('account'), spec.get('object')), ('acct', 'file'))
+            return dict(status=state)
+
+        engine.ui.side_effect = inspect
+        router = Router(Identity(self.home, 'chat', 'move', 'local', 'Default'), engine)
+        intent = Intent(self.origin, 'send_file', 'Attach', 'Attached', effect='transfer',
+                        account='acct', object='file', event='original', cli={'helper':'upload'})
+        self.assertEqual(router.run(intent)['status'], 'account_mismatch')
+        engine.upstream.assert_not_called()
+        state = 'ready'
+        engine.upstream.return_value = dict(status='dispatched')
+        self.assertEqual(router.run(intent)['status'], 'held')
+        check = engine.upstream.call_args.kwargs['preflight']
+        self.assertEqual((check['account'], check['object']), ('acct', 'file'))
+        state = 'verified'
+        self.assertEqual(router.reconcile(intent, lambda: True), 'verified')
+        engine.upstream.assert_called_once()
+
     def test_cli_rejection_before_start_allows_correction_not_a_second_transfer(self):
         engine = Mock(target='tab')
         engine.ui.side_effect = lambda spec: (dict(status='page', page=self.page)

@@ -6,11 +6,14 @@ from hashlib import sha256
 import math
 import secrets
 import threading
+import time
 from urllib.parse import urlsplit
 
 from .preview import display_origin
 from .surfaces import with_surfaces
 from .windows import window_id
+
+FRAME_TTL = 5  # Same freshness window as the Mini App.
 
 
 # Inspect in Chrome's isolated world. Never send document text, paths or input values.
@@ -83,11 +86,12 @@ class Cast:
         self.visibility_epoch = 0
         self.visible = True
         self.image_digest = None
+        self.checked_at = time.monotonic()
 
     def event(self, method, params):
         # Runs under relay.lock on the CDP reader. No blocking I/O here.
         if method == 'Page.screencastFrame':
-            self.queue.append((self.visibility_epoch, self.task._view_epoch, params))
+            self.queue.append((self.visibility_epoch, self.task._view_epoch, params, time.monotonic()))
         elif method == 'Page.screencastVisibilityChanged' and self.visible != params['visible']:
             # Neither switching away nor returning makes an old frame current.
             self.visible = params['visible']
@@ -177,16 +181,20 @@ class Cast:
                     return 'opening', None
                 previous = self.frame
                 background = info[4][-2]
-                for _, _, picture in pictures:
+                for _, _, picture, _ in pictures:
                     self.call('Page.screencastFrameAck', sessionId=picture['sessionId'])
-                if pictures and pictures[-1][0] == self.visibility_epoch:
-                    epoch, view_epoch, picture = pictures[-1]
-                elif selected and (background or (previous and previous[1] != info)):
+                now = time.monotonic()
+                if (pictures and pictures[-1][0] == self.visibility_epoch
+                        and now - pictures[-1][3] < FRAME_TTL):
+                    epoch, view_epoch, picture, received = pictures[-1]
+                elif ((selected and (background or (previous and previous[1] != info)))
+                      or (previous and now - self.checked_at >= FRAME_TTL)):
                     # The viewport can change without a new screencast frame after a scroll.
                     # A screenshot can briefly wake Chrome's compositor. Check
                     # the actual document (including document.hidden) on both sides.
                     picture = self.call('Page.captureScreenshot', format='jpeg', quality=72,
                                         fromSurface=True, captureBeyondViewport=False)
+                    received = now
                     epoch = self.visibility_epoch
                     current = None if _private(task, self.relay) else self.inspect()
                     if current != info:
@@ -204,7 +212,7 @@ class Cast:
                     self.stop()
                     return 'private', None
                 # Do not stamp a delayed image with the epoch of a newer agent action.
-                if task._view_epoch != view_epoch:
+                if task._view_epoch != view_epoch or not picture.get('data') or time.monotonic() - received >= FRAME_TTL:
                     self.stop()
                     return 'opening', None
                 # The stream may echo the snapshot while a gesture is in progress.
@@ -212,6 +220,7 @@ class Cast:
                 with self.relay.lock:
                     if epoch != self.visibility_epoch or self.generation != info[3]:
                         return 'waiting', None
+                    self.checked_at = received
                     if digest and digest == self.image_digest and previous and previous[1] == info:
                         self.frame = previous
                         return 'live', None
@@ -232,7 +241,8 @@ class Cast:
             phase = task.phase
             guard = task._state if phase == 'observing' else task.lock
             frame = self.frame
-            if not frame or not self.sid or phase not in ('active', 'observing'):
+            if (not frame or not self.sid or phase not in ('active', 'observing')
+                    or time.monotonic() - self.checked_at >= FRAME_TTL):
                 return False
             image, info, epoch = frame
             width, height, *_, editable = info[4]
@@ -253,12 +263,12 @@ class Cast:
                         or task.phase != phase):
                     return False
                 with self.relay.lock:
-                    if self.frame is not frame:
+                    if self.frame is not frame or time.monotonic() - self.checked_at >= FRAME_TTL:
                         return False
                     # Apply the same image check before and after a stream echo is acked.
                     if not keyboard and any(
                         not self.image_digest or _digest(picture) != self.image_digest
-                        for version, _, picture in self.queue if version == self.visibility_epoch
+                        for version, _, picture, _ in self.queue if version == self.visibility_epoch
                     ):
                         return False
                 if current is not None and not current():
