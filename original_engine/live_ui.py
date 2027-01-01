@@ -48,7 +48,10 @@ nav button{color:var(--accent);font-weight:600;padding:7px}
 'use strict';
 function takeLaunch(){
  const hash=location.hash.slice(1);
- try{history.replaceState(null,'','/live');return hash}catch{return ''}
+ try{history.replaceState(null,'','/live');return hash}catch{
+   if(hash)try{location.replace('#')}catch{}
+   return '';
+ }
 }
 let initial=takeLaunch();
 // A second fragment must neither linger nor authorize another stream.
@@ -76,7 +79,7 @@ function telegram(event,data={}){
 }
 function clearImage(el){el.hidden=true;el.removeAttribute('src')}
 function reset(){
- clearImage(page);page.dataset.frame='';start=null;$('text').value='';$('keys').hidden=true;$('type').disabled=true;
+ clearImage(page);page.dataset.frame=page.dataset.focus='';start=null;$('text').value='';$('keys').hidden=true;$('type').disabled=true;
  $('note').textContent=$('health').textContent=states.opening;
 }
 function gallery(){
@@ -108,6 +111,7 @@ function make(key){
  $('tiles').append(tile);$('rail').append(rail);rows.set(key,row);
 }
 function wipe(row){
+ if(incoming&&incoming.window===row.meta?.window)incoming=null;
  row.frame='';clearImage(row.thumb);clearImage(row.mini);
  row.tile.querySelector('b').textContent='Jendela '+row.no;
 }
@@ -121,7 +125,11 @@ function paint(r){
  r.tile.querySelector('small').textContent=(ok?'Jendela '+r.no+' · ':'')+label;
  if(active?.window!==m.window)return;
  if(!m.tabs.includes(active.tab)){gallery();return}
- if(m.tab!==active.tab)return;
+ if(m.tab!==active.tab){
+   // A private phase can cover the whole window while tab selection is in flight.
+   if(m.status==='private'){reset();$('note').textContent=$('health').textContent=label}
+   return;
+ }
  if([...tabs.options].map(o=>o.value).join()!==m.tabs.join()){
    tabs.replaceChildren(...m.tabs.map((t,i)=>new Option('Tab '+(i+1),t)));
  }

@@ -34,6 +34,19 @@ assert.throws(()=>vm.runInNewContext(code,ctx), /UI unavailable/);
 assert.ok(!location.href.includes(marker));
 """)
 
+    def test_rejected_history_update_drops_fragment_without_claiming(self):
+        for page, path in [(MINI_PAGE, '/private'), (LIVE_PAGE, '/live')]:
+            with self.subTest(path=path):
+                self.run_script(page, path, """
+history.replaceState=()=>{throw Error('history unavailable')};
+location.replace=url=>{location.href=new URL(url,location).href};
+const take=code.slice(code.indexOf('function takeLaunch('),code.indexOf('let initial='));
+const launch=vm.runInNewContext(take+';takeLaunch()',ctx);
+assert.ok(!launch);
+assert.ok(!location.href.includes(marker));
+assert.equal(location.pathname,path);
+""")
+
     def test_launch_is_only_in_private_post_body(self):
         self.run_script(MINI_PAGE, '/private', """
 const el={cloneNode(){return el},replaceWith(){},querySelector(){return el},addEventListener(){}};
@@ -80,24 +93,50 @@ async function check(stalled){
 (async()=>{await check(false);await check(true)})().catch(e=>{console.error(e);process.exitCode=1});
 """)
 
-    def test_private_status_discards_an_incomplete_live_frame(self):
+    def live_receiver(self, check):
         self.run_script(LIVE_PAGE, '/live', """
 let assigned=0;
-const node=()=>({removeAttribute(){this.image=''},querySelector(){return {}},dataset:{},
+const node=()=>({remove(){},removeAttribute(){this.image=''},querySelector(){return {}},dataset:{},
                  set src(v){assigned++;this.image=v},get src(){return this.image}});
-const row={thumb:node(),mini:node(),tile:node()};
+const row={thumb:node(),mini:node(),tile:node(),rail:node()};
 const page=node(), text={value:marker}, controls={text};
-// Exercise the page receiver with a frame interrupted by the privacy signal.
 const receiver=code.slice(code.indexOf('function clearImage('),code.indexOf('function fresh('));
-const receive=vm.runInNewContext('(()=>{'+receiver+';return receive})()',{
+const state={status:{},
   page, rows:new Map([['w',row]]), active:{window:'w',tab:'a'}, $:k=>controls[k]??{},
   peer:{connectionState:'connected'}, hidden:false, document:{}, awaitingView:0, last:0,
   tabs:{options:[{value:'a'}]}, states:{private:'private'}, TextDecoder, incoming:null
-});
+};
+const receive=vm.runInNewContext('(()=>{'+receiver+';return receive})()',state);
 const send=(status,size)=>receive({data:JSON.stringify({event:'page',window:'w',tab:'a',tabs:['a'],status,size})});
+""" + check)
+
+    def test_private_status_discards_an_incomplete_live_frame(self):
+        self.live_receiver("""
 send('live',marker.length);
 send('private',0);
 receive({data:Buffer.from(marker)});
 assert.ok(!row.thumb.src && !row.mini.src && !page.src && !text.value);
 assert.equal(assigned,0); // Not even a transient assignment to an image element.
+""")
+
+    def test_private_window_clears_viewer_and_draft_during_tab_change(self):
+        self.live_receiver("""
+page.src=row.thumb.src=row.mini.src=marker;
+const hide=window=>receive({data:JSON.stringify({event:'page',window,tab:'b',tabs:['a','b'],status:'private'})});
+state.rows.set('other',{thumb:node(),mini:node(),tile:node()});
+hide('other');
+assert.ok(page.src && text.value);
+hide('w');
+assert.ok(!page.src && !text.value && !row.thumb.src && !row.mini.src);
+assert.equal(state.active.tab,'a');
+""")
+
+    def test_removing_window_drops_partial_image(self):
+        self.live_receiver("""
+state.active=null;
+send('live',marker.length+1);
+receive({data:Buffer.from(marker)});
+assert.ok(state.incoming?.raw);
+receive({data:JSON.stringify({event:'windows',ids:[]})});
+assert.ok(!state.incoming);
 """)

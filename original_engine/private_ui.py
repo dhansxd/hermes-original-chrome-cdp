@@ -106,7 +106,11 @@ section{margin-top:16px}
  // cannot undo a navigation the host recorded before running this script.
  function takeLaunch(){
    const url=new URL(location.href);
-   try{history.replaceState(null,'','/');return url}catch{return null}
+   try{history.replaceState(null,'','/');return url}catch{
+     // Clear only the fragment, without reloading or using a failed launch.
+     if(url.hash)try{location.replace('#')}catch{}
+     return null;
+   }
  }
  let initial=takeLaunch();
  // Telegram may park its WebView while the page itself is still visible.
