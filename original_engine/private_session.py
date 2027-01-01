@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from .effects import key
 from .harness import EngineError, Harness
 from .private import Destination, Request
-from .vault import Vault
+from .vault import PROVIDER_FAILURES, Vault
 from .surfaces import with_surfaces
 
 PRIVATE_WORLD = 'original-chrome-outcome'
@@ -308,16 +308,22 @@ def prompt(task, owner, spec, present, *, vault=None, stores=None, proof=None, a
     from .continuity import page_status, validate_proof, observe_attached
 
     fields = None
+    sources = {}
     if isinstance(spec, dict) and 'fields' in spec:
         spec = spec.copy()
         fields = spec.pop('fields')
         if (set(spec) - {'origin', 'purpose', 'account', 'project'}
                 or not isinstance(fields, list) or not fields
-                or any(not isinstance(item, dict) or set(item) != {'field', 'kind'}
+                or any(not isinstance(item, dict) or not (
+                           set(item) == {'field', 'kind'} or
+                           (set(item) == {'field', 'kind', 'source', 'provider', 'label'} and item['source'] == 'stored'))
                        or not all(isinstance(v, str) and v.strip() and len(v) <= 160 and v.isprintable()
                                   for v in item.values()) for item in fields)
                 or len({item['field'] for item in fields}) != len(fields)):
             raise EngineError('invalid_private_request')
+        # Keep storage references out of the page and the owner's manual form.
+        sources = {item['field']: item for item in fields if 'source' in item}
+        fields = [dict(field=item['field'], kind=item['kind']) for item in fields]
         spec.update(field=fields[0]['field'], kind='form')
     has_code = any(item.get('kind') == 'otp' for item in fields) if fields else (
         isinstance(spec, dict) and spec.get('kind') == 'otp')
@@ -359,6 +365,7 @@ def prompt(task, owner, spec, present, *, vault=None, stores=None, proof=None, a
         spec['fields'] = fields
     storage = 'not_requested'
     attempted = False
+    stage_status = None
     managing = False
     offer_epoch = None
     with private_page(task, destination=spec, expected_target=expected_target) as (relay, sid, target):
@@ -404,12 +411,33 @@ def prompt(task, owner, spec, present, *, vault=None, stores=None, proof=None, a
             spec['kind'],
             key(*context),
         )
-        requested = field.empty_fields() if fields else None
-        if requested == [] or field.initial_status() == 'already_filled':
+
+        def filled_result():
             return dict(success=False, executor='independent', error='private_field_unavailable',
                         input_status='already_filled', site_result='not_verified', storage=storage, submits=0)
+
+        requested = field.empty_fields() if fields else None
+        if requested == [] or field.initial_status() == 'already_filled':
+            return filled_result()
         label = spec.get('label')
         allow_stored = allow_save = bool(label)
+        items = {}
+        manual = requested
+        if sources:
+            manual = []
+            for item in requested:
+                name = item['field']
+                if name not in sources:
+                    manual.append(item)
+                    continue
+                source = sources[name]
+                if stores is None:
+                    raise EngineError('provider_unavailable')
+                store, ref = stores.resolve(source['provider'], source['kind'], source['label'], operation='use')
+                if store.workspace != task.identity.workspace.resolve():
+                    raise EngineError('invalid_storage_scope')
+                items[name] = store, ref
+            allow_stored = not manual
         if label:
             if 'provider' in spec:
                 if stores is None:
@@ -458,25 +486,65 @@ def prompt(task, owner, spec, present, *, vault=None, stores=None, proof=None, a
         def reply_target():
             # A form can clear and reuse the same field after a manual submission
             # between polls. Let the existing site-change path verify the outcome.
-            if waiting_proof and 'protectedLabels' in waiting_proof and settled():
+            if waiting_proof and settled():
                 return None
             return current()
 
         def use(value):
+            nonlocal stage_status
             if attempted or not can_dispatch():
                 return False
             task.guard()
+            # A provider lookup may outlive the step. Never dispatch an old
+            # answer into a reusable field on an already completed page.
+            if waiting_proof and (label or items) and settled():
+                stage_status = 'site_changed'
+                return False
             if not can_dispatch():
                 return False
             _protect(task, relay, target, spec)
             return field.check(value)
+
+        def fill_stage(answers):
+            nonlocal storage, stage_status
+            # Re-read only which fields still need input. Preserve the original
+            # document order so a newly filled field never shifts another answer.
+            remaining = {item['field'] for item in field.empty_fields()}
+            if not remaining:
+                stage_status = 'site_changed' if waiting_proof and settled() else 'already_filled'
+                return False
+            typed = iter(answers)
+            values = []
+
+            def collect(value):
+                values.append(value)
+                return True
+
+            try:
+                for item in requested:
+                    name = item['field']
+                    if name not in items:
+                        answer = next(typed)
+                        values.append(answer if name in remaining else None)
+                    elif name not in remaining:
+                        values.append(None)
+                    else:
+                        if not can_dispatch():
+                            return False
+                        store, ref = items[name]
+                        storage = store.apply(ref, collect)
+                        if storage != 'used':
+                            return False
+                return use(values)
+            finally:
+                values.clear()
 
         def consume(destination, value, save):
             nonlocal storage, offer_epoch
             if current() != destination:
                 return False
             epoch = task.pause_epoch
-            ok = use(value)
+            ok = fill_stage(value) if fields else use(value)
             if save and manager:
                 storage = 'offer_unconfirmed'
                 if ok:
@@ -494,6 +562,8 @@ def prompt(task, owner, spec, present, *, vault=None, stores=None, proof=None, a
             if action == 'stored':
                 if not can_dispatch():
                     return False
+                if fields:
+                    return fill_stage(())
                 storage = vault.apply(ref, use)
                 return storage == 'used' and attempted
             if action == 'generate' and destination.purpose == 'signup' and destination.kind == 'password':
@@ -529,13 +599,13 @@ def prompt(task, owner, spec, present, *, vault=None, stores=None, proof=None, a
             allow_save=allow_save,
             allow_stored=allow_stored,
             manager=manager,
-            choose=choose if label else None,
+            choose=choose if label or allow_stored else None,
             manage=manage if label and not spec.get('provider') else None,
             provider=spec.get('provider'),
             device=task.identity.device,
             label=label,
             field=None if fields else spec['field'],
-            fields=requested,
+            fields=manual,
             project=spec.get('project'),
             account=spec.get('account'),
             settled=settled if waiting_proof is not None else None,
@@ -548,8 +618,8 @@ def prompt(task, owner, spec, present, *, vault=None, stores=None, proof=None, a
         retryable = False
         try:
             # Same one-use destination, expiry and delivery checks, without opening a form.
-            channel_status = (request.receive(owner, 'stored') if spec.get('source') == 'stored'
-                              else present(request))
+            direct = spec.get('source') == 'stored' or (fields and not manual)
+            channel_status = request.receive(owner, 'stored') if direct else present(request)
             returned = True
             if request.status == 'waiting':
                 request.receive(owner, 'cancel')
@@ -569,11 +639,15 @@ def prompt(task, owner, spec, present, *, vault=None, stores=None, proof=None, a
                 request.done.wait(5)
             with task._state:
                 status = request.status
+                if status == 'unconfirmed' and stage_status and not attempted:
+                    status = stage_status
+                    if storage == 'used':
+                        storage = 'not_used'
                 if task._phase == 'stopped':
                     status = 'cancelled'
                 elif task._phase == 'active' and not returned:
                     task._phase = 'unconfirmed'
-                elif status == 'site_changed':
+                elif status in ('site_changed', 'already_filled'):
                     if task._phase != 'active' or task.pending is not request or task.engine.target != target:
                         status = 'unconfirmed'
                         if task._phase == 'active':
@@ -594,7 +668,7 @@ def prompt(task, owner, spec, present, *, vault=None, stores=None, proof=None, a
                     and status == 'unconfirmed'
                     and not attempted
                     and storage
-                    in ('locked', 'keychain_unavailable', 'not_found', 'label_exists', 'policy_unavailable')
+                    in ('locked', 'keychain_unavailable', 'label_exists', 'policy_unavailable', *PROVIDER_FAILURES)
                 ):
                     # No value reached the page. A *new* private request may try again
                     # after the user fixes storage. Never reuse a callback or choose another source.
@@ -625,6 +699,8 @@ def prompt(task, owner, spec, present, *, vault=None, stores=None, proof=None, a
                 site_result='not_attempted',
                 submits=0,
             )
+        if status == 'already_filled':
+            return filled_result()
         if status == 'site_changed' and waiting_proof is not None and not attempted:
             result = observe_attached(task, relay, sid, waiting_proof, announce=announce)
             return dict(result, storage=storage, input_status='not_used')
@@ -675,7 +751,7 @@ _BIND = with_surfaces(r"""spec => {
   const shape=n=>({type:n.type,required:n.required||n.getAttribute('aria-required')==='true',
     autocomplete:n.autocomplete,choices:choices(n).map(o=>[o.label,o.value])});
   const shapes=spec.fields && nodes.map(shape);
-  const pending=spec.fields && original.filter(n=>n.value==='');
+  let pending; // Order of the first private form, not the set left after autofill.
   const endpoint=form?.action;
   // A form can reuse the same labelled nodes for different POST parameters.
   const formKeys=form && nodes.map(n=>n.name);
@@ -735,7 +811,7 @@ _BIND = with_surfaces(r"""spec => {
     } else if(spec.account) {
        const accounts=associated.filter(n=>tagged(n,'username')||n.type==='email');
        if(accounts.length && (accounts.length!==1 || (accounts[0].value!==spec.account &&
-          !pending?.includes(accounts[0]))))return false;
+          !(spec.fields && nodes.includes(accounts[0]) && accounts[0].value===''))))return false;
        if(!accounts.length || spec.kind==='otp' || spec.fields?.some(item=>item.kind==='otp')) {
          // A stale (often hidden) username cannot override a changed challenge.
          const current=layers.accounts().filter(n=>n!==accounts[0]&&layers.visible(n)&&visible(n));
@@ -766,7 +842,11 @@ _BIND = with_surfaces(r"""spec => {
           n.matches(':disabled') || n.readOnly || !visible(n)) return false;
        const box=n.getBoundingClientRect();
        if(!box.width || !box.height || document.elementFromPoint(box.x+box.width/2,box.y+box.height/2)!==n)return false;
-       if(spec.fields && (n.value!==before[i] || JSON.stringify(shape(n))!==JSON.stringify(shapes[i])))return false;
+       if(spec.fields){
+         if((before[i]!=='' && n.value!==before[i]) || JSON.stringify(shape(n))!==JSON.stringify(shapes[i]))return false;
+         // Once occupied, never treat this node as blank again on this request.
+         before[i]=n.value;
+       }
        const kind=spec.fields?spec.fields[i].kind:spec.kind;
        if(kind==='otp') return tagged(n,'one-time-code') && ['text','tel','password'].includes(n.type);
        if(spec.fields && n.type!=='password'){
@@ -786,10 +866,14 @@ _BIND = with_surfaces(r"""spec => {
     if(wrote || !safe())return false;
     // Only the isolated binder can distinguish an already filled login.
     // Never return the value, infer its source or authorize a write over it.
-    if(spec.fields && mode==='fields')return pending.map(n=>{
-      const i=nodes.indexOf(n), {type,required,choices}=shapes[i];
-      return {...spec.fields[i],type,required,choices:choices.map(([label])=>label)};
-    });
+    if(spec.fields && mode==='fields'){
+      const empty=original.filter(n=>n.value==='');
+      pending??=empty;
+      return empty.map(n=>{
+        const i=nodes.indexOf(n), {type,required,choices}=shapes[i];
+        return {...spec.fields[i],type,required,choices:choices.map(([label])=>label)};
+      });
+    }
     if(!spec.fields && nodes.some(n=>n.value!=='')){
       return mode==='apply' && value===undefined && spec.purpose==='login' ? 'already_filled' : false;
     }
@@ -811,8 +895,9 @@ _BIND = with_surfaces(r"""spec => {
     if(value===undefined)return true;
     const writes=new Map();
     if(spec.fields){
-      if(!Array.isArray(value)||value.length!==pending.length)return false;
+      if(!pending||!Array.isArray(value)||value.length!==pending.length)return false;
       for(const [i,n] of pending.entries()){
+        if(n.value!=='')continue;
         let v=value[i];
         const {required,type,choices}=shapes[nodes.indexOf(n)];
         if(!v&&!required)continue;

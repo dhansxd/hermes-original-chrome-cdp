@@ -321,6 +321,15 @@ _PROOF = with_surfaces(r"""spec=>{
     return 'verification_pending';
  const hits=visible('h1,h2,h3,h4,h5,h6,[role=heading],[role=status]').filter(n=>
     !n.closest('form,[contenteditable=true]') && n.innerText.trim()===spec.expect);
+ // Some sites expose the signed-in identity only on their account menu.
+ // Require that exact expected menu and still verify the unique account below.
+ if(!hits.length && spec.account){
+    const menus=layers.accounts();
+    for(const n of visible(':is(button,[role=button]):is([aria-haspopup=menu],[aria-haspopup=true])')){
+      if(!n.closest('form,[contenteditable=true]') && menus.includes(n) &&
+         (n.getAttribute('aria-label')===spec.expect || n.innerText.trim()===spec.expect))hits.push(n);
+    }
+ }
  if(hits.length!==1)return hits.length?'ambiguous':'not_ready';
  const box=hits[0].getBoundingClientRect();
  if(!hits[0].contains(document.elementFromPoint(box.x+box.width/2,box.y+box.height/2)))return 'not_ready';

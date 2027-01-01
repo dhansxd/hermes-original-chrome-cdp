@@ -21,7 +21,7 @@ Dasar tabel: audit `f993096` dan perubahan G2–G4. [Audit lanjutan pada `01969c
 
 [Tujuan dan persyaratan](PRD.md#rencana-penyempurnaan) · [Bukti kode dan rencana teknis](17-Audit-Integrasi.md) · [Reviu rancangan](checklists/rancangan.md). Enam kotak ini melacak selisih terhadap `01969c8`, bukan enam tugas tambahan dalam hitungan 45. Centang US berarti implementasi dan pemeriksaan komponen pada lingkup itu, bukan kelulusan seluruh tugas T atau skenario V. Gunakan kembali bukti yang sesuai; nomor V bukan daftar pengujian yang harus diulang.
 
-**G3 · Implementasi US1–US4.** [Perubahan, uji dan batasnya](../docs/prd-1.3/G3.md#pembaruan-g3--us1us4). Bukti lapangan sebelumnya tetap milik revisinya. Centang penerimaan lama tidak diubah. G4 belum dilanjutkan.
+**Implementasi:** [G3 · US1–US4](../docs/prd-1.3/G3.md#pembaruan-g3--us1us4) dan [G4 · US5–US6](../docs/prd-1.3/G4.md#pembaruan-g4--us5us6). Bukti lapangan sebelumnya tetap milik revisinya. Centang penerimaan lama tidak diubah.
 
 #### G3 · Membaca dan bertindak di sasaran yang benar
 
@@ -32,8 +32,8 @@ Dasar tabel: audit `f993096` dan perubahan G2–G4. [Audit lanjutan pada `01969c
 
 #### G4 · Sumber pilihan dan formulir
 
-- [ ] **US5 · T26/T32 — Kemampuan penyedia dan item.** Gunakan [konektor](../original_engine/connectors.py) dan [pertukaran privat](../original_engine/exchange.py) T24–T26. **Selesai bila** operasi yang diminta bisa dipilih sesuai dukungan sebenarnya, termasuk tanpa situs. Bedakan adaptor tidak tersedia, konfigurasi kurang, item tidak ditemukan dan operasi tidak didukung. Jangan memilih vendor pengganti. Bagian lintas penyedia T32 tetap mengikuti T31. V32–V35.
-- [ ] **US6 · T27/T31 — Ikuti tahap formulir.** Hormati sumber T26, [sesi privat](../original_engine/private_session.py) dan [pemeriksaan hasil](../original_engine/continuity.py) yang ada. **Selesai bila** perubahan tahap oleh situs atau Dani tidak menimpa isian benar atau mengulang pengiriman. Sumber yang mencukupi tidak memicu Mini App. Kegagalan simpan tidak mengubah keberhasilan di situs. V25–V27, V31, V35.
+- [x] **US5 · T26/T32 — Kemampuan penyedia dan item.** Gunakan [konektor](../original_engine/connectors.py) dan [pertukaran privat](../original_engine/exchange.py) T24–T26. **Selesai bila** operasi yang diminta bisa dipilih sesuai dukungan sebenarnya, termasuk tanpa situs. Bedakan adaptor tidak tersedia, konfigurasi kurang, item tidak ditemukan dan operasi tidak didukung. Jangan memilih vendor pengganti. Bagian lintas penyedia T32 tetap mengikuti T31. V32–V35.
+- [x] **US6 · T27/T31 — Ikuti tahap formulir.** Hormati sumber T26, [sesi privat](../original_engine/private_session.py) dan [pemeriksaan hasil](../original_engine/continuity.py) yang ada. **Selesai bila** perubahan tahap oleh situs atau Dani tidak menimpa isian benar atau mengulang pengiriman. Sumber yang mencukupi tidak memicu Mini App. Kegagalan simpan tidak mengubah keberhasilan di situs. V25–V27, V31, V35.
 
 T25/V35 tetap berlaku untuk jalur privat. Usulan tidak mengubah syarat privasi atau status hasil sebelumnya. [Urutan kerja dan batas bukti](#urutan-kerja).
 

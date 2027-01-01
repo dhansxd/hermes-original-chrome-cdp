@@ -12,7 +12,7 @@ from threading import get_ident
 from .effects import effect, key
 from .private import Destination
 from .receipt_log import evidence, prepare
-from .vault import Keychain, Vault
+from .vault import PROVIDER_FAILURES, Keychain, Vault
 
 
 @dataclass(frozen=True)
@@ -85,6 +85,7 @@ def receive_new(identity, target, document, order, source, *, active, vault=None
             if row is None:
                 return 'not_received'
             known = (
+                *PROVIDER_FAILURES,
                 'viewed',
                 'verified',
                 'unconfirmed',
@@ -170,7 +171,7 @@ def receive_new(identity, target, document, order, source, *, active, vault=None
                         )
                     record(
                         result
-                        if result in ('verified', 'saved_unverified', 'label_exists', 'locked')
+                        if result in ('verified', 'saved_unverified', 'label_exists', 'locked', *PROVIDER_FAILURES)
                         else 'unavailable'
                     )
                 except Exception:

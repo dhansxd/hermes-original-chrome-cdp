@@ -15,7 +15,7 @@ DOM = with_surfaces(r"""(spec => {
     const inputs=[...document.querySelectorAll('input')].filter(n=>layers.visible(n));
     state.private_fields=[];
     spec.labels.forEach(([kind,label],index)=>{
-      const hits=inputs.filter(n=>n.getAttribute('aria-label')===label||
+      const hits=inputs.filter(n=>n.getAttribute('aria-label')===label||layers.referenced(n)===label||
         Array.from(n.labels||[]).some(l=>l.textContent.trim()===label));
       if(hits.length!==1)return;
       const n=hits[0], otp=n.matches('[autocomplete~=one-time-code i]');

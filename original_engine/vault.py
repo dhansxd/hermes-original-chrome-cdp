@@ -12,12 +12,14 @@ from .receipt_log import change_item
 
 _PREFIX = 'org.original-chrome.private.v1.'
 _HEX = re.compile('[a-f0-9]{64}')
-_COMMON = frozenset(('locked', 'cancelled', 'keychain_unavailable', 'unavailable', 'unconfirmed'))
+PROVIDER_FAILURES = frozenset(('provider_unavailable', 'provider_configuration_required',
+                               'provider_operation_unavailable', 'not_found'))
+_COMMON = PROVIDER_FAILURES | {'locked', 'cancelled', 'keychain_unavailable', 'unavailable', 'unconfirmed'}
 _RESULTS = {
     'add': _COMMON | {'saved', 'label_exists'},
-    'update': _COMMON | {'updated', 'not_found'},
-    'delete': _COMMON | {'deleted', 'not_found'},
-    'apply': _COMMON | {'used', 'not_found', 'invalid_item'},
+    'update': _COMMON | {'updated'},
+    'delete': _COMMON | {'deleted'},
+    'apply': _COMMON | {'used', 'invalid_item'},
 }
 
 

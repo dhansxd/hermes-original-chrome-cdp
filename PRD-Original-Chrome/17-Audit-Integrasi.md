@@ -6,7 +6,7 @@
 
 **Kesimpulan.** Tidak perlu menambah pengendali browser. Penghematan yang masuk akal datang dari mengirim lebih sedikit informasi yang berulang kepada Dyra dan memakai lagi pekerjaan yang sudah terbukti. Bedakan tiga hal: **referensi elemen** berlaku untuk tampilan saat ini, **kontrol** menyimpan cara menemukan kembali fungsi, **resep** merangkai kontrol dan parameter. Ketiganya bukan bukti bahwa situs menerima tindakan.
 
-**Sesudah audit:** [implementasi G3](../docs/prd-1.3/G3.md#pembaruan-g3--us1us4) menindaklanjuti US1–US4. Analisis kode di bawah tetap merujuk revisi sebelum perubahan.
+**Sesudah audit:** [implementasi G3](../docs/prd-1.3/G3.md#pembaruan-g3--us1us4) menindaklanjuti US1–US4 dan [implementasi G4](../docs/prd-1.3/G4.md#pembaruan-g4--us5us6) menindaklanjuti US5–US6. Analisis kode di bawah tetap merujuk revisi sebelum perubahan.
 
 ## Jalur yang sudah ada
 

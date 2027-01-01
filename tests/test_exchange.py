@@ -185,6 +185,46 @@ class Exchange(unittest.TestCase):
         with self.assertRaisesRegex(EngineError, 'invalid_credential_request'):
             self.request('save', value=self.marker)
 
+    def test_unknown_capabilities_preserve_the_other_side_and_the_real_result(self):
+        self.source.for_item = Mock(return_value=self.other)
+        for provider, item in [(None, {'save'}), ({'save'}, None)]:
+            self.source.capabilities, self.other.capabilities = provider, item
+            store, _, use, save = self.stores.for_site('source', 'kind', 'label')
+            self.assertEqual((use, save, store.can_read_back), (False, True, False))
+            with self.assertRaisesRegex(EngineError, 'provider_operation_unavailable'):
+                self.request('view')
+        self.source.capabilities = self.other.capabilities = None
+        self.assertEqual(self.request('save').receive('42', 'save', self.marker), 'saved')
+        self.assertEqual(self.request('view').reveal('42', lambda v: v == self.marker), 'showing')
+        self.assertFalse(self.source.values)
+
+    def test_configuration_and_missing_item_are_not_unsupported_operations(self):
+        self.source.configured = False
+        with self.assertRaisesRegex(EngineError, '^provider_configuration_required$'):
+            self.request('view')
+        self.source.configured = True
+        self.source.for_item = Mock(return_value=None)
+        self.source.capabilities = {'save'}
+        with self.assertRaisesRegex(EngineError, '^provider_operation_unavailable$'):
+            self.request('view')
+        self.source.for_item.assert_not_called()
+        self.source.capabilities = None
+        with self.assertRaisesRegex(EngineError, '^not_found$'):
+            self.request('view')
+        self.source.for_item.return_value = self.other
+        self.other.configured = False
+        request = ItemRequest(self.stores, '42', 'task', dict(operation='save', provider='source', kind='kind'))
+        self.assertEqual(request.receive('42', 'save', dict(label='label', value=self.marker)),
+                         'provider_configuration_required')
+        self.assertFalse(self.other.values)
+
+    def test_legacy_backend_reports_only_recognized_failures(self):
+        self.source.capabilities = None
+        for result in ('provider_configuration_required', 'provider_operation_unavailable', 'not_found', self.marker):
+            self.source.perform = Mock(return_value=result)
+            self.assertEqual(self.request('view').reveal('42', self.fail),
+                             'unconfirmed' if result == self.marker else result)
+
     def test_site_options_follow_provider_and_selected_item(self):
         d = Destination('42', 'task', 'profile', 'tab', 'doc', 'https://example.org', 'signup', 'password')
         self.source.capabilities = {'use', 'save'}

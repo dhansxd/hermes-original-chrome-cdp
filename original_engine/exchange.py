@@ -6,7 +6,19 @@ from dataclasses import dataclass
 
 from .harness import EngineError
 from .private_ui import wording
-from .vault import Vault
+from .vault import PROVIDER_FAILURES, Vault
+
+
+def _capabilities(backend):
+    if backend is None:
+        raise EngineError('not_found')
+    try:
+        if getattr(backend, 'configured', True) is not False:
+            ops = getattr(backend, 'capabilities', None)
+            return None if ops is None else frozenset(ops)
+    except Exception:
+        raise EngineError('provider_operation_unavailable') from None
+    raise EngineError('provider_configuration_required')
 
 
 class Stores:
@@ -27,7 +39,7 @@ class Stores:
             self.backends[name] = backend
 
     def resolve(self, name, kind, label, *, operation=None):
-        store, ref, allowed = self._item(name, kind, label)
+        store, ref, allowed = self._item(name, kind, label, operation)
         if operation and allowed is not None and operation not in allowed:
             raise EngineError('provider_operation_unavailable')
         return store, ref
@@ -44,27 +56,26 @@ class Stores:
             backend = self.backends.get(name)
         if backend is None:
             raise EngineError('provider_unavailable')
-        try:
-            return backend, frozenset(backend.capabilities) if hasattr(backend, 'capabilities') else None
-        except Exception:
-            raise EngineError('provider_operation_unavailable') from None
+        return backend, _capabilities(backend)
 
-    def _item(self, name, kind, label):
+    def _item(self, name, kind, label, operation=None):
         allowed = None
         if name == 'keychain':
             store = Vault(self.workspace)
         else:
             backend, allowed = self._backend(name)
+            if operation and allowed is not None and operation not in allowed:
+                raise EngineError('provider_operation_unavailable')
             try:
-                if callable(getattr(backend, 'for_item', None)):
+                selected = callable(getattr(backend, 'for_item', None))
+                if selected:
                     backend = backend.for_item(kind=kind, label=label)
-                    if hasattr(backend, 'capabilities'):
-                        item_ops = frozenset(backend.capabilities)
-                        allowed = item_ops if allowed is None else allowed & item_ops
-                if not callable(getattr(backend, 'perform', None)):
+                if backend is not None and not callable(getattr(backend, 'perform', None)):
                     raise ValueError()
             except Exception:
                 raise EngineError('provider_operation_unavailable') from None
+            if selected and (item_ops := _capabilities(backend)) is not None:
+                allowed = item_ops if allowed is None else allowed & item_ops
             # The selected item can be a write-only destination. An add receipt
             # does not imply the backend can supply the saved value for comparison.
             readable = allowed is None or not allowed.isdisjoint({'use', 'view', 'copy'})
@@ -228,8 +239,8 @@ class ItemRequest:
                 result = store.save(ref, value['value'], admit=self._admit)
             except ValueError:
                 result = 'invalid_label'
-            except EngineError:
-                result = 'provider_operation_unavailable'
+            except EngineError as error:
+                result = str(error) if str(error) in PROVIDER_FAILURES else 'provider_operation_unavailable'
         elif action == 'delete':
             result = self.store.remove(self.ref, admit=self._admit)
         elif action == 'copy':

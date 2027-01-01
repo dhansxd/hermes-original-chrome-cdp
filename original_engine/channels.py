@@ -242,15 +242,27 @@ class Channels:
         context = dict(platform=platform, actor=actor, chat_id=chat_id, chat_type=chat_type)
         source = spec.get('source') if isinstance(spec, dict) else None
         verify = source in ('totp', 'email', 'magic_link')
-        owner, config = self.principal(**context, direct=verify or source == 'stored')
+        # A matching session or the remaining fields can make a form unnecessary.
+        deferred = isinstance(spec, dict) and ('fields' in spec or proof is not None)
+        owner, config = self.principal(**context, direct=verify or source == 'stored' or deferred)
         if verify:
             from .connectors import verify_step
             return verify_step(task, owner, spec, proof, expected_target, self.verification)
+
+        if source == 'stored':
+            present = None
+        elif deferred and platform != 'desktop':
+            def present(request):
+                _, settings = self.principal(**context)
+                return self.presenter(context, settings)(request)
+        else:
+            present = self.presenter(context, config)
+
         return prompt(
             task,
             owner,
             spec,
-            None if source == 'stored' else self.presenter(context, config),
+            present,
             proof=proof,
             stores=self.stores,
             expected_target=expected_target,

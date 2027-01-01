@@ -150,7 +150,7 @@ SCHEMA = {
             },
             'proof': {
                 'type': 'object',
-                'description': 'For wait_for or automatic verification after private_input. Same HTTPS site and account; match an expected heading or status.',
+                'description': 'For wait_for or automatic verification after private_input. Match the expected heading, status, or account menu with the exact account on the same HTTPS site.',
                 'properties': {
                     **{k: {'type': 'string'} for k in ('origin', 'expect', 'account')},
                     'seconds': {'type': 'integer', 'minimum': 1, 'maximum': MAX_WAIT},
@@ -205,10 +205,12 @@ SCHEMA = {
                     },
                     'fields': {
                         'type': 'array', 'minItems': 1,
-                        'description': 'For manual entry together on the current form, instead of field and kind. '
-                                       'Only requested fields, exact labels and type names. Never values.',
+                        'description': 'Current step only, instead of field and kind. Use exact associated or ARIA labels. '
+                                       'For each selected stored item add source=stored, provider and label. '
+                                       'Omit all three for manual input. Never values.',
                         'items': {'type': 'object', 'required': ['field', 'kind'], 'additionalProperties': False,
-                                  'properties': {'field': {'type': 'string'}, 'kind': {'type': 'string'}}},
+                                  'properties': {'source': {'type': 'string', 'enum': ['stored']},
+                                                 **{k: {'type': 'string'} for k in ('field', 'kind', 'provider', 'label')}}},
                     },
                 },
                 'required': ['origin', 'purpose'],

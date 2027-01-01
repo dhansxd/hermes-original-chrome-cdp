@@ -381,6 +381,14 @@ class Receipts(unittest.TestCase):
         self.assertEqual(issuer.calls, 1)
         self.assertEqual([c.args[0] for c in item.perform.call_args_list], ['add'])
 
+    def test_missing_configuration_keeps_the_verified_creation_on_recheck(self):
+        issuer = Issuer()
+        store = Store('provider_configuration_required')
+        for _ in range(2):
+            result = self.issue(issuer, store)
+            self.assertEqual((result['creation'], result['storage']), ('verified', 'provider_configuration_required'))
+        self.assertEqual((issuer.calls, store.count), (1, 1))
+
     def test_selected_provider_is_not_retried_after_refusal(self):
         issuer = Issuer()
         store = Store('locked')

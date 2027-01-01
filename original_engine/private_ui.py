@@ -370,7 +370,8 @@ section{margin-top:16px}
        end(({saved:fieldText+(op==='copy'?' disalin.':' tersimpan.'),updated:fieldText+' diperbarui.',
              deleted:fieldText+' dihapus.',not_found:'Item tidak ditemukan.',
              label_exists:'Label sudah ada. Item lama tidak diubah.',invalid_label:'Label tidak valid.',
-             provider_operation_unavailable:'Penyimpanan tidak tersedia.',locked:'Penyimpanan terkunci.',
+             provider_unavailable:'Penyedia tidak tersedia.',provider_configuration_required:'Konfigurasi penyedia belum lengkap.',
+             provider_operation_unavailable:'Operasi tidak didukung.',locked:'Penyimpanan terkunci.',
              expired:'Waktu habis.',cancelled:'Dibatalkan.'})[result]||'Hasil belum terkonfirmasi.');
      }catch{end('Hasil belum terkonfirmasi.','cancel')}
    };

@@ -120,6 +120,148 @@ class Connectors(unittest.TestCase):
         with self.assertRaisesRegex(EngineError, 'provider_unavailable'):
             channels.stores.resolve('selected', 'token', 'label')
 
+    def stage(self, *labels):
+        """Synthetic isolated document. Capture deliveries, not general browser commands."""
+        self.empty = [dict(field=name, kind='note', type='text', required=True, choices=[]) for name in labels]
+        self.writes = []
+
+        def respond(method, params, *args, **kwargs):
+            if method == 'Target.attachToTarget':
+                return dict(sessionId='sid')
+            if method == 'Page.getFrameTree':
+                return dict(frameTree=dict(frame=dict(id='tab', loaderId='doc')))
+            if method == 'Page.createIsolatedWorld':
+                return dict(executionContextId=1)
+            if method == 'Runtime.evaluate':
+                self.assertNotIn('item-alias', params['expression'])
+                return dict(result=dict(objectId='field'))
+            if method == 'Runtime.callFunctionOn':
+                mode, *values = params['arguments']
+                if values:
+                    self.writes.append(json.loads(json.dumps(values[0]['value'])))
+                return dict(result=dict(value=self.empty[:] if mode['value'] == 'fields' else True))
+            return {}
+
+        self.relay.wire.call.side_effect = respond
+        self.saved = dict(field='First', kind='note', source='stored', label='item-alias', provider='selected')
+        self.form = dict(origin=ORIGIN, purpose='document', fields=[
+            dict(field='Second', kind='note'), self.saved])
+        channels = self.channels()
+        store, ref = channels.stores.resolve('selected', 'note', 'item-alias', operation='save')
+        self.assertEqual(store.save(ref, self.issuer.marker), 'saved')
+        return channels
+
+    def test_stage_asks_only_for_missing_manual_fields_and_delivers_once_in_document_order(self):
+        channels = self.stage('First', 'Second')
+        shown = []
+
+        def present(req, **context):
+            shown.append(req.describe())
+            req.receive(req.destination.owner, 'use', ['typed'])
+            req.receive(req.destination.owner, 'use', ['late'])
+
+        self.surface.present.side_effect = present
+        result = channels.run(self.task, self.form, **DM)
+        self.assertEqual([m['fields'] for m in shown], [self.empty[1:]])
+        self.assertNotIn('item-alias', str(shown))
+        self.assertTrue(self.writes == [[self.issuer.marker, 'typed']])
+        self.assertEqual((result['status'], result['storage']), ('filled', 'used'))
+        self.assertNotIn(self.issuer.marker, str(result))
+
+    def test_prefilled_manual_field_does_not_require_a_channel(self):
+        channels = self.stage('First')
+        result = channels.run(self.task, self.form, platform='telegram', actor='42', chat_id='42', chat_type='dm')
+        self.assertEqual(result['status'], 'filled')
+        self.assertTrue(self.writes == [[self.issuer.marker]])
+        self.assertIsNone(channels._app)
+
+    def test_no_manual_channel_does_not_authorize_a_partial_delivery(self):
+        channels = self.stage('First', 'Second')
+        self.store.perform = Mock(side_effect=AssertionError())
+        with self.assertRaisesRegex(EngineError, 'channel_offline'):
+            channels.run(self.task, self.form, platform='telegram', actor='42', chat_id='42', chat_type='dm')
+        self.store.perform.assert_not_called()
+        self.assertFalse(self.writes)
+        self.assertIsNone(channels._app)
+
+    def test_all_fields_completed_manually_are_not_a_verified_result(self):
+        channels = self.stage('First', 'Second')
+
+        def present(req, **context):
+            self.empty.clear()
+            req.receive(req.destination.owner, 'use', ['late'])
+
+        self.surface.present.side_effect = present
+        result = channels.run(self.task, self.form, **DM)
+        self.assertEqual((result['input_status'], result['site_result']), ('already_filled', 'not_verified'))
+        self.assertEqual(self.task.phase, 'active')
+        self.assertFalse(self.writes)
+
+    def test_unavailable_selected_item_never_prompts_or_writes_a_partial_form(self):
+        channels = self.stage('First', 'Second')
+        self.form['fields'][0].update(source='stored', label='missing', provider='selected')
+        result = channels.run(self.task, self.form, **DM)
+        self.assertEqual(result['storage'], 'not_found')
+        self.assertFalse(self.writes)
+        self.surface.present.assert_not_called()
+
+    def test_site_filled_one_field_during_manual_input(self):
+        channels = self.stage('First', 'Second')
+        self.store.perform = Mock(side_effect=AssertionError())
+
+        def present(req, **context):
+            self.empty.pop(0)
+            req.receive(req.destination.owner, 'use', ['typed'])
+
+        self.surface.present.side_effect = present
+        result = channels.run(self.task, self.form, **DM)
+        self.assertEqual(result['status'], 'filled')
+        self.assertEqual(self.writes, [[None, 'typed']])
+        self.store.perform.assert_not_called()
+
+    def test_site_completed_during_store_lookup_is_rechecked_without_a_write(self):
+        channels = self.stage('First')
+        self.form.update(account='owner', purpose='login')
+        ready = False
+        lookup = self.store.perform
+
+        def read(*args, **kwargs):
+            nonlocal ready
+            ready = True
+            return lookup(*args, **kwargs)
+
+        self.store.perform = read
+        with patch('original_engine.continuity.page_status',
+                   side_effect=lambda *a: ('verified' if ready else 'not_ready', ('doc',))), \
+             patch('original_engine.continuity.observe_attached', return_value=dict(site_result='verified')) as observe:
+            result = channels.run(self.task, self.form, proof=self.proof, **DM)
+        self.assertFalse(self.writes)
+        self.assertEqual((result['input_status'], result['site_result']), ('not_used', 'verified'))
+        observe.assert_called_once()
+        self.surface.present.assert_not_called()
+
+    def test_malformed_source_is_not_treated_as_manual(self):
+        channels = self.stage('First')
+        for malformed in (dict(self.saved, source='other'), dict(self.saved, value='forbidden'),
+                          dict(field='First', kind='note', source='stored')):
+            with self.assertRaisesRegex(EngineError, 'invalid_private_request'):
+                channels.run(self.task, dict(self.form, fields=[malformed]), **DM)
+        self.surface.present.assert_not_called()
+        self.relay.wire.call.assert_not_called()
+
+    def test_signup_verified_even_when_selected_storage_fails(self):
+        channels = self.stage()
+        spec = dict(origin=ORIGIN, purpose='signup', kind='password', field='New', account='owner',
+                    label='item', provider='selected')
+        self.store.perform = Mock(return_value='provider_configuration_required')
+        self.surface.present.side_effect = lambda req, **kw: req.receive(req.destination.owner, 'save', self.issuer.marker)
+        with patch('original_engine.continuity.page_status', return_value=('not_ready', ('doc',))), \
+             patch('original_engine.continuity.observe_attached', return_value=dict(success=True, site_result='verified')):
+            result = channels.run(self.task, spec, proof=self.proof, **DM)
+        self.assertEqual((result['success'], result['site_result'], result['storage']),
+                         (True, 'verified', 'provider_configuration_required'))
+        self.assertTrue(self.writes == [self.issuer.marker])
+
     def test_bound_code_is_used_once_and_resumes_on_same_attachment(self):
         channels = self.channels()
         self.verifier.resolve.side_effect = lambda c: dict(challenge=c, expires_at=time.time()+15,
