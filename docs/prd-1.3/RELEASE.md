@@ -1,5 +1,36 @@
 # Original Chrome 1.3.1 · berkas peninjauan G5
 
+## Kandidat 63a649b · 1 Januari 2027
+
+**Keputusan G5: laporan selesai, kelayakan penuh belum terbukti (HOLD).** H3 menjalankan satu tugas di Chrome asli dan kembali ke versi lab semula. T38 dan T39 parsial. Temuan penanda uji T25/V35 pada revisi terdahulu belum ditutup. Tidak ada aktivasi G6 atau perubahan pada Hermes harian.
+
+**Artefak.** MIT, `original-chrome-default` 0.22.0, [commit 63a649bbc3b454944e9204664429096b030dd40d](https://github.com/dhansxd/hermes-original-chrome-cdp/tree/63a649bbc3b454944e9204664429096b030dd40d), pohon `71473e52ce69b80f7da58c1b9d12106896b3652e`. Sejak `663a13c`: 4 berkas baru, 21 berubah, tidak ada penghapusan. [G3](G3.md#pembaruan-g3--us1us4) memperbarui pembacaan halaman, acuan kontrol, perbaikan dan otomasi. [G4](G4.md#pembaruan-g4--us5us6) memperbarui pilihan sumber, pengisian campuran dan pemeriksaan hasil situs terpisah dari penyimpanan. Mesin tetap Browser Use CLI.
+
+| Lingkup | Bukti dan batas |
+|---|---|
+| V01 · B-Git `b445451` dan B-Local `f923cc99` | Acuan cocok 124/124 dan 128/128 berkas. Terhadap B-Git: +297, 26 berubah, 0 dihapus. Terhadap B-Local: +295, 26 berubah, 2 penghapusan lama di `0021130`. [Tes acuan G0](G0.md#t04--baseline-runs-v01-not-live-ui) tidak diulang. |
+| T36 · H1 `08a4f6f0`, H2 `5c38149c`, H3 `d790f951`, H4 `4f198968` | 194/194 tes komponen yang sama lulus pada setiap revisi Hermes dari kandidat terpasang di H3. H1–H2 memakai Python 3.14.9, H3–H4 3.14.10. Hanya H3 menjalani instalasi dan tugas di Chrome. Siklus pembaruan [G2](G2.md) tidak diulang (V36 parsial). |
+| H3 · Hermes Main 1.0.6, macOS 27.3.1, Chrome 159.0.8154.113 | Pengelola resmi memasang SHA Git lokal. 421/421 berkas cocok (9.291.041 byte), `independent`, CLI 1.0.12 siap. Validasi lulus, Plugin Guard `safe`. Catatan: deklarasi alat dan hook berbeda dari registrasi, peluncur monitor mengimpor modul internal. Host melaporkan ffmpeg, node, npm, pnpm dan ripgrep tidak tersedia atau kedaluwarsa. |
+| V11–V16, V19–V20, V25–V27, V31–V34 | Bukti komponen: katalog, perubahan target, kelanjutan otomasi tanpa mengulang aksi, sumber terpilih, pengisian manual, pembatalan dan kegagalan simpan. Data sintetis bukan bukti lintas situs atau kanal nyata. Pemindaian pola pada 416 berkas teks (5 ZIP dikecualikan) hanya menemukan pola kode dan data uji, bukan verifikasi V35. |
+| T37 · V37 | [Migrasi](../../scripts/check_migration.py) pada dua acuan × lima tahap: 10/10 interupsi pulih, inventaris sesuai, dua peluncur, satu jeda, efek belum pasti dipertahankan tanpa aksi ganda. [Pemulihan paket](../../scripts/check_restore.py) 2/2: versi awal aktif kembali, kedua versi tetap tersedia. Data latihan, bukan jadwal produksi. |
+
+### T38–T39 · perbandingan tugas baca yang sama
+
+H3, 9Router → Flagship, profil Default. Dengan instruksi yang sama tanpa nama alat, Hermes membaca judul, kalimat pertama dan teks tautan utama di example.org dengan benar. Setelah memilih profil, `original_chrome` membuka halaman lalu menjalankan `read_page` lewat DOM (`verified`). Tanpa klik atau tangkapan layar. Proses Chrome dan satu jendela awal tetap sama setelah tugas. Pada pengamatan lama Chrome berjalan tanpa jendela awal.
+
+| Revisi | Proses CLI (detik) | Buka / baca (detik) | Panggilan API | Token masuk / keluar / baca cache | Byte hasil empat alat |
+|---|---:|---:|---:|---:|---:|
+| `63a649b` | 31,948 | 5,8527 / 0,1700 | 5 | 39.137 / 214 / 2.863 | 19.574 |
+| [`663a13c`](#kandidat-663a13c--1-januari-2027) | 34,30 | 7,2964 / 0,1364 | 5 | 37.842 / 227 / 2.827 | 18.318 |
+
+Dari jarak pesan permintaan dan hasil H3, buka lebih cepat 1,444 detik, baca lebih lambat 33,6 ms. Input naik 1.295 token. Tambahan 1.256 byte keluaran berasal dari `tool_describe`; hasil `read_page` identik (2.719 byte). Satu sampel per revisi dengan kondisi awal berbeda tidak membuktikan tren, median, p95 atau kinerja dingin/hangat. Belum mencakup seluruh tugas V38–V39, akun, ponsel, paket contoh dan Live Browser lintas jaringan. Kendala DNS publik lama belum diverifikasi ulang. Windows dilewati.
+
+### T40 · pemulihan H3 dan keputusan
+
+Ikuti [panduan penggunaan](../../README.md) dan [prosedur pemulihan](#pemakaian-dan-pemulihan). Setelah tugas selesai, pengelola Hermes memasang kembali `2591725ac9798d4838f08c16c078ce8524e36726` dari Git yang sama. 392/392 berkas, hash konfigurasi dan metadata instalasi cocok dengan kondisi awal. Inventaris sebelum, selama dan sesudah sama: dua paket aktif, tiga versi, nol binding, peluncur dan referensi jadwal. Tidak ada ledger efek di profil uji.
+
+`python3 -B scripts/release_gate.py --results docs/prd-1.3/G5-63a649b.csv` → kode 2. [Matriks kandidat](G5-63a649b.csv): 2 lulus, 22 parsial, 23 tidak dinilai. `UNASSESSED` tidak membatalkan bukti lama, termasuk kegagalan V35. V40 parsial karena observasi G6 terpisah. Laporan ini tidak menambah syarat publikasi.
+
 ## Kandidat 663a13c · 1 Januari 2027
 
 **Keputusan G5: laporan selesai, kelayakan penuh belum terbukti.** Hermes Main memasang kandidat, menyelesaikan satu tugas nyata dan kembali ke versi lab sebelumnya. V38 dan V39 parsial. Tidak ada aktivasi atau observasi G6. Hasil ini bukan syarat tambahan untuk publikasi atau pemasangan yang diminta terpisah.

@@ -258,9 +258,11 @@ Urutan paket terpasang menjelaskan batas bukti ini. Di `threads/7.5/automation.p
 
 ## G5 dan G6 · Kelayakan rilis, pemulihan, pemasangan
 
-**[T36–T40 · kandidat 663a13c](../docs/prd-1.3/RELEASE.md#kandidat-663a13c--1-januari-2027).** Pemasangan H3 berhasil sesudah koreksi dokumentasi. 417/417 berkas cocok, 125/125 tes per pin H1–H4, 10/10 latihan interupsi dan 2/2 pemulihan paket berhasil. H3 membaca halaman publik melalui DOM di Chrome asli, lalu instalasi uji kembali ke `2591725`. T38 dan T39 tetap parsial. T40 mencatat keputusan, bukan kelulusan seluruh kandidat. G6 belum dimulai.
+**[T36–T40 · kandidat `63a649b`](../docs/prd-1.3/RELEASE.md#kandidat-63a649b--1-januari-2027).** H3 terpasang, 421/421 berkas cocok. Lulus 194/194 tes komponen pada masing-masing H1–H4, 10/10 latihan interupsi dan 2/2 pemulihan paket. Hermes membaca halaman publik di Chrome asli, lalu H3 kembali ke `2591725`. T38–T39 parsial: satu tugas yang sama membuka halaman lebih cepat tetapi membaca DOM lebih lambat. T40 selesai sebagai laporan; temuan V35 lama belum ditutup. G6 belum dimulai.
 
 **Bukti historis per revisi**
+
+**[T36–T40 · kandidat 663a13c](../docs/prd-1.3/RELEASE.md#kandidat-663a13c--1-januari-2027).** Pemasangan H3 berhasil sesudah koreksi dokumentasi. 417/417 berkas cocok, 125/125 tes per pin H1–H4, 10/10 latihan interupsi dan 2/2 pemulihan paket berhasil. H3 membaca halaman publik melalui DOM di Chrome asli, lalu instalasi uji kembali ke `2591725`. T38 dan T39 tetap parsial. T40 mencatat keputusan, bukan kelulusan seluruh kandidat. G6 belum dimulai.
 
 **[T40 · 6378203](../docs/prd-1.3/RELEASE.md).** H3 terpasang 392/392 dan dipulihkan. T30: masukan tersembunyi SDK H3 tersedia untuk perintah CLI, bukan pada alat di percakapan aktif. T25/V35 dan DNS publik masih menghalangi verifikasi. G5 belum lulus.
 
