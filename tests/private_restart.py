@@ -39,13 +39,14 @@ def _worker(pipe, config, public):
 
         try:
             request = Request(target, lambda: target, accept)
-            pipe.send(server.launches.add(request))
+            start = server.launches.add(request)
+            pipe.send(server.launches.pending[start].button if config['signed_start'] else start)
             pipe.recv()
         finally:
             server.close()
 
 
-def run():
+def run(*, signed_start=False):
     if os.environ.get('OC_DISPOSABLE_TEST') != 'yes' or 'HERMES_HOME' in os.environ:
         raise RuntimeError('disposable standalone home required')
     with TemporaryDirectory() as folder:
@@ -57,6 +58,7 @@ def run():
         config = dict(
             bot_id='123456',
             bot_username='test_bot',
+            signed_start=signed_start,
             origin=origin,
             listen='127.0.0.1',
             certificate=str(pem),
@@ -75,6 +77,9 @@ def run():
                 data = {'action': action}
                 if value:
                     data['value'] = value
+                if signed_start:
+                    data['access'] = key
+                    key = 'body'
                 conn.request(
                     'POST',
                     '/input',
@@ -101,21 +106,26 @@ def run():
                     marker = secrets.token_urlsafe(26)
                     markers.append(marker)
                     with closing(http.client.HTTPSConnection('127.0.0.1', port, context=tls, timeout=4)) as conn:
-                        conn.request('GET', '/private')
+                        route = '/private?tgWebAppStartParam=' + auth.start if signed_start else '/private'
+                        conn.request('GET', route)
                         page = conn.getresponse().read().decode()
                     button = re.search(r"render\(raw,'([^']+)'\)", page)[1]
                     for raw, prior_button, session in old:
                         assert post(raw, 'describe')[0] == 403
                         assert post(raw, 'describe', prior_button)[0] == 403
+                        if signed_start:
+                            assert post(raw, 'describe', button)[0] == 403
                         if session:
                             assert post(session, 'use', marker)[0] == 403
                     assert not pipe.poll(0.1)
-                    launch = auth.launch(inline=True, query_id=point)
+                    launch = auth.launch(inline=not signed_start, query_id=point)
+                    markers.append(launch)
                     session = None
                     if point != 'before_claim':
                         status, data = post(launch, 'describe', button)
                         assert status == 200
                         session = json.loads(data)['access']
+                        markers.append(session)
                     if point == 'after_delivery':
                         assert post(session, 'use', marker) == (200, 'used')
                         assert pipe.poll(1) and pipe.recv() == 'consumed'
@@ -148,4 +158,8 @@ def run():
 
 
 if __name__ == '__main__':
-    run()
+    import argparse
+
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--signed-start', action='store_true')
+    run(signed_start=parser.parse_args().signed_start)

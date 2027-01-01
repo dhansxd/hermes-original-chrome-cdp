@@ -119,8 +119,8 @@ function make(key){
  tile.onclick=rail.onclick=()=>select(key,row.meta?.tab);
  $('tiles').append(tile);$('rail').append(rail);rows.set(key,row);
 }
-function wipe(row){
- if(incoming&&incoming.window===row.meta?.window)incoming=null;
+function wipe(row,discardIncoming=true){
+ if(discardIncoming&&incoming&&incoming.window===row.meta?.window)incoming=null;
  row.frame='';clearImage(row.thumb);clearImage(row.mini);
  row.tile.querySelector('b').textContent='Jendela '+row.no;
 }
@@ -128,7 +128,8 @@ function paint(r){
  const m=r.meta;if(!m)return;
  const ok=m.status==='live'&&m.frame&&m.frame===r.frame;
  const label=ok?states.live:m.status==='live'?states.opening:states[m.status];
- if(!ok)wipe(r);
+ // Selecting a tile can repaint it between chunks of the same live frame.
+ if(!ok)wipe(r,m.status!=='live');
  r.tile.querySelector('.picture span').textContent=ok?'':label;
  r.tile.querySelector('b').textContent=ok?m.origin:'Jendela '+r.no;
  r.tile.querySelector('small').textContent=(ok?'Jendela '+r.no+' · ':'')+label;

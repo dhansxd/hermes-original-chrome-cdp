@@ -133,7 +133,7 @@ const state={status:{},
   peer:{connectionState:'connected'}, hidden:false, document:{}, awaitingView:0, last:0,
   tabs:{selectedIndex:0,options:[{value:'a'}]}, states:{private:'private',live:'live',opening:'opening'}, TextDecoder, incoming:null
 };
-const {receive,input}=vm.runInNewContext('(()=>{'+receiver+';return {receive,input}})()',state);
+const {receive,input,select}=vm.runInNewContext('(()=>{'+receiver+';return {receive,input,select}})()',state);
 const send=(status,size)=>receive({data:JSON.stringify({event:'page',window:'w',tab:'a',tabs:['a'],status,size})});
 """ + check)
 
@@ -157,6 +157,20 @@ frame('three');receive({data:Buffer.from(marker)});
 send('private',0);
 assert.equal(option.textContent,'Tab 1');
 assert.ok(!page.src && !row.thumb.src && !row.mini.src);
+""")
+
+    def test_select_while_first_frame_arrives_keeps_matching_bytes(self):
+        self.live_receiver("""
+state.active=null;
+state.telegram=state.send=row.rail.setAttribute=state.tabs.replaceChildren=()=>{};
+receive({data:JSON.stringify({event:'page',window:'w',tab:'a',tabs:['a'],
+    status:'live',frame:'new',focus:'',size:marker.length})});
+receive({data:Buffer.from(marker.slice(0,3))});
+select('w','a');
+assert.ok(!page.src && !row.thumb.src);
+receive({data:Buffer.from(marker.slice(3))});
+assert.equal(page.dataset.frame,'new');
+assert.equal(page.src,'data:image/jpeg;base64,'+marker);
 """)
 
     def test_private_status_discards_an_incomplete_live_frame(self):
