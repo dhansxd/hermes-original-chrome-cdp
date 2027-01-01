@@ -198,6 +198,24 @@ class Controls(unittest.TestCase):
             self.assertEqual(cast.sample(), ('live', 'new'))
             self.assertEqual([c.kwargs['sessionId'] for c in call.call_args_list], [1, 2])
 
+    def test_selected_tab_recovers_changed_scroll_without_repeating_input(self):
+        from original_engine.live import Cast
+
+        cast = Cast(self.task, 'tab')
+        cast.sid = 'viewer'
+        view = ('https://example.org', 'doc', '', 0, [800, 600, 1, 1, 0, 0, False, ''])
+        cast.document = view[:4]
+        cast.frame = ('one', view, self.task._view_epoch)
+        moved = (*view[:4], [800, 600, 1, 1, 0, 320, False, ''])
+        with (patch.object(cast, 'owns', return_value=True), patch.object(cast, 'inspect', return_value=moved),
+              patch.object(cast, 'call', return_value={'data': 'fresh'}) as call):
+            self.assertEqual(cast.sample(), ('waiting', None))
+            call.assert_not_called()
+            self.assertEqual(cast.sample(selected=True), ('live', 'fresh'))
+            self.assertEqual(cast.sample(selected=True), ('live', None))
+            call.assert_called_once_with('Page.captureScreenshot', format='jpeg', quality=72,
+                                         fromSurface=True, captureBeyondViewport=False)
+
     def test_selected_background_tab_refreshes_only_its_viewport_when_stream_is_quiet(self):
         from original_engine.live import Cast
 

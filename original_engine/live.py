@@ -181,7 +181,8 @@ class Cast:
                     self.call('Page.screencastFrameAck', sessionId=picture['sessionId'])
                 if pictures and pictures[-1][0] == self.visibility_epoch:
                     epoch, view_epoch, picture = pictures[-1]
-                elif selected and background:
+                elif selected and (background or (previous and previous[1] != info)):
+                    # The viewport can change without a new screencast frame after a scroll.
                     # A screenshot can briefly wake Chrome's compositor. Check
                     # the actual document (including document.hidden) on both sides.
                     picture = self.call('Page.captureScreenshot', format='jpeg', quality=72,
