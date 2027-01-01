@@ -147,6 +147,27 @@ class Controls(unittest.TestCase):
             self.assertIsNone(cast.frame)
             self.assertFalse(cast.queue)
 
+    def test_capture_error_discards_queued_and_partial_images(self):
+        from original_engine.live import Cast
+
+        cast = Cast(self.task, 'tab')
+        cast.sid = 'viewer'
+        view = ('https://example.org', 'doc', '', 0, [800, 600, 1, 1, 0, 0, True, ''])
+        cast.document = view[:4]
+        cast.frame = ('old', view, self.task._view_epoch)
+        self.relay.live_casts[cast.sid] = cast
+
+        def capture(method, **params):
+            self.assertEqual(method, 'Page.captureScreenshot')
+            cast.event('Page.screencastFrame', dict(sessionId=1, data='discard-this-frame'))
+            raise RuntimeError('private exception marker')
+
+        with (patch.object(cast, 'owns', return_value=True), patch.object(cast, 'inspect', return_value=view),
+              patch.object(cast, 'call', side_effect=capture) as calls):
+            self.assertEqual(cast.sample(selected=True), ('waiting', None))
+        calls.assert_called_once()
+        self.assertFalse(cast.queue or cast.frame or cast.sid or self.relay.live_casts)
+
     def test_live_first_image_cannot_outlive_an_agent_action_on_the_same_document(self):
         from original_engine.live import Cast
 

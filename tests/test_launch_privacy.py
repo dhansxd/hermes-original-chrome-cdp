@@ -64,6 +64,24 @@ assert.equal(request.redirect,'error');
 assert.equal(request.cache,'no-store');
 """)
 
+    def test_dm_launch_error_does_not_render_server_message_or_retain_url(self):
+        ref = 'a' * 24
+        self.run_script(MINI_PAGE.replace('__INLINE_LAUNCH__', 'inline.test/' + ref), '/private/' + ref, """
+const el={cloneNode(){return el},replaceWith(){},replaceChildren(){},querySelector(){return el},
+          querySelectorAll(){return []},addEventListener(){}};
+ctx.document={...el,getElementById(){return el}};
+let request;
+Object.assign(ctx,{performance,AbortController,setTimeout:()=>0,clearTimeout,fetch(url,options){
+  request=JSON.parse(options.body);return Promise.reject(new Error(marker));
+}});
+vm.runInNewContext(code,ctx);
+setImmediate(()=>{
+  assert.ok(request.access===marker && request.value==='inline.test/'+path.split('/').pop());
+  assert.equal(location.href,'https://example.org/');
+  assert.ok(el.hidden && !el.value && el.textContent && !el.textContent.includes(marker));
+});
+""")
+
     def test_live_answers_once_when_ice_gathering_stalls(self):
         self.run_script(LIVE_PAGE, '/live', """
 const open=code.slice(code.indexOf('async function open(hash)'),code.indexOf('setInterval('));
@@ -139,4 +157,14 @@ receive({data:Buffer.from(marker)});
 assert.ok(state.incoming?.raw);
 receive({data:JSON.stringify({event:'windows',ids:[]})});
 assert.ok(!state.incoming);
+""")
+
+    def test_failed_interaction_drops_draft_thumbnails_and_late_bytes(self):
+        self.live_receiver("""
+page.src=row.thumb.src=row.mini.src=marker;
+send('live',marker.length);
+receive({data:JSON.stringify({event:'changed',window:'w'})});
+receive({data:Buffer.from(marker)});
+assert.ok(!text.value && !page.src && !row.thumb.src && !row.mini.src);
+assert.equal(assigned,3);
 """)

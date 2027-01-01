@@ -12,7 +12,7 @@ import time
 from .live import Cast, live_tasks, _private
 from .live_ui import LIVE_PAGE
 from .private import _Handler
-from .telegram_private import HttpsApp, verify
+from .telegram_private import HttpsApp, LaunchQueries, verify
 
 
 def ice_servers(settings):
@@ -100,10 +100,13 @@ class Gallery:
 
             self.busy = True
             try:
-                if not await asyncio.to_thread(cast.interact, msg, current=current) and current():
-                    self.send(dict(event='changed', window=key))
+                applied = await asyncio.to_thread(cast.interact, msg, current=current)
+            except Exception:
+                applied = False
             finally:
                 self.busy = False
+            if not applied and current():
+                self.send(dict(event='changed', window=key))
         except Exception:
             # Never put a typed message or a CDP exception in host diagnostics.
             return
@@ -207,11 +210,12 @@ class LiveHandler(_Handler):
 
     def do_GET(self):
         app = self.server.form
-        if self.path != '/live' or self.headers.get_all('Host') != [app.host]:
+        route = re.fullmatch(r'/live/([A-Za-z0-9_-]{24})', self.path)
+        if (not route and self.path != '/live') or self.headers.get_all('Host') != [app.host]:
             return self._reply(404)
         nonce = secrets.token_urlsafe(24)
         page = LIVE_PAGE.replace('NONCE', nonce).replace('SIGNAL_ORIGIN', app.signal)
-        self._reply(200, page, nonce)
+        self._reply(200, page.replace('__LIVE_BUTTON__', route[1] if route else ''), nonce)
 
     def signaling(self):
         app = self.server.form
@@ -229,12 +233,13 @@ class LiveHandler(_Handler):
         try:
             body = self._input()
             if body['action'] == 'open':
-                owner, query, issued = verify(body['value'], app.bot_id, time.time(), inline=True)
+                launch = body['value']
+                owner, query, issued = verify(launch['data'], app.bot_id, time.time(), inline=True)
                 with app.lock:
-                    app.used = {q: t for q,t in app.used.items() if t + 90 >= time.time()}
-                    if owner not in app.owners or issued + 5 < app.owners[owner] or query in app.used:
+                    created, selector = app.owners[owner]
+                    if created is None or issued + 5 < created or launch['button'] != selector:
                         raise ValueError()
-                    app.used[query] = issued
+                    app.queries.take(app.bot_id, query, issued, time.time())
                 operation = app.offer()
             elif body['action'] == 'answer':
                 operation = app.answer(body['value'])
@@ -248,7 +253,7 @@ class LiveHandler(_Handler):
 
 
 class LiveApp(HttpsApp):
-    def __init__(self, settings, provider, loop):
+    def __init__(self, settings, provider, loop, *, queries=None):
         from aiortc import RTCPeerConnection  # optional: verify before publishing the button
 
         self.provider, self.loop = provider, loop
@@ -257,17 +262,21 @@ class LiveApp(HttpsApp):
         if not re.fullmatch(r'https://[A-Za-z0-9.-]+(?::[0-9]+)?', self.signal):
             raise ValueError('invalid_signaling_origin')
         self.lock = threading.Lock()
-        self.owners, self.used, self.pending = {}, {}, {}
+        self.queries = queries or LaunchQueries()
+        self.owners, self.pending = {}, {}
         self.peers = set()
         super().__init__(settings, LiveHandler)
 
     def announce(self, owner, post):
         issued = int(time.time())
+        with self.lock:
+            _, selector = self.owners.setdefault(owner, (None, secrets.token_urlsafe(18)))
         if not post.web_app(self.bot_id, self.bot, owner, 'Chrome · Jendela agent', 'Lihat Live Browser',
-                            self.origin + '/live'):
+                            self.origin + '/live/' + selector):
             return False
         with self.lock:
-            self.owners.setdefault(owner, issued)
+            if self.owners.get(owner) == (None, selector):
+                self.owners[owner] = (issued, selector)
         return True
 
     async def offer(self):

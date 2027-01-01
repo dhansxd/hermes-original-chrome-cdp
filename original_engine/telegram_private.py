@@ -72,11 +72,28 @@ class Pending:
     request: object
     created: int
     session: str | None = None
+    button: str = ''
+
+
+class LaunchQueries:
+    """One signed Telegram query can start only one flow on this gateway."""
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.used = {}
+
+    def take(self, bot, query, issued, now):
+        with self.lock:
+            self.used = {k: t for k, t in self.used.items() if t + _LAUNCH_TTL >= now}
+            if not _fresh(issued, now) or (bot, query) in self.used:
+                raise ValueError('unavailable')
+            self.used[bot, query] = issued
 
 
 class Launches:
-    def __init__(self, bot_id, *, clock=time.time):
+    def __init__(self, bot_id, *, clock=time.time, queries=None):
         self.bot_id = str(bot_id)
+        self.queries = queries
         self.lock = threading.Lock()
         self.pending = {}
         self.offers = {}
@@ -88,10 +105,12 @@ class Launches:
             if self.closed or request.status != 'waiting':
                 raise EngineError('channel_offline')
             start = secrets.token_urlsafe(24)
-            self.pending[start] = Pending(request, int(self.clock()))
+            # A DM selector is not a start token or a session grant.
+            button = secrets.token_urlsafe(18) if self.queries is not None else ''
+            self.pending[start] = Pending(request, int(self.clock()), button=button)
             return start
 
-    def claim(self, raw, *, button=None):
+    def claim(self, raw, *, button=None, selector=''):
         if button is None:
             user, start, issued = verify(raw, self.bot_id, self.clock())
         else:
@@ -116,9 +135,13 @@ class Launches:
                     ids = tuple(key for key, item in self.pending.items()
                                 if item.session is None and item.request.destination.owner == user
                                 and item.created <= issued + 5 and item.request.status == 'waiting')
-                    self.offers[query] = (issued, ids)
-                timestamp, ids = self.offers[query]
-                if timestamp != issued or not ids:
+                    if self.queries is not None:
+                        if not selector or not any(self.pending[k].button == selector for k in ids):
+                            raise ValueError('unavailable')
+                        self.queries.take(self.bot_id, query, issued, now)
+                    self.offers[query] = (issued, ids, selector)
+                timestamp, ids, original = self.offers[query]
+                if timestamp != issued or not ids or (button == 'inline' and selector != original):
                     raise ValueError('unavailable')
                 if button == 'inline':
                     if len(ids) > 1:
@@ -160,9 +183,9 @@ class Launches:
                 raise ValueError('unavailable')
             if button is not None:
                 # A signed query may claim only one request across all concurrent tasks.
-                if self.offers.get(query) != (issued, ids):
+                if self.offers.get(query) != (issued, ids, original):
                     raise ValueError('unavailable')
-                self.offers[query] = (issued, ())
+                self.offers[query] = (issued, (), original)
             item.session = session
             return dict(details, access=start + '.' + session)
 
@@ -198,10 +221,12 @@ class MiniHandler(_Handler):
 
     def do_GET(self):
         form = self.server.form
-        if self.headers.get_all('Host') != [form.host] or self.path not in ('/', '/private'):
+        route = re.fullmatch(r'/private/([A-Za-z0-9_-]{24})', self.path)
+        if self.headers.get_all('Host') != [form.host] or not (route or self.path in ('/', '/private')):
             return self._reply(404)
         nonce = secrets.token_urlsafe(24)
-        page = MINI_PAGE.replace('NONCE', nonce).replace('__INLINE_LAUNCH__', form.inline)
+        button = form.inline + ('/' + route[1] if route else '')
+        page = MINI_PAGE.replace('NONCE', nonce).replace('__INLINE_LAUNCH__', button)
         self._reply(200, page, nonce)
 
     def do_POST(self):
@@ -223,9 +248,10 @@ class MiniHandler(_Handler):
                 button = body['value']
                 if button == 'inline':
                     return self._reply(403)
-                if button == form.inline:
+                page, _, selector = button.partition('/')
+                if page == form.inline:
                     button = 'inline'
-                return self._reply(200, json.dumps(form.launches.claim(access, button=button)))
+                return self._reply(200, json.dumps(form.launches.claim(access, button=button, selector=selector)))
             request = form.launches.request(access)
             if request is None:
                 return self._reply(403)
@@ -253,8 +279,11 @@ class TelegramButtons:
         self.binding = (application, asyncio.get_running_loop())
 
     def deliver(self, app, request, text, start):
+        with app.launches.lock:
+            selector = app.launches.pending[start].button
+        url = app.origin + '/private' + ('/' + selector if selector else '')
         return self.web_app(app.launches.bot_id, app.bot, request.destination.owner, text,
-                            wording(request.destination)['title'], app.origin + '/private')
+                            wording(request.destination)['title'], url)
 
     def web_app(self, bot_id, username, owner, text, title, url):
         from telegram import InlineKeyboardButton, InlineKeyboardMarkup, WebAppInfo
@@ -340,11 +369,11 @@ class HttpsApp:
 
 
 class MiniApp(HttpsApp):
-    def __init__(self, settings):
+    def __init__(self, settings, *, queries=None):
         # A waiting WebView from before a restart must not claim a new task
         # at the same origin. This identifies the page generation, not the owner.
         self.inline = 'inline.' + secrets.token_urlsafe(12)
-        self.launches = Launches(settings['bot_id'])
+        self.launches = Launches(settings['bot_id'], queries=queries)
         super().__init__(settings, MiniHandler)
 
     def announce(self, request, post):

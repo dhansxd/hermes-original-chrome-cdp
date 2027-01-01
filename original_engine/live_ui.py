@@ -187,8 +187,10 @@ function receive(event){
    if(m.status==='live'&&m.frame&&r.frame!==m.frame)
      send({action:'refresh',window:m.window,tab:m.tab,frame:m.frame});
    paint(r);
- }else if(m.event==='changed'&&active?.window===m.window){
-   reset();$('note').textContent='Halaman berubah. Menunggu gambar baru…';
+ }else if(m.event==='changed'){
+   const r=rows.get(m.window);
+   if(r)wipe(r);
+   if(active?.window===m.window){reset();$('note').textContent='Halaman berubah. Menunggu gambar baru…'}
  }
 }
 // Activity on a different window cannot keep a stalled preview live.
@@ -258,7 +260,7 @@ async function open(hash){
  const params=new URLSearchParams(hash);
  if(params.getAll('tgWebAppData').length!==1)throw Error();
  try{theme(JSON.parse(params.get('tgWebAppThemeParams')))}catch{}
- const {claim,offer,iceServers}=await signal('open',params.get('tgWebAppData'));
+ const {claim,offer,iceServers}=await signal('open',{data:params.get('tgWebAppData'),button:'__LIVE_BUTTON__'});
  peer=new RTCPeerConnection({iceServers});
  peer.onconnectionstatechange=()=>{
    if(peer.connectionState==='connected')visibility();

@@ -15,7 +15,7 @@ from .exchange import ItemRequest, Stores
 from .harness import EngineError
 from .private import LocalForm, account_hint, terminal
 from .private_session import prompt
-from .telegram_private import MiniApp
+from .telegram_private import LaunchQueries, MiniApp
 
 VIEW_START_SECONDS = 12
 
@@ -79,6 +79,7 @@ class Channels:
             from .connectors import connect
             connect(self, connectors, workspace)
         self.pending = {}
+        self.queries = LaunchQueries()
         self._app = None
         self._live = None
         self._endpoint = None
@@ -110,7 +111,7 @@ class Channels:
                 if self.closed:
                     raise EngineError('live_browser_offline')
                 if not self._live:
-                    self._live = LiveApp(settings, provider, self.post.binding[1])
+                    self._live = LiveApp(settings, provider, self.post.binding[1], queries=self.queries)
                 app = self._live
             if app.settings == settings and app.announce(actor, self.post):
                 return dict(success=True, status='live_button_sent')
@@ -179,7 +180,7 @@ class Channels:
                 raise EngineError('channel_offline')
             if self._app is None:
                 try:
-                    self._app = MiniApp(config)
+                    self._app = MiniApp(config, queries=self.queries)
                     self._endpoint = dict(config)
                 except Exception:
                     raise EngineError('channel_offline') from None

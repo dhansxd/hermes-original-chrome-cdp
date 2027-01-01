@@ -95,6 +95,19 @@ class Live(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(gallery.selected)
         self.assertFalse(gallery.windows)
 
+    async def test_input_error_invalidates_view_without_echo(self):
+        replies = []
+        gallery = Gallery(None, SimpleNamespace(readyState='open', send=replies.append))
+        task = SimpleNamespace(engine=SimpleNamespace(relay=SimpleNamespace(wire=None, window_key='w')))
+        gallery.windows['w'] = task, ('a',)
+        gallery.selected = ('w', 'a')
+        cast = gallery.casts['w'] = Cast(task, 'a')
+        with patch.object(cast, 'interact', side_effect=RuntimeError('synthetic-error')):
+            await gallery.message(json.dumps(dict(action='text', sequence=1, window='w',
+                                                  tab='a', text='synthetic-input')))
+        self.assertEqual([json.loads(m) for m in replies], [dict(event='changed', window='w')])
+        self.assertFalse(gallery.busy)
+
     async def test_missing_static_preview_refreshes_only_the_matching_frame(self):
         gallery = Gallery(None, SimpleNamespace(readyState='open'))
         task = SimpleNamespace(engine=SimpleNamespace(relay=SimpleNamespace(wire=None, window_key='w')))

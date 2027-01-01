@@ -535,6 +535,113 @@ class PrivateIdentity(unittest.TestCase):
             self.launches.drop(self.start)
             self.assertEqual(call('body', 'status', access=grant), (403, ''))
 
+    def test_same_bot_different_apps_and_private_error(self):
+        """Two HTTPS listeners with a synthetic Telegram issuer, delivery, site and offer."""
+        import asyncio
+        from http.client import HTTPSConnection
+        import socket
+        import ssl
+        import time
+        from urllib.parse import urlsplit
+        from private_chrome import local_tls
+        from original_engine.telegram_private import TelegramButtons
+
+        pem = self.workspace / 'apps.pem'
+        with local_tls(export=pem):
+            tls = ssl.create_default_context(cafile=str(pem))
+
+        def settings():
+            with socket.socket() as sock:
+                sock.bind(('127.0.0.1', 0))
+                port = sock.getsockname()[1]
+            return dict(bot_id='123456', bot_username='test_bot', listen='127.0.0.1',
+                        origin=f'https://127.0.0.1:{port}', certificate=str(pem), private_key=str(pem))
+
+        def http(app, path, body=None):
+            conn = HTTPSConnection(app.host, context=tls, timeout=3)
+            try:
+                if body is None:
+                    conn.request('GET', path)
+                else:
+                    conn.request('POST', path, json.dumps(body), {
+                        'Content-Type': 'application/json', 'Origin': app.origin,
+                        'X-Private-Request': 'body'})
+                response = conn.getresponse()
+                self.assertEqual(response.getheader('Cache-Control'), 'no-store')
+                return response.status, response.read().decode()
+            finally:
+                conn.close()
+
+        def exercise(loop):
+            buttons = TelegramButtons(Mock())
+            buttons.binding = Mock(), loop
+            buttons.web_app = Mock(return_value=True)
+            channels = Channels(lambda: None, buttons, workspace=self.workspace)
+            self.addCleanup(channels.close)
+            app = channels._telegram(settings())
+            marker = secrets.token_urlsafe(25)
+            request = Request(self.d, lambda: self.d, Mock(side_effect=RuntimeError(marker)))
+            start, _ = app.announce(request, buttons)
+            path = urlsplit(buttons.web_app.call_args.args[-1]).path
+            self.assertNotIn(start, path)
+            private_id = path.split('/')[-1]
+            self.assertTrue(app.inline + '/' + private_id in http(app, path)[1])
+            channels.live(None, settings(), platform='telegram', actor='42', chat_id='42', chat_type='dm')
+            live = channels._live
+            path = urlsplit(buttons.web_app.call_args.args[-1]).path
+            live_id = path.split('/')[-1]
+            self.assertTrue(live_id in http(live, path)[1])
+            self.assertNotEqual(private_id, live_id)
+
+            def private_open(raw, button=private_id):
+                return http(app, '/input', dict(action='describe', access=raw, value=app.inline+'/'+button))
+
+            def live_open(raw, button=live_id):
+                return http(live, '/live/signal', dict(action='open', value=dict(data=raw, button=button)))
+
+            def validate(raw, bot, now, **kw):
+                return verify(raw, bot, now, public_key=self.public, **kw)
+
+            self.now = int(time.time())
+            first = self.launch(inline=True, query_id='private')
+            second = self.launch(inline=True, query_id='live')
+            denied = (403, '')
+            with (patch('original_engine.telegram_private.verify', side_effect=validate),
+                  patch('original_engine.live_telegram.verify', side_effect=validate),
+                  patch.object(live, 'offer', return_value={}) as offer):
+                # Wrong or missing DM selector before either side claims a session.
+                self.assertEqual(private_open(second, live_id), denied)
+                self.assertEqual(live_open(first, private_id), denied)
+                self.assertEqual(private_open(second, ''), denied)
+                self.assertEqual(live_open(first, ''), denied)
+                self.assertEqual(private_open(self.launch(43, inline=True)), denied)
+                self.assertEqual(live_open(self.launch(43, inline=True)), denied)
+                expired = self.launch(inline=True, auth_date=str(self.now-91))
+                self.assertEqual(private_open(expired), denied)
+                self.assertEqual(live_open(expired), denied)
+                self.assertEqual(live_open(second)[0], 200)
+                self.assertEqual(private_open(second), denied)
+                status, reply = private_open(first)
+                self.assertEqual(status, 200)
+                self.assertEqual(live_open(first), denied)
+                self.assertEqual(live_open(second), denied)
+                grant = json.loads(reply)['access']
+                self.assertEqual(live_open(grant), denied)
+                offer.assert_awaited_once()
+                status, result = http(app, '/input', dict(action='use', value=marker, access=grant))
+                self.assertEqual((status, result), (200, 'unconfirmed'))
+                self.assertNotIn(marker, repr(request))
+                app.launches.drop(start)
+                app.announce(self.r, buttons)
+                self.assertEqual(private_open(first), denied)
+                self.assertEqual(http(app, '/input', dict(action='status', access=grant)), denied)
+                self.assertEqual(private_open(self.launch(inline=True, query_id='later')), denied)
+
+        async def run():
+            await asyncio.to_thread(exercise, asyncio.get_running_loop())
+
+        asyncio.run(run())
+
     def test_private_https_transport_cancel_replay_and_forwarding(self):
         with self._https_transport() as (app, call):
             for action in ('cancel', 'use'):
