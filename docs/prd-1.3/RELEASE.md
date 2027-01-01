@@ -1,5 +1,17 @@
 # Original Chrome 1.3.1 · berkas peninjauan G5
 
+## Evaluasi V35 di H3
+
+**Kandidat `276bd02` · [V35](../../PRD-Original-Chrome/05-Verifikasi.md#penilaian-v35) PARSIAL · produksi TAHAN.** Penilaian ulang atas kode terpasang dan bukti yang ada. Bukan uji baru di perangkat. Tidak ada perubahan kode atau aktivasi harian.
+
+| Bagian | Bukti dan batas kesimpulan |
+|---|---|
+| Perlindungan nilai · sebagian | [139 tes komponen lulus](G4.md#audit-v35-di-h3--sesudah-03cf4fe). [Sampel H3 terdahulu](G4.md#live-browser-h3--826fbb0) tidak menemukan penanda isian di 70 rekaman pesan dan alat ataupun berkas dan argumen proses yang diperiksa. Belum ada bukti lengkap untuk semua keluaran wajib, termasuk gambar pada jalur galat. |
+| Perlindungan sesi · sebagian | [Kredensial](../../original_engine/telegram_private.py#L94) dan [Live Browser](../../original_engine/live_telegram.py#L225) memakai bot H3 yang sama, alamat berbeda dan catatan penggunaan pembuka terpisah. Ada validasi tanda tangan, umur dan pemilik. [Tes pengikatan](../../tests/test_private_identity.py#L54) tidak membuktikan penolakan lintas kedua Mini App. Belum terbukti bahwa data pembuka yang terlihat sebelum klaim pertama tidak dapat memberikan akses di luar tujuan. Tidak ada klaim akses silang benar-benar terjadi. |
+| Audit klien · batas dicatat | [Chrome uji: 3/3 jejak sebelum skrip](G5.md#v35--kapan-jejak-pembuka-muncul-uji-9fc8fa2), tanpa isian. Pada [bukti Android lama](G5.md), parameter pembuka muncul di halaman galat saat layanan tidak tersedia. Cache internal Telegram tidak dapat diperiksa. Itu bukan bukti kebocoran maupun jaminan bahwa cache bersih. |
+
+**Gerbang rilis.** [Pemeriksa](../../scripts/release_gate.py) dengan PRD aktif dan penilaian khusus V35: G5/G6 `hold` (kode 2). Satu skenario parsial, 46 tidak dinilai ulang, bukan 46 kegagalan. [T25 dan T35](../../PRD-Original-Chrome/04-Backlog.md) tetap terbuka. Kegagalan V35 pada matriks historis tetap tercatat. Gunakan data sintetis saja di H3.
+
 ## Kandidat 63a649b · 1 Januari 2027
 
 **Keputusan G5: laporan selesai, kelayakan penuh belum terbukti (HOLD).** H3 menjalankan satu tugas di Chrome asli dan kembali ke versi lab semula. T38 dan T39 parsial. Temuan penanda uji T25/V35 pada revisi terdahulu belum ditutup. Tidak ada aktivasi G6 atau perubahan pada Hermes harian.
