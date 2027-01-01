@@ -9,7 +9,7 @@ Satu plugin untuk Hermes Main: Original Chrome / Site Extensions, ID tetap `orig
 
 **Keputusan setelah audit `01969c8`.** Pertahankan Browser Use CLI resmi, utuh dan dapat diperbarui sendiri. Peekaboo melengkapi antarmuka aplikasi Chrome. [Audit 17](17-Audit-Integrasi.md) memakai Skyvern, Agent Browser dan Stagehand sebagai referensi, bukan mesin tambahan. [Enam usulan desain](#rencana-penyempurnaan) memperjelas pekerjaan G3–G4. US1–US4 sudah diimplementasikan pada [G3](../docs/prd-1.3/G3.md#pembaruan-g3--us1us4). US5–US6 sudah diimplementasikan pada [G4](../docs/prd-1.3/G4.md#pembaruan-g4--us5us6). Tidak ada perubahan mesin atau status rilis.
 
-**Status keputusan.** [Laporan G5 untuk `63a649b`](../docs/prd-1.3/RELEASE.md#kandidat-63a649b--1-januari-2027) selesai. Kelayakan penuh belum terbukti: kegagalan penanda uji V35 pada revisi sebelumnya belum ditutup, V38 dan V39 parsial. H3 sudah dipulihkan. Belum ada aktivasi G6.
+**Status keputusan.** [Kandidat G5 `63a649b`](../docs/prd-1.3/RELEASE.md#kandidat-63a649b--1-januari-2027) sudah [aktif di Hermes harian melalui G6](../docs/prd-1.3/G6.md) dalam mode `independent` untuk sesi baru. Pemasangan bukan kelulusan penuh: kegagalan penanda uji V35 pada revisi sebelumnya belum ditutup, V38 dan V39 parsial.
 
 **Riwayat setelah audit `f993096`.** [Checklist implementasi](04-Backlog.md#selisih-implementasi) memisahkan kekurangan kode dari pengujian yang belum dilakukan. Lanjutkan dari implementasi yang ada, tanpa mengganti mesin atau membuat jalur pengendali baru.
 
