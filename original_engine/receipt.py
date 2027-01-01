@@ -245,11 +245,12 @@ def provision(task, order, source, *, vault=None, item=None, display=None, from_
     from .continuity import page_status
 
     spec = dict(origin=order.origin, expect=order.project, account=order.account)
-    with private_page(task, destination=spec if from_tool else None) as (relay, sid, target):
+    saving_item = from_tool and item is not None and display is None
+    with private_page(task, destination=spec if saving_item else None) as (relay, sid, target):
         with task._state:
             epoch = task.pause_epoch
             # A protected page can reconcile the same result, never issue another one.
-            binding = task._private_binding if from_tool else None
+            binding = task._private_binding if saving_item else None
             if binding and (binding.account_key != key(order.account) or order.field not in binding.labels):
                 return dict(success=False, creation='not_authorized', storage='not_received', current_storage='unverified')
 
