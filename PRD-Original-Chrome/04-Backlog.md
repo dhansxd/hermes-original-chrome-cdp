@@ -6,6 +6,14 @@
 
 ## Selisih implementasi
 
+**Pembaruan H3 · `ecc764c`.** Tiga selisih berikut sudah ditangani di kode:
+
+- **T19:** membuka atau memeriksa halaman publik pertama sudah membentuk ekstensi untuk asal halaman setelah pengalihan, tanpa menunggu aksi kedua. Halaman privat, interupsi, cakupan paket dan jeda belajar tetap dihormati.
+- **T33–T34:** hasil simpan dapat diperiksa kembali pada halaman yang masih terlindungi. Jika penyedia tidak tersedia, bedakan bukti pembuatan dan penyimpanan sebelumnya dari ketersediaan saat ini. Jangan menerbitkan ulang atau beralih penyedia.
+- **T46–T47:** pemilih tab menunjukkan asal publik hanya untuk gambar yang cocok. Saat halaman berubah, hapus identitas lama dan status langsung. Ketukan mengikuti gambar yang tampil dan ketikan mengikuti kolom yang sama.
+
+H3, data sintetis: 28 uji jalur hasil privat lulus pada `ecc764c`; 22 hasil lain dari `6146265` tetap berlaku karena hanya penanganan hasil privat yang dikoreksi. Bukti komponen ini tidak menggantikan [penilaian V35](../docs/prd-1.3/RELEASE.md#evaluasi-v35-di-h3) atau menutup audit semua kanal. T25/T35 dan V38/V39 masih memiliki batas bukti, bukan daftar fitur untuk ditulis ulang. Produksi tetap ditahan.
+
 Dasar tabel: audit `f993096` dan perubahan G2–G4. [Audit lanjutan pada `01969c8`](#penyempurnaan-dari-audit-17) membedakan dukungan yang sudah ada dari penyempurnaannya. Status implementasi tidak menggantikan bukti per revisi.
 
 | Tahap | Sudah ada | Sisa implementasi |
