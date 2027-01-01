@@ -8,7 +8,7 @@ import unittest
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from pathlib import Path
-from contextlib import ExitStack
+from contextlib import ExitStack, contextmanager
 from unittest.mock import Mock, patch
 from urllib.parse import urlencode
 
@@ -467,7 +467,8 @@ class PrivateIdentity(unittest.TestCase):
             finally:
                 conn.close()
 
-    def test_private_https_transport_cancel_replay_and_forwarding(self):
+    @contextmanager
+    def _https_transport(self):
         import http.client
         import socket
         import ssl
@@ -493,12 +494,14 @@ class PrivateIdentity(unittest.TestCase):
         app.launches = self.launches
         tls = ssl.create_default_context(cafile=str(pem))
 
-        def call(token, action, site=origin, value=None):
+        def call(token, action, site=origin, value=None, *, access=None):
             conn = http.client.HTTPSConnection('127.0.0.1', port, context=tls, timeout=3)
             try:
                 body = dict(action=action)
                 if value:
                     body.update(value=value)
+                if access is not None:
+                    body['access'] = access
                 conn.request(
                     'POST',
                     '/input',
@@ -515,6 +518,25 @@ class PrivateIdentity(unittest.TestCase):
             'original_engine.telegram_private.verify',
             side_effect=lambda s, b, n, **kw: verify(s, b, n, public_key=self.public, **kw),
         ):
+            yield app, call
+
+    def test_private_body_launch_and_session(self):
+        with self._https_transport() as (app, call):
+            raw = self.launch(inline=True, query_id='private-body')
+            self.assertEqual(call('body', 'describe', value=app.inline, access=raw + '&bad=1'), (403, ''))
+            self.assertEqual(call(raw, 'describe', value=app.inline, access=raw), (403, ''))
+            self.assertEqual(call('body', 'describe', value=app.inline), (403, ''))
+            code, reply = call('body', 'describe', value=app.inline, access=raw)
+            self.assertEqual(code, 200)
+            grant = json.loads(reply)['access']
+            self.assertEqual(call('body', 'describe', value=app.inline, access=raw), (403, ''))
+            self.assertEqual(call('body', 'status', access=grant), (200, 'waiting'))
+            self.assertEqual(call('body', 'cancel', access=grant), (200, 'cancelled'))
+            self.launches.drop(self.start)
+            self.assertEqual(call('body', 'status', access=grant), (403, ''))
+
+    def test_private_https_transport_cancel_replay_and_forwarding(self):
+        with self._https_transport() as (app, call):
             for action in ('cancel', 'use'):
                 self.r = Request(self.d, lambda: self.d, lambda *_: True)
                 self.start = self.launches.add(self.r)

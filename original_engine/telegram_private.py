@@ -191,6 +191,11 @@ class Launches:
 
 
 class MiniHandler(_Handler):
+    _input_keys = _Handler._input_keys | {'access'}
+    # Preserve the form's previous byte budget when moving the 76-byte
+    # session grant from a header into the JSON envelope.
+    _body_overhead = len(',"access":""') + 76
+
     def do_GET(self):
         form = self.server.form
         if self.headers.get_all('Host') != [form.host] or self.path not in ('/', '/private'):
@@ -206,6 +211,14 @@ class MiniHandler(_Handler):
         access = self.headers.get('X-Private-Request', '')
         try:
             body = self._input()
+            # A WebView already open during an update may still use the old
+            # header. Never accept two sources for the same request.
+            if access == 'body':
+                access = body.pop('access')
+                if not isinstance(access, str):
+                    return self._reply(403)
+            elif 'access' in body:
+                return self._reply(403)
             if body['action'] == 'describe' and isinstance(body.get('value'), str):
                 button = body['value']
                 if button == 'inline':

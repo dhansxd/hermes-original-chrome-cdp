@@ -581,6 +581,9 @@ class LocalForm:
 
 
 class _Handler(BaseHTTPRequestHandler):
+    _input_keys = {'action', 'value'}
+    _body_overhead = 0
+
     def log_message(self, *args):
         pass
 
@@ -609,7 +612,8 @@ class _Handler(BaseHTTPRequestHandler):
             return result
 
         length = self.headers['Content-Length']
-        if not length.isascii() or not length.isdecimal() or not 0 < int(length) <= 49152:
+        limit = 49152 + (self._body_overhead if self.headers.get('X-Private-Request') == 'body' else 0)
+        if not length.isascii() or not length.isdecimal() or not 0 < int(length) <= limit:
             raise ValueError('size')
         data = self.rfile.read(int(length))
         if len(data) != int(length):
@@ -617,7 +621,7 @@ class _Handler(BaseHTTPRequestHandler):
         body = json.loads(data.decode('utf8'), object_pairs_hook=unique)
         if (
             not isinstance(body, dict)
-            or set(body) - {'action', 'value'}
+            or set(body) - self._input_keys
             or not isinstance(body.get('action'), str)
         ):
             raise ValueError('envelope')

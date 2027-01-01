@@ -46,6 +46,13 @@ nav button{color:var(--accent);font-weight:600;padding:7px}
 <script nonce="NONCE">
 (()=>{
 'use strict';
+function takeLaunch(){
+ const hash=location.hash.slice(1);
+ try{history.replaceState(null,'','/live');return hash}catch{return ''}
+}
+let initial=takeLaunch();
+// A second fragment must neither linger nor authorize another stream.
+addEventListener('hashchange',()=>{if(location.hash)takeLaunch()});
 const $=id=>document.getElementById(id), status=$('status'), page=$('page'), tabs=$('tabs');
 let peer, channel, seq=0, active=null, start=null, incoming=null, last=0, hidden=false;
 let awaitingView=-1;
@@ -166,7 +173,9 @@ function receive(event){
  }else if(m.event==='page'){
    const r=rows.get(m.window);if(!r)return;
    r.meta=m;r.last=last;
-   if(m.size){incoming={...m,raw:''};return}
+   // Never hand late bytes from the previous frame to an image decoder.
+   if(incoming?.window===m.window)incoming=null;
+   if(m.status==='live'&&m.size){incoming={...m,raw:''};return}
    if(m.status==='live'&&m.frame&&r.frame!==m.frame)
      send({action:'refresh',window:m.window,tab:m.tab,frame:m.frame});
    paint(r);
@@ -237,9 +246,8 @@ async function signal(action,value){
  if(!reply.ok)throw Error();
  return reply.json();
 }
-async function open(){
- const params=new URLSearchParams(location.hash.slice(1));
- history.replaceState(null,'','/live');
+async function open(hash){
+ const params=new URLSearchParams(hash);
  if(params.getAll('tgWebAppData').length!==1)throw Error();
  try{theme(JSON.parse(params.get('tgWebAppThemeParams')))}catch{}
  const {claim,offer,iceServers}=await signal('open',params.get('tgWebAppData'));
@@ -267,6 +275,7 @@ setInterval(()=>{
    r.meta.status='waiting';paint(r);
  }
 },1000);
-open().catch(()=>{peer?.close();disconnect('Live Browser tidak terhubung. Buka dari tombol di chat.')});
+open(initial).catch(()=>{peer?.close();disconnect('Live Browser tidak terhubung. Buka dari tombol di chat.')});
+initial='';
 })();
 </script></body></html>"""

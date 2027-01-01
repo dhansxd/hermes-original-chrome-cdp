@@ -1,0 +1,74 @@
+"""Run the shipped scripts with synthetic markers, no browser profile or Telegram account."""
+
+import json
+import shutil
+import subprocess
+import sys
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from original_engine.live_ui import LIVE_PAGE
+from original_engine.private_ui import MINI_PAGE
+
+
+@unittest.skipUnless(shutil.which('node'), 'Node required to run the embedded JavaScript')
+class LaunchPrivacy(unittest.TestCase):
+    def run_script(self, html, path, check):
+        code = html.split('<script nonce="NONCE">', 1)[1].split('</script>', 1)[0]
+        subprocess.run(['node', '-e', """
+const assert = require('node:assert/strict'), vm = require('node:vm');
+const [code,path] = JSON.parse(require('node:fs').readFileSync(0,'utf8'));
+const marker = require('node:crypto').randomUUID();
+const location = new URL('https://example.org'+path+'#tgWebAppData='+marker);
+const history = {replaceState(a,b,url){location.href=new URL(url,location).href}};
+const ctx = {location,history,URL,URLSearchParams,window:{},addEventListener(){}};
+""" + check], input=json.dumps([code,path]), text=True, check=True, timeout=5)
+
+    def test_no_fragment_even_if_ui_initialization_fails(self):
+        for page, path in [(MINI_PAGE, '/private'), (LIVE_PAGE, '/live')]:
+            with self.subTest(path=path):
+                self.run_script(page, path, """
+ctx.document=new Proxy({}, {get(){throw Error('UI unavailable')}});
+assert.throws(()=>vm.runInNewContext(code,ctx), /UI unavailable/);
+assert.ok(!location.href.includes(marker));
+""")
+
+    def test_launch_is_only_in_private_post_body(self):
+        self.run_script(MINI_PAGE, '/private', """
+const el={cloneNode(){return el},replaceWith(){},querySelector(){return el},addEventListener(){}};
+ctx.document={...el,getElementById(){return el}};
+let request;
+Object.assign(ctx,{performance,AbortController,setTimeout:()=>0,clearTimeout,fetch(url,options){
+  request={url,...options};return new Promise(()=>{});
+}});
+vm.runInNewContext(code,ctx);
+assert.ok(request && request.url==='/input' && request.method==='POST');
+assert.ok(!JSON.stringify(request.headers).includes(marker));
+assert.ok(JSON.parse(request.body).access===marker);
+assert.equal(request.headers['X-Private-Request'],'body');
+assert.equal(request.redirect,'error');
+assert.equal(request.cache,'no-store');
+""")
+
+    def test_private_status_discards_an_incomplete_live_frame(self):
+        self.run_script(LIVE_PAGE, '/live', """
+let assigned=0;
+const node=()=>({removeAttribute(){this.image=''},querySelector(){return {}},dataset:{},
+                 set src(v){assigned++;this.image=v},get src(){return this.image}});
+const row={thumb:node(),mini:node(),tile:node()};
+const page=node(), text={value:marker}, controls={text};
+// Exercise the page receiver with a frame interrupted by the privacy signal.
+const receiver=code.slice(code.indexOf('function clearImage('),code.indexOf('function fresh('));
+const receive=vm.runInNewContext('(()=>{'+receiver+';return receive})()',{
+  page, rows:new Map([['w',row]]), active:{window:'w',tab:'a'}, $:k=>controls[k]??{},
+  peer:{connectionState:'connected'}, hidden:false, document:{}, awaitingView:0, last:0,
+  tabs:{options:[{value:'a'}]}, states:{private:'private'}, TextDecoder, incoming:null
+});
+const send=(status,size)=>receive({data:JSON.stringify({event:'page',window:'w',tab:'a',tabs:['a'],status,size})});
+send('live',marker.length);
+send('private',0);
+receive({data:Buffer.from(marker)});
+assert.ok(!row.thumb.src && !row.mini.src && !page.src && !text.value);
+assert.equal(assigned,0); // Not even a transient assignment to an image element.
+""")

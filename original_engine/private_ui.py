@@ -102,6 +102,13 @@ section{margin-top:16px}
 </main>
 <script nonce="NONCE">
 (()=>{
+ // Consume the fragment before any UI or bridge code can fail. This
+ // cannot undo a navigation the host recorded before running this script.
+ function takeLaunch(){
+   const url=new URL(location.href);
+   try{history.replaceState(null,'','/');return url}catch{return null}
+ }
+ let initial=takeLaunch();
  // Telegram may park its WebView while the page itself is still visible.
  // A visible event from one source cannot release a hold from another.
  let hostHidden=false, frozen=false, visibility=()=>{}, retire=()=>{};
@@ -129,6 +136,7 @@ section{margin-top:16px}
  document.addEventListener('freeze',()=>{frozen=true;visibility()});
  document.addEventListener('resume',()=>{frozen=false;visibility()});
  __LAUNCH__
+ initial=null;
 
  // Each launch owns a separate DOM, grant, timer set and response handlers.
  // Only the visibility holds live as long as the containing document.
@@ -173,8 +181,8 @@ section{margin-top:16px}
    const stop=new AbortController(), timer=setTimeout(()=>stop.abort(),action==='status'?3500:12000);
    try{
      const response=await fetch('/input',{method:'POST',cache:'no-store',credentials:'omit',redirect:'error',keepalive,
-        signal:stop.signal,headers:{'Content-Type':'application/json','X-Private-Request':key},
-        body:JSON.stringify({action,value})});
+        signal:stop.signal,headers:{'Content-Type':'application/json','X-Private-Request':buttonId?'body':key},
+        body:JSON.stringify({action,value,access:buttonId?key:undefined})});
      if(response.status===403&&['resume_input','status'].includes(action))return 'inactive';
      if(response.status===403&&action==='describe'&&buttonId)throw Error('inactive');
      if(!response.ok)throw Error();
@@ -565,13 +573,12 @@ window.Telegram.WebView.receiveEvent=hostEvent;
 window.TelegramGameProxy=window.TelegramGameProxy||{};
 window.TelegramGameProxy.receiveEvent=hostEvent;
 window.TelegramGameProxy_receiveEvent=hostEvent;
-function openMini(){
+function openMini(url){
  let raw='';
- try{
-   const fragment=new URLSearchParams(location.hash.slice(1)), data=fragment.getAll('tgWebAppData');
-   const inline=location.pathname==='/private'&&!location.search&&!fragment.has('oc_task')&&
+ if(url)try{
+   const fragment=new URLSearchParams(url.hash.slice(1)), data=fragment.getAll('tgWebAppData');
+   const inline=url.pathname==='/private'&&!url.search&&!fragment.has('oc_task')&&
       !fragment.has('tgWebAppStartParam')&&data.length===1;
-   history.replaceState(null,'','/');
    if(inline)raw=data[0];
    if(fragment.has('tgWebAppThemeParams'))theme(JSON.parse(fragment.get('tgWebAppThemeParams')));
  }catch{}
@@ -581,18 +588,17 @@ function openMini(){
 }
 // Retire even on an empty launch. Ignore queued changes superseded by a
 // newer navigation; never retire a fresh grant for an earlier event.
-addEventListener('hashchange',event=>{if(event.newURL===location.href)openMini()});
-openMini();
+addEventListener('hashchange',event=>{if(event.newURL===location.href)openMini(takeLaunch())});
+openMini(initial);
 try{window.TelegramWebviewProxy?.postEvent('web_app_ready','{}')}catch{}"""
 
 _LOCAL_LAUNCH = """{
- let key=location.hash.slice(1);
+ let key=initial?.hash.slice(1);
  if(Object.hasOwn(window,'__ocFormTicket')){
    key=window.__ocFormTicket;delete window.__ocFormTicket;
    document.body.classList.add('desktop');
  }
- try{history.replaceState(null,'','/')}catch{key=''}
- render(key);
+ render(initial?key:'');
  key='';
 }"""
 
