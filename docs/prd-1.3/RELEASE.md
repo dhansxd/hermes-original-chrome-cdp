@@ -2,6 +2,15 @@
 
 ## Evaluasi V35 di H3
 
+**Kandidat `387cce7` · [V35](../../PRD-Original-Chrome/05-Verifikasi.md#penilaian-v35) PARSIAL · produksi TAHAN.** Terpasang di profil H3 saja. Gateway uji memuat ulang plugin. Data sintetis, tanpa akun atau sandi nyata.
+
+- **Galat dan tampilan.** [Dua regresi](../../tests/test_live.py) [pada pratinjau](../../tests/test_launch_privacy.py) gagal sebelum koreksi. Kegagalan interaksi kini membatalkan gambar, pratinjau kecil, potongan gambar dan draf terkait tanpa meneruskan isi galat. [Kegagalan pengambilan gambar](../../tests/test_continuity.py) tidak menerbitkan gambar. Pemeriksaan visual WebKit nonpersisten di H3: formulir Desktop hanya menampilkan status belum terkonfirmasi setelah satu percobaan, dan tampilan Live kembali kosong saat menerima kejadian galat sintetis. Proses probe pertama gagal saat mengambil gambar; pemeriksaan berhasil setelah koreksi probe. Ini bukti komponen, bukan uji ulang WebView Android.
+- **Sesi.** [Dua endpoint HTTPS lokal](../../tests/test_private_identity.py) memakai satu identitas bot uji, penerbit sintetis dan alamat berbeda. Penanda tombol DM bukan izin sesi. Keduanya menolak penanda yang hilang atau tertukar sebelum klaim, pemilik lain, data kedaluwarsa dan penggunaan ulang lintas aplikasi setelah klaim. Pembuka yang benar tetap berhasil. [Catatan pemakaian bersama](../../original_engine/channels.py) berlaku pada gateway aktif.
+- **Batas sebelum klaim.** Pada tombol inline, [data yang divalidasi Telegram](https://core.telegram.org/bots/webapps#validating-data-for-third-party-use) tidak mengikat penanda tombol buatan plugin ke Mini App tujuan. Jika dua penanda tujuan yang sah tersedia, pemeriksaan lokal belum bisa membuktikan aplikasi asal data bertanda tangan yang belum pernah dipakai. Kegagalan historis tidak dihapus. Batas cache Android bukan alasan tersendiri untuk menahan rilis.
+- **Hasil.** 158 tes berbeda lulus di lab H3, termasuk 5 regresi yang juga lulus dari instalasi kandidat. [Gerbang rilis](../../scripts/release_gate.py) dengan penilaian khusus V35: G5/G6 `hold` (kode 2), 46 skenario lain tidak dinilai ulang. T25/T35 tetap terbuka. Tidak ada aktivasi harian.
+
+### Penilaian sebelumnya
+
 **Kandidat `276bd02` · [V35](../../PRD-Original-Chrome/05-Verifikasi.md#penilaian-v35) PARSIAL · produksi TAHAN.** Penilaian ulang atas kode terpasang dan bukti yang ada. Bukan uji baru di perangkat. Tidak ada perubahan kode atau aktivasi harian.
 
 | Bagian | Bukti dan batas kesimpulan |
