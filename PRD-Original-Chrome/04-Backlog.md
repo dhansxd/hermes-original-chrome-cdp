@@ -240,7 +240,7 @@ Urutan paket terpasang menjelaskan batas bukti ini. Di `threads/7.5/automation.p
 
 ### G4 · Live Browser opsional
 
-**[T46–T47 · 55f968a di H3](../docs/prd-1.3/G4.md#mini-app-h3--55f968a).** Di Wi-Fi tanpa VPN, galeri menampilkan pratinjau langsung. Di seluler, HTTPS berhasil tetapi sambungan gambar tidak terbentuk.
+**[T46–T47 · H3 tanpa VPN](../docs/prd-1.3/G4.md#live-browser-h3--826fbb0).** Wi-Fi (`55f968a`): pilih jendela, pindah tab, klik, ketik dan gulir. Seluler: koneksi dan gambar berhasil setelah perbaikan ICE (`054f6a9`), lalu satu usapan memperbarui pratinjau (`826fbb0`). Belum membuktikan seluruh V48–V50. V35 tetap gagal.
 
 **T46–47 · 6378203.** Jika hak atas jendela dilepas ketika gambar terakhir siap dikirim, galeri sekarang menghapus jendela dan pilihannya tanpa meneruskan gambar atau asal situs. Regresi V50 terbukti di komponen. Belum teruji pada tablet untuk revisi ini.
 
