@@ -2,6 +2,8 @@
 
 ## Active plan · PRD 1.3.1
 
+Daily Hermes stays on the original Site Extensions branch. Keep the independent build in the same persistent H3 test profile across updates, with its own gateway and Telegram bot. Do not replace the daily installation when testing or publishing a candidate.
+
 Preserve the official Browser Use CLI unchanged. Compare a task through the CLI and the independent adapter before adding code. A missing catalog entry or empty control list does not imply an upstream limitation. Use DOM or accessibility first, then screenshots only when needed. Learn each new site from verified use without requiring a preinstalled package.
 
 Implement one feature at a time. Verify normal use, fix observed failures and move on. Keep untested cases distinct from passes. Do not rerun the full matrix at every step.
