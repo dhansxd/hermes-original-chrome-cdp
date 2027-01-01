@@ -2,13 +2,101 @@
 
 from dataclasses import dataclass
 from importlib.metadata import entry_points
+import json
 from math import isfinite
+import os
+import subprocess
 import time
 
 from .continuity import observe_attached, page_status, validate_proof
 from .effects import NOT_DISPATCHED, effect
 from .harness import EngineError
 from .private_session import _protect, private_page, prompt
+
+
+def private_access(args):
+    """Select stores only. The existing private flow decides whether to read or save."""
+    if not isinstance(args, dict):
+        return
+    action = args.get('action')
+    if action == 'private_input':
+        spec = args.get('private')
+        if isinstance(spec, dict):
+            if 'source' not in spec and 'fields' not in spec and 'label' in spec:
+                yield spec.get('provider'), 'write'
+            fields = spec.get('fields', [spec])
+            if isinstance(fields, list):
+                for field in fields:
+                    if isinstance(field, dict) and field.get('source') == 'stored':
+                        yield field.get('provider'), 'read'
+    elif action == 'private_result':
+        spec = args.get('result')
+        if isinstance(spec, dict) and spec.get('operation') == 'save':
+            yield spec.get('provider'), 'write'
+    elif action == 'credential':
+        spec = args.get('credential')
+        if isinstance(spec, dict):
+            op = spec.get('operation')
+            if op == 'copy':
+                yield spec.get('source_provider'), 'read'
+            if op in ('save', 'copy', 'view'):
+                yield spec.get('provider'), 'read' if op == 'view' else 'write'
+
+
+def hermes_callbacks(ctx, binding, origin):
+    """Bind a profile-selected private endpoint. No general tool dispatch or shell."""
+    if not isinstance(binding, dict) or set(binding) - {'mcp', 'cli', 'read', 'write'}:
+        raise ValueError()
+    server, cli = binding.get('mcp'), binding.get('cli')
+    if (('mcp' in binding) == ('cli' in binding)
+            or not all(type(v) is str and v.strip() and v.isprintable() for v in binding.values())
+            or cli and not (os.path.isabs(cli) and os.path.isfile(cli) and os.access(cli, os.X_OK))):
+        raise ValueError()
+
+    def invoke(operation, kind, label, value=None):
+        payload = dict(kind=kind, label=label)
+        if origin:
+            payload['origin'] = origin
+        if value is not None:
+            payload['secret'] = value
+        if server:
+            # The SDK enforces the profile's mcp_allowlist and keeps the result in-process.
+            reply = ctx.call_mcp(server, binding[operation], payload)
+            if reply.get('ok') is not True or reply.get('truncated'):
+                raise ValueError()
+            data = reply.get('structuredContent', reply.get('result'))
+        else:
+            # Neither argv nor the child environment contains the transferred value.
+            env = {k: os.environ[k] for k in ('HOME', 'PATH', 'LANG') if k in os.environ}
+            proc = subprocess.run([cli, binding[operation]], input=json.dumps(payload).encode(),
+                                  stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=env, timeout=30)
+            if proc.returncode:
+                raise ValueError()
+            data = proc.stdout
+        if isinstance(data, (str, bytes)):
+            data = json.loads(data)
+        if not isinstance(data, dict) or 'error' in data:
+            raise ValueError()
+        return data
+
+    def read(kind, label):
+        try:
+            data = invoke('read', kind, label)
+            if data == {'status': 'not_found'}:
+                return None
+            if set(data) == {'secret'} and type(data['secret']) is str and 0 < len(data['secret']) <= 8192:
+                return data['secret']
+        except Exception:
+            pass
+        raise EngineError('provider_unavailable')
+
+    def write(kind, label, value):
+        data = invoke('write', kind, label, value)
+        if data == {'status': 'label_exists'}:
+            return 'label_exists'
+        return data == {'status': 'saved'}
+
+    return read if 'read' in binding else None, write if 'write' in binding else None
 
 
 def connect(channels, config, workspace):

@@ -56,7 +56,7 @@ class Connectors(unittest.TestCase):
         return channels
 
     def registered(self):
-        ctx = Mock()
+        self.ctx = ctx = Mock()
         ctx.state.data_dir = self.root
         ctx.get_config.side_effect = {'private_connectors': self.config, 'execution_mode': 'independent'}.get
         ctx.session_surface.return_value = 'whatsapp'
@@ -217,6 +217,101 @@ class Connectors(unittest.TestCase):
         self.current.return_value = None
         self.assertEqual(exchange(args, read=read)['error'], 'task_not_admitted')
         self.assertEqual(read.call_count, 1)
+
+    def automatic(self, **bindings):
+        self.config['hermes'] = bindings
+        provider, execute = self.registered()
+        self.enterContext(patch('agent.browser_registry.get_provider', return_value=provider))
+
+        def call(**request):
+            raw = execute(request, task_id='job', session_id='session')
+            self.assertNotIn(self.issuer.marker, raw)
+            self.assertNotIn(self.issuer.marker, json.dumps(request))
+            self.assertFalse(set(bindings) & provider.credential_stores.backends.keys())
+            return json.loads(raw)
+
+        return call
+
+    def test_tool_uses_selected_mcp_source_for_private_field(self):
+        self.stage('First')
+        call = self.automatic(work=dict(mcp='trusted', read='get_item'))
+        self.ctx.call_mcp.return_value = dict(ok=True, result='ok',
+                                              structuredContent=dict(secret=self.issuer.marker))
+        field = dict(self.saved, provider='work')
+        private = dict(origin=ORIGIN, purpose='document', fields=[field])
+        args = dict(action='private_input', session='task', private=private)
+        self.assertFalse(call(**args, target='other')['success'])
+        self.assertFalse(call(**args, target='tab', command='anything')['success'])
+        self.ctx.call_mcp.assert_not_called()
+        self.assertEqual(call(**args, target='tab')['status'], 'filled')
+        self.ctx.call_mcp.assert_called_once_with('trusted', 'get_item',
+                                                  dict(kind='note', label='item-alias', origin=ORIGIN))
+        self.assertTrue(self.writes == [[self.issuer.marker]])
+        self.surface.present.assert_not_called()
+
+    def test_tool_saves_site_result_via_mcp_no_repeat(self):
+        call = self.automatic(work=dict(mcp='trusted', write='add_item', read='get_item'))
+        stored = []
+
+        def mcp(server, tool, data):
+            if tool == 'add_item':
+                stored.append(data['secret'])
+                return dict(ok=True, result=dict(status='saved'))
+            return dict(ok=True, result=json.dumps(dict(secret=stored[0])))
+
+        self.ctx.call_mcp.side_effect = mcp
+        result = dict(provider='work', label='project', kind='token', origin=ORIGIN, account='owner',
+                      project='demo', event='new', field='Key', operation='save')
+        for status in ('verified_at_delivery', 'not_rechecked'):
+            reply = call(action='private_result', session='task', result=result)
+            self.assertEqual(reply['current_storage'], status)
+        self.assertTrue(stored == [self.issuer.marker])
+        self.assertEqual(self.issuer.calls, 1)
+        self.assertEqual(self.ctx.call_mcp.call_count, 2)
+
+    def test_tool_transfers_between_mcp_and_cli_without_generic_tool_or_site(self):
+        helper = self.root / 'private-helper'
+        helper.write_text(f'''#!{sys.executable}
+import json,os,sys
+request=json.load(sys.stdin)
+assert len(sys.argv)==2 and request["label"]=="demo"
+if sys.argv[1]=="add":
+    assert request["secret"] not in str(os.environ)
+    print(json.dumps(dict(status="saved")))
+else:
+    assert sys.argv[1]=="get"
+    print(json.dumps(dict(secret="example-test-value")))
+''')
+        helper.chmod(0o700)
+        call = self.automatic(local=dict(cli=str(helper), read='get', write='add'),
+                              cloud=dict(mcp='trusted', read='fetch', write='create'))
+        self.surface.present.side_effect = lambda req, **kw: req.receive('whatsapp:owner', 'copy')
+        self.ctx.call_mcp.side_effect = [dict(ok=True, result=dict(secret=self.issuer.marker)),
+                                         dict(ok=True, result=dict(status='saved'))]
+        for source, dest in [('cloud', 'local'), ('local', 'cloud')]:
+            item = dict(operation='copy', kind='custom', label='demo', source_label='demo',
+                        source_provider=source, provider=dest)
+            self.assertEqual(call(action='credential', credential=item)['status'], 'saved')
+        self.assertEqual(self.ctx.call_mcp.call_args.args[2]['secret'], 'example-test-value')
+        self.ctx.call_tool.assert_not_called()
+        self.ctx.dispatch_tool.assert_not_called()
+        self.relay.wire.call.assert_not_called()
+
+    def test_tool_mcp_refusal_truncation_and_invalid_response_never_fall_back(self):
+        self.stage('First')
+        call = self.automatic(work=dict(mcp='trusted', read='get_item'))
+        self.ctx.call_mcp.side_effect = [
+            PermissionError(self.issuer.marker), dict(ok=False, error=self.issuer.marker),
+            dict(ok=True, truncated=True, result=dict(secret=self.issuer.marker)),
+            dict(ok=True, result=self.issuer.marker),
+        ]
+        private = dict(self.saved, provider='work', origin=ORIGIN, purpose='document')
+        for _ in range(4):
+            response = call(action='private_input', session='task', target='tab', private=private)
+            self.assertFalse(response['success'])
+        self.assertEqual(self.ctx.call_mcp.call_count, 4)
+        self.assertFalse(self.writes)
+        self.surface.present.assert_not_called()
 
     def test_private_channel_save_cancel_group_and_no_diagnostics(self):
         channels = self.channels()

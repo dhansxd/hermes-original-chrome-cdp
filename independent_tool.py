@@ -11,6 +11,7 @@ if __package__:
     from .original_engine.task import Identity, Task
     from .original_engine.cards import Cards
     from .original_engine.channels import Channels
+    from .original_engine.connectors import hermes_callbacks, private_access
     from .original_engine.telegram_private import TelegramButtons
     from .original_engine.receipt import Creation, provision
     from .original_engine.continuity import MAX_WAIT, bound_wait
@@ -23,6 +24,7 @@ else:
     from original_engine.task import Identity, Task
     from original_engine.cards import Cards
     from original_engine.channels import Channels
+    from original_engine.connectors import hermes_callbacks, private_access
     from original_engine.telegram_private import TelegramButtons
     from original_engine.receipt import Creation, provision
     from original_engine.continuity import MAX_WAIT, bound_wait
@@ -517,6 +519,10 @@ def register_independent(ctx, provider, *, mode=None):
 
     if mode is None:
         mode = ctx.get_config('execution_mode')
+    connectors = ctx.get_config('private_connectors') if mode == 'independent' else None
+    bindings = connectors.get('hermes') if isinstance(connectors, dict) else None
+    if not isinstance(bindings, dict):
+        bindings = {}
 
     def instructions(info):
         from hermes_cli.config import load_config_readonly
@@ -524,6 +530,10 @@ def register_independent(ctx, provider, *, mode=None):
         selected = load_config_readonly().get('browser', {}).get('cloud_provider')
         if selected != provider.name or not provider.is_available():
             return ''
+        if bindings:
+            names = json.dumps([name for name in bindings if type(name) is str])
+            return (PROMPT + '\nAlias provider privat Hermes: ' + names +
+                    '. Gunakan alias pilihan di original_chrome, bukan memanggil MCP atau CLI untuk membaca nilai.')
         return PROMPT if mode == 'independent' else NATIVE_GUIDE
 
     ctx.register_system_prompt_section('original-chrome.mode', instructions)
@@ -559,7 +569,7 @@ def register_independent(ctx, provider, *, mode=None):
     provider.run_bound_job = run_bound_job
 
     channels = Channels(lambda: ctx.get_config('private_telegram'), TelegramButtons(ctx), workspace=ctx.state.data_dir,
-                        connectors=ctx.get_config('private_connectors'))
+                        connectors=connectors)
     provider.credential_stores = channels.stores
     provider.private_result_sources = channels.sites
     provider.cancel_exchange = channels.cancel
@@ -671,9 +681,11 @@ def register_independent(ctx, provider, *, mode=None):
         return task.phase == 'unconfirmed' and task.router.outstanding is not None
 
     def execute(args, task_id='', session_id='', **kwargs):
+        if bindings and any(isinstance(name, str) and name in bindings for name, _ in private_access(args)):
+            return json.dumps(provider.exchange_private(args, task_id=task_id, session_id=session_id))
         return dispatch(args, task_id, session_id, channels.stores)
 
-    def exchange_private(args, *, task_id, session_id, alias, read=None, write=None):
+    def exchange_private(args, *, task_id, session_id, alias=None, read=None, write=None):
         """In-process Hermes integrations only. Never register callbacks as tool parameters."""
         from agent.browser_registry import get_provider
         from gateway.session_context import get_session_env
@@ -684,26 +696,21 @@ def register_independent(ctx, provider, *, mode=None):
         try:
             if action_error(args) or any(f is not None and not callable(f) for f in (read, write)):
                 raise ValueError()
-            action = args['action']
-            if action == 'private_input':
-                spec = args['private']
-                fields = spec.get('fields', [spec])
-                valid = read is not None and any(f.get('source') == 'stored' and f.get('provider') == alias
-                                                 for f in fields)
-            elif action == 'private_result':
-                spec = args['result']
-                valid = write is not None and spec.get('operation') == 'save' and spec.get('provider') == alias
-            elif action == 'credential':
-                spec = args['credential']
-                op = spec.get('operation')
-                source = spec.get('source_provider' if op == 'copy' else 'provider')
-                valid = (read is not None and op in ('view', 'copy') and source == alias
-                         or write is not None and op in ('save', 'copy') and spec.get('provider') == alias)
-            else:
-                valid = False
-            if not valid:
+            access = set(private_access(args))
+            ports = {}
+            if alias is not None:
+                can_read = read is not None and (alias, 'read') in access
+                can_write = write is not None and (alias, 'write') in access
+                if alias in bindings or not (can_read or can_write):
+                    raise ValueError()
+                ports[alias] = read, write
+            for name, _ in access:
+                if name in bindings and name not in ports:
+                    spec = args.get('private') or args.get('result') or {}
+                    ports[name] = hermes_callbacks(ctx, bindings[name], spec.get('origin'))
+            if not ports:
                 raise ValueError()
-            with channels.stores.with_hermes(alias, read, write) as stores:
+            with channels.stores.with_hermes(ports) as stores:
                 return json.loads(dispatch(args, task_id, session_id, stores))
         except (ValueError, AttributeError, TypeError):
             return dict(success=False, error='invalid_private_request')

@@ -38,7 +38,11 @@ class _HermesItem:
 
     def perform(self, action, ref, *, value=None, consume=None):
         if action == 'apply' and self.port.read is not None:
-            secret = self.port.read(self.kind, self.label)
+            try:
+                secret = self.port.read(self.kind, self.label)
+            except EngineError:
+                # The source failed before consume; no input has reached the site.
+                return 'provider_unavailable'
             if secret is None:
                 return 'not_found'
             return 'used' if consume(secret) else 'unconfirmed'
@@ -70,18 +74,22 @@ class Stores:
             self.backends[name] = backend
 
     @contextmanager
-    def with_hermes(self, alias, read, write):
+    def with_hermes(self, callbacks):
         # Never publish the caller's callbacks to another task, even under the same alias.
         scoped = Stores(self.workspace)
         with self.lock:
             scoped.backends.update(self.backends)
-        port = SimpleNamespace(read=read, write=write)
-        scoped.register(alias, _HermesItem(port))
+        ports = []
         try:
+            for alias, (read, write) in callbacks.items():
+                port = SimpleNamespace(read=read, write=write)
+                ports.append(port)
+                scoped.register(alias, _HermesItem(port))
             yield scoped
         finally:
             # A closed presenter can still hold an old request.
-            port.read = port.write = None
+            for port in ports:
+                port.read = port.write = None
 
     def resolve(self, name, kind, label, *, operation=None):
         store, ref, allowed = self._item(name, kind, label, operation)

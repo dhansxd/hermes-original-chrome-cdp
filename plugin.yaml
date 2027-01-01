@@ -49,7 +49,7 @@ config_schema:
   private_connectors:
     type: dict
     default: {}
-    description: Trusted installed private adapters by alias (stores, verification), exact HTTPS origin (sites) or Hermes DM platform (channels). Names only, never values.
+    description: Private adapters (stores, verification, sites, channels) and named Hermes private endpoints (hermes). Configure trusted MCP tools or a fixed CLI helper, never secret values.
   live_telegram:
     type: dict
     default: {}
