@@ -297,19 +297,42 @@ DOM = with_surfaces(r"""(spec => {
     if(spec.mode==='preflight'&&!control.selectors)return {status:'page',page};
     if(spec.mode==='proof')return {status:'ready',hidden:document.hidden};
   }
+  // Compact reads only. Keep identity in the document, never in attributes,
+  // a saved locator or a URL returned to the caller. Re-rendering invalidates it.
+  function controlState(n){
+    const state={};
+    for(const key of ['expanded','pressed','checked','selected']){
+      const value=n.getAttribute('aria-'+key);
+      if(value==='true'||value==='false')state[key]=value==='true';
+      if(value==='mixed')state[key]=value;
+    }
+    if(n.matches('input[type=checkbox],input[type=radio]'))state.checked=n.indeterminate?'mixed':n.checked;
+    return state;
+  }
+  function nodeToken(n){
+    const slot=Symbol.for('original-chrome.public-controls');
+    if(!document[slot])Object.defineProperty(document,slot,{value:new WeakMap()});
+    const refs=document[slot], prior=refs.get(n);
+    const state=JSON.stringify([n.href,n.target,n.type,controlState(n)]);
+    if(prior && prior.state===state)return prior.token;
+    const token=crypto.getRandomValues(new Uint32Array(3)).join('-');
+    refs.set(n,{state,token});
+    return token;
+  }
   if(spec.mode==='controls'){
     const query=spec.label.toLowerCase(), content=[];
     const fields='input:not([type=hidden]),textarea,select,[role=textbox],[role=searchbox],'+
       '[contenteditable]:not([contenteditable=false i])';
+    const toggles=spec.compact?',[role=checkbox],[role=radio],[role=switch],[role=tab]':'';
     const roles={search:'searchbox',checkbox:'checkbox',radio:'radio',range:'slider',number:'spinbutton',
       button:'button',submit:'button',reset:'button',image:'button',file:'button'};
-    for(const n of available(links+','+buttons+','+fields)){
+    for(const n of available(links+','+buttons+','+fields+toggles)){
       const point=viewportPoint(n.getBoundingClientRect());
       if(!point || !n.contains(layers.point(n,...point)))continue;
       const field=n.matches(fields);
       // Never derive a field name from its value, editor text or selected option.
       const role=field ? n.getAttribute('role') || (n.localName==='select'?'combobox':roles[n.type]||'textbox')
-                       : n.matches(links)?'link':'button';
+                       : n.matches(links)?'link':n.matches(buttons)?'button':n.getAttribute('role');
       const label=field ? (n.getAttribute('aria-label') || labelledBy(n) ||
         Array.from(n.labels||[],caption).join(' ') || n.getAttribute('placeholder') || n.title || '')
         .trim().replace(/\s+/g,' ') : controlName(n);
@@ -321,9 +344,17 @@ DOM = with_surfaces(r"""(spec => {
       if(n.matches(':disabled')||layers.inside(n,'[aria-disabled=true]'))row.disabled=true;
       if(n.readOnly||n.matches('[aria-readonly=true]'))row.readonly=true;
       if(n.form && n.type==='submit')row.submit=true;
+      if(spec.compact){
+        Object.assign(row,controlState(n));
+        if(label && (role==='link'||role==='button') && !row.submit && !row.disabled){
+          row.node=nodeToken(n);
+          delete row.point;
+        }
+      }
       content.push(row);
     }
-    return {status:'verified',content};
+    return {status:'verified',content,...(spec.compact?{viewport:[document.defaultView.scrollX,
+      document.defaultView.scrollY,innerWidth,document.defaultView.innerHeight]}:{})};
   }
   const role = spec.role === 'link' ? links : buttons;
   function matchesLabel(n){
@@ -352,6 +383,7 @@ DOM = with_surfaces(r"""(spec => {
   if (options.length!==1) return status('ambiguous_control');
   if (spec.mode==='match') return status('matched');
   const n=options[0];
+  if(spec.node && nodeToken(n)!==spec.node)return status('stale_reference');
   if(spec.mode==='preflight'){
     if(n.closest(':disabled,[aria-disabled=true],[inert]'))return status('disabled');
     if(spec.point){

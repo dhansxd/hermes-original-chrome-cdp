@@ -73,9 +73,12 @@ PROMPT = (
     '(state.origin atau origin), atau capabilities jika belum ada. Setelah pengalihan, baca tujuan tanpa klik ulang. '
     'Automations adalah deklarasi; '
     'cocokkan interactive_effects sebelum menjalankan otomasi. Gunakan otomasi atau kontrol yang cocok langsung. '
-    'Untuk rangkaian yang diketahui, kirim steps dengan argumen terkini. ID recipe opsional bila cocok tunggal. '
+    'Untuk rangkaian terverifikasi, gunakan recipe dari capabilities dan parameters per langkah. '
+    'Jika belum cukup, kirim steps lengkap. Jangan ulangi langkah yang sudah selesai. '
     'Untuk melihat kolom, editor, tombol dan tautan publik, gunakan act dengan intent.action=read_controls, '
-    'effect=read dan origin. Tambahkan label untuk menyaring nama. point=[x,y] adalah titik terlihat di viewport '
+    'effect=read dan origin. Tambahkan label untuk menyaring nama. compact=true memberi ref tombol/tautan '
+    'untuk navigasi dan snapshot untuk since. Bila acuan usang, periksa pilihan baru. '
+    'point=[x,y] adalah titik terlihat di viewport '
     'saat ini (piksel CSS), untuk helper CLI click_at_xy atau scroll. Baca ulang setelah gulir atau perubahan tampilan. '
     'Untuk mengetik teks biasa dengan type_text, pastikan focused pada bidang yang dituju dan periksa hasilnya. '
     'Untuk klik navigasi lewat act, isi intent '
@@ -241,6 +244,13 @@ SCHEMA = {
                     },
                     'role': {'type': 'string', 'description': 'Use button or link with its visible label for direct navigation, even without a site package. For CLI use the upstream role.'},
                     'expect_role': {'enum': ['link', 'button'], 'type': 'string', 'description': 'Only for public navigation or interaction: expect names a visible control instead of a heading or status.'},
+                    'compact': {'type': 'boolean', 'description': 'Optional read_controls snapshot with short refs for visible public buttons and links.'},
+                    'columns': {
+                        'type': 'object', 'additionalProperties': {'type': 'string'},
+                        'description': 'Optional public read projection on a JSON record or list from read_page, CLI or reviewed job counts. Map field names to string, integer, number, boolean, array, object or null. Append ? to allow null. Check complete and issues.',
+                    },
+                    'since': {'type': 'string', 'description': 'Prior snapshot from the same read_controls query. If delta=true, merge changed rows by zero-based index. Otherwise use the new list.'},
+                    'ref': {'type': 'string', 'description': 'Current snapshot ref instead of label for a named public navigation in this tab, frame and area. On stale_reference inspect fresh controls; never replay an uncertain action.'},
                     'cli': {
                         'type': 'object',
                         'description': 'On this task tab use either code or a helper call. Supply only non-private arguments. Never replay uncertain actions.',
@@ -254,7 +264,7 @@ SCHEMA = {
                     },
                     'package': {'type': 'string', 'description': 'Explicit installed site step: package ID from capabilities, action is its declared function. Supply the actual effect.'},
                     'parameters': {'type': 'object', 'description': 'Requested public arguments of an installed workflow, such as file paths. For Chrome fill: value (text). For Chrome scroll: direction (up/down/left/right) and optional amount (positive integer, default 1). Never include credentials. Do not attach files for readiness checks.'},
-                    'recipe': {'type': 'string', 'description': 'Optional ready recipe ID from capabilities. Without it, steps must match one ready sequence.'},
+                    'recipe': {'type': 'string', 'description': 'Ready ID or unique name from capabilities. For public navigation supply parameters.step_0, step_1, ... with fresh expected headings or {expect, expect_role, frame, area}. For Chrome supply only fill/scroll parameters per step. Full steps remain supported.'},
                     'steps': {'type': 'array', 'items': {'type': 'object'}, 'description': 'With origin or surface=chrome, supply fresh complete intents in order. No CLI code or nested recipes.'},
                     'effect': {
                         'type': 'string',

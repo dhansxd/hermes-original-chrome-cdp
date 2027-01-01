@@ -411,6 +411,26 @@ class Catalog:
                 db.execute('INSERT OR IGNORE INTO recipes VALUES(?,?,?,?,?)',
                            (site, key(clean), json.dumps(clean), None, 'draft'))
 
+    def repair_recipes(self, site, old, new, generation):
+        """Derive a new local version. Never edit the sequence a caller is running."""
+        with self._edit(site) as db:
+            if self._policy(db, site) != (0, generation):
+                return
+            replacement = self._current(db, site, new)
+            if not replacement or replacement['state'] not in ('candidate', 'active'):
+                return
+            for plan in self._ready(db, site).values():
+                matches = [i for i, step in enumerate(plan)
+                           if step['variant'] == old and step['action'] == replacement['action']]
+                if len(matches) != 1:
+                    continue
+                i, = matches
+                plan[i] = dict(plan[i], variant=new)
+                # An unconfirmed variant still needs an independent observation.
+                state = 'ready' if self._usable(db, site, plan) else 'draft'
+                db.execute('INSERT OR IGNORE INTO recipes VALUES(?,?,?,?,?)',
+                           (site, key(plan), json.dumps(plan), None, state))
+
     def sequence(self, site, task, names, *, variants=None, generation=None):
         """Store only action names and structural hashes, never prior call parameters."""
         if len(names) < 2 or not all(safe_action(n) for n in names):

@@ -7,14 +7,18 @@ Satu plugin untuk Hermes Main: Original Chrome / Site Extensions, ID tetap `orig
 
 **Satu sumber.** PRD ini, kontrak, checklist, verifikasi, dan katalog berada di dalam repo. [Kontrak cabang](../docs/prd-1.3/CONTRACT.md) merangkum mode kerja. [Bukti per revisi](../docs/prd-1.3/) dan [arsip](arsip/) bukan checklist aktif. Perbarui dokumen yang terdampak bersama implementasi di cabang yang sama.
 
-**Urutan setelah audit `f993096`.** [Checklist implementasi](04-Backlog.md#selisih-implementasi) memisahkan kekurangan kode dari pengujian yang belum dilakukan. Lanjutkan dari implementasi yang ada, tanpa mengganti mesin atau membuat jalur pengendali baru.
+**Keputusan setelah audit `01969c8`.** Pertahankan Browser Use CLI resmi, utuh dan dapat diperbarui sendiri. Peekaboo melengkapi antarmuka aplikasi Chrome. [Audit 17](17-Audit-Integrasi.md) memakai Skyvern, Agent Browser dan Stagehand sebagai referensi, bukan mesin tambahan. [Enam usulan desain](#rencana-penyempurnaan) memperjelas pekerjaan G3–G4. US1–US4 sudah diimplementasikan pada [G3](../docs/prd-1.3/G3.md#pembaruan-g3--us1us4). US5–US6 tetap rancangan G4. Tidak ada perubahan mesin atau status rilis.
+
+**Status keputusan.** [Laporan G5 untuk `663a13c`](../docs/prd-1.3/RELEASE.md#kandidat-663a13c--1-januari-2027) selesai, bukan bukti kelayakan penuh atau aktivasi G6. Status V35 masih gagal pada penanda uji; hasil V38 dan V39 parsial. Audit desain tidak mengganti bukti tersebut.
+
+**Riwayat setelah audit `f993096`.** [Checklist implementasi](04-Backlog.md#selisih-implementasi) memisahkan kekurangan kode dari pengujian yang belum dilakukan. Lanjutkan dari implementasi yang ada, tanpa mengganti mesin atau membuat jalur pengendali baru.
 
 1. **G2 — Aplikasi Chrome.** Di jendela tugas yang sama, gunakan Peekaboo untuk menemukan dan menekan kontrol aplikasi, mengisi bidang yang dapat disunting dan menggulir area yang tersedia. Kenali ulang kontrol saat tampilan berubah, bukan lewat koordinat tersimpan. Untuk isi halaman tetap gunakan Browser Use CLI utuh.
 2. **G3 — Ekstensi dinamis.** Dahulukan otomasi dan kontrol yang cocok bila tujuan dapat dikenali. Pertahankan CLI langsung untuk langkah yang belum tercakup. Periksa hasil sebelum mengulang tindakan. Kelola versi dan pertukaran ekstensi beserta otomasinya.
 3. **G4 — Pertukaran privat.** Lengkapi sambungan penyedia dan hasil situs, kelanjutan verifikasi serta akses dua arah di kanal Hermes. Pertahankan dua Mini App terpisah dan opsional.
-4. **G5 — Integrasi akhir.** Catat hasil yang benar-benar tersedia. Publikasi Git tidak mengubah instalasi harian. [Hasil kandidat 663a13c dan batas bukti](../docs/prd-1.3/RELEASE.md#kandidat-663a13c--1-januari-2027).
+4. **G5 — Integrasi akhir.** Catat hasil yang benar-benar tersedia. Publikasi Git tidak mengubah instalasi harian.
 
-**Keadaan kode pada `0021130`.** Ini revisi kode yang ditelaah, bukan nomor versi instalasi. [Status per tugas](04-Backlog.md#status-kode-0021130) membedakan perilaku yang tersedia dari bukti yang belum ada. Salinan plugin di disk Hermes harian saat audit adalah `b445451` (Site Extensions). Catatan `c6d76df` di bawah adalah riwayat instalasi sebelumnya.
+**Riwayat audit `0021130`.** Ini revisi yang ditelaah pada audit sebelumnya, bukan nomor versi instalasi. [Status per tugas](04-Backlog.md#status-kode-0021130) membedakan perilaku yang tersedia dari bukti yang belum ada. Salinan plugin di disk Hermes harian saat audit adalah `b445451` (Site Extensions). Catatan `c6d76df` di bawah adalah riwayat instalasi sebelumnya.
 
 **R08 · Apple Passwords.** Yang dimaksud adalah permintaan sandi Mac di dalam konfirmasi passkey pada tab asal. Agent mengisi sandi, menekan OK, lalu melanjutkan login pada tab itu. Alur ini sudah diimplementasikan; keberhasilan login Google tercatat pada `1443d01`. Bukan dialog sistem terpisah. CAPTCHA dihapus dari cakupan produk. [Batas dan bukti](07-Apple-Passwords.md).
 
@@ -24,7 +28,7 @@ Satu plugin untuk Hermes Main: Original Chrome / Site Extensions, ID tetap `orig
 
 **G2 · T11 setelah audit.** Commit lokal `021552d` pada `dev/prd-1.3`: perbaikan pembacaan popup yang tertutup sebelum hasil diterima, 53/53 uji komponen lulus. Di Chrome asli, Dyra membaca lima situs dalam satu jendela dan kembali ke tab kedua. Ini bukti V06, bukan bukti popup V07. [Rincian pengujian](05-Verifikasi.md#g2--t11--popup-dan-pemilihan-tab). T11 masih terbuka. Saat uji tersebut, instalasi harian masih `c6d76df`.
 
-**Status saat audit, sebelum T11.** Belum setara penuh. `dev/prd-1.3` dan salinan harian pada `c6d76df`, mode konfigurasi `independent`. Sembilan perubahan lokal belum menjadi bagian dari instalasi. G5 belum lulus; pemasangan pada T41 sudah terjadi tanpa menyatakan kelulusan. V35 gagal pada penanda uji. Saat audit belum ada perintah melanjutkan pengembangan, menguji R08, memasang ulang, mengaktifkan jadwal atau memulai observasi.
+**Riwayat sebelum T11 · `c6d76df`.** Belum setara penuh. `dev/prd-1.3` dan salinan harian pada `c6d76df`, mode konfigurasi `independent`. Sembilan perubahan lokal belum menjadi bagian dari instalasi. G5 belum lulus; pemasangan pada T41 sudah terjadi tanpa menyatakan kelulusan. V35 gagal pada penanda uji. Saat audit belum ada perintah melanjutkan pengembangan, menguji R08, memasang ulang, mengaktifkan jadwal atau memulai observasi.
 
 [Audit 13](13-Audit-Implementasi.md) · [Checklist 04](04-Backlog.md) · [Verifikasi 05](05-Verifikasi.md) · [Matriks 14](14-Matriks-Audit.csv) · [Indeks 15](15-Indeks-Implementasi.csv)
 
@@ -32,9 +36,7 @@ Satu plugin untuk Hermes Main: Original Chrome / Site Extensions, ID tetap `orig
 
 **Tujuan utama.** Dyra bisa memakai Google Chrome asli seperti manusia untuk menyelesaikan tugas dari awal sampai akhir. Cakupannya seluruh kemampuan Chrome, bukan daftar contoh. Gunakan langsung otomasi atau tombol yang cocok bila tersedia, tanpa meminta Dani menelusuri DOM. Sebelum bertindak, lihat kondisi terbaru dan lanjutkan yang belum selesai. Contoh bukan aturan khusus, batas kemampuan, atau bukti bahwa seluruh tugas berhasil.
 
-**Pemakaian jarak jauh.** Dani memberi tugas lewat chat saat jauh dari rumah. Dyra bekerja di Chrome asli pada Mac mini, memeriksa hasil dan melaporkannya tanpa mengharuskan Dani membuka Live Browser, mengawasi layar atau memandu setiap langkah. Login, pendaftaran, riset, jual beli dan pengadaan hanya contoh, bukan daftar fitur atau instruksi transaksi. Ukur apa yang selesai mandiri, apa yang memerlukan tindakan Dani dari jauh dan apa yang masih membutuhkan kehadiran di Mac. Jangan menyamakan ketiganya.
-
-**Penggunaan jarak jauh.** Perintah dari chat harus dapat dijalankan di sesi Chrome asli tanpa perlu membuka Live Browser. Periksa hasil pada tugas yang sama sebelum melanjutkan agar langkah yang sudah selesai tidak diulang.
+**Pemakaian jarak jauh.** Dani memberi tugas lewat chat saat jauh dari rumah. Dyra bekerja di Chrome asli pada Mac mini, memeriksa hasil di tugas yang sama sebelum melanjutkan dan melaporkannya tanpa mengharuskan Dani membuka Live Browser, mengawasi layar atau memandu setiap langkah. Login, pendaftaran, riset, jual beli dan pengadaan hanya contoh, bukan daftar fitur atau instruksi transaksi. Ukur apa yang selesai mandiri, apa yang memerlukan tindakan Dani dari jauh dan apa yang masih membutuhkan kehadiran di Mac. Jangan menyamakan ketiganya.
 
 **Cara melihat.** Untuk menemukan sasaran atau memeriksa hasil, gunakan DOM dan/atau aksesibilitas yang relevan. Tidak ada urutan wajib antara keduanya. Jika salah satunya sudah cukup, lanjutkan tanpa screenshot. Jika informasi yang dibutuhkan hanya terlihat pada gambar, gunakan screenshot terbaru dari bagian yang diizinkan. Aturan ini berlaku untuk pengamatan Dyra, bukan permintaan membuat gambar atau siaran Live Browser.
 
@@ -118,12 +120,13 @@ Keputusan ini menetapkan target, bukan status implementasi. R14, T44–T45 dan V
 | [10 · Indeks kode](10-Indeks-Kode.csv) | Peta berkas, rentang baris, simbol, kaitan persyaratan dan keputusan audit |
 | [11 · Audit perilaku](11-Audit-Perilaku.md) | Perbandingan historis pada edcb9ed |
 | [12 · Indeks perilaku](12-Indeks-Perilaku.csv) | Indeks perbandingan historis |
-| [13 · Audit implementasi](13-Audit-Implementasi.md) | Temuan saat ini, dampak, bukti dan tindakan korektif |
+| [13 · Audit implementasi](13-Audit-Implementasi.md) | Temuan, dampak, bukti dan tindakan korektif pada revisi yang diaudit |
 | [14 · Matriks audit](14-Matriks-Audit.csv) | Pemetaan tugas, skenario, sasaran dan sisa bukti |
 | [15 · Indeks implementasi](15-Indeks-Implementasi.csv) | Perbandingan berkas Git, kerja lokal dan instalasi harian |
 | [16 · Hasil komponen](16-Hasil-Komponen.csv) | Uji offline yang sama pada dua salinan |
+| [17 · Audit integrasi](17-Audit-Integrasi.md) | Kode sumber tiga proyek, padanan di plugin, batas dan rencana integrasi tanpa mengganti mesin |
 
-Acuan aktif: arahan terbaru Dani, PRD ini, kontrak 03, tugas 04, verifikasi 05, katalog 06 serta batas pelestarian R08 pada 07. Audit 13–16 memotret bukti dan kekurangan, bukan perintah pengembangan. Dokumen 01–02, riset di arsip dan audit 08–12 menjelaskan revisi sebelumnya. Catatan G0–G6 harus dibaca menurut pin, bukan digabung menjadi kelulusan. Tidak ada BRD terpisah. Ambang ukur lama tetap.
+Acuan aktif: arahan terbaru Dani, PRD ini, kontrak 03, tugas 04, verifikasi 05, katalog 06 serta batas pelestarian R08 pada 07. Audit 13–16 memotret bukti dan kekurangan, bukan perintah pengembangan. Audit 17 memisahkan temuan dari usulan. [Checklist mutu rancangan](checklists/rancangan.md) menilai kejelasan dokumen, bukan perilaku produk. Dokumen 01–02, riset di arsip dan audit 08–12 menjelaskan revisi sebelumnya. Catatan G0–G6 harus dibaca menurut pin, bukan digabung menjadi kelulusan. Tidak ada BRD terpisah. Ambang ukur lama tetap.
 
 ## 1 · Pengalaman yang dituju
 
@@ -159,6 +162,8 @@ Dani memberi perintah lewat chat, termasuk saat jauh dari Mac. Dyra menjalankan 
 
 P0 = syarat keselamatan data dan fondasi untuk menyatakan kesetaraan; pemasangan khusus yang sudah diminta tidak meluluskan syarat ini. P1 = tetap wajib untuk rilis fitur lengkap. Riset di luar P0 dan P1 bukan pekerjaan aktif.
 
+**Cara menelusuri:** pilih R di bawah, cari V terkait pada [matriks 14](14-Matriks-Audit.csv), lalu buka T terkait di [checklist 04](04-Backlog.md). Matriks adalah peta bukti per revisi, bukan status terbaru atau daftar perintah pengujian. Gunakan [kriteria 05](05-Verifikasi.md#2--matriks-uji) untuk arti hasilnya. R14, T44–T45 dan V45–V47 tetap ditarik.
+
 | ID | Prioritas | Persyaratan | Bukti penerimaan utama |
 |---|---|---|---|
 | R01 | P0 | Satu repo, satu instalasi resmi, provider tetap dikenali oleh Hermes Main tanpa fork, alat bawaan tidak ditimpa. Plugin bisa diperbarui tanpa mengubah atau memperbarui Hermes. Pembaruan Hermes yang kompatibel tidak mewajibkan pembaruan plugin. | V01, V03, V04 |
@@ -178,6 +183,23 @@ P0 = syarat keselamatan data dan fondasi untuk menyatakan kesetaraan; pemasangan
 | R15 | P1 | Mini App Live Browser bersifat opsional dan terpisah dari Mini App Kredensial. Hanya halaman dalam jendela dan tab milik agent: galeri pratinjau langsung, pilih jendela atau tab, layar penuh, sentuhan, gulir dan input dari HP atau tablet. Identitas jendela, tab yang dipilih dan status siaran harus jelas, termasuk saat koneksi putus atau tampilan menjadi privat. Berfungsi lintas jaringan tanpa VPN dan mendukung Tailscale atau jaringan privat sejenis sebagai opsi modular. Tidak mengubah pemilik, membuka akses ke desktop atau menampilkan rahasia. | V08–V09, V35, V48–V50 |
 
 ## 4 · Keputusan desain
+
+### Rencana penyempurnaan
+
+**Yang tidak berubah:** satu jalur halaman, `original_chrome` → Browser Use CLI resmi → relay Site Extensions → tab tugas. Plugin menjaga kepemilikan jendela dan tab. Gunakan langsung kemampuan yang sudah cukup. Tidak ada prasyarat baru berupa paket, snapshot tiap langkah, model tambahan, penyedia eksternal atau Mini App.
+
+**Hasil yang diinginkan.** US1–US6 menautkan hasil yang dimaksud ke persyaratan R, tugas T dan bukti V, bukan enam syarat rilis baru. Urutan di bawah mengikuti pemakaian, bukan kewajiban menyelesaikan semuanya sekaligus.
+
+| Usulan · dasar | Saat Dani meminta… | Hasil yang harus bisa dibedakan |
+|---|---|---|
+| US1 · R02–R04, R07, R11 | Lanjutkan pekerjaan di halaman yang bisa berubah | Dyra membaca bagian yang relevan, mengenali langkah yang sudah selesai dan tidak mengulanginya. Acuan lama tidak boleh menunjuk kontrol lain. Perubahan tidak membuktikan siapa pelakunya. |
+| US2 · R04–R07 | Gunakan kontrol yang berubah nama atau letak | Bila fungsinya sama, temukan kembali dan pelajari hasil yang benar. Bila arti atau sasarannya berbeda, jangan mengganti tindakan lama karena nama mirip. |
+| US3 · R05–R07 | Jalankan lagi otomasi yang sudah dikenal | Bila resep cukup lengkap, nama atau ID dan parameter yang berubah sudah cukup. Resep lama tetap bisa dijalankan dengan langkah lengkap. Lanjutkan dari hasil terakhir yang terbukti. |
+| US4 · R04, R11 | Baca data publik dalam bentuk tertentu | Kembalikan bagian yang ditemukan dan tandai yang belum terbaca atau salah tipe. Hasil kosong yang sah bukan kegagalan. Tanpa permintaan bentuk khusus, pembacaan tetap seperti biasa. |
+| US5 · R09–R11 | Simpan, lihat atau gunakan rahasia dari sumber pilihan, termasuk tanpa membuka Chrome | Operasi sesuai perintah dan kemampuan sumber. Memakai bukan menampilkan. Bila operasi tidak tersedia, jelaskan penyebab tanpa mengalihkan ke penyedia lain. |
+| US6 · R07, R09–R11, R13 | Selesaikan formulir yang bisa berganti tahap | Ikuti sesi, akun dan bidang aktual. Pakai sumber pilihan, minta hanya yang kurang. Bedakan terisi, diterima situs dan tersimpan. Jika penyimpanan gagal setelah pendaftaran berhasil, jangan mendaftar ulang. |
+
+[Batas teknis dan sumber](17-Audit-Integrasi.md) · [Urutan, dependensi dan kriteria selesai per usulan](04-Backlog.md#penyempurnaan-dari-audit-17). Persyaratan aktif dan kriteria yang disepakati tetap berlaku. Tidak ada gerbang rilis baru.
 
 ### Satu pintu, bukan satu teknik
 

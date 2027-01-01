@@ -2,6 +2,7 @@
 
 from contextlib import nullcontext
 from dataclasses import dataclass, replace
+import json
 import os
 import re
 import secrets
@@ -20,6 +21,49 @@ if '.' in __package__:
 else:
     from site_packages import PackageView, disable_site, install_site, list_sites, remove_site, restore_site
     from site_runner import bind_monitor, list_automation_profiles, set_automation_profiles
+
+
+def _recipe_name(plan):
+    return ' > '.join(s['action'] for s in plan)
+
+
+_COLUMN_TYPES = {'string': (str,), 'integer': (int,), 'number': (int, float),
+                 'boolean': (bool,), 'array': (list,), 'object': (dict,), 'null': (type(None),)}
+
+
+def _project(reply, columns):
+    """Project only verified public results. A successful read can still be incomplete."""
+    result = reply.copy()
+    if result['status'] != 'verified':
+        result.pop('output', None)
+        result.pop('content', None)
+        return result
+    if result.get('route') == 'automation':
+        source = {k: result.pop(k) for k in ('new', 'own', 'duplicates', 'pages', 'count') if k in result}
+    else:
+        source = result.pop('output', result.pop('content', None))
+    if isinstance(source, str):
+        try:
+            source = json.loads(source)
+        except ValueError:
+            # Free text is not a record. Never guess a field from its position.
+            source = None
+    rows, issues = [], []
+    for index, row in enumerate(source if isinstance(source, list) else [source]):
+        selected, missing, wrong = {}, [], []
+        for name, kind in columns.items():
+            if not isinstance(row, dict) or name not in row:
+                missing.append(name)
+            elif (type(row[name]) in _COLUMN_TYPES[kind.removesuffix('?')]
+                  or (row[name] is None and kind.endswith('?'))):
+                selected[name] = row[name]
+            else:
+                wrong.append(name)
+        rows.append(selected)
+        if missing or wrong:
+            issues.append(dict(row=index, missing=missing, wrong_type=wrong))
+    return dict(result, complete=not issues, issues=issues,
+                content=rows if isinstance(source, list) else rows[0])
 
 
 @dataclass(frozen=True)
@@ -44,9 +88,24 @@ class Intent:
     expect_role: str = ''
     surface: str = 'page'
     package: str = ''
+    compact: bool = False
+    since: str = ''
+    ref: str = ''
+    columns: dict | None = None
 
     @classmethod
     def parse(cls, values):
+        if isinstance(values, dict) and values.get('recipe') and 'steps' not in values:
+            chrome = values.get('surface') == 'chrome'
+            site = CHROME if chrome else values.get('origin')
+            params = values.get('parameters', {})
+            if (set(values) - {'recipe', 'parameters', 'surface', 'origin'}
+                    or values.get('surface', 'page') not in ('chrome', 'page')
+                    or (chrome and 'origin' in values) or not isinstance(params, dict)
+                    or not all(isinstance(v, str) and v.strip() and v.isprintable() for v in (site, values['recipe']))):
+                raise EngineError('invalid_intent')
+            return cls(site, 'recipe', '', '', recipe=values['recipe'], parameters=params,
+                       surface='chrome' if chrome else 'page', effect='interact' if chrome else 'navigate')
         if isinstance(values, dict) and values.get('steps') and 'recipe' not in values:
             if not isinstance(values['steps'], list):
                 raise EngineError('invalid_intent')
@@ -117,6 +176,8 @@ class Intent:
         explore = exploratory and not reading and (cli is not None or values.get('effect', 'navigate') == 'navigate')
         if explore:
             values = {'expect': '', **values}
+        if isinstance(values, dict) and values.get('ref'):
+            values = {'label': '', **values}
         if reading:
             values = {'expect': 'ready', 'label': '', **values}
         if isinstance(values, dict) and values.get('recipe'):
@@ -126,11 +187,22 @@ class Intent:
             item = cls(**values)
         except TypeError:
             raise EngineError('invalid_intent') from None
+        if item.columns is not None and (
+            not reading or not (item.cli or item.package or item.action == 'read_page')
+            or not isinstance(item.columns, dict) or not item.columns
+            or any(not isinstance(k, str) or not k.strip() or not isinstance(v, str)
+                   or v.removesuffix('?') not in _COLUMN_TYPES for k, v in item.columns.items())
+        ):
+            raise EngineError('invalid_intent')
         if (
             not all(
                 isinstance(v, str) and len(v) <= 512 and (not v or v.isprintable())
-                for k, v in vars(item).items() if k not in ('parameters', 'cli', 'steps')
+                for k, v in vars(item).items() if k not in ('parameters', 'cli', 'steps', 'compact', 'columns')
             )
+            or type(item.compact) is not bool
+            or ((item.compact or item.since) and not (frame_read and item.action == 'read_controls'))
+            or (item.ref and (not public or item.cli or item.effect != 'navigate'
+                              or item.action == 'dialog.choose' or item.steps or item.event))
             or (bool(item.recipe) != (item.steps is not None))
             or (item.package and (item.recipe or item.frame or item.cli or item.action == 'dialog.choose'))
             or (item.recipe and (not isinstance(item.steps, list) or not item.steps or item.cli))
@@ -140,7 +212,7 @@ class Intent:
                     for k in item.parameters)))
             or (not cli and (not item.action.strip() or not item.origin.strip()))
             or (not (explore or item.recipe) and not item.expect.strip())
-            or (not (reading or cli or item.recipe) and not item.label.strip())
+            or (not (reading or cli or item.recipe or item.ref) and not item.label.strip())
             or (
                 item.frame
                 and (not item.frame.strip() or (item.effect != 'navigate' and not frame_read)
@@ -181,12 +253,19 @@ class Router:
         self.dialog_preferences = {}
         self.decisions = Decisions(identity)
         self._sequence = {}
+        self._progress = {}
         self._visited = set()
         self._unconfirmed_press = {}
+        self._snapshots = {}
+        self._salt = secrets.token_hex(16)
         self.outstanding = None
         self.last_landing = None
 
     def opened(self, target):
+        self._snapshots.pop(target, None)
+        for entry in list(self._progress):
+            if entry[0] == target:
+                del self._progress[entry]
         self._unconfirmed_press.pop(target, None)
         # Explicit URL navigation is not a replayable control in a recipe.
         for _, tabs in self._sequence.values():
@@ -274,10 +353,10 @@ class Router:
             site_extension=self.visit(page['origin']) if not page.get('front') else None,
             learned=self.catalog.list(page['origin']),
             chrome_controls=self.catalog.list(CHROME),
-            chrome_recipes=[dict(id=code, steps=[s['action'] for s in steps])
+            chrome_recipes=[dict(id=code, name=_recipe_name(steps), steps=[s['action'] for s in steps])
                             for code, steps in self.catalog.recipes(CHROME).items()],
             drafts=self.catalog.drafts(page['origin']),
-            recipes=[dict(id=code, steps=[s['action'] for s in steps])
+            recipes=[dict(id=code, name=_recipe_name(steps), steps=[s['action'] for s in steps])
                      for code, steps in self.catalog.recipes(page['origin']).items()],
         )
 
@@ -450,7 +529,7 @@ class Router:
         self.last_landing = None
         if not active():
             return {'status': 'inactive'}
-        if intent.steps:
+        if intent.steps or intent.recipe:
             return self._recipe(intent, active)
         if intent.action == 'dialog.choose':
             return self.dialog(intent, active)
@@ -473,7 +552,8 @@ class Router:
                 if read and result['status'] == 'dispatched':
                     if not active() or self.engine.target != target:
                         return dict(route='browser_use', status='inactive')
-                    return dict(result, route='browser_use', status='verified', target=target)
+                    reply = dict(result, route='browser_use', status='verified', target=target)
+                    return _project(reply, intent.columns) if intent.columns else reply
                 return dict(route='browser_use', **result)
         count = 0
         # A menu can be a dialog. Inspect its own controls or follow a public
@@ -504,9 +584,15 @@ class Router:
         if intent.cli and not intent.origin:
             intent = replace(intent, origin=page['origin'])
         result = self._run_site(intent, active, page)
+        if intent.ref and result['status'] in ('stale_reference', 'no_control', 'stale'):
+            # The guarded lookup failed before dispatch. Return choices, never
+            # substitute a new target or repeat the operation.
+            fresh = self.read_public(page, self._packages(page), active, intent.area, '', compact=True)
+            if fresh['status'] == 'verified':
+                result = dict(fresh, status='stale_reference')
         if count:
             result['decisions'] = result.get('decisions', 0) + count
-        return result
+        return _project(result, intent.columns) if intent.columns else result
 
     def _record_step(self, site, action, variant, generation):
         # Another task may have forgotten the site since our last step.
@@ -519,44 +605,105 @@ class Router:
         self.catalog.sequence(site, self.identity.task, [n for n, v in sequence],
                               variants=[v for n, v in sequence], generation=generation)
 
+    @staticmethod
+    def _bind_steps(intent, plan):
+        params = intent.parameters or {}
+        if set(params) - {'step_' + str(i) for i in range(len(plan))}:
+            raise EngineError('invalid_intent')
+        steps = []
+        for i, saved in enumerate(plan):
+            arg = params.get('step_' + str(i))
+            if intent.surface == 'chrome':
+                action, _, name = saved['action'].partition('.')
+                values = dict(surface='chrome', action=action, name=name)
+                if arg is not None:
+                    values['parameters'] = arg
+                if not name or (action in ('fill', 'scroll') and arg is None):
+                    return None
+                steps.append(Intent.parse(values))
+            else:
+                # Public receipts are supplied anew. Never persist the site's
+                # heading, a form value, account or an earlier task's arguments.
+                if isinstance(arg, str):
+                    arg = dict(expect=arg)
+                if not isinstance(arg, dict) or not arg.get('expect'):
+                    return None
+                if (set(arg) - {'expect', 'expect_role', 'frame', 'area'}
+                        or arg.get('expect_role', '') not in ('', 'link', 'button')
+                        or any(not isinstance(v, str) or not v.strip() or not v.isprintable()
+                               or len(v) > 512 for v in arg.values())):
+                    raise EngineError('invalid_intent')
+                steps.append(Intent(intent.origin, saved['action'], '', **arg))
+        return steps
+
     def _recipe(self, intent, active):
         site = intent.origin
         available = self.catalog.recipes(site)
-        steps = [Intent.parse(values) for values in intent.steps]
+        steps = [Intent.parse(values) for values in intent.steps or ()]
         code = intent.recipe
-        if not code:
-            names = [s.action + '.' + s.name if s.surface == 'chrome' else s.action for s in steps]
-            matches = [k for k, plan in available.items() if [s['action'] for s in plan] == names]
+        if code not in available:
+            name = code or ' > '.join(s.action + '.' + s.name if s.surface == 'chrome' else s.action for s in steps)
+            matches = [k for k, plan in available.items() if _recipe_name(plan) == name]
             if len(matches) != 1:
-                return {'status': 'conflict' if matches else 'no_recipe'}
+                return {'status': 'conflict' if matches else 'inactive' if code else 'no_recipe'}
             code = matches[0]
-        plan = available.get(code)
-        if not plan or len(plan) != len(intent.steps):
+        plan = available[code]
+        if intent.steps is None:
+            steps = self._bind_steps(intent, plan)
+            if not steps:
+                return {'status': 'recipe_steps_required'}
+        if len(plan) != len(steps):
             return {'status': 'inactive'}
         if intent.surface == 'chrome':
             if any(step.surface != 'chrome' or not step.name or step.label
                    or step.action + '.' + step.name != saved['action']
                    or key(saved['action'], '') != saved['variant'] for step, saved in zip(steps, plan)):
                 return {'status': 'recipe_mismatch'}
-        elif any(step.origin != site or step.action != saved['action'] or step.steps or step.cli
+        elif any(step.origin != site or step.action != saved['action'] or step.steps or step.recipe or step.cli or step.ref
                  or step.profile_target for step, saved in zip(steps, plan)):
             return {'status': 'recipe_mismatch'}
-        done = 0
-        for step, saved in zip(steps, plan):
-            if not active() or self.catalog.recipes(site).get(code) != plan:
+        target = self.engine.target
+        run = target, site, code
+        generation = self.catalog.policy(site)[1]
+        # The recipe ID already pins actions and variants. A caller may supply
+        # full steps after a compact lookup misses, but not change prior effects.
+        signatures = [key(generation, s.effect, s.account, s.object, s.event, s.frame,
+                          s.area, s.expect, s.expect_role, s.package, s.parameters) for s in steps]
+        previous = self._progress.get(run, [])
+        done = len(previous)
+        if signatures[:done] != previous:
+            return dict(status='recipe_mismatch', completed=done)
+        for step, saved in zip(steps[done:], plan[done:]):
+            if (not active() or self.engine.target != target or self.catalog.policy(site)[1] != generation
+                    or self.catalog.recipes(site).get(code) != plan):
                 return dict(status='inactive', completed=done)
             if intent.surface == 'chrome':
                 result = self.run(step, active=active)
                 if not result.get('verified'):
                     return dict(result, status='unconfirmed', completed=done)
-                done += 1
-                continue
-            if not self.decisions.reconcile(self.engine, active):
-                return dict(status='dialog_outcome_pending', completed=done)
-            result = self._run_site(step, active, self.page(step.frame), expected=saved['variant'])
-            if result['status'] != 'verified':
-                return dict(result, completed=done)
+            else:
+                if not self.decisions.reconcile(self.engine, active):
+                    return dict(status='dialog_outcome_pending', completed=done)
+                page = self.page(step.frame)
+                if page['origin'] != site:
+                    return dict(status='origin_changed', completed=done)
+                if not step.label:
+                    # Reconstruct only public navigation with the exact saved
+                    # fingerprint. A missing label never becomes a guessed click.
+                    view = self.read_public(page, self._packages(page), active, step.area, '')
+                    if view['status'] != 'verified':
+                        return dict(status=view['status'], completed=done)
+                    choices = [r for r in view['content'] if r['role'] in ('button', 'link')
+                               and scope(page, step.action, r['role'], r['label'], step.area) == saved['variant']]
+                    if len(choices) != 1:
+                        return dict(status='conflict' if choices else 'recipe_steps_required', completed=done)
+                    step = replace(step, role=choices[0]['role'], label=choices[0]['label'])
+                result = self._run_site(step, active, page, expected=saved['variant'])
+                if result['status'] != 'verified':
+                    return dict(result, completed=done)
             done += 1
+            self._progress[run] = signatures[:done]
+        del self._progress[run]
         return dict(status='verified', completed=done, route='recipe')
 
     def _catalog_click(self, intent, page, packages):
@@ -604,12 +751,25 @@ class Router:
                 and intent.effect not in ('draft', 'submit', 'transfer')):
             return dict(route='browser_use', **self.engine.upstream(page, intent.cli))
         packages = self._packages(page)
+        node = None
+        repair = None
+        if intent.ref:
+            snapshot = self._snapshots.get(self.engine.target)
+            if not snapshot or snapshot['page'] != page or snapshot['area'] != intent.area:
+                return {'status': 'stale_reference'}
+            bound = snapshot['refs'].get(intent.ref)
+            if not bound or (intent.label and intent.label != bound['label']):
+                return {'status': 'stale_reference'}
+            node = bound['node']
+            intent = replace(intent, role=bound['role'], label=bound['label'])
+            repair = snapshot.get('repair')
         if click:
             intent = self._catalog_click(intent, page, packages)
         # Existing package contracts describe top-level routes, not embedded documents.
         if intent.frame and intent.effect == 'read':
             label = intent.label if intent.action == 'read_controls' else None
-            return self.read_public(page, packages, active, intent.area, label)
+            return self.read_public(page, packages, active, intent.area, label,
+                                    compact=intent.compact, since=intent.since)
         if intent.frame and packages:
             return {'status': 'frame_contract_required'}
         controls = [
@@ -636,6 +796,8 @@ class Router:
                 if run is not None:
                     flows.append((item, run))
         if len(flows) > 1 or (flows and package and flows[0][0] != package):
+            return {'status': 'conflict'}
+        if flows and node:
             return {'status': 'conflict'}
         if intent.package and (not flows or flows[0][0]['id'] != intent.package):
             return {'status': 'inactive'}
@@ -697,7 +859,8 @@ class Router:
                     or any(intent.action in p.get('automations', ()) for p in packages)):
                 return {'status': 'read_contract_required'}
             label = intent.label if intent.action == 'read_controls' else None
-            return self.read_public(page, packages, active, intent.area, label)
+            return self.read_public(page, packages, active, intent.area, label,
+                                    compact=intent.compact, since=intent.since)
         if not flows and intent.effect in ('draft', 'submit') and not ('account' in control and 'target' in control):
             return {'status': 'unverified_scope'}
         site = page['origin']
@@ -726,6 +889,8 @@ class Router:
         )
         if intent.expect_role:
             spec['expect_role'] = intent.expect_role
+        if node:
+            spec['node'] = node
         route = 'automation' if flows else 'control' if control else 'learned' if candidate else 'dom'
         result = {'route': route}
         if package or flows:
@@ -799,7 +964,7 @@ class Router:
 
         target = self.engine.target
         public = intent.effect == 'navigate' and not (
-            flows or intent.frame or expected or intent.account or intent.object
+            flows or intent.frame or intent.account or intent.object
         )
         press = (site, page['document'], page['path'], intent.area, intent.role, intent.label)
         if public and self._unconfirmed_press.get(target) == press:
@@ -963,6 +1128,17 @@ class Router:
                 spec['discover'] = True
                 result['route'] = 'dom_repair'
                 state = resolve()
+                if (state == 'no_control' and intent.expect and not paused and not node
+                        and candidate['state'] == 'active' and intent.effect == 'navigate'):
+                    # Only a proven miss *before* dispatch can invite a new choice.
+                    choices = self.read_public(page, packages, valid, intent.area, '', compact=True)
+                    if choices['status'] == 'verified':
+                        rows = [r for r in choices['content'] if r['role'] == intent.role and 'ref' in r]
+                        if rows:
+                            self._snapshots[target]['repair'] = (
+                                variant, generation, intent.action, intent.role, intent.expect, intent.expect_role
+                            )
+                            return dict(result, status=state, content=rows)
                 if state != 'matched':
                     return dict(result, status=state)
                 act()
@@ -990,10 +1166,36 @@ class Router:
             )
             if learned:
                 result['learning'] = learned
+                if (repair and repair[0] != variant and not control
+                        and repair[1:] == (generation, intent.action, intent.role, intent.expect, intent.expect_role)):
+                    self._snapshots[target].pop('repair', None)
+                    self.catalog.repair_recipes(site, repair[0], variant, generation)
                 self._record_step(site, intent.action, variant, generation)
         return dict(result, status=status)
 
-    def read_public(self, page, packages, active, area, label):
+    def _compact(self, target, page, area, label, reply, since):
+        previous = self._snapshots.get(target)
+        rows, refs = reply['content'], {}
+        context = (page, area, label, reply.pop('viewport', None))
+        for row in rows:
+            node = row.pop('node', None)
+            if node:
+                ref = key(self._salt, target, context, node, row)[:12]
+                refs[ref] = dict(node=node, label=row['label'], role=row['role'])
+                row['ref'] = ref
+        snapshot = secrets.token_hex(6)
+        self._snapshots[target] = dict(id=snapshot, context=context, page=page, area=area,
+                                       rows=rows, refs=refs)
+        reply.update(snapshot=snapshot, delta=False)
+        if previous and since == previous['id'] and previous['context'] == context:
+            old = previous['rows']
+            # A diff by position is reliable only for the same visible list.
+            if [(r['role'], r['label']) for r in old] == [(r['role'], r['label']) for r in rows]:
+                changed = [dict(row, index=i) for i, row in enumerate(rows) if row != old[i]]
+                if not changed or len(json.dumps(changed)) < len(json.dumps(rows)):
+                    reply.update(delta=True, content=changed)
+
+    def read_public(self, page, packages, active, area, label, *, compact=False, since=''):
         if not active():
             return {'status': 'inactive'}
         target = self.engine.target
@@ -1001,6 +1203,8 @@ class Router:
             reply = self.engine.read_page(page, area)
         else:
             query = dict(mode='controls', page=page, area=area, label=label)
+            if compact or since:
+                query['compact'] = True
             if page['frame'] != 'main':
                 query['frame'] = page['frame'].removeprefix('same:')
             reply = dict(self.engine.ui(query), route='dom')
@@ -1008,6 +1212,8 @@ class Router:
             status = self._read_status(active, target, page, packages)
             if status != 'verified':
                 return dict(route='dom', status=status)
+            if compact or since:
+                self._compact(target, page, area, label, reply, since)
             heading = reply.pop('heading', None)
             if heading:
                 self.last_landing = (page['origin'] + page['path'], heading, '')

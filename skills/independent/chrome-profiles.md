@@ -25,7 +25,11 @@ This is the independent mode guide, not permission to start a task. The page exe
 
 On a new public site, the first page action or capability check automatically starts a local `site_extension` unless learning is paused or a manual package covers the origin. Reuse its ID across visits. Its version tracks changes to local control choices and recipes, not the number of visits. Use the existing learned controls and recipes with fresh arguments. A candidate is not yet a validated shortcut. No extension code or schedule is installed by learning.
 
-For a requested sequence use `origin` (or `surface=chrome`) and `steps` with fresh arguments. The router selects a unique ready sequence. Use the matching `recipe` ID from capabilities to disambiguate; never infer the remaining steps from one click. A conflict is not a missing control.
+For a requested sequence use `origin` (or `surface=chrome`) and the ready `recipe` ID or unique name from capabilities. For public navigation, give `parameters.step_0`, `step_1`, etc. as fresh expected headings or objects with `expect` and optional `expect_role`, `frame`, `area`. The router matches the saved variant against visible controls. For `recipe_steps_required` use full `steps` with fresh arguments, preserving the verified prefix on this task tab. A unique sequence can still be selected by steps alone. Never infer a sequence from one click or retry an uncertain effect.
+
+Optional public reads:
+- With `read_controls`, `compact=true` returns a `snapshot` and short-lived button/link refs. On the same tab, origin, frame and area use the named navigation action with `ref` instead of the label. For the same query pass the previous snapshot as `since`; merge changed rows by zero-based index only when `delta=true`. Otherwise replace the list. A missing row is not proof of removal. If a verified control is missing before a click, choose a replacement only when its purpose is clear; use its fresh ref with the same action and expected result. Inspect ambiguous or uncertain results, never retry blindly.
+- If a specific data shape is requested, add `columns` to an `effect=read` intent for a public JSON record/list via `read_page`, CLI, or a reviewed job's counters. Use field names and JSON types (suffix `?` permits null). For other layouts use the CLI to read the relevant public fields. A verified read can be incomplete: report `issues` when `complete=false`.
 
 On explicit request, use catalog `list_sites` for the current extension and `export` for shareable controls and recipes. For `import`, pass the exported controls as `suggestions` and their sequences as `recipes`. These are inactive controls and drafts, not permission to run. Use `restore` with the extension ID as `package` and its recorded `version` for validated control choices and recipe readiness. This keeps later additions and does not undo revocation. Restoring a manual package is still `restore_site`.
 
@@ -42,7 +46,7 @@ For `fill`, use the exact label from `fields` and `parameters={"value":"public t
 For `scroll`, use a label from `scroll_areas` and `parameters={"direction":"down","amount":1}` (up/down/left/right; amount optional).
 If the command should load a new document on the same site, `expect` can verify its heading or status. Check the actual result; do not repeat an uncertain action.
 Give the command a stable public `name` (lowercase letters, underscores or hyphens). After confirmation, reuse the same action and name without a label. Supply fresh parameters each time. `capabilities.chrome_controls` lists shortcuts as `action.name`. If the UI changed, inspect the current controls and supply the corrected label with the same name. These are not page controls. Browser Use CLI still operates the page.
-For a matching `chrome_recipes` entry, pass `surface=chrome` and fresh `steps` using the listed Chrome actions and names without labels. An uncertain step stops the sequence.
+For `chrome_recipes` use `surface=chrome`, `recipe` and only the current fill or scroll arguments under the corresponding `parameters.step_N`. Full `steps` with the listed Chrome actions and names without labels remain supported. An uncertain step stops the sequence.
 
 ## Profiles and privacy
 

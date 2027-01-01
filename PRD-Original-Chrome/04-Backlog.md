@@ -6,7 +6,7 @@
 
 ## Selisih implementasi
 
-Audit `f993096` · Rincian di bawah memakai ID tugas yang ada. Status implementasi tidak menggantikan bukti per revisi.
+Dasar tabel: audit `f993096` dan perubahan G2–G4. [Audit lanjutan pada `01969c8`](#penyempurnaan-dari-audit-17) membedakan dukungan yang sudah ada dari penyempurnaannya. Status implementasi tidak menggantikan bukti per revisi.
 
 | Tahap | Sudah ada | Sisa implementasi |
 |---|---|---|
@@ -17,17 +17,37 @@ Audit `f993096` · Rincian di bawah memakai ID tugas yang ada. Status implementa
 | G4 · T28/T31 | Verifikasi dari sumber yang dipilih, pemeriksaan hasil pada tab asal | [Koneksi privat](#implementasi-koneksi-privat). Ketersediaan authenticator dan kotak masuk bergantung pada integrasi yang dipilih. |
 | G4 · T30 | Input dan tampilan privat pada DM Hermes melalui adaptor kanal | [Koneksi privat](#implementasi-koneksi-privat). Bukan dukungan otomatis semua platform. |
 
+### Penyempurnaan dari audit 17
+
+[Tujuan dan persyaratan](PRD.md#rencana-penyempurnaan) · [Bukti kode dan rencana teknis](17-Audit-Integrasi.md) · [Reviu rancangan](checklists/rancangan.md). Enam kotak ini melacak selisih terhadap `01969c8`, bukan enam tugas tambahan dalam hitungan 45. Centang US berarti implementasi dan pemeriksaan komponen pada lingkup itu, bukan kelulusan seluruh tugas T atau skenario V. Gunakan kembali bukti yang sesuai; nomor V bukan daftar pengujian yang harus diulang.
+
+**G3 · Implementasi US1–US4.** [Perubahan, uji dan batasnya](../docs/prd-1.3/G3.md#pembaruan-g3--us1us4). Bukti lapangan sebelumnya tetap milik revisinya. Centang penerimaan lama tidak diubah. G4 belum dilanjutkan.
+
+#### G3 · Membaca dan bertindak di sasaran yang benar
+
+- [x] **US1 · T15/T16 — Ringkasan dan acuan sementara.** Gunakan [pembaca](../original_engine/dom.py) dan [pengarah](../original_engine/router.py) yang ada. **Selesai bila** perubahan status penting terlihat meski nama tetap, langkah yang selesai dilewati, dan acuan usang memicu pembacaan bagian terkait, bukan klik di sasaran pengganti. Bandingkan ringkasan dengan bacaan setara, bukan dengan halaman berbeda. V11–V14, V35, V38–V39.
+- [x] **US2 · T17/T18 — Pulihkan kontrol berdasarkan maksud.** Gunakan pemeriksaan efek T16 dan [varian katalog](../original_engine/catalog.py). **Selesai bila** varian baru yang terbukti dapat dipakai lagi untuk tindakan yang sama, versi lama tetap dapat dipulihkan dan varian meragukan tidak diaktifkan. Jika hasil pengiriman belum pasti, periksa hasil sebelum tindakan lain. V12–V17.
+- [x] **US3 · T19–T21 — Panggil resep yang lengkap.** Gunakan versi dan langkah terverifikasi T18–T20 dalam [pelaksana yang sama](../original_engine/router.py). **Selesai bila** pemanggilan dengan ID atau nama unik serta parameter saat ini menghasilkan efek yang sama dengan langkah lengkap, termasuk saat dilanjutkan. Resep lama tetap bisa dipakai; impor atau perbaikan tidak mengaktifkan jadwal atau membatalkan jeda. V19–V24.
+- [x] **US4 · T15/T23 — Hasil baca sesuai permintaan.** Gunakan [pembacaan publik](../original_engine/dom.py#L218-L243) tanpa menunggu US2–US3. **Selesai bila** bentuk yang diminta membedakan kosong yang sah, kolom tak terbaca dan tipe salah, tanpa mengarang isi. Tidak mengubah bacaan biasa atau mewajibkan model untuk job kode. V11, V21, V35, V39.
+
+#### G4 · Sumber pilihan dan formulir
+
+- [ ] **US5 · T26/T32 — Kemampuan penyedia dan item.** Gunakan [konektor](../original_engine/connectors.py) dan [pertukaran privat](../original_engine/exchange.py) T24–T26. **Selesai bila** operasi yang diminta bisa dipilih sesuai dukungan sebenarnya, termasuk tanpa situs. Bedakan adaptor tidak tersedia, konfigurasi kurang, item tidak ditemukan dan operasi tidak didukung. Jangan memilih vendor pengganti. Bagian lintas penyedia T32 tetap mengikuti T31. V32–V35.
+- [ ] **US6 · T27/T31 — Ikuti tahap formulir.** Hormati sumber T26, [sesi privat](../original_engine/private_session.py) dan [pemeriksaan hasil](../original_engine/continuity.py) yang ada. **Selesai bila** perubahan tahap oleh situs atau Dani tidak menimpa isian benar atau mengulang pengiriman. Sumber yang mencukupi tidak memicu Mini App. Kegagalan simpan tidak mengubah keberhasilan di situs. V25–V27, V31, V35.
+
+T25/V35 tetap berlaku untuk jalur privat. Usulan tidak mengubah syarat privasi atau status hasil sebelumnya. [Urutan kerja dan batas bukti](#urutan-kerja).
+
 ## Status kode 0021130
 
-Revisi kode ditinjau 1 Januari 2027. Kotak di bawah melacak pekerjaan dan bukti yang disepakati, bukan syarat untuk push atau perintah menjalankan ulang tes. Catatan bertanggal berlaku pada revisi yang disebut.
+Riwayat audit 1 Januari 2027 untuk `0021130`, bukan penilaian ulang `01969c8`. Kotak di bawah melacak pekerjaan dan bukti yang disepakati, bukan syarat untuk push atau perintah menjalankan ulang tes. Catatan bertanggal berlaku pada revisi yang disebut.
 
 | Tugas | Tersedia dan batasnya |
 | --- | --- |
 | T11, T13 | Perbaikan popup yang telah tertutup, pembacaan tab dan kontrol di tepi layar ada di kode. Lihat [bukti G2](../docs/prd-1.3/G2.md). |
-| T15, T16 | [Pengarah](../original_engine/router.py#L519) mendukung otomasi dan kontrol. CLI langsung tanpa nama aksi atau hasil tujuan masih dapat mendahului katalog. [Catatan efek](../original_engine/effects.py) membedakan kejadian tertunda. Tanpa ID kejadian, jalur CLI publik tidak memberikan jaminan pencatatan yang sama. |
-| T19 | [Ekstensi lokal](../original_engine/catalog.py#L97) memiliki identitas dan versi sejak `8b08b43`. Pemulihan versi memilih kembali kontrol yang tervalidasi, bukan mengembalikan seluruh otomasi. |
+| T15, T16 | [Pengarah](https://github.com/dhansxd/hermes-original-chrome-cdp/blob/0021130/original_engine/router.py#L519) mendukung otomasi dan kontrol. CLI langsung tanpa nama aksi atau hasil tujuan masih dapat mendahului katalog. [Catatan efek](../original_engine/effects.py) membedakan kejadian tertunda. Tanpa ID kejadian, jalur CLI publik tidak memberikan jaminan pencatatan yang sama. |
+| T19 | [Ekstensi lokal](https://github.com/dhansxd/hermes-original-chrome-cdp/blob/0021130/original_engine/catalog.py#L97) memiliki identitas dan versi sejak `8b08b43`. Pemulihan versi memilih kembali kontrol yang tervalidasi, bukan mengembalikan seluruh otomasi. |
 | T28 | Bagian [passkey Apple Passwords](07-Apple-Passwords.md) selesai. Sisa T28 menyangkut sumber dan kelanjutan OTP, bukan pengembangan dialog baru. |
-| T33 | [Antarmuka konektor](../independent_tool.py#L610) tersedia. Hasil situs ke penyimpanan atau tampilan privat bergantung pada konektor yang terdaftar; registrasi bawaan untuk setiap situs tidak tersedia. |
+| T33 | [Antarmuka konektor](https://github.com/dhansxd/hermes-original-chrome-cdp/blob/0021130/independent_tool.py#L610) tersedia. Hasil situs ke penyimpanan atau tampilan privat bergantung pada konektor yang terdaftar; registrasi bawaan untuk setiap situs tidak tersedia. |
 | T25, T35, T46–T47 | Mini App Kredensial dan Live Browser terpisah. V35 tetap gagal pada penanda uji. Perbaikan [gambar tertunda setelah Stop](../original_engine/live_telegram.py#L158) sudah masuk `1c3c6f9`. Bukti perangkat dan jaringan tetap terpisah. |
 | T40, T41 | [Pemeriksa checklist](../scripts/release_gate.py) membaca PRD dalam repo. Publikasi Git bukan instalasi; salinan harian di disk saat audit masih `b445451`. |
 
@@ -134,6 +154,8 @@ Pembandingan komponen: `type_text` dan `scroll` pada Browser Use CLI 1.0.12 dan 
 
 ### Implementasi katalog dan efek
 
+**Batas centang T18 dan T20 pada `01969c8`.** Perbaikan lokasi dengan identitas yang masih cocok sudah ada. Perubahan makna atau label belum otomatis terhubung ke varian lama. Resep siap bisa dipanggil dengan langkah lengkap; pemanggilan hanya dengan nama dan parameter belum tersedia. [Rincian selisih](17-Audit-Integrasi.md#resep-yang-bisa-dipanggil-langsung).
+
 - [x] **Pengarah (T15).** [Router](../original_engine/router.py) dapat memilih satu resep siap pakai dari urutan langkah yang diminta di situs atau aplikasi Chrome. ID eksplisit tetap bisa dipakai. Klik kiri tunggal untuk navigasi publik dicocokkan dengan kontrol paket atau varian lokal pada dokumen saat ini. Jika hasil tujuan diberikan, otomasi yang sesuai didahulukan. Konflik bukan alasan untuk mengeklik lagi. Jangan menebak tujuan program Python bebas.
 - [x] **Catatan efek (T16).** Draf, pengiriman dan transfer lewat CLI memakai [catatan yang sama](../original_engine/effects.py) dengan jalur paket. Akun, objek dan ID kejadian asli menghubungkan strategi dan tugas. Tanpa identitas itu, pencocokan hanya berlaku untuk langkah yang dapat dikenali dalam tugas yang sama. Tanpa bukti hasil, respons CLI bukan konfirmasi situs.
 - [x] **Versi ekstensi (T19).** [Katalog](../original_engine/catalog.py) memulihkan status resep bersama pilihan kontrol. Ekspor hanya menyertakan resep siap pakai yang seluruh kontrolnya ikut diekspor. Impor menambah saran dan draf tanpa menimpa hasil lokal, menjalankan kode atau mengaktifkan jadwal.
@@ -170,6 +192,8 @@ Urutan paket terpasang menjelaskan batas bukti ini. Di `threads/7.5/automation.p
 ## G4 · Kredensial privat, mandiri atau dalam tugas browser
 
 ### Implementasi koneksi privat
+
+**Batas centang konektor pada `01969c8`.** Pemuat adaptor tidak sama dengan adaptor vendor siap pakai. Formulir manual beberapa bidang tidak berarti setiap bidang dapat langsung mengambil item tersimpan yang berbeda. [Pemetaan kode dan sumber](17-Audit-Integrasi.md#skyvern).
 
 - [x] **Penyedia dan hasil situs (T26/T27/T33).** [Konfigurasi profil](../docs/prd-1.3/G4.md#konektor-privat-di-mode-independent) menghubungkan penyimpanan dan ekstensi situs tepercaya ke jalur yang ada. Hasil baru mengikuti origin, akun, proyek, kejadian dan pilihan simpan atau tampil. Tidak ada penggantian penyedia atau pembuatan ulang.
 - [x] **Kelanjutan verifikasi (T28/T31).** [Konektor](../original_engine/connectors.py) mengikat permintaan authenticator, kode email atau konfirmasi tautan ke tugas dan akun. Periksa masa berlaku dan hasil pada tab asal. Kode manual tetap melalui isian privat.
