@@ -51,6 +51,35 @@ assert.equal(request.redirect,'error');
 assert.equal(request.cache,'no-store');
 """)
 
+    def test_live_answers_once_when_ice_gathering_stalls(self):
+        self.run_script(LIVE_PAGE, '/live', """
+const open=code.slice(code.indexOf('async function open(hash)'),code.indexOf('setInterval('));
+async function check(stalled){
+  const answers=[], timers=[];
+  const peer={iceGatheringState:stalled?'gathering':'complete',
+    localDescription:{sdp:'a=candidate:1'},setRemoteDescription(){},createAnswer(){},setLocalDescription(){}};
+  const start=vm.runInNewContext('(()=>{let peer;'+open+';return open})()',{
+    URLSearchParams, RTCPeerConnection:function(){return peer},
+    setTimeout:(fn,ms)=>timers.push({fn,ms}), clearTimeout(){},
+    signal:async(action,value)=>{
+      if(action==='open')return {claim:'one',offer:'offer',iceServers:[]};
+      answers.push(value.sdp);
+    }
+  });
+  const done=start(location.hash.slice(1));
+  await new Promise(resolve=>setImmediate(resolve));
+  if(stalled){
+    assert.equal(answers.length,0);
+    assert.ok(timers.length && timers[0].ms>0 && timers[0].ms<45000);
+    timers[0].fn();
+  }
+  await done;
+  peer.iceGatheringState='complete';peer.onicegatheringstatechange?.();
+  assert.deepEqual(answers,['a=candidate:1']);
+}
+(async()=>{await check(false);await check(true)})().catch(e=>{console.error(e);process.exitCode=1});
+""")
+
     def test_private_status_discards_an_incomplete_live_frame(self):
         self.run_script(LIVE_PAGE, '/live', """
 let assigned=0;

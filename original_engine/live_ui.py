@@ -265,9 +265,14 @@ async function open(hash){
    channel.onopen=visibility;
  };
  await peer.setRemoteDescription({type:'offer',sdp:offer});
- const gathered=new Promise(resolve=>{peer.onicegatheringstatechange=()=>{if(peer.iceGatheringState==='complete')resolve()}});
  await peer.setLocalDescription(await peer.createAnswer());
- if(peer.iceGatheringState!=='complete')await gathered;
+ if(peer.iceGatheringState!=='complete')await new Promise(resolve=>{
+   // One answer per claim. Don't let a slow network interface exhaust the 45s offer.
+   const done=()=>{clearTimeout(timer);peer.onicegatheringstatechange=null;resolve()};
+   const timer=setTimeout(done,5000);
+   peer.onicegatheringstatechange=()=>{if(peer.iceGatheringState==='complete')done()};
+ });
+ if(peer.connectionState==='closed')return;
  await signal('answer',{claim,sdp:peer.localDescription.sdp});
 }
 setInterval(()=>{
