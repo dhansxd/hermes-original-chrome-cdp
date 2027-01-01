@@ -91,8 +91,9 @@ class LaunchQueries:
 
 
 class Launches:
-    def __init__(self, bot_id, *, clock=time.time, queries=None):
+    def __init__(self, bot_id, *, clock=time.time, queries=None, signed_start=False):
         self.bot_id = str(bot_id)
+        self.signed_start = signed_start
         self.queries = queries
         self.lock = threading.Lock()
         self.pending = {}
@@ -106,12 +107,18 @@ class Launches:
                 raise EngineError('channel_offline')
             start = secrets.token_urlsafe(24)
             # A DM selector is not a start token or a session grant.
-            button = secrets.token_urlsafe(18) if self.queries is not None else ''
+            button = ''
+            if self.signed_start or self.queries is not None:
+                button = secrets.token_urlsafe(24 if self.signed_start else 18)
             self.pending[start] = Pending(request, int(self.clock()), button=button)
             return start
 
     def claim(self, raw, *, button=None, selector=''):
-        if button is None:
+        if self.signed_start:
+            user, ref, issued = verify(raw, self.bot_id, self.clock())
+            if button is not None or ref != selector:
+                raise ValueError('invalid_button')
+        elif button is None:
             user, start, issued = verify(raw, self.bot_id, self.clock())
         else:
             if not isinstance(button, str) or not re.fullmatch('inline|[A-Za-z0-9_-]{32}', button):
@@ -121,7 +128,10 @@ class Launches:
         with self.lock:
             if self.closed:
                 raise ValueError('unavailable')
-            if button is not None:
+            if self.signed_start:
+                # Only the public DM reference is in the link, never a grant or its prefix.
+                start = next((k for k, item in self.pending.items() if item.button == ref), None)
+            elif button is not None:
                 # A signed inline launch sees only its original pending requests.
                 # A refresh can shrink the list, not claim a newer task or pick
                 # the remaining option on the user's behalf.
@@ -221,7 +231,10 @@ class MiniHandler(_Handler):
 
     def do_GET(self):
         form = self.server.form
-        route = re.fullmatch(r'/private/([A-Za-z0-9_-]{24})', self.path)
+        if form.launches.signed_start:
+            route = re.fullmatch(r'/private\?tgWebAppStartParam=([A-Za-z0-9_-]{32})', self.path)
+        else:
+            route = re.fullmatch(r'/private/([A-Za-z0-9_-]{24})', self.path)
         if self.headers.get_all('Host') != [form.host] or not (route or self.path in ('/', '/private')):
             return self._reply(404)
         nonce = secrets.token_urlsafe(24)
@@ -250,7 +263,7 @@ class MiniHandler(_Handler):
                     return self._reply(403)
                 page, _, selector = button.partition('/')
                 if page == form.inline:
-                    button = 'inline'
+                    button = None if form.launches.signed_start else 'inline'
                 return self._reply(200, json.dumps(form.launches.claim(access, button=button, selector=selector)))
             request = form.launches.request(access)
             if request is None:
@@ -281,11 +294,14 @@ class TelegramButtons:
     def deliver(self, app, request, text, start):
         with app.launches.lock:
             selector = app.launches.pending[start].button
-        url = app.origin + '/private' + ('/' + selector if selector else '')
+        if app.launches.signed_start:
+            url = f'https://t.me/{app.bot}?startapp={selector}'
+        else:
+            url = app.origin + '/private' + ('/' + selector if selector else '')
         return self.web_app(app.launches.bot_id, app.bot, request.destination.owner, text,
-                            wording(request.destination)['title'], url)
+                            wording(request.destination)['title'], url, direct=app.launches.signed_start)
 
-    def web_app(self, bot_id, username, owner, text, title, url):
+    def web_app(self, bot_id, username, owner, text, title, url, *, direct=False):
         from telegram import InlineKeyboardButton, InlineKeyboardMarkup, WebAppInfo
 
         if not self.binding:
@@ -297,7 +313,7 @@ class TelegramButtons:
             or str(bot.id) != bot_id or bot.username.lower() != username.lower()
         ):
             return False
-        button = InlineKeyboardButton(title, web_app=WebAppInfo(url))
+        button = InlineKeyboardButton(title, url=url) if direct else InlineKeyboardButton(title, web_app=WebAppInfo(url))
         receipt = self.post(text)
         if not receipt.ok or not receipt.message_id:
             return False
@@ -311,8 +327,7 @@ class TelegramButtons:
 
         if not replace(InlineKeyboardMarkup([[button]])):
             return False
-        # All requests use the same unmarked URL. Do not leave this button
-        # pointing at a future request once its own form has been retired.
+        # Retire only the button on the original receipt.
         return lambda: replace(None)
 
 
@@ -373,7 +388,10 @@ class MiniApp(HttpsApp):
         # A waiting WebView from before a restart must not claim a new task
         # at the same origin. This identifies the page generation, not the owner.
         self.inline = 'inline.' + secrets.token_urlsafe(12)
-        self.launches = Launches(settings['bot_id'], queries=queries)
+        signed_start = settings.get('signed_start', False)
+        if type(signed_start) is not bool:
+            raise ValueError('invalid_private_endpoint')
+        self.launches = Launches(settings['bot_id'], queries=queries, signed_start=signed_start)
         super().__init__(settings, MiniHandler)
 
     def announce(self, request, post):

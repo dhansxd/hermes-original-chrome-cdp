@@ -581,9 +581,12 @@ function openMini(url){
  let raw='';
  if(url)try{
    const fragment=new URLSearchParams(url.hash.slice(1)), data=fragment.getAll('tgWebAppData');
-   const inline=/^[/]private(?:[/][A-Za-z0-9_-]{24})?$/.test(url.pathname)&&!url.search&&!fragment.has('oc_task')&&
-      !fragment.has('tgWebAppStartParam')&&data.length===1;
-   if(inline)raw=data[0];
+   const refs=fragment.getAll('tgWebAppStartParam');
+   const inline=/^[/]private(?:[/][A-Za-z0-9_-]{24})?$/.test(url.pathname)&&!url.search&&!refs.length;
+   const ref=url.searchParams.get('tgWebAppStartParam');
+   const direct=url.pathname==='/private'&&ref&&url.search==='?tgWebAppStartParam='+ref&&
+      (!refs.length||(refs.length===1&&refs[0]===ref));
+   if((inline||direct)&&!fragment.has('oc_task')&&data.length===1)raw=data[0];
    if(fragment.has('tgWebAppThemeParams'))theme(JSON.parse(fragment.get('tgWebAppThemeParams')));
  }catch{}
  retire();

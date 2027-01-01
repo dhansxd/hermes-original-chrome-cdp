@@ -48,11 +48,20 @@ assert.equal(location.pathname,path);
 """)
 
     def test_launch_is_only_in_private_post_body(self):
-        self.run_script(MINI_PAGE, '/private', """
+        self._private_post(MINI_PAGE, '/private')
+
+    def test_signed_start_clears_query_and_fragment_before_private_post(self):
+        ref = 'b' * 32
+        page = MINI_PAGE.replace('__INLINE_LAUNCH__', 'inline.test/' + ref)
+        self._private_post(page, '/private?tgWebAppStartParam=' + ref)
+
+    def _private_post(self, page, path):
+        self.run_script(page, path, """
 const el={cloneNode(){return el},replaceWith(){},querySelector(){return el},addEventListener(){}};
 ctx.document={...el,getElementById(){return el}};
 let request;
 Object.assign(ctx,{performance,AbortController,setTimeout:()=>0,clearTimeout,fetch(url,options){
+  assert.equal(location.href,'https://example.org/');
   request={url,...options};return new Promise(()=>{});
 }});
 vm.runInNewContext(code,ctx);

@@ -535,16 +535,11 @@ class PrivateIdentity(unittest.TestCase):
             self.launches.drop(self.start)
             self.assertEqual(call('body', 'status', access=grant), (403, ''))
 
-    def test_same_bot_different_apps_and_private_error(self):
-        """Two HTTPS listeners with a synthetic Telegram issuer, delivery, site and offer."""
-        import asyncio
+    def _app_endpoints(self):
         from http.client import HTTPSConnection
         import socket
         import ssl
-        import time
-        from urllib.parse import urlsplit
         from private_chrome import local_tls
-        from original_engine.telegram_private import TelegramButtons
 
         pem = self.workspace / 'apps.pem'
         with local_tls(export=pem):
@@ -571,6 +566,102 @@ class PrivateIdentity(unittest.TestCase):
                 return response.status, response.read().decode()
             finally:
                 conn.close()
+
+        return settings, http
+
+    def test_signed_start_binds_app_and_request_before_first_claim(self):
+        import asyncio
+        import time
+        from unittest.mock import AsyncMock
+        from urllib.parse import parse_qs, urlsplit
+        from original_engine.telegram_private import TelegramButtons
+
+        settings, http = self._app_endpoints()
+
+        def exercise(loop):
+            ctx, application = Mock(), Mock()
+            ctx.post_message.return_value = Mock(ok=True, message_id=77)
+            bot = application.bot
+            bot.id, bot.username = 123456, 'test_bot'
+            bot.edit_message_reply_markup = AsyncMock(return_value=True)
+            buttons = TelegramButtons(ctx)
+            buttons.binding = application, loop
+            channels = Channels(lambda: None, buttons, workspace=self.workspace)
+            self.addCleanup(channels.close)
+            app = channels._telegram(dict(settings(), signed_start=True))
+
+            def last_button():
+                return bot.edit_message_reply_markup.call_args.kwargs['reply_markup'].inline_keyboard[0][0]
+
+            def announce(request):
+                start, _ = app.announce(request, buttons)
+                button = last_button()
+                self.assertIsNone(button.web_app)
+                self.assertTrue(button.url.startswith('https://t.me/test_bot?startapp='))
+                self.assertNotIn(start, button.url)
+                ref, = parse_qs(urlsplit(button.url).query)['startapp']
+                status, html = http(app, '/private?tgWebAppStartParam=' + ref)
+                self.assertEqual(status, 200)
+                self.assertIn(app.inline + '/' + ref, html)
+                return ref
+
+            first = announce(self.r)
+            second = announce(Request(self.d, lambda: self.d, lambda *_: True))
+            channels.live(None, settings(), platform='telegram', actor='42', chat_id='42', chat_type='dm')
+            live = channels._live
+            live_id = urlsplit(last_button().web_app.url).path.split('/')[-1]
+
+            def private_open(raw, ref=first):
+                return http(app, '/input', dict(action='describe', access=raw, value=app.inline+'/'+ref))
+
+            def live_open(raw):
+                return http(live, '/live/signal', dict(action='open', value=dict(data=raw, button=live_id)))
+
+            def validate(raw, bot, now, **kw):
+                return verify(raw, bot, now, public_key=self.public, **kw)
+
+            self.now = int(time.time())
+            signed = self.launch(start_param=first)
+            inline = self.launch(inline=True)
+            denied = (403, '')
+            with (patch('original_engine.telegram_private.verify', side_effect=validate),
+                  patch('original_engine.live_telegram.verify', side_effect=validate),
+                  patch.object(live, 'offer', return_value={}) as offer):
+                # Both destinations and both DM selectors are known before any claim.
+                self.assertEqual(live_open(signed), denied)
+                self.assertEqual(private_open(inline), denied)
+                self.assertEqual(private_open(first), denied)
+                self.assertEqual(private_open(signed, second), denied)
+                self.assertEqual(private_open(self.launch(43, start_param=first)), denied)
+                self.assertEqual(private_open(self.launch(start_param=first, auth_date=str(self.now-91))), denied)
+                self.assertEqual(private_open(signed.replace(first, second), second), denied)
+                status, body = private_open(signed)
+                self.assertEqual(status, 200)
+                grant = json.loads(body)['access']
+                self.assertNotIn(first, grant)
+                self.assertIs(app.launches.request(grant), self.r)
+                self.assertEqual(private_open(signed), denied)
+                self.assertEqual(live_open(signed), denied)
+                self.assertEqual(live_open(inline)[0], 200)
+                self.assertEqual(live_open(inline), denied)
+                offer.assert_awaited_once()
+                self.assertEqual(http(app, '/input', dict(action='cancel', access=grant)), (200, 'cancelled'))
+                self.assertEqual(private_open(signed), denied)
+                self.assertEqual(private_open(self.launch(start_param=second), second)[0], 200)
+
+        async def run():
+            await asyncio.to_thread(exercise, asyncio.get_running_loop())
+
+        asyncio.run(run())
+
+    def test_same_bot_different_apps_and_private_error(self):
+        """Two HTTPS listeners with a synthetic Telegram issuer, delivery, site and offer."""
+        import asyncio
+        import time
+        from urllib.parse import urlsplit
+        from original_engine.telegram_private import TelegramButtons
+
+        settings, http = self._app_endpoints()
 
         def exercise(loop):
             buttons = TelegramButtons(Mock())
