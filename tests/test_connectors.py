@@ -55,7 +55,7 @@ class Connectors(unittest.TestCase):
         self.addCleanup(channels.close)
         return channels
 
-    def test_configured_site_to_store_then_private_dm_through_tool(self):
+    def registered(self):
         ctx = Mock()
         ctx.state.data_dir = self.root
         ctx.get_config.side_effect = {'private_connectors': self.config, 'execution_mode': 'independent'}.get
@@ -72,6 +72,10 @@ class Connectors(unittest.TestCase):
                    HERMES_SESSION_ACTOR_ID='owner', HERMES_SESSION_CHAT_ID='dm-id', HERMES_SESSION_CHAT_TYPE='dm')
         self.enterContext(patch('gateway.session_context.get_session_env', side_effect=env.get))
         self.enterContext(patch('original_engine.continuity.page_status', return_value=('verified', ('doc',))))
+        return provider, execute
+
+    def test_configured_site_to_store_then_private_dm_through_tool(self):
+        provider, execute = self.registered()
         item = dict(provider='selected', label='project', kind='token')
         result = dict(item, origin=ORIGIN, account='owner', project='demo', event='new', field='Key', operation='save')
 
@@ -116,6 +120,103 @@ class Connectors(unittest.TestCase):
         self.assertEqual(shown, [dict(actor='owner', chat_id='dm-id')])
         self.assertEqual(call(action='private_result', session='task', result=dict(
             result, origin='https://other.example'))['error'], 'site_connector_unavailable')
+
+    def bridge(self):
+        provider, execute = self.registered()
+        self.current = self.enterContext(patch('agent.browser_registry.get_provider', return_value=provider))
+
+        def exchange(args, **kwargs):
+            params = dict(task_id='job', session_id='session', alias='host')
+            result = provider.exchange_private(args, **(params | kwargs))
+            self.assertNotIn(self.issuer.marker, json.dumps(result))
+            self.assertNotIn('host', provider.credential_stores.backends)
+            return result
+
+        return exchange, execute
+
+    def test_hermes_to_site_bound_to_request_only(self):
+        self.stage('First')
+        exchange, execute = self.bridge()
+        args = dict(action='private_input', session='task', target='tab',
+                    private=dict(self.saved, provider='host', origin=ORIGIN, purpose='document'))
+        read = Mock(return_value=self.issuer.marker)
+        for change in ({'session_id': 'other'}, {'task_id': 'other'}, {'alias': 'other'}):
+            self.assertFalse(exchange(args, read=read, **change)['success'])
+        self.assertFalse(exchange(dict(args, target='other'), read=read)['success'])
+        read.assert_not_called()
+        self.assertEqual(exchange(args, read=read)['status'], 'filled')
+        self.assertTrue(self.writes == [self.issuer.marker])
+        read.assert_called_once_with('note', 'item-alias')
+        self.surface.present.assert_not_called()
+        raw = execute(args, task_id='job', session_id='session', read=read)
+        self.assertFalse(json.loads(raw)['success'])
+        self.assertEqual(read.call_count, 1)
+
+    def test_site_to_hermes_verified_once(self):
+        exchange, _ = self.bridge()
+        result = dict(provider='host', label='project', kind='token', origin=ORIGIN, account='owner',
+                      project='demo', event='new', field='Key', operation='save')
+        args = dict(action='private_result', session='task', result=result)
+        received = {}
+
+        def write(kind, label, value):
+            self.assertNotIn((kind, label), received)
+            received[kind, label] = value
+            return True
+
+        for expected in ('verified_at_delivery', 'not_rechecked'):
+            reply = exchange(args, read=lambda k, l: received.get((k, l)), write=write)
+            self.assertEqual(reply['current_storage'], expected)
+            self.assertTrue(reply['success'])
+        self.assertTrue(received == {('token', 'project'): self.issuer.marker})
+        self.assertEqual(self.issuer.calls, 1)
+        self.surface.present.assert_not_called()
+
+    def test_hermes_round_trip_without_site_or_persistent_registration(self):
+        exchange, _ = self.bridge()
+        self.surface.present.side_effect = lambda req, **kw: req.receive('whatsapp:owner', 'copy')
+        forward = dict(operation='copy', source_provider='host', source_label='from',
+                       provider='selected', label='test', kind='custom')
+        back = dict(forward, source_provider='selected', source_label='test', provider='host', label='to')
+        read = Mock(return_value=self.issuer.marker)
+        write = Mock(return_value=True)
+        for spec, callback in ((forward, dict(read=read)), (back, dict(write=write))):
+            self.assertEqual(exchange(dict(action='credential', credential=spec), **callback)['status'], 'saved')
+        self.assertTrue(write.call_args.args == ('custom', 'to', self.issuer.marker))
+        self.assertEqual(write.call_count, 1)
+        self.relay.wire.call.assert_not_called()
+
+    def test_hermes_closed_presenter_cannot_reuse_sink_after_write_error(self):
+        exchange, _ = self.bridge()
+        retained = []
+
+        def save(req, **kw):
+            retained.append(req)
+            req.receive('whatsapp:owner', 'save', self.issuer.marker)
+
+        self.surface.present.side_effect = save
+        write = Mock(side_effect=RuntimeError(self.issuer.marker))
+        item = dict(operation='save', provider='host', kind='note', label='demo')
+        args = dict(action='credential', credential=item)
+        self.assertEqual(exchange(args, write=write)['status'], 'unconfirmed')
+        req, = retained
+        self.assertEqual(req.store.save(req.ref, self.issuer.marker), 'provider_operation_unavailable')
+        self.assertEqual(write.call_count, 1)
+
+    def test_hermes_rejects_wrong_profile_collision_and_hides_errors(self):
+        exchange, _ = self.bridge()
+        read = Mock(side_effect=RuntimeError(self.issuer.marker))
+        item = dict(operation='view', provider='host', kind='custom', label='demo')
+        args = dict(action='credential', credential=item)
+        self.assertFalse(exchange(dict(args, credential=dict(item, provider='selected')),
+                                  alias='selected', read=read)['success'])
+        self.assertFalse(exchange(dict(action='open', url=ORIGIN), read=read)['success'])
+        self.surface.present.assert_not_called()
+        self.surface.present.side_effect = lambda req, **kw: req.reveal('whatsapp:owner', self.fail)
+        self.assertEqual(exchange(args, read=read)['status'], 'unconfirmed')
+        self.current.return_value = None
+        self.assertEqual(exchange(args, read=read)['error'], 'task_not_admitted')
+        self.assertEqual(read.call_count, 1)
 
     def test_private_channel_save_cancel_group_and_no_diagnostics(self):
         channels = self.channels()

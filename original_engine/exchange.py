@@ -2,7 +2,9 @@
 
 import threading
 import time
+from contextlib import contextmanager
 from dataclasses import dataclass
+from types import SimpleNamespace
 
 from .harness import EngineError
 from .private_ui import wording
@@ -21,6 +23,35 @@ def _capabilities(backend):
     raise EngineError('provider_configuration_required')
 
 
+class _HermesItem:
+    """A private source/sink supplied by a trusted Hermes caller, never a tool argument."""
+
+    def __init__(self, port, kind=None, label=None):
+        self.port = port
+        self.kind, self.label = kind, label
+        self.capabilities = {'use', 'view', 'copy'} if port.read is not None else set()
+        if port.write is not None:
+            self.capabilities.add('save')
+
+    def for_item(self, *, kind, label):
+        return _HermesItem(self.port, kind, label)
+
+    def perform(self, action, ref, *, value=None, consume=None):
+        if action == 'apply' and self.port.read is not None:
+            secret = self.port.read(self.kind, self.label)
+            if secret is None:
+                return 'not_found'
+            return 'used' if consume(secret) else 'unconfirmed'
+        if action == 'add' and self.port.write is not None:
+            result = self.port.write(self.kind, self.label, value)
+            if result is True:
+                return 'saved'
+            if type(result) is str and result == 'label_exists':
+                return result
+            return 'unconfirmed'
+        return 'provider_operation_unavailable'
+
+
 class Stores:
     """Trusted integrations register a backend in process, never from tool arguments."""
 
@@ -37,6 +68,20 @@ class Stores:
             if name in self.backends:
                 raise ValueError('duplicate_provider')
             self.backends[name] = backend
+
+    @contextmanager
+    def with_hermes(self, alias, read, write):
+        # Never publish the caller's callbacks to another task, even under the same alias.
+        scoped = Stores(self.workspace)
+        with self.lock:
+            scoped.backends.update(self.backends)
+        port = SimpleNamespace(read=read, write=write)
+        scoped.register(alias, _HermesItem(port))
+        try:
+            yield scoped
+        finally:
+            # A closed presenter can still hold an old request.
+            port.read = port.write = None
 
     def resolve(self, name, kind, label, *, operation=None):
         store, ref, allowed = self._item(name, kind, label, operation)

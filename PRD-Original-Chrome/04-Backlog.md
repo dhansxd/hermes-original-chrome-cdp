@@ -203,6 +203,8 @@ Urutan paket terpasang menjelaskan batas bukti ini. Di `threads/7.5/automation.p
 
 ### Implementasi koneksi privat
 
+- [ ] **R10 · Hermes ↔ plugin (T26, T27, T32–T33).** Satu penghubung privat untuk integrasi Hermes yang dipilih, tanpa mengubah Main. Gunakan sumber Hermes langsung untuk isian, izinkan tujuan Hermes menerima hasil baru situs, dan dukung pertukaran tanpa situs. Pakai pemeriksaan pemilik, tugas, tujuan dan hasil yang ada. Tidak ada nilai dalam argumen/hasil alat umum, chat, log atau berkas perantara. Bukti H3: dua arah, isolasi permintaan, galat dan tanpa pengiriman ulang. V30, V32–V35.
+
 **Batas centang konektor pada `01969c8`.** Pemuat adaptor tidak sama dengan adaptor vendor siap pakai. Formulir manual beberapa bidang tidak berarti setiap bidang dapat langsung mengambil item tersimpan yang berbeda. [Pemetaan kode dan sumber](17-Audit-Integrasi.md#skyvern).
 
 - [x] **Penyedia dan hasil situs (T26/T27/T33).** [Konfigurasi profil](../docs/prd-1.3/G4.md#konektor-privat-di-mode-independent) menghubungkan penyimpanan dan ekstensi situs tepercaya ke jalur yang ada. Hasil baru mengikuti origin, akun, proyek, kejadian dan pilihan simpan atau tampil. Tidak ada penggantian penyedia atau pembuatan ulang.

@@ -192,9 +192,9 @@ class Channels:
                 if key == route:
                     request.receive(request.destination.owner, 'cancel')
 
-    def exchange(self, spec, task_id, route, **context):
+    def exchange(self, spec, task_id, route, *, stores=None, **context):
         owner, config = self.principal(**context)
-        request = ItemRequest(self.stores, owner, task_id, spec)
+        request = ItemRequest(stores if stores is not None else self.stores, owner, task_id, spec)
         return self._present(request, route, context, config)
 
     def show_result(self, order, reveal, task, route, context):
@@ -235,7 +235,7 @@ class Channels:
                 self.pending.pop(request, None)
 
     def run(self, task, spec, *, platform, actor, chat_id, chat_type, observe=False, proof=None,
-            expected_target=None):
+            expected_target=None, stores=None):
         if self.closed:
             raise EngineError('channel_offline')
         if observe:
@@ -265,6 +265,6 @@ class Channels:
             spec,
             present,
             proof=proof,
-            stores=self.stores,
+            stores=stores if stores is not None else self.stores,
             expected_target=expected_target,
         )

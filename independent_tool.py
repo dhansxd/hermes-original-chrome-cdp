@@ -628,7 +628,7 @@ def register_independent(ctx, provider, *, mode=None):
 
     provider.provision_private = provision_private
 
-    def site_result(spec, task, session_id):
+    def site_result(spec, task, session_id, stores):
         from gateway.session_context import get_session_env
 
         if get_session_env('HERMES_SESSION_ID', '') != session_id or task.phase != 'active':
@@ -657,7 +657,7 @@ def register_independent(ctx, provider, *, mode=None):
             channels.presenter(context, config)
             destination['display'] = lambda reveal: channels.show_result(order, reveal, task, route, context)
         else:
-            store, item, provider_error = channels.stores.for_result(spec['provider'], order.kind, order.label)
+            store, item, provider_error = stores.for_result(spec['provider'], order.kind, order.label)
             destination.update(vault=store, item=item)
         try:
             result = provision(task, order, source, from_tool=True, **destination)
@@ -671,6 +671,46 @@ def register_independent(ctx, provider, *, mode=None):
         return task.phase == 'unconfirmed' and task.router.outstanding is not None
 
     def execute(args, task_id='', session_id='', **kwargs):
+        return dispatch(args, task_id, session_id, channels.stores)
+
+    def exchange_private(args, *, task_id, session_id, alias, read=None, write=None):
+        """In-process Hermes integrations only. Never register callbacks as tool parameters."""
+        from agent.browser_registry import get_provider
+        from gateway.session_context import get_session_env
+
+        if (not task_id or not session_id or get_session_env('HERMES_SESSION_ID', '') != session_id
+                or get_provider(provider.name) is not provider or channels.closed or provider.unloading):
+            return dict(success=False, error='task_not_admitted')
+        try:
+            if action_error(args) or any(f is not None and not callable(f) for f in (read, write)):
+                raise ValueError()
+            action = args['action']
+            if action == 'private_input':
+                spec = args['private']
+                fields = spec.get('fields', [spec])
+                valid = read is not None and any(f.get('source') == 'stored' and f.get('provider') == alias
+                                                 for f in fields)
+            elif action == 'private_result':
+                spec = args['result']
+                valid = write is not None and spec.get('operation') == 'save' and spec.get('provider') == alias
+            elif action == 'credential':
+                spec = args['credential']
+                op = spec.get('operation')
+                source = spec.get('source_provider' if op == 'copy' else 'provider')
+                valid = (read is not None and op in ('view', 'copy') and source == alias
+                         or write is not None and op in ('save', 'copy') and spec.get('provider') == alias)
+            else:
+                valid = False
+            if not valid:
+                raise ValueError()
+            with channels.stores.with_hermes(alias, read, write) as stores:
+                return json.loads(dispatch(args, task_id, session_id, stores))
+        except (ValueError, AttributeError, TypeError):
+            return dict(success=False, error='invalid_private_request')
+
+    provider.exchange_private = exchange_private
+
+    def dispatch(args, task_id, session_id, stores):
         task = None
         try:
             if error := admission_error(args, provider):
@@ -686,6 +726,7 @@ def register_independent(ctx, provider, *, mode=None):
                                                     **channel_context(get_session_env, session_id)))
                 return json.dumps(channels.exchange(
                     args['credential'], task_id, get_session_env('HERMES_SESSION_KEY', '') or session_id,
+                    stores=stores,
                     **channel_context(get_session_env, session_id),
                 ))
             name = args.get('session')
@@ -745,7 +786,7 @@ def register_independent(ctx, provider, *, mode=None):
                 provider.windows.mark(relay, 'private')
             if args['action'] == 'private_result':
                 try:
-                    return json.dumps(site_result(args['result'], task, session_id))
+                    return json.dumps(site_result(args['result'], task, session_id, stores))
                 finally:
                     if provider.windows and relay.window_key and not relay.private_residue and not relay.private_phase:
                         provider.windows.mark(relay, 'public')
@@ -769,6 +810,7 @@ def register_independent(ctx, provider, *, mode=None):
                         observe=observe,
                         proof=None if observe else proof,
                         expected_target=args.get('target'),
+                        stores=stores,
                         **channel_context(get_session_env, session_id),
                     )
                     interrupted_read = (observe and task.engine.target

@@ -227,7 +227,9 @@ class BoundField:
         frame = self._call('Page.getFrameTree')['frameTree']['frame']
         world = self._call('Page.createIsolatedWorld', dict(frameId=frame['id'], worldName=PRIVATE_WORLD))
         self.document = key(frame['id'], frame['loaderId'], world['executionContextId'])
-        query = '(' + _BIND + ')(' + json.dumps(spec, allow_nan=False) + ')'
+        # The page needs field identity, not the storage label or Hermes provider.
+        keys = ('origin', 'purpose', 'kind', 'field', 'fields', 'confirmation', 'account', 'project')
+        query = '(' + _BIND + ')(' + json.dumps({k: spec[k] for k in keys if k in spec}, allow_nan=False) + ')'
         result = self._call('Runtime.evaluate', dict(expression=query, contextId=world['executionContextId']))
         self.handle = result['result'].get('objectId')
         if not self.handle:
