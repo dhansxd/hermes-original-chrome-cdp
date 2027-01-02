@@ -106,7 +106,7 @@ _SURFACES = r"""((doc,identifyFrame=false)=>{
   // field can block even when it must never contribute a control or evidence.
   const hasPrivate=scope=>[...scope.querySelectorAll(protectedFields)].some(rendered);
   const privateOnly=[];
-  let nestedPrivate=false, shadowLayout=false;
+  let nestedPrivate=false, shadowLayout=false, opaqueFrame=false;
   const candidates=dialogs+','+other;
   const parent=v=>v.assignedSlot||v.parentElement||v.getRootNode().host;
   const notices=new Map();
@@ -189,8 +189,9 @@ _SURFACES = r"""((doc,identifyFrame=false)=>{
         (host.closest(excluded)?privateOnly:roots).push(root);
       if((type==='iframe'||type==='frame') && rendered(host)){
         const child=host.contentDocument;
-        if(!child||visited.has(child))continue;
         const b=host.getBoundingClientRect();
+        if(!child&&b.width>0&&b.height>0)opaqueFrame=true;
+        if(!child||visited.has(child))continue;
         if(b.width>0&&b.height>0){
           visited.add(child);
           const limited=roots===privateOnly || inside(host,excluded);
@@ -297,7 +298,7 @@ _SURFACES = r"""((doc,identifyFrame=false)=>{
     return state;
   };
   return {nodes,blocked,embedded,modalVeto,decisionFrame,title,referenced,heading,notices,front,center,point,
-    privateControls,privateInputs,nestedPrivate,shadowLayout,summary,accounts,inside,parts,visible,across,encloses};
+    privateControls,privateInputs,nestedPrivate,opaqueFrame,shadowLayout,summary,accounts,inside,parts,visible,across,encloses};
 })"""
 
 

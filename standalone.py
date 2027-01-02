@@ -41,6 +41,7 @@ def open_task(identity, runtime, data, *, desktop=None, selected_device, session
                               profile_identity=profile.identity)
     if desktop is None and isinstance(session, ChromeSession):
         session.ledger = Windows(identity.workspace / 'chrome-windows')
+        session.scheduled = True
         session.window_request = (identity.task, (identity.task, identity.conversation, identity.conversation), identity.task)
     task = None
     try:

@@ -25,6 +25,61 @@ class ProviderTests(unittest.TestCase):
     def config(self):
         return {'browser': {'cloud_provider': plugin.NAME, 'auto_local_for_private_urls': False}}
 
+    def test_profile_list_does_not_shadow_a_kept_alias(self):
+        provider = plugin.ChromeProvider({'execution_mode': 'independent'}.get)
+        self.addCleanup(provider.unload)
+        saved = dict(profile='Default', profile_id=[1, 2, 3], target='tab', kept=True)
+        name = 'hc-' + '1' * 20 + '-' + '2' * 20
+        provider.windows = Mock()
+        provider.windows.lookup.return_value = name, saved
+        owner = dict(task_id='task', session_id='chat', config=self.config())
+        provider.prepare_call(plugin.PROFILE_TOOL, dict(action='list', session='reading'), **owner)
+        reply = provider.prepare_call(plugin.TOOL, dict(action='inspect', session='reading'), **owner)
+        self.assertEqual(reply['args']['session'], name)
+        self.assertIs(provider.profile_choices[name].attachment, saved)
+
+    def test_selected_kept_profile_closes_the_persisted_window(self):
+        provider = plugin.ChromeProvider({'execution_mode': 'independent'}.get)
+        self.addCleanup(provider.unload)
+        saved = dict(profile='Default', profile_id=[1, 2, 3], target='tab', kept=True,
+                     window=9, chrome=[11, 12], manual=False)
+        name = 'hc-' + '1' * 20 + '-' + '2' * 20
+        provider.windows = Mock()
+        provider.windows.lookup.return_value = name, saved
+        owner = dict(task_id='task', session_id='chat', config=self.config())
+        provider.prepare_call(plugin.PROFILE_TOOL, dict(action='select', session=name, profile='Default'), **owner)
+        self.assertIn(name, provider.profile_choices)
+        with patch('plugin.ChromeSession') as session, patch('plugin.live_profile'), patch('plugin.close_physical') as close:
+            session.return_value.owned_pages = {'tab'}
+            session.return_value.main_window = 9
+            with self.assertRaises(ValueError):
+                provider.window_control('close_window', name, 'other-task', 'chat')
+            close.assert_not_called()
+            result = provider.window_control('close_window', name, 'task', 'chat')
+            close.assert_called_once()
+            self.assertEqual(close.call_args.args[1], 9)
+            self.assertEqual(result['state'], 'closed')
+            self.assertNotIn(name, provider.profile_choices)
+
+    def test_selection_matches_main_and_unknown_mode_cannot_open_native(self):
+        settings = dict(execution_mode='independent')
+        provider = plugin.ChromeProvider(settings.get)
+        self.addCleanup(provider.unload)
+        cfg = {'browser': {'cloud_provider': ' ' + plugin.NAME.upper() + ' '}}
+        for tool, args in [('browser_exec', {}), ('browser_vault', {'action': 'fill_registration'})]:
+            self.assertEqual(provider.prepare_call(tool, args, 'task', config=cfg)['action'], 'block')
+        settings['execution_mode'] = 'typo'
+        self.assertEqual(provider.prepare_call('browser_exec', {}, 'task', config=cfg)['action'], 'block')
+        self.assertIn('.invalid/', provider.create_session('task')['cdp_url'])
+
+    def test_deselected_provider_leaves_recovery_pending(self):
+        provider = plugin.ChromeProvider()
+        self.addCleanup(provider.unload)
+        provider.independent_selected = lambda: False
+        provider.windows = Mock()
+        self.assertIsNone(provider.recovery_context(session_id='session'))
+        provider.windows.interrupted.assert_not_called()
+
     def test_independent_mode_rejects_native_calls_even_before_the_first_session(self):
         provider = plugin.ChromeProvider({'execution_mode': 'independent'}.get)
         self.addCleanup(provider.unload)

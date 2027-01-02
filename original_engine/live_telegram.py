@@ -37,8 +37,9 @@ def ice_servers(settings):
 
 
 class Gallery:
-    def __init__(self, provider, channel):
+    def __init__(self, provider, channel, owner=None):
         self.provider = provider
+        self.owner = owner
         self.channel = channel
         self.casts = {}
         self.windows = {}
@@ -47,6 +48,18 @@ class Gallery:
         self.view = 0
         self.busy = False
         self.visible = True
+
+    def permitted(self, task):
+        selected = getattr(self.provider, 'independent_selected', None)
+        if selected and not selected():
+            return False
+        if self.owner is None:
+            return True
+        actor = getattr(task, 'telegram_actor', None)
+        if actor is None:
+            # For a task from another platform only Hermes can identify a sole DM owner.
+            actor = os.environ.get('TELEGRAM_ALLOWED_USERS', '').strip()
+        return actor == self.owner
 
     def send(self, message):
         self.channel.send(json.dumps(message, separators=(',', ':')))
@@ -96,7 +109,8 @@ class Gallery:
 
             def current():
                 # Re-selecting the same tab after leaving it is a new selection.
-                return self.selected is selection and self.channel.readyState == 'open'
+                return (self.selected is selection and self.channel.readyState == 'open'
+                        and self.permitted(cast.task))
 
             self.busy = True
             try:
@@ -123,6 +137,7 @@ class Gallery:
                     await self._stop_casts()
                     view = self.view
                 tasks = await asyncio.to_thread(live_tasks, self.provider) if self.visible else {}
+                tasks = {lease: pair for lease, pair in tasks.items() if self.permitted(pair[0])}
                 for lease in tasks.keys() - ids.keys():
                     ids[lease] = secrets.token_urlsafe(9)
                 self.windows = {ids[lease]: item for lease, item in tasks.items()}
@@ -158,7 +173,7 @@ class Gallery:
                     if not self.visible or view != self.view:
                         break
                     # Stop can precede release of the window and its CDP connection.
-                    if (task.phase == 'stopped' or ids.get(cast.lease) != key
+                    if (task.phase == 'stopped' or not self.permitted(task) or ids.get(cast.lease) != key
                             or cast.lease != task.engine.relay.window_key):
                         del self.windows[key]
                         if self.selected and self.selected[0] == key:
@@ -240,7 +255,7 @@ class LiveHandler(_Handler):
                     if created is None or issued + 5 < created or launch['button'] != selector:
                         raise ValueError()
                     app.queries.take(app.bot_id, query, issued, time.time())
-                operation = app.offer()
+                operation = app.offer(owner)
             elif body['action'] == 'answer':
                 operation = app.answer(body['value'])
             else:
@@ -279,7 +294,7 @@ class LiveApp(HttpsApp):
                 self.owners[owner] = (issued, selector)
         return True
 
-    async def offer(self):
+    async def offer(self, owner=None):
         from aiortc import RTCConfiguration, RTCIceServer, RTCPeerConnection
 
         servers = await asyncio.to_thread(ice_servers, self.settings)
@@ -287,7 +302,7 @@ class LiveApp(HttpsApp):
         self.peers.add(peer)
         claim = secrets.token_urlsafe(32)
         channel = peer.createDataChannel('live')
-        gallery = Gallery(self.provider, channel)
+        gallery = Gallery(self.provider, channel, owner)
 
         @channel.on('open')
         async def start():

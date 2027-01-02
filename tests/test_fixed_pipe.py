@@ -124,6 +124,16 @@ class UpstreamArguments(unittest.TestCase):
         exec(_CLIENT, worker)
         self.assertEqual(worker['reply']['state'], dict(status='dispatched', output=[34, 95]))
 
+    def test_unscoped_cli_rejection_is_not_a_dispatch(self):
+        page = {'origin': 'https://example.org', 'document': 'a'}
+        request = dict(operation='cli', target='task', page=page, call={'helper':'send'},
+                       preflight=dict(mode='preflight', page=page, expect='Sent'))
+        for state in (dict(status='dialog_pending'), dict(status='page', page=dict(page, document='b'))):
+            worker = dict(request=request, json=json, print=lambda _: None, send=lambda: self.fail('sent'),
+                          switch_tab=lambda target: None, current_tab=lambda: {'targetId': 'task'}, js=lambda _: state)
+            exec(_CLIENT, worker)
+            self.assertTrue(worker['reply']['state']['not_dispatched'])
+
     def test_cli_checks_the_result_again_after_worker_startup(self):
         page = {'origin': 'https://example.org', 'document': 'a'}
         request = dict(operation='cli', target='task', page=page, call={'helper': 'advance'},

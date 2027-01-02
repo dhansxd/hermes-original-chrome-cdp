@@ -80,6 +80,7 @@ class ChromeProvider(BrowserProvider):
         self.set_setting = set_setting
         self.cleanup_directory = cleanup_directory
         self.windows = None
+        self.independent_selected = None  # set by the independent Hermes adapter
         self.sessions = {}
         self.independent = {}
         self.independent_names = {}
@@ -241,10 +242,10 @@ class ChromeProvider(BrowserProvider):
         # Startup failures stay on this provider's CDP endpoint. A create_session
         # exception would make Hermes fall back to packaged Chromium.
         try:
-            independent_mode = self.get_setting('execution_mode') == 'independent'
+            mode = self.get_setting('execution_mode') or 'native'
         except Exception:
             return self._unavailable_session()
-        if independent_mode:
+        if mode != 'native':
             return self._unavailable_session()
         with self.lock:
             name = task_id.removeprefix('bu-named-').split('@', 1)[0]
@@ -426,7 +427,7 @@ class ChromeProvider(BrowserProvider):
 
     def prepare_call(self, tool_name, args, task_id, session_id='', session_key='', **kwargs):
         # Native vault list/unlock do not act on a browser page.
-        vault_page = tool_name == 'browser_vault' and args.get('action') in ('fill', 'enter_code', 'save_login')
+        vault_page = tool_name == 'browser_vault' and args.get('action') in ('fill', 'fill_registration', 'enter_code', 'save_login')
         if tool_name not in {'browser_exec', 'browser_cdp', 'browser_dialog', PROFILE_TOOL, TOOL} and not vault_page:
             return None
         try:
@@ -434,8 +435,11 @@ class ChromeProvider(BrowserProvider):
             if config is None:
                 from hermes_cli.config import load_config_readonly
                 config = load_config_readonly()
-            selected = config.get('browser', {}).get('cloud_provider') == NAME
-            independent_mode = selected and self.get_setting('execution_mode') == 'independent'
+            selected = (config.get('browser', {}).get('cloud_provider') or '').strip().lower() == NAME
+            mode = (self.get_setting('execution_mode') or 'native') if selected else None
+            if selected and mode not in ('native', 'independent'):
+                return {'action': 'block', 'message': 'Unknown Original Chrome execution mode. No action was sent.'}
+            independent_mode = mode == 'independent'
         except Exception:
             # A hook exception would let Hermes run the native tool.
             return {'action': 'block', 'message': 'Cannot read the browser selection. No action was sent.'}
@@ -485,6 +489,7 @@ class ChromeProvider(BrowserProvider):
                 if (self.windows and (tool_name == TOOL or selection) and args.get('session') and device == 'local'
                         and alias not in self.profile_routes and isinstance(alias, str)
                         and not any(c.owner == owner and c.turn_id == turn and c.alias == alias
+                                    and (c.profile is not None or c.browser_name in self.owners)
                                     for c in self.profile_choices.values())):
                     base, saved = self.windows.lookup(alias if SESSION_ID.fullmatch(alias) else None,
                                                       owner=owner, alias=alias)
@@ -680,11 +685,17 @@ class ChromeProvider(BrowserProvider):
             if not isinstance(name, str) or not name:
                 raise ValueError('Pass the session of the Chrome window.')
             choice = self.profile_choices.get(self.profile_routes.get(name))
-            if (self.windows and choice is None and SESSION_ID.fullmatch(name)
+            unclaimed = (choice is not None and choice.owner == owner and choice.attachment
+                         and not choice.attachment.get('manual') and name not in self.owners)
+            if (action == 'close_window' and choice and choice.attachment
+                    and name not in self.owners and not unclaimed):
+                raise ValueError('No matching idle Chrome window for this task.')
+            if (self.windows and (choice is None or unclaimed) and SESSION_ID.fullmatch(name)
                     and action in ('window_timer', 'close_window', 'disconnect_cdp')):
                 self.require_device('local')
                 _, saved = self.windows.lookup(name)
-                if not saved:
+                if not saved or (unclaimed and any(saved[k] != choice.attachment[k]
+                                                   for k in ('window', 'chrome', 'profile_id'))):
                     raise ValueError('No idle kept window with this ID.')
                 if action == 'disconnect_cdp':
                     channel = self.windows.disconnect(name)
@@ -710,6 +721,8 @@ class ChromeProvider(BrowserProvider):
                     closed = session.close()
                 if not closed:
                     raise RuntimeError('Chrome window cleanup is not confirmed.')
+                if unclaimed:
+                    self.forget_profiles(session_name=name)
                 return {'success': True, 'session': name, 'state': 'closed'}
             if choice is None and active:
                 matches = [item for item in self.profile_choices.values()
@@ -720,7 +733,8 @@ class ChromeProvider(BrowserProvider):
                     choice = matches[0]
                     name = choice.browser_name
             if choice is None or choice.browser_name != name or choice.owner[1:] != owner[1:]:
-                raise ValueError('No matching Chrome window. Use the session ID returned by browser_exec.')
+                hint = 'chrome_profiles list_windows' if self.windows else 'browser_exec'
+                raise ValueError(f'No matching Chrome window. Use the session ID returned by {hint}.')
             if active:
                 self.require_device(choice.device)
                 if choice.owner != owner or choice.parked or choice.finished or choice.switching:
@@ -817,6 +831,8 @@ class ChromeProvider(BrowserProvider):
             if implicit and not session.private_phase and not session.private_residue and not session.dialog_sessions:
                 title = next((p.get('title') or title for p in session._inventory()
                               if p.get('targetId') == target), title)
+                if getattr(session, 'public_title', (target, title)) != (target, title):
+                    title = 'Google Chrome'
         with self.lock, session.lock:
             if (self.unloading or choice.finished or choice.switching or choice.owner != owner
                     or choice.parked or self.owners.get(name) != owner
@@ -1203,7 +1219,7 @@ class ChromeProvider(BrowserProvider):
         ctx.on_unload(stopped.set)
 
         def schedule(session, route):
-            if stopped.is_set() or self.unloading:
+            if stopped.is_set() or self.unloading or (self.independent_selected and not self.independent_selected()):
                 return False
             record = ctx.sessions.get(session)
             if not record or record.get('ended_at') or record.get('parent_session_id'):
@@ -1217,6 +1233,8 @@ class ChromeProvider(BrowserProvider):
         def wake():
             try:
                 for _ in range(60):
+                    if self.independent_selected and not self.independent_selected():
+                        return
                     if stopped.is_set() or not self.windows.request_recovery(schedule) or stopped.wait(1):
                         return
             except Exception:
@@ -1226,7 +1244,8 @@ class ChromeProvider(BrowserProvider):
 
     def recovery_context(self, session_id='', parent_session_id='', **kwargs):
         """Provide only the matching interrupted task's checkpoint."""
-        if self.unloading or not self.windows or not session_id or parent_session_id:
+        if (self.unloading or not self.windows or not session_id or parent_session_id
+                or (self.independent_selected and not self.independent_selected())):
             return
         from gateway.session_context import get_session_env
 
@@ -1293,7 +1312,7 @@ def prepare_call(tool_name, args, task_id, *, session_id='', turn_id='', provide
         from hermes_cli.config import load_config_readonly
         config = load_config_readonly()
     browser = config.get('browser', {})
-    if tool_name != 'browser_exec' or browser.get('cloud_provider') != NAME:
+    if tool_name != 'browser_exec' or (browser.get('cloud_provider') or '').strip().lower() != NAME:
         return None
     if not task_id:
         return {'action': 'block', 'message': 'A Hermes task identity is required for a private browser session.'}
@@ -1310,14 +1329,30 @@ def prepare_call(tool_name, args, task_id, *, session_id='', turn_id='', provide
     return {'action': 'modify', 'args': {'session': name}}
 
 
-def approve_browser_step(tool_name, args, **kwargs):
+def approve_browser_step(tool_name, args, *, workspace=None, **kwargs):
     if tool_name != TOOL or not isinstance(args, dict):
         return
     catalog = args.get('catalog')
-    if isinstance(catalog, dict) and catalog.get('operation') in ('disable', 'forget', 'disable_site', 'remove_site'):
-        message = 'Original Chrome: ' + json.dumps(catalog, ensure_ascii=False)
+    if not isinstance(catalog, dict):
+        return
+    operation = catalog.get('operation')
+    if operation in ('install_site', 'restore_site', 'set_automation_profiles'):
+        if __package__:
+            from .site_runner import retires_automation
+        else:
+            from site_runner import retires_automation
+        try:
+            if not retires_automation(workspace, catalog):
+                return
+        except (OSError, KeyError, TypeError, ValueError, RuntimeError, AttributeError):
+            # Unreadable plans are not evidence that a replacement is harmless.
+            pass
+        message = 'Original Chrome: this change may pause or retire scheduled work. '
+    elif operation in ('disable', 'forget', 'disable_site', 'remove_site'):
+        message = 'Original Chrome: '
     else:
         return
+    message += json.dumps(catalog, ensure_ascii=False)
     return dict(action='approve', message=message,
                 rule_key='original_chrome:' + hashlib.sha256(message.encode()).hexdigest())
 
@@ -1533,7 +1568,8 @@ def register(ctx):
     register_independent(ctx, provider, mode=mode)
     ctx.register_hook('pre_tool_call', provider.prepare_call)
     if mode == 'independent':
-        ctx.register_hook('pre_tool_call', approve_browser_step)
+        from functools import partial
+        ctx.register_hook('pre_tool_call', partial(approve_browser_step, workspace=ctx.state.data_dir))
         ctx.register_hook('pre_llm_call', provider.recovery_context)
     ctx.register_hook('agent_loop_stopped', provider.stopped)
     ctx.register_hook('on_session_finalize', provider.finalize)

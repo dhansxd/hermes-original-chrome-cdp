@@ -1002,7 +1002,7 @@ class Router:
             nonlocal dispatched, last
             if not valid():
                 last = 'inactive'
-                return
+                return NOT_DISPATCHED
             if intent.effect != 'navigate':
                 # This callback is entered only after effect() has durably recorded the intent.
                 self.outstanding = (
@@ -1119,6 +1119,8 @@ class Router:
                 raise
             # A late receipt after dispatch needs the same proof as a lost reply.
             # A hold already in the ledger did not dispatch this task's action.
+            if status == 'not_dispatched':
+                status = last
             if status != 'held' or not dispatched:
                 self.outstanding = None
         elif before == 'verified':

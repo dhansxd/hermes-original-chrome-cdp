@@ -4,6 +4,7 @@ import argparse
 import csv
 import json
 import re
+import subprocess
 from collections import Counter
 from pathlib import Path
 
@@ -67,7 +68,7 @@ def evaluate(tasks, scenarios, *, current=False):
     )
 
 
-def read_active(directory, verdicts=None):
+def read_active(directory, verdicts=None, *, revision=None):
     """Read the active checklist. Matrix 14 labels evidence; they are not test verdicts."""
     retired = {'V45', 'V46', 'V47'}
     backlog = (directory / '04-Backlog.md').read_text(encoding='utf-8-sig')
@@ -95,26 +96,39 @@ def read_active(directory, verdicts=None):
         states = {k: 'UNASSESSED' for k in ACTIVE_CASES}
     else:
         with verdicts.open(encoding='utf-8-sig', newline='') as source:
-            states = checklist(((r['ID'], r['status']) for r in csv.DictReader(source)), ACTIVE_CASES)
+            results = list(csv.DictReader(source))
+        if revision is not None and any(row.get('revision') != revision for row in results):
+            raise ValueError('candidate results must identify this exact Git revision')
+        states = checklist(((r['ID'], r['status']) for r in results), ACTIVE_CASES)
         if not set(states.values()) <= {'LULUS', 'PARSIAL', 'TERHALANG', 'GAGAL', 'UNASSESSED'}:
             raise ValueError('unexpected candidate verdict')
     return dict(evaluate(tasks, states, current=True), source='active-prd', withdrawn=sorted(retired),
                 audit_evidence=dict(Counter(records[k] for k in ACTIVE_CASES)),
                 failed_in_audit=sorted(k for k in ACTIVE_CASES if records[k].startswith('Gagal')),
-                candidate_verdicts=verdicts is not None)
+                candidate_verdicts=verdicts is not None and revision is not None, revision=revision)
 
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--prd', type=Path, help='Active PRD with checklist 04, criteria 05 and audit matrix 14')
     parser.add_argument('--archive', action='store_true', help='Read the frozen in-repository matrix')
-    parser.add_argument('--results', type=Path, help='Candidate CSV with ID,status for every active scenario')
+    parser.add_argument('--results', type=Path, help='Candidate CSV with ID,status,revision (full Git SHA) for every active scenario')
     args = parser.parse_args()
     if (args.prd or args.results) and args.archive:
         parser.error('select only one checklist source')
     active_prd = DOCS.parents[1] / 'PRD-Original-Chrome'
     if args.prd or (not args.archive and active_prd.is_dir()):
-        summary = read_active(args.prd or active_prd, args.results)
+        revision = None
+        if args.results:
+            try:
+                revision = subprocess.check_output(
+                    ['git', 'rev-parse', '--verify', 'HEAD'], cwd=DOCS.parents[1], text=True).strip()
+            except (OSError, subprocess.CalledProcessError):
+                parser.error('candidate results require a Git checkout')
+        try:
+            summary = read_active(args.prd or active_prd, args.results, revision=revision)
+        except ValueError as error:
+            parser.error(str(error))
     else:
         if args.results:
             parser.error('--results needs the active PRD')

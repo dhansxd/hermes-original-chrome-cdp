@@ -382,6 +382,12 @@ class Catalog:
                     or not _locator(site, item['locator'])
                 ):
                     raise ValueError('Invalid suggestion')
+                if db.execute(
+                    "SELECT 1 FROM controls WHERE site=? AND variant=? AND action=? AND locator=? "
+                    "AND source=? AND state='inactive'",
+                    (site, item['variant'], item['action'], item['locator'], source),
+                ).fetchone():
+                    continue
                 db.execute(
                     'INSERT INTO controls VALUES(NULL,?,?,?,?,?,?,?,?,?)',
                     (

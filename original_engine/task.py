@@ -411,9 +411,19 @@ class Task:
             self._navigation[current] = address
             self._link_proofs[current] = (expect, area)
 
+    def opened(self, target, url):
+        from .preview import display_origin
+
+        self.router.opened(target)
+        self._tabs.add(target)
+        self._origins[target] = display_origin(url)
+        self._navigation[target] = url
+        self._link_proofs.pop(target, None)
+
     def resume_pages(self, record):
         """Rebuild recovery addresses only from still-open, previously admitted task pages."""
         from .windows import fingerprint
+        from .preview import display_origin
 
         relay = self.engine.relay
         self._tabs.update(relay.owned_pages.difference(record.get('children', {})))
@@ -424,6 +434,7 @@ class Task:
             if (target in self._tabs and url and page.get('browserContextId') == relay.context
                     and record['navigation'].get(target) == fingerprint(target, url)):
                 self._navigation[target] = url
+                self._origins[target] = display_origin(url)
 
     def recover_page(self, target=None):
         """Reacquire a needed page. Do not resubmit a pending site action."""
@@ -834,13 +845,7 @@ class Task:
                     )
                 self._tabs.add(self.engine.target)
                 result = self.engine.navigate(url, new=create)
-                self.router.opened(result['target'])
-                self._tabs.add(result['target'])
-                from .preview import display_origin
-
-                self._origins[result['target']] = display_origin(url)
-                self._navigation[result['target']] = url
-                self._link_proofs.pop(result['target'], None)
+                self.opened(result['target'], url)
                 interruption = self.engine.surface.check(result['target'])
                 if interruption:
                     result['state']['interruption'] = interruption

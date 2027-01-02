@@ -23,6 +23,41 @@ class WindowState(unittest.TestCase):
         self.owner = ('owner', 'session', 'chat')
         self.book.claim(self.relay, 'first', self.owner, 'reading')
 
+    def test_early_timer_failures_leave_window_available(self):
+        self.book.checkpoint(self.relay, keep=True, release=True)
+        with self.book.transaction() as rows:
+            rows['first']['deadline'] = 2000
+        with (patch('original_engine.windows.time.time', return_value=1000),
+              patch('original_engine.windows.time.sleep'),
+              patch('original_engine.windows.subprocess.run', side_effect=OSError)):
+            self.book.watch_deadline(['timer'], 'first', 7, [22, 10])
+        row = self.book.lookup('first')[1]
+        self.assertEqual((row['deadline'], row['progress']), (None, 'countdown_unconfirmed'))
+
+    def test_retire_only_dead_scheduled_writer(self):
+        from original_engine.window_wire import retire_job
+
+        with self.book.transaction() as rows:
+            row = rows['first']
+        with patch('original_engine.windows._active', return_value=False):
+            self.assertFalse(retire_job(self.book.root, row))
+            with self.book.transaction() as rows:
+                rows['first']['scheduled'] = True
+                row = rows['first']
+            self.assertFalse(retire_job(self.book.root, dict(row, writer='old')))
+            self.assertTrue(retire_job(self.book.root, row))
+        with self.book.transaction() as rows:
+            self.assertNotIn('first', rows)
+
+    def test_interrupted_title_is_not_disclosed_by_inventory(self):
+        self.relay.public_title = ('agent', None)
+        self.book.checkpoint(self.relay, keep=True, release=True, progress='inspect')
+        self.wire.call.return_value = dict(targetInfos=[
+            dict(type='page', targetId='agent', browserContextId='ctx', title='Private marker')])
+        with (patch('relay.startup.endpoint_identity', return_value=self.relay.identity),
+              patch('relay.consent_guard')):
+            self.assertNotIn('title', self.book.inventory(self.book.root, current=self.relay)[0])
+
     def test_live_tabs_exclude_borrowed_and_manual_tabs_and_lost_leases(self):
         self.relay.manual_window = False
         self.relay.borrowed_pages = {'manual'}
@@ -202,6 +237,22 @@ class WindowState(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             with self.book.reattach(self.relay, saved):
                 self.fail('another agent probed a claimed window')
+
+    def test_resume_binds_origins_and_explicit_open_replaces_the_old_address(self):
+        from original_engine.task import Identity, Task
+
+        urls = {'agent': 'https://example.org/', 'other': 'https://example.net/doc'}
+        self.relay.owned_pages.update(urls)
+        self.book.checkpoint(self.relay, keep=True, release=True, progress='open', navigation=urls)
+        self.relay._inventory = Mock(return_value=[
+            dict(targetId=t, browserContextId='ctx', url=u) for t, u in urls.items()])
+        task = Task(Identity(self.book.root, 'new', 'first', 'local', 'Default'), sys.executable, self.relay)
+        task.resume_pages(self.book.lookup('first')[1])
+        self.assertEqual(task._origins['other'], 'https://example.net')
+        task._link_proofs['other'] = ('old', '')
+        task.opened('other', 'https://example.org/new')
+        self.assertEqual(task.recovery_addresses()['other'], 'https://example.org/new')
+        self.assertEqual(task._origins['other'], 'https://example.org')
 
     def test_resume_only_remembers_matching_public_navigation_without_saving_url(self):
         from original_engine.task import Identity, Task

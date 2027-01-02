@@ -178,10 +178,26 @@ def record(db, channel):
     return None
 
 
+def retire_job(root, row):
+    """A scheduled writer has no interactive recovery or keep grant."""
+    if not row.get('scheduled') or not row.get('writer') or row['manual'] or row['kept']:
+        return False
+    from original_engine.windows import Windows, _active
+
+    if _active(row):
+        return False
+    with Windows(root).transaction() as rows:
+        for name, current in rows.items():
+            if current == row:
+                del rows[name]
+                return True
+    return False
+
+
 def can_restart(root, identity, channel):
     with closing(sqlite3.connect((root / 'windows.db').as_uri() + '?mode=ro', uri=True, timeout=15)) as db:
         row = record(db, channel)
-    return bool(row and row['chrome'] == [identity['pid'], identity['started']]
+    return bool(row and not retire_job(root, row) and row['chrome'] == [identity['pid'], identity['started']]
                 and not row['manual'] and not row.get('disconnected')
                 and (row['deadline'] is None or row['deadline'] > time.time()))
 
@@ -250,7 +266,7 @@ def run(root, data, identity, channel, recovering):
                             return
                         db = sqlite3.connect((root / 'windows.db').as_uri() + '?mode=ro', uri=True, timeout=15)
                     row = record(db, channel)
-                    if not row and not link.clients:
+                    if not link.clients and (not row or retire_job(root, row)):
                         return
                     if (row and not row['writer'] and link.destroyed.is_set()
                             and reader.is_alive() and not link.clients):
@@ -268,7 +284,7 @@ def run(root, data, identity, channel, recovering):
                     db = sqlite3.connect((root / 'windows.db').as_uri() + '?mode=ro', uri=True, timeout=15)
                 with consent_guard(data):
                     row = record(db, channel)
-                    if not row or not startup.process_alive(identity):
+                    if not row or retire_job(root, row) or not startup.process_alive(identity):
                         return
                     link.ws = dial()
                     link.send(None, dict(method='Target.setDiscoverTargets', params=dict(discover=True)))

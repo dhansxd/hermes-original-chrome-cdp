@@ -53,6 +53,17 @@ class RecoveryTests(unittest.TestCase):
         ):
             yield lock
 
+    def test_same_size_file_change_invalidates_runtime_digest(self):
+        source = self.home / 'runtime'
+        source.write_bytes(b'one')
+        first = distribution._digest(self.home)
+        with patch.object(hashlib, 'file_digest', wraps=hashlib.file_digest) as read:
+            self.assertEqual(distribution._digest(self.home), first)
+            if os.name == 'posix' and source.stat().st_ctime_ns % 1_000_000_000:
+                read.assert_not_called()
+        source.write_bytes(b'two')
+        self.assertNotEqual(distribution._digest(self.home), first)
+
     def test_old_process_cannot_bootstrap_another_releases_artifacts(self):
         lock = self.home / 'next.json'
         lock.write_bytes(distribution.LOCK.read_bytes() + b'\n')

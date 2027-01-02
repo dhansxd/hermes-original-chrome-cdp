@@ -545,10 +545,9 @@ if request['operation']=='cli':
     if request['page'] is not None:
         check=js(_OC_QUERY + '(' + json.dumps(preflight or {'mode':'page'}) + ')')
     if preflight and check.get('status') != 'page':
-        scoped=preflight.get('control') or preflight.get('account')
-        reply=dict(target=target,state=dict(check,not_dispatched=True) if scoped else check)
+        reply=dict(target=target,state=dict(check,not_dispatched=True))
     elif check.get('status') != 'page' or check['page'] != request['page']:
-        reply=dict(target=target,state={'status':'document_changed'})
+        reply=dict(target=target,state={'status':'document_changed','not_dispatched':True})
     elif 'code' in request['call']:
         # This executes inside the upstream CLI, on its existing tab and helper namespace.
         import contextlib, io

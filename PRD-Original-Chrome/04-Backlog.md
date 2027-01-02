@@ -6,14 +6,14 @@
 
 ## Selisih implementasi
 
-- [x] **T13 · Provider pilihan saja.** Original Chrome mandiri: izinkan `original_chrome`, tolak jalur browser native sebelum eksekusi, tanpa pindah mesin ketika gagal. Provider lain: tolak kendali Chrome dari plugin dan biarkan Hermes memakai pilihannya. Mode kompatibilitas ditentukan operator, bukan agent. Bukti: [tes perutean](../tests/test_provider.py) dan hook `pre_tool_call` Hermes Main di H3 dengan dua pilihan provider.
+- Selesai (bagian) · **T13 · Provider pilihan saja.** Original Chrome mandiri: izinkan `original_chrome`, tolak jalur browser native sebelum eksekusi, tanpa pindah mesin ketika gagal. Provider lain: tolak kendali Chrome dari plugin dan biarkan Hermes memakai pilihannya. Mode kompatibilitas ditentukan operator, bukan agent. Bukti: [tes perutean](../tests/test_provider.py) dan hook `pre_tool_call` Hermes Main di H3 dengan dua pilihan provider.
 
-**Empat perbaikan audit setelah `ea0fbc0` · H3.** Centang di sini hanya untuk perilaku berikut, bukan untuk seluruh tahap atau rilis harian.
+**Empat perbaikan audit setelah `ea0fbc0` · H3.** Catatan bagian ini bukan centang tugas penuh atau keputusan rilis harian. Hanya baris tugas utama yang dihitung.
 
-- [x] **T11–T12** — Pulihkan alamat tab CLI yang hilang tanpa mengulang `new_tab`. Jangan menebak alamat tab kosong.
-- [x] **T12** — Jalankan kembali pekerja timer yang berhenti sebelum perintah tutup. Bila hasil penutupan tidak pasti, tandai `countdown_unconfirmed` dan lepaskan tenggat kedaluwarsa tanpa mengirim ulang.
-- [x] **T21** — Periksa akun dan objek tindakan CLI sebelum eksekusi dan saat mencocokkan bukti, termasuk tanpa paket. Jangan memakai hasil milik objek lain.
-- [x] **T46–T47** — Tolak input dari gambar kedaluwarsa. Saat siaran diam, ambil gambar terkini dengan pemeriksaan privasi yang sama. Jika gagal, jangan terus tampilkan status langsung.
+- Selesai (bagian) · **T11–T12** — Pulihkan alamat tab CLI yang hilang tanpa mengulang `new_tab`. Jangan menebak alamat tab kosong.
+- Selesai (bagian) · **T12** — Jalankan kembali pekerja timer yang berhenti sebelum perintah tutup. Bila hasil penutupan tidak pasti, tandai `countdown_unconfirmed` dan lepaskan tenggat kedaluwarsa tanpa mengirim ulang.
+- Selesai (bagian) · **T21** — Periksa akun dan objek tindakan CLI sebelum eksekusi dan saat mencocokkan bukti, termasuk tanpa paket. Jangan memakai hasil milik objek lain.
+- Selesai (bagian) · **T46–T47** — Tolak input dari gambar kedaluwarsa. Saat siaran diam, ambil gambar terkini dengan pemeriksaan privasi yang sama. Jika gagal, jangan terus tampilkan status langsung.
 
 **Bukti:** 262 tes komponen relevan lulus di lingkungan H3. DOM lokal membedakan akun salah, objek tidak ditemukan, hasil di luar objek, dan hasil yang sesuai. Pemeriksaan ini bukan pengujian situs langsung. Di H3, izin pemulihan gateway diaktifkan untuk plugin ini saja. Paket Facebook, Instagram dan TikTok ditambahkan tanpa menjalankan otomasi atau mengaktifkan jadwal. Threads dan YouTube tetap pada versi aktif sebelumnya.
 

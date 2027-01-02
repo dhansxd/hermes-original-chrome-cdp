@@ -47,6 +47,12 @@ class Management(unittest.TestCase):
         self.assertTrue(reply.startswith('confirm:'))
         return {'confirmation': reply.partition(':')[2]}
 
+    def test_private_form_total_size_includes_json_and_utf8(self):
+        form = Mock(fields=[dict(type='text', required=True)] * 6)
+        self.assertTrue(Request._valid_fields(form, ['a' * 8000] * 6))
+        self.assertFalse(Request._valid_fields(form, ['a' * 8192] * 6))
+        self.assertFalse(Request._valid_fields(form, ['é' * 4096] * 6))
+
     def test_requires_explicit_owner_and_confirmation(self):
         req = self.request
         self.assertEqual(req.receive('guest', 'prepare_delete'), 'not_authorized')

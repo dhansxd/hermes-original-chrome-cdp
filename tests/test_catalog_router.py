@@ -51,6 +51,38 @@ class Cases(unittest.TestCase):
         with PackageView(self.home).activate():
             install_site(lambda _: True, source)
 
+    def test_repeated_import_keeps_one_inactive_suggestion(self):
+        items = [dict(variant=self.variant, action='report', locator=self.locator)]
+        for _ in range(2):
+            self.catalog.suggest(self.origin, items)
+        with self.catalog.db() as db:
+            self.assertEqual(db.execute('SELECT count(*) FROM controls').fetchone()[0], 1)
+        self.assertIsNone(self.catalog.lookup(self.origin, self.variant))
+
+    def test_replacement_asks_only_when_automations_are_retired(self):
+        from plugin import approve_browser_step, TOOL
+
+        self.install()
+        engine = Mock(target='tab')
+        engine.ui.return_value = dict(status='page', page=self.page)
+        router = Router(Identity(self.home, 'chat', 'jobs', 'local', 'Default'), engine)
+        router.profile_list = Mock(return_value=[Mock(id='Default'), Mock(id='Profile 1')])
+        job = dict(origin=self.origin, package='app', job='report')
+        router.manage('set_automation_profiles', **job, profiles='all')
+
+        def approve(operation, **details):
+            data = dict(action='catalog', catalog=dict(operation=operation, **details))
+            return approve_browser_step(TOOL, data, workspace=self.home)
+
+        self.assertIsNone(approve('set_automation_profiles', **job, profiles='all'))
+        self.assertEqual(approve('set_automation_profiles', **job, profiles=['Default'])['action'], 'approve')
+        self.assertIsNone(approve('restore_site', package='app', version='1'))
+        source = self.home / 'src'
+        self.assertIsNone(approve('install_site', path=str(source)))
+        (source / 'manifest.json').write_text(json.dumps(dict(self.package, version='2', automations=[])))
+        self.assertEqual(approve('install_site', path=str(source))['action'], 'approve')
+        self.assertFalse(self.marker.exists())
+
     def test_job_selection_reuses_launchers_without_importing_or_scheduling(self):
         self.install()
         engine = Mock(target='tab')

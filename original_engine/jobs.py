@@ -144,7 +144,7 @@ def workflow(router, page, package, intent):
     return run
 
 
-def scheduled(task, mode, name, binding_id, binding, *, home=None, complete=None, track=None):
+def scheduled(task, mode, name, binding_id, binding, *, home=None, complete=None, track=None, selected=None):
     """Binding metadata comes from the existing launcher. The worker checks it again before action."""
     if (
         mode not in ('automation', 'monitor')
@@ -164,7 +164,7 @@ def scheduled(task, mode, name, binding_id, binding, *, home=None, complete=None
     job = binding['job']
 
     def active():
-        if task.engine.aborted.is_set() or task.phase != 'active':
+        if task.engine.aborted.is_set() or task.phase != 'active' or (selected and not selected()):
             return False
         if mode == 'automation':
             current = _index(view.root).get('jobs', {}).get(name, {}).get(binding_id)

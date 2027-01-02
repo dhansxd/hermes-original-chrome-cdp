@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
 
-from .private_ui import LOCAL_PAGE, wording
+from .private_ui import LOCAL_PAGE, MAX_INPUT_BYTES, wording
 
 
 @dataclass(frozen=True)
@@ -259,7 +259,8 @@ class Request:
             if value and item['type'] == 'select-one':
                 if value not in (str(i) for i in range(1, len(item['choices']) + 1)):
                     return False
-        return True
+        body = json.dumps(dict(action='use', value=values), ensure_ascii=False, separators=(',', ':'))
+        return len(body.encode('utf-8')) <= MAX_INPUT_BYTES
 
     def receive(self, owner, action, value=''):
         if action == 'resume_input':
@@ -612,7 +613,7 @@ class _Handler(BaseHTTPRequestHandler):
             return result
 
         length = self.headers['Content-Length']
-        limit = 49152 + (self._body_overhead if self.headers.get('X-Private-Request') == 'body' else 0)
+        limit = MAX_INPUT_BYTES + (self._body_overhead if self.headers.get('X-Private-Request') == 'body' else 0)
         if not length.isascii() or not length.isdecimal() or not 0 < int(length) <= limit:
             raise ValueError('size')
         data = self.rfile.read(int(length))

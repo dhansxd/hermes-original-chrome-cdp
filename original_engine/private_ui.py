@@ -18,6 +18,8 @@ def wording(destination):
     return dict(title=title, type_name=name[:1].upper() + name[1:])
 
 
+MAX_INPUT_BYTES = 49152
+
 _SHELL = """<!doctype html>
 <html lang="id"><head>
 <meta charset="utf-8">
@@ -181,8 +183,14 @@ section{margin-top:16px}
    term.textContent=label;info.textContent=value;
    line.append(term,info); details.append(line);details.hidden=false;
  }
+ function fits(action,value){
+   if(new TextEncoder().encode(JSON.stringify({action,value})).length<=__INPUT_BYTES__)return true;
+   scope.textContent='Isian terlalu besar untuk dikirim. Kurangi panjang isian.';
+   return false;
+ }
  async function send(action,value,keepalive=false) {
-   const stop=new AbortController(), timer=setTimeout(()=>stop.abort(),action==='status'?3500:12000);
+   const write=['save','update','delete','copy'].includes(action);
+   const stop=new AbortController(), timer=setTimeout(()=>stop.abort(),action==='status'?3500:write?32000:12000);
    try{
      const response=await fetch('/input',{method:'POST',cache:'no-store',credentials:'omit',redirect:'error',keepalive,
         signal:stop.signal,headers:{'Content-Type':'application/json','X-Private-Request':buttonId?'body':key},
@@ -359,9 +367,11 @@ section{margin-top:16px}
        name.oninput=()=>name.setCustomValidity('');
        name.reportValidity();return;
      }
-     busy=true;revision++;
      const value=pasted??field.value;
-     const response=send(op,name?{label:name.value,value}:input?value:undefined);
+     const data=name?{label:name.value,value}:input?value:undefined;
+     if(!fits(op,data))return;
+     busy=true;revision++;
+     const response=send(op,data);
      conceal();scope.textContent='Memeriksa hasil…';
      try{
        let result=await response;
@@ -385,7 +395,7 @@ section{margin-top:16px}
              provider_unavailable:'Penyedia tidak tersedia.',provider_configuration_required:'Konfigurasi penyedia belum lengkap.',
              provider_operation_unavailable:'Operasi tidak didukung.',locked:'Penyimpanan terkunci.',
              expired:'Waktu habis.',cancelled:'Dibatalkan.'})[result]||'Hasil belum terkonfirmasi.');
-     }catch{end('Hasil belum terkonfirmasi.','cancel')}
+     }catch{end('Hasil belum terkonfirmasi. Periksa penyimpanan sebelum mencoba lagi.','cancel')}
    };
    offer();return;
  }
@@ -531,6 +541,7 @@ section{margin-top:16px}
    const data=action==='use'&&d.fields?inputs.map(n=>n.value):
       action==='update'?{confirmation:approval,replacement:field.value}:
       action==='delete'?{confirmation:approval}:['use','save','google_save','google_update'].includes(action)?field.value:undefined;
+   if(!fits(action,data))return;
    const response=send(action,data);
    close('Memeriksa hasil…');
    const status={used:'Input telah digunakan. Hasil situs diperiksa terpisah.',
@@ -609,5 +620,6 @@ _LOCAL_LAUNCH = """{
  key='';
 }"""
 
+_SHELL = _SHELL.replace('__INPUT_BYTES__', str(MAX_INPUT_BYTES))
 LOCAL_PAGE = _SHELL.replace('__LAUNCH__', _LOCAL_LAUNCH)
 MINI_PAGE = _SHELL.replace('__LAUNCH__', _MINI_LAUNCH)

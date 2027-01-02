@@ -480,7 +480,9 @@ class Windows:
                                 if info.get('windowId') == row['window']:
                                     item['display'] = info.get('bounds', {}).get('windowState')
                         if (target in pages and row.get('operation') == 'public'
-                                and pages[target].get('title')):
+                                and pages[target].get('title')
+                                and ('title_hash' not in row or
+                                     row['title_hash'] == fingerprint(target, pages[target]['title']))):
                             item['title'] = pages[target].get('title', '')
                         result.append(item)
                     if manual:
@@ -611,6 +613,10 @@ class Windows:
             )
             if getattr(relay, 'channel', None) and not manual:
                 rows[name]['channel'] = relay.channel
+            if getattr(relay, 'scheduled', False) is True:
+                rows[name]['scheduled'] = True
+            if old and 'title_hash' in old:
+                rows[name]['title_hash'] = old['title_hash']
             if old and old.get('alias'):
                 rows[name]['alias'] = old['alias']
             if old and old.get('children'):
@@ -704,6 +710,9 @@ class Windows:
                 else:
                     row['progress'] = progress
                     row['operation'] = 'public'
+            title = getattr(relay, 'public_title', None)
+            if isinstance(title, tuple):
+                row['title_hash'] = fingerprint(*title) if title[1] else ''
             if keep:
                 row['kept'] = True
             if release:
@@ -796,11 +805,12 @@ class Windows:
                 return
             if child.stdout:  # The child signalled before sending a close or leave decision.
                 break
-        # Never leave an expired reservation blocking a surviving window forever.
+        # No worker remains, even if the last launch failed before the deadline.
+        # Leave the window available for an explicit new timer; never replay a close.
         with self.transaction() as rows:
             row = rows.get(name)
             if (row and row['chrome'] == chrome and row['window'] == window
-                    and row['deadline'] is not None and row['deadline'] <= time.time()):
+                    and row['deadline'] is not None):
                 row.update(deadline=None, progress='countdown_unconfirmed')
 
 

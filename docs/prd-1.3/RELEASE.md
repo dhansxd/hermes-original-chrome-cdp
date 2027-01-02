@@ -1,5 +1,20 @@
 # Original Chrome 1.3.1 · berkas peninjauan G5
 
+## Pembacaan kandidat aktif
+
+Jalankan `python3 -B scripts/release_gate.py` untuk membaca checklist tanpa menganggap bukti historis sebagai hasil tes. Untuk `--results`, gunakan CSV `ID,status,revision` dengan SHA Git penuh dari kandidat yang diuji pada setiap baris. Pembaca mencocokkannya dengan HEAD checkout. Catatan dan CSV dua kolom di bawah adalah arsip pada revisi masing-masing, bukan hasil untuk HEAD baru. Identitas host dan bukti pelaksanaan tetap diperiksa terpisah.
+
+## Tindak lanjut audit `368a4d8` · P1–P3
+
+- **A02–A04, A21–A23** — selaraskan pilihan provider dan mode pada panggilan baru, pemulihan, galeri dan pekerjaan terjadwal. Perintah yang terlanjur terkirim tidak diulang.
+- **A05, A07–A11** — bedakan timer gagal dari penutupan, periksa identitas jendela tersimpan, pulihkan asal dan alamat tab, bersihkan penghubung jadwal yang kehilangan penulis.
+- **A06, A12–A15, A29** — periksa tujuan navigasi terstruktur dan bukti akun/objek. Lepas reservasi baru hanya jika aksi belum dikirim. Minta persetujuan untuk perubahan yang dapat memutus jadwal; lewati impor saran identik.
+- **A16–A20** — saring gambar, judul dan pemilik galeri. Hitung ukuran isian privat dalam byte sebelum mengirim dan sesuaikan waktu tunggu operasi simpan.
+- **A24–A27** — pisahkan catatan bagian dari checklist, cocokkan revisi kandidat, pakai ulang hash berkas yang tidak berubah pada sistem yang mendukung, dan bedakan versi pengembangan dari arsip.
+- **A01 dan A28 · batas kontrak** — saat provider lain dipilih, perilaku cadangan provider itu milik Hermes. CLI umum tetap utuh; efek kode bebas tidak dapat disimpulkan dari nama perintah. Gunakan aksi katalog yang cocok dan nyatakan efek sebenarnya. [Kontrak](CONTRACT.md) dan [panduan](../TUTORIAL.md).
+
+Uji komponen terarah di lingkungan H3 dengan data sintetis, bukan hasil uji seluruh skenario atau izin pemasangan harian.
+
 ## Audit H3 7e5be2b
 
 **T25, T34 dan T35 selesai untuk konfigurasi uji H3.** Provider mandiri, satu bot dengan `private_telegram.signed_start: true`, dua Mini App terpisah, data sintetis. Kode `7e5be2b` terpasang di H3; gateway uji memuat ulang plugin. Tidak ada perubahan pada Hermes harian.

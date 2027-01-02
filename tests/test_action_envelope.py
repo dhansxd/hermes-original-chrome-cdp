@@ -157,6 +157,17 @@ class EnvelopeTests(unittest.TestCase):
             self.assertEqual(provider.check_navigation.call_count, 3)
             self.assertEqual(check.call_count, 4)
 
+    def test_cli_navigation_checks_same_host_policy(self):
+        provider = ChromeProvider()
+        self.addCleanup(provider.unload)
+        provider.check_navigation = Mock(return_value=dict(error='blocked'))
+        url = 'chrome://settings/'
+        calls = (dict(helper='goto_url', args=[url]), dict(helper='new_tab', kwargs={'url':url}))
+        for cli in calls:
+            self.assertEqual(admission_error(dict(action='act', intent=dict(cli=cli)), provider), 'host_url_refused')
+        self.assertEqual(provider.check_navigation.call_count, 2)
+        self.assertIsNone(admission_error(dict(action='act', intent=dict(cli=dict(helper='new_tab'))), provider))
+
     def test_chrome_pages_follow_browser_policy(self):
         provider = ChromeProvider()
         self.addCleanup(provider.unload)

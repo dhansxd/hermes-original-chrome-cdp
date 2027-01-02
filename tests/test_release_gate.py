@@ -7,6 +7,19 @@ from scripts.release_gate import checklist, evaluate, read, TASKS, CASES
 
 
 class ReleaseGate(unittest.TestCase):
+    def test_repository_checklist_and_candidate_pin(self):
+        from scripts.release_gate import DOCS, ACTIVE_CASES, ACTIVE_TASKS, read_active
+        from tempfile import TemporaryDirectory
+
+        directory = DOCS.parents[1] / 'PRD-Original-Chrome'
+        self.assertEqual(read_active(directory)['tasks_total'], len(ACTIVE_TASKS))
+        result = Path(self.enterContext(TemporaryDirectory())) / 'candidate.csv'
+        pin = 'a' * 40
+        result.write_text('ID,status,revision\n' + ''.join(f'{case},PARSIAL,{pin}\n' for case in ACTIVE_CASES))
+        self.assertTrue(read_active(directory, result, revision=pin)['candidate_verdicts'])
+        with self.assertRaisesRegex(ValueError, 'revision'):
+            read_active(directory, result, revision='b' * 40)
+
     def test_all_identifiers_present_once(self):
         tasks, cases = read()
         self.assertEqual(set(tasks), TASKS)

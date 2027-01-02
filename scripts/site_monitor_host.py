@@ -16,7 +16,7 @@ def _provider():
     from hermes_cli.plugins import get_plugin_manager
     from tools.registry import discover_builtin_tools
 
-    if load_config_readonly().get('browser', {}).get('cloud_provider') != PLUGIN_ID:
+    if (load_config_readonly().get('browser', {}).get('cloud_provider') or '').strip().lower() != PLUGIN_ID:
         raise RuntimeError('Original Chrome is not the selected browser provider')
     discover_builtin_tools()
     get_plugin_manager().discover_and_load()

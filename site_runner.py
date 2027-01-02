@@ -284,6 +284,48 @@ def list_automation_profiles(package, job, *, url, device, inputs=None):
             for entry, b, script in _profile_jobs(root, _index(root), package, job, url, device, inputs)]
 
 
+def retires_automation(workspace, plan):
+    """Read the proposed change, without importing site code or editing the index."""
+    if __package__:
+        from .site_packages import _installed, _validate
+    else:
+        from site_packages import _installed, _validate
+
+    root = Path(workspace) / 'sites'
+    index = _index(root)
+    jobs = index.get('jobs', {})
+    if not jobs:
+        return False
+    operation = plan['operation']
+    if operation == 'set_automation_profiles':
+        name = plan['package']
+        profiles, accounts = plan['profiles'], plan.get('accounts') or {}
+        for key, entry in jobs.get(name, {}).items():
+            if entry.get('paused') or entry['job'] != plan['job']:
+                continue
+            binding = _read_binding(root, name, key, entry)
+            if not binding or (plan.get('url') and binding['url'] != plan['url']):
+                continue
+            if binding['inputs'] != (plan.get('inputs') or {}):
+                continue
+            profile = binding['profile']
+            if ((profiles != 'all' and profile not in profiles)
+                    or binding['account'] != accounts.get(profile)):
+                return True
+        return False
+    if operation == 'install_site':
+        path = Path(plan['path'])
+        manifest = path / 'manifest.json' if path.is_dir() else path
+        if path.is_symlink() or manifest.is_symlink() or not manifest.is_file():
+            raise ValueError('Invalid package source')
+        package = json.loads(manifest.read_text(encoding='utf-8'))
+        _validate(package)
+    else:
+        package = _installed(root, index, plan['package'], plan['version'])
+    return any(binding['job'] not in package.get('automations', ())
+               for binding in jobs.get(package['id'], {}).values())
+
+
 def set_automation_profiles(package, job, *, url, inventory, profiles, accounts=None, inputs=None):
     """Replace one operation's selection using a current chrome_profiles list result."""
     if not inventory.get('success') or not inventory.get('device'):

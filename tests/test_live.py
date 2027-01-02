@@ -26,6 +26,18 @@ class Live(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(live_tasks(provider)['w'][1], ('z', 'a', 'b'))
         self.assertEqual(lookup.call_count, 3)
 
+    def test_gallery_uses_authenticated_actor_and_current_provider(self):
+        provider = SimpleNamespace(independent_selected=lambda: True)
+        gallery = Gallery(provider, None, '41')
+        self.assertFalse(gallery.permitted(SimpleNamespace(telegram_actor='42')))
+        self.assertTrue(gallery.permitted(SimpleNamespace(telegram_actor='41')))
+        with patch.dict('os.environ', TELEGRAM_ALLOWED_USERS='41,42'):
+            self.assertFalse(gallery.permitted(SimpleNamespace()))
+        with patch.dict('os.environ', TELEGRAM_ALLOWED_USERS='41'):
+            self.assertTrue(gallery.permitted(SimpleNamespace()))
+        provider.independent_selected = lambda: False
+        self.assertFalse(gallery.permitted(SimpleNamespace(telegram_actor='41')))
+
     async def test_slow_viewer_receives_both_windows_without_reordering_gallery(self):
         tasks = {}
         for tab in ('a', 'b'):

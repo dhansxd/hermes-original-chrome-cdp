@@ -43,13 +43,12 @@ def effect(workspace, origin, account, kind, target, event, *, active, inspect, 
                 db.execute('INSERT OR REPLACE INTO effects VALUES (?,?,1)', (identity, scope))
                 return {'status': 'verified'}
             db.execute('INSERT INTO effects VALUES (?,?,0)', (identity, scope))
-        if not active():
-            return {'status': 'inactive'}
-        if act() is NOT_DISPATCHED:
+        allowed = active()
+        if not allowed or act() is NOT_DISPATCHED:
             # Only this call's new reservation, and only with proof the helper never ran.
             with db:
                 db.execute('DELETE FROM effects WHERE id=? AND scope=? AND verified=0', (identity, scope))
-            return {'status': 'not_dispatched'}
+            return {'status': 'not_dispatched' if allowed else 'inactive'}
         if inspect() != 'verified':
             return {'status': 'held'}
         with db:

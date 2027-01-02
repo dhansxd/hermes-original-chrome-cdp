@@ -18,9 +18,9 @@ FRAME_TTL = 5  # Same freshness window as the Mini App.
 
 # Inspect in Chrome's isolated world. Never send document text, paths or input values.
 _VIEW = with_surfaces(r"""(()=>{
- const layers=__SURFACES__(document);
+ const layers=__SURFACES__(document,true);
  if(self!==top||document.prerendering||!document.body||
-    layers.privateControls())return null;
+    layers.opaqueFrame||layers.privateControls())return null;
  let a=document.activeElement;
  while(a?.shadowRoot?.activeElement)a=a.shadowRoot.activeElement;
  const editable=a&&(a.isContentEditable||a.matches('textarea,input:not([type=password])'));

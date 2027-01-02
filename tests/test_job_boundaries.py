@@ -18,6 +18,16 @@ class JobBoundaries(unittest.TestCase):
     def setUp(self):
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
 
+    def test_inactive_before_send_does_not_hold_next_attempt(self):
+        active = Mock(side_effect=[True, True, False])
+        act = Mock()
+        args = self.root, 'site', 'owner', 'draft', 'item', 'event'
+        self.assertEqual(effect(*args, active=active, inspect=lambda: 'ready', act=act)['status'], 'inactive')
+        act.assert_not_called()
+        inspect = Mock(side_effect=['ready', 'verified'])
+        self.assertEqual(effect(*args, active=lambda: True, inspect=inspect, act=act)['status'], 'verified')
+        act.assert_called_once()
+
     def test_crash_boundaries_do_not_release_held_effects(self):
         code = """
 import sys,os
@@ -166,6 +176,9 @@ effect(root,'https://app.example','owner','draft','report','one',active=lambda:T
         task.engine._call.side_effect = lambda operation, module_root, payload: dict(
             state=job_worker.run(payload, {'js': Mock()}))
         model = Mock()
+        inactive = jobs.scheduled(task, 'automation', 'feed', identifier, binding, selected=lambda: False)
+        self.assertEqual(inactive, {'status': 'inactive'})
+        task.engine._call.assert_not_called()
         result = jobs.scheduled(task, 'automation', 'feed', identifier, binding, complete=model)
         self.assertEqual(result, {'status': 'completed', 'count': 4})
         self.assertIsNone(task.engine._call.call_args.kwargs['payload']['port'])

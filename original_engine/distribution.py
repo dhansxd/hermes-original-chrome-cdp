@@ -1,4 +1,5 @@
 """Atomic, explicit installs. Never run pip on the host or select ambient packages."""
+from functools import lru_cache
 import hashlib
 import json
 import os
@@ -168,16 +169,32 @@ def _build(slot, temp, offline, lock, version):
     return lock
 
 
+def _stamp(info):
+    return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
+
+
+@lru_cache(maxsize=16384)
+def _file_digest(item, stamp):
+    with item.open('rb') as source:
+        digest = hashlib.file_digest(source, 'sha256').digest()
+        if _stamp(os.fstat(source.fileno())) != stamp:
+            raise EngineError('runtime_integrity_error')
+        return digest
+
+
 def _digest(slot):
     value = hashlib.sha256()
     for item in sorted(slot.rglob('*')):
-        if item.is_symlink():
+        info = item.lstat()
+        if stat.S_ISLNK(info.st_mode):
             raise EngineError('runtime_link_rejected')
-        if not item.is_file():
+        if not stat.S_ISREG(info.st_mode):
             continue
         value.update(item.relative_to(slot).as_posix().encode() + b'\0')
-        with item.open('rb') as source:
-            value.update(hashlib.file_digest(source, 'sha256').digest())
+        # Rewalk the slot every time. Reuse only unchanged files on systems
+        # where ctime tracks modifications, not file creation.
+        read = _file_digest if os.name == 'posix' and info.st_ctime_ns % 1_000_000_000 else _file_digest.__wrapped__
+        value.update(read(item, _stamp(info)))
     return value.hexdigest()
 
 

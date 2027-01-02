@@ -95,6 +95,8 @@ PROMPT = (
     'dengan helper dan argumen atau intent.cli.code berisi Python Browser Use CLI (print hasil). '
     'Jika argumen helper belum jelas, lihat cli_parameters dari capabilities sebelum memanggilnya. '
     'CLI tidak perlu label, prediksi hasil atau nama aksi buatan. executed berarti kode berjalan, bukan bukti hasil situs. '
+    'Jika ada aksi katalog yang cocok, sebutkan namanya. Untuk CLI klasifikasikan efek sebenarnya: '
+    'draft, submit atau transfer untuk perubahan tersebut, bukan read atau interact. '
     'Gunakan tab tugas tanpa rahasia. Jangan menebak kontrol, mengulangi aksi yang belum pasti '
     'atau beralih alat saat gagal. Tangani dialog terlebih dahulu sesuai preferensi pengguna. '
     'Gunakan private_input hanya untuk kolom kosong yang diminta pada halaman HTTPS. '
@@ -394,6 +396,15 @@ def admission_error(args, provider):
     """Check before taking ownership and again before dispatch. Never cache a URL decision."""
     if error := action_error(args):
         return error
+    if args['action'] == 'act':
+        cli = args['intent'].get('cli')
+        if isinstance(cli, dict) and cli.get('helper') in ('goto_url', 'new_tab'):
+            positional, named = cli.get('args', []), cli.get('kwargs', {})
+            if not isinstance(positional, list) or not isinstance(named, dict):
+                return 'invalid_browser_arguments'
+            address = positional[0] if positional else named.get('url')
+            if address is not None:
+                return admission_error(dict(action='open', url=address), provider)
     if 'url' in args:
         try:
             # These are local browser navigations, not HTTP fetches by Hermes.
@@ -524,11 +535,17 @@ def register_independent(ctx, provider, *, mode=None):
     if not isinstance(bindings, dict):
         bindings = {}
 
-    def instructions(info):
+    def selected():
         from hermes_cli.config import load_config_readonly
 
-        selected = load_config_readonly().get('browser', {}).get('cloud_provider')
-        if selected != provider.name or not provider.is_available():
+        try:
+            browser = load_config_readonly().get('browser', {})
+            return (browser.get('cloud_provider') or '').strip().lower() == provider.name
+        except Exception:
+            return False
+
+    def instructions(info):
+        if mode not in ('independent', 'native') or not selected() or not provider.is_available():
             return ''
         if bindings:
             names = json.dumps([name for name in bindings if type(name) is str])
@@ -540,12 +557,19 @@ def register_independent(ctx, provider, *, mode=None):
     if mode != 'independent':
         return
 
+    provider.independent_selected = lambda: selected() and provider.get_setting('execution_mode') == 'independent'
     provider.check_navigation = lambda url: ctx.policy.check_navigation(url)
 
     def run_bound_job(kind, package, identifier, binding, attempt, complete, track):
         import os
 
         workspace = ctx.state.data_dir
+
+        def selected_device():
+            if not provider.independent_selected():
+                raise EngineError('provider_changed')
+            return provider.default_device()
+
         who = Identity(workspace, attempt, attempt, binding['device'], binding['profile'])
         provider.require_device(who.device)
         with open_task(
@@ -553,7 +577,7 @@ def register_independent(ctx, provider, *, mode=None):
             runtime(ctx).root,
             provider.data,
             desktop=provider.desktop(who.device),
-            selected_device=provider.default_device,
+            selected_device=selected_device,
         ) as task:
             return scheduled(
                 task,
@@ -564,6 +588,7 @@ def register_independent(ctx, provider, *, mode=None):
                 home=os.environ['HERMES_HOME'],
                 complete=complete,
                 track=track,
+                selected=provider.independent_selected,
             )
 
     provider.run_bound_job = run_bound_job
@@ -775,6 +800,11 @@ def register_independent(ctx, provider, *, mode=None):
                                     provider.sessions.pop(key)
                                     provider.independent_names.pop(key)
                             raise
+                    from gateway.session_context import get_session_env
+
+                    # Use the host's actor, never a tool-supplied Telegram ID.
+                    if get_session_env('HERMES_SESSION_PLATFORM', '') == 'telegram':
+                        task.telegram_actor = get_session_env('HERMES_SESSION_ACTOR_ID', '')
                     provider.independent[name] = task
                 task.router.dialog_preferences = ctx.get_config('dialog_preferences') or {}
                 limit = ctx.get_config('site_wait_seconds')
@@ -875,6 +905,10 @@ def register_independent(ctx, provider, *, mode=None):
                 progress = action if result.get('success') and task.phase != 'unconfirmed' else 'unconfirmed'
             relay = task.engine.relay
             if provider.windows and relay.window_key and not relay.private_residue:
+                if action in ('inspect', 'open', 'new_tab'):
+                    state = result.get('state')
+                    public = result.get('success') and isinstance(state, dict) and not state.get('interruption')
+                    relay.public_title = (task.engine.target, state.get('title') if public else None)
                 provider.windows.checkpoint(
                     relay, target=result.get('target') if result.get('status') == 'tab_closed' else task.engine.target,
                     progress=progress,
