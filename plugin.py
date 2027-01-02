@@ -20,7 +20,6 @@ from agent.browser_provider import BrowserProvider
 if __package__:
     from .original_engine.windows import Windows, visibility, close_physical
     from .independent_tool import SESSION_HELP, TOOL, admission_error, can_start_task, register_independent
-    from .native_auth import auth_prompt
     from .relay import ChromeSession, DISCONNECTED
     from .startup import CHROME, PERSONAL
     from .profiles import ChromeProfile, get_profile, list_profiles, live_profile, profile_directory, verify_profile
@@ -29,7 +28,6 @@ if __package__:
 else:
     from original_engine.windows import Windows, visibility, close_physical
     from independent_tool import SESSION_HELP, TOOL, admission_error, can_start_task, register_independent
-    from native_auth import auth_prompt
     from relay import ChromeSession, DISCONNECTED
     from startup import CHROME, PERSONAL
     from profiles import ChromeProfile, get_profile, list_profiles, live_profile, profile_directory, verify_profile
@@ -38,7 +36,7 @@ else:
 
 NAME = 'original-chrome-default'
 PROFILE_TOOL = 'chrome_profiles'
-WINDOW_ACTIONS = ('keep_window', 'list_windows', 'close_window', 'auth_prompt')
+WINDOW_ACTIONS = ('keep_window', 'list_windows', 'close_window')
 INDEPENDENT_WINDOWS = ('minimize_window', 'restore_window', 'window_timer', 'list_manual_windows', 'disconnect_cdp')
 SESSION_ID = re.compile(r'hc-[0-9a-f]{20}-[0-9a-f]{20}(?:-[0-9a-f]{12})?')
 
@@ -459,7 +457,7 @@ class ChromeProvider(BrowserProvider):
                 return {'action': 'block', 'message': 'Independent browser mode is not enabled.'}
             if error := admission_error(args, self):
                 return {'action': 'block', 'message': error}
-            if args['action'] in ('credential', 'live_browser'):
+            if args['action'] == 'live_browser':
                 return None
         elif tool_name != PROFILE_TOOL:
             if independent_mode:
@@ -469,7 +467,7 @@ class ChromeProvider(BrowserProvider):
             kwargs['config'] = config
         # A manual listing starts a selection, not a writer. Keep its connection
         # on the same turn's profile choice through attach_window and inspect.
-        if (tool_name == PROFILE_TOOL and args.get('action') in WINDOW_ACTIONS + INDEPENDENT_WINDOWS
+        if (tool_name == PROFILE_TOOL and args.get('action') in self.window_actions
                 and args.get('action') != 'list_manual_windows'):
             if args['action'] == 'auth_prompt':
                 # Hermes supplies the turn to the pre-tool hook but not the profile handler.
@@ -650,6 +648,10 @@ class ChromeProvider(BrowserProvider):
             raise RuntimeError('The profile in this Chrome rule was replaced. Select and save it again.')
         return profile
 
+    @property
+    def window_actions(self):
+        return WINDOW_ACTIONS + (INDEPENDENT_WINDOWS if self.windows is not None else ('auth_prompt',))
+
     def window_control(self, action, name, task_id, session_id, *, session_key='', turn_id='', target=None, account=None,
                        password_manager=None, choice_ref=None, focus=False, wait_for_prompt=False, wait_for_verification=False,
                        verification_secret=None, verification_keychain=None, timer=None, seconds=None):
@@ -757,6 +759,10 @@ class ChromeProvider(BrowserProvider):
                 identifier, session = sessions[0]
                 task = self.independent.get(name)
         if action == 'auth_prompt':
+            if __package__:
+                from .native_auth import auth_prompt
+            else:
+                from native_auth import auth_prompt
             system_action = target is None and (verification_secret is not None or verification_keychain is not None)
 
             def owns_target(*, after_press=False):
@@ -880,7 +886,7 @@ class ChromeProvider(BrowserProvider):
         base = args.get('session')
         rule_change = None
         try:
-            if args.get('action') in WINDOW_ACTIONS + INDEPENDENT_WINDOWS:
+            if args.get('action') in self.window_actions:
                 return self.window_control(args['action'], base, task_id, session_id,
                                            timer=args.get('timer'), seconds=args.get('seconds'),
                                            turn_id=kwargs.get('turn_id', args.get('_auth_turn_id', '')),
@@ -1182,7 +1188,7 @@ class ChromeProvider(BrowserProvider):
                     if task and task.phase in ('active', 'observing', 'unconfirmed') and not task.pending:
                         relay = task.engine.relay
                         if (relay.window_key and not relay.closed and not relay.manual_window
-                                and not relay.private_residue and not task._private_binding
+                                and not relay.private_residue
                                 and (not relay.private_phase or task.phase == 'observing')):
                             relay.detach_only = relay.interrupted_on_close = True
                             relay.release_on_close = False
@@ -1210,8 +1216,6 @@ class ChromeProvider(BrowserProvider):
         """Match Hermes's Stop route to the browser names admitted in that context."""
         if not session_key:
             return
-        if hasattr(self, 'cancel_exchange'):
-            self.cancel_exchange(session_key)
         with self.lock:
             names = [name for name, owner in self.owners.items() if owner[-1] == session_key
                      and not ((choice := self._kept_choice(name)) and choice.parked)]
@@ -1409,7 +1413,7 @@ def register(ctx):
         if mode == 'independent':
             # Main may defer every browser tool. Its skill gates see only the direct names.
             ctx.register_skill('chrome-profiles', root / 'skills' / 'independent' / 'chrome-profiles.md',
-                               description='Original Chrome setup, Telegram Mini Apps, profiles and browsing with original_chrome.',
+                               description='Original Chrome setup, profiles and browsing with Browser Use CLI.',
                                frontmatter={'platforms': ['macos']})
         else:
             ctx.register_skill('chrome-profiles', root / 'skills' / 'chrome-profiles' / 'SKILL.md',
@@ -1464,7 +1468,7 @@ def register(ctx):
                        'a neighboring form. For a user-supplied site password pass password and the exact origin '
                        'only if supported. For saved logins match the handle from list. Honor the requested manager '
                        'and check the new password and confirmation after autofill. '
-                       'Save only on request. For independent tasks use private_input for requested codes. '
+                       'Save only on request. '
                        'Only for native tasks with host code prompts, use enter_code without a handle for '
                        'email or SMS codes. A Telegram code reply travels via chat. Do not request codes as '
                        'ordinary messages or switch writers if the prompt is unavailable. '
@@ -1491,29 +1495,11 @@ def register(ctx):
                        'If a prompt may open late, inspect with wait_for_prompt=true for up to five seconds. '
                        'For kind=device_verification continue in the same turn and session. For scope=tab keep '
                        'the original target and requested password_manager. For scope=chrome omit both. '
-                       'On user_action_required, resolve the macOS dialog yourself in the same turn: use the stored '
-                       'Keychain service name when available, or the Mac password the user entered through the '
-                       'Kredensial Mini App when no stored secret exists. Never end the turn asking the user to '
-                       'handle the macOS dialog. '
-                       'SecurityAgent request=password_autofill indicates password filling. Match it to this login task. '
-                       'For request=password_display resolve the dialog with that Mac password too. '
-                       'Never act on a shared chrome_prompt. '
-                       'For matching login verification, use verification_keychain (stored service) or '
-                       'verification_secret (Mini App password) once before waiting. '
-                       'Omit account, choice, focus and wait_for_verification for that action. '
-                       'If the tab was empty, the call can report a late sheet for up to five seconds without '
-                       'acting on it. Never repeat a secret in a reply. '
-                       'After verification_pending or verification_submitted check the original page first. '
-                       'Never repeat the press. Verify the expected account after redirects. '
-                       'Use wait_for_verification=true only while verification is in progress and no other step '
-                       'is available. If a wait expires, recheck the original page while still owned without replaying actions. '
-                       'Reassess after each wait and continue on the original tab. If no Mac password is stored '
-                       'at all, request it through the Kredensial Mini App and then complete the dialog yourself. '
                        'If window retention was requested, pass the original target to keep_window. '
                        'keep_window and list_windows return that target. On resume in browser_exec, '
                        'find it in list_tabs() and use switch_tab(target) before reading the page.',
         'parameters': {'type': 'object', 'properties': {
-            'action': {'type': 'string', 'enum': ['list', 'list_devices', 'set_device', 'select', 'set_default', 'set_rule', 'clear_rule', *WINDOW_ACTIONS], 'default': 'list',
+            'action': {'type': 'string', 'enum': ['list', 'list_devices', 'set_device', 'select', 'set_default', 'set_rule', 'clear_rule', *provider.window_actions], 'default': 'list',
                        'description': 'list returns current profiles. select chooses or switches your named '
                                       'session. set_default persists the default for new, unselected sessions. '
                                       'Use select to switch an existing session.'},
@@ -1555,8 +1541,7 @@ def register(ctx):
             'Select one Chrome device for Original Chrome, and choose profiles within that device. '
             'Use list_devices and list to inspect; change the device, default, selection or rules '
             'only on request. Switching a profile closes its active session. Never switch on failure. '
-            'Use original_chrome for independent site actions, including private_input for an empty '
-            'field on HTTPS. Never send secret values in tool arguments. Keep the same session alias. '
+            'Use original_chrome for site actions with Browser Use CLI. Keep the same session alias. '
             'Keep a window on request or when awaiting a user step with keep_window; no implicit timer. '
             'Use window_timer after keep_window to set, extend or cancel a countdown on just that window. '
             'Use disconnect_cdp only on explicit request to disconnect without closing the window. '
@@ -1571,7 +1556,11 @@ def register(ctx):
             'and inspect that exact target. That tab remains personal.'
         )
         fields = profile_schema['parameters']['properties']
-        fields['action']['enum'].extend([*INDEPENDENT_WINDOWS, 'attach_window'])
+        fields['action']['enum'].append('attach_window')
+        fields['target']['description'] = 'Chrome tab ID or rule scope target.'
+        for option in ('account', 'choice', 'focus', 'wait_for_prompt', 'wait_for_verification',
+                       'verification_secret', 'verification_keychain', 'password_manager'):
+            del fields[option]
         fields['timer'] = {'type': 'string', 'enum': ['set', 'extend', 'cancel']}
         fields['seconds'] = {'type': 'number', 'description': 'Positive duration for set or extend, from now or existing deadline respectively.'}
         fields['session']['description'] = SESSION_HELP

@@ -133,7 +133,7 @@ def _step_query(view, request):
             return 'null'
         return with_surfaces("""(() => {
             const layers = __SURFACES__(document), top = layers.front();
-            if (!top || layers.privateControls()) return null;
+            if (!top) return null;
             const hit = layers.parts(top, %s).some(n =>
                 layers.visible(n) && layers.encloses(n, layers.center(n, true)));
             return hit ? [location.origin, location.pathname, String(performance.timeOrigin)] : null;

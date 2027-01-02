@@ -276,10 +276,8 @@ class Router:
         for _, tabs in self._sequence.values():
             tabs.pop(target, None)
 
-    def page(self, frame='', *, front=False, browse=False):
+    def page(self, frame='', *, front=False):
         query = {'mode': 'page', 'frame': frame} if frame else {'mode': 'page'}
-        if browse:
-            query['browse'] = True
         if front:
             query['front'] = True
         return self._checked_page(self.engine.ui(query), frame)
@@ -315,7 +313,7 @@ class Router:
             return None
 
     def capabilities(self):
-        state = self.engine.ui(dict(mode='page', cli_helpers=True, browse=True))
+        state = self.engine.ui(dict(mode='page', cli_helpers=True))
         if state.get('status') != 'page' and state.get('cli_helpers'):
             return dict(status='available', interruption=state['status'], packages=[],
                         cli_helpers=state['cli_helpers'], cli_parameters=state['cli_parameters'])
@@ -375,7 +373,7 @@ class Router:
                version=None, origins=None, job=None, url=None, inputs=None, profiles=None, accounts=None, account=None):
         needs_page = operation in ('install_site', 'restore_site', 'bind_monitor',
                                    'list_automation_profiles', 'set_automation_profiles')
-        page = self.page(browse=True) if needs_page else None
+        page = self.page() if needs_page else None
         if page and page['origin'] != origin:
             raise EngineError('origin_changed')
         if operation in ('bind_monitor', 'list_automation_profiles', 'set_automation_profiles'):
@@ -567,11 +565,8 @@ class Router:
             (intent.effect == 'read' and intent.action in ('read_controls', 'read_page')) or
             (intent.effect == 'navigate' and intent.origin not in self.dialog_preferences)
         )
-        # Browsing a form isn't a claim that a verified workflow has finished.
-        browse = bool(intent.cli or intent.action in ('read_controls', 'read_page')
-                      or intent.effect == 'navigate')
         try:
-            page = self.page(intent.frame, front=front or inspector, browse=browse)
+            page = self.page(intent.frame, front=front or inspector)
         except EngineError as exc:
             if str(exc) != 'dialog_pending' or not self.dialog_preferences:
                 raise
@@ -585,7 +580,7 @@ class Router:
             )
             if not count or not active():
                 raise EngineError('dialog_pending') from None
-            page = self.page(intent.frame, browse=browse)
+            page = self.page(intent.frame)
         if intent.cli and not intent.origin:
             intent = replace(intent, origin=page['origin'])
         result = self._run_site(intent, active, page)
@@ -715,7 +710,7 @@ class Router:
         self.last_landing = None
         if intent.origin != page['origin']:
             return {'status': 'origin_changed'}
-        if not page.get('front') and not page.get('form') and not intent.frame:
+        if not page.get('front') and not intent.frame:
             self.observe(page['origin'])
         packages = self._packages(page)
         node = None
@@ -830,7 +825,7 @@ class Router:
             return {'status': 'unverified_scope'}
         site = page['origin']
         variant = scope(page, intent.action, intent.role, intent.label, intent.area)
-        learn = not flows and not page.get('form')
+        learn = not flows
         if control or intent.effect != 'navigate':
             variant = key(variant, intent.effect, bool(intent.account), bool(intent.object),
                           package['id'] if package else None, package['version'] if package else None)
@@ -1180,8 +1175,7 @@ class Router:
         # A read may finish after a tab switch, including during the final page probe.
         if not active() or self.engine.target != target:
             return 'inactive'
-        observed = self.page(page['frame'].partition(':')[2], front=bool(page.get('front')),
-                             browse=page.get('form', False))
+        observed = self.page(page['frame'].partition(':')[2], front=bool(page.get('front')))
         if not active() or self.engine.target != target or self._packages(page) != packages:
             return 'inactive'
         return 'verified' if observed == page else 'unconfirmed'
@@ -1216,7 +1210,7 @@ class Router:
             return proof()
 
         def dispatch():
-            if not valid() or self.page(browse=page.get('form', False)) != page:
+            if not valid() or self.page() != page:
                 if external:
                     reply['status'] = 'document_changed'
                     return NOT_DISPATCHED

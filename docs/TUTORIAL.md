@@ -11,7 +11,7 @@ Use a new Hermes Main profile on an Apple silicon Mac with Google Chrome in `/Ap
 
 **Using the Hermes plugin manager directly:** install the desired revision with `--ref`, enable it and select **Original Chrome · CDP** in **hermes tools → Browser Automation**. Select the intended provider yourself: enabling a plugin is not a provider selection. An ordinary URL without a revision still fetches GitHub's default branch. When the full installer wasn't used, the first browser task installs a missing Browser Use runtime automatically. The plugin operates Chrome menus and toolbar controls with macOS Accessibility, without another CLI. Explicit `native` configurations remain native. A failed install never switches to a different engine.
 
-**Ask the agent:** “Check Original Chrome setup. Which steps are still needed for my profile?” The [bundled setup checklist](../skills/independent/references/setup.md) explains `hermes original-chrome-engine status`, Chrome permissions, private input and storage, and optional Telegram connections. It includes a one-bot configuration example for the two independent Mini Apps, proxy and private-network options, and Live Browser media settings. The installer does not create accounts or configure endpoints.
+**Ask the agent:** “Check Original Chrome setup. Which steps are still needed for my profile?” The [bundled setup checklist](../skills/independent/references/setup.md) explains `hermes original-chrome-engine status`, Chrome permissions and optional Live Browser setup. The installer does not create accounts or configure endpoints.
 
 **After setup:** see [pinned plugin updates](#update) and [switch back, disable and uninstall](#switch-back-disable-and-uninstall). Engine updates are separate from plugin updates.
 
@@ -19,7 +19,7 @@ Use a new Hermes Main profile on an Apple silicon Mac with Google Chrome in `/Ap
 
 In independent mode use the [independent skill](../skills/independent/chrome-profiles.md). For a site task, check the profile, origin, account and task tab. Use `original_chrome` with Browser Use CLI through the Site Extensions relay. Prefer an applicable automation, then a verified control, then CLI/DOM if neither covers the step. Verify the result before continuing. Do not substitute the native examples below on failure.
 
-Learn and repair from verified use without overwriting installed packages. Ask before disabling or removing. For private input or storage, see the [credential guide](CREDENTIAL-ENTRY.md). The separate Live Browser Mini App is optional and is not a credential form.
+Learn and repair from verified use without overwriting installed packages. Ask before disabling or removing. Live Browser is optional.
 
 The catalog and direct CLI use the same engine. To call an installed Browser Use helper directly, supply its usual arguments:
 

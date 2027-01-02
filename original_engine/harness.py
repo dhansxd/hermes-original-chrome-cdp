@@ -524,8 +524,6 @@ if request['operation']=='cli':
     check=dict(status='page',page=None)
     if request['page'] is not None:
         query=preflight or {'mode':'page'}
-        if request['page'].get('form'):
-            query=dict(query,browse=True)
         check=js(_OC_QUERY + '(' + json.dumps(query) + ')')
     if origin and origin != actual:
         reply=dict(target=target,state=dict(status='origin_changed',not_dispatched=True))

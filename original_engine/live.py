@@ -56,7 +56,7 @@ def live_tasks(provider):
 
 
 def _private(task, relay):
-    return (task._private_binding is not None or task.pending is not None or relay.private_phase
+    return (task.pending is not None or relay.private_phase
             or relay.private_residue or relay.dialog_sessions)
 
 

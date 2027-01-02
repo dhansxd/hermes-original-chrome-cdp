@@ -7,7 +7,6 @@ from urllib.parse import urlsplit
 
 from .harness import EngineError, SelectionRejected
 from .dialog_events import dialog_events
-from .private_session import PRIVATE_WORLD, private_page, same_destination, clear_protection
 from .surfaces import with_surfaces
 
 
@@ -30,10 +29,7 @@ def page_status(task, relay, sid, spec):
         return relay.wire.call(method, params or {}, sid, timeout=2)
 
     frame = call('Page.getFrameTree')['frameTree']['frame']
-    world = call('Page.createIsolatedWorld', dict(frameId=frame['id'], worldName=PRIVATE_WORLD))
-    if task._private_binding:
-        labels = task._private_binding.labels + tuple(spec.get('protectedLabels', ()))
-        spec = dict(spec, protectedLabels=labels)
+    world = call('Page.createIsolatedWorld', dict(frameId=frame['id'], worldName='original-chrome-outcome'))
     reply = call(
         'Runtime.evaluate',
         dict(
@@ -49,7 +45,6 @@ def page_status(task, relay, sid, spec):
         'ambiguous',
         'wrong_origin',
         'dialog_pending',
-        'verification_pending',
         'not_ready',
         'account_mismatch',
     ):
@@ -127,7 +122,7 @@ def public_observer(task):
                         and epoch == task.pause_epoch and task.engine.target == target
                         and task.engine.relay is relay and not relay.closed and not relay.disconnected
                         and not relay.dialog_sessions and not relay.private_phase and not relay.private_residue
-                        and not task._private_binding and not task.pending
+                        and not task.pending
                         and not task.router.outstanding and not task.router.decisions.pending
                         and task._surviving_opener(target)):
                     task._phase = 'active'
@@ -144,21 +139,19 @@ def public_observer(task):
 
 def wait_for(task, spec, *, announce=None, interval=0.35):
     validate_proof(spec)
-    held = task._private_binding is not None
-    scope = private_page(task, destination=spec, recheck=True) if held else public_observer(task)
-    with scope as (relay, sid, target), dialog_events(relay) as wake:
+    with public_observer(task) as (relay, sid, target), dialog_events(relay) as wake:
         epoch = task.pause_epoch
         try:
             result = observe_attached(task, relay, sid, spec, announce=announce, interval=interval, wake=wake)
             # A public tab can disappear between the last poll and the final ownership check.
-            if (not held and result['status'] == 'unconfirmed' and task.engine.target == target
+            if (result['status'] == 'unconfirmed' and task.engine.target == target
                     and target not in relay.owned_pages):
                 raise EngineError('target_lost')
         except EngineError as error:
             # Losing a public read is not an uncertain write. Release the observer
             # before recovering the page; the requested site proof still failed.
             with task._state:
-                if (str(error) not in ('target_lost', 'relay_lost') or held or task._private_binding
+                if (str(error) not in ('target_lost', 'relay_lost')
                         or task._phase != 'unconfirmed' or epoch != task.pause_epoch or task.pending
                         or task.identity.device != 'local' or relay.closed or relay.private_residue
                         or not relay.window_key or relay.manual_window or relay.dialog_sessions
@@ -168,21 +161,19 @@ def wait_for(task, spec, *, announce=None, interval=0.35):
                 task._phase = 'active'
             return dict(success=False, executor='independent', status='unconfirmed', site_result='unconfirmed',
                         error=str(error), interrupted_target=target, submits=0)
-        if not held and result['status'] == 'expired':
+        if result['status'] == 'expired':
             with task._state:
-                if task._phase == 'unconfirmed' and not task._private_binding:
+                if task._phase == 'unconfirmed':
                     task._expired_public_wait = target
         return result
 
 
-def observe_attached(task, relay, sid, spec, *, announce=None, interval=0.35, rejected=None, wake=None):
-    """Stay on the same attachment throughout the observation, including private verification."""
+def observe_attached(task, relay, sid, spec, *, announce=None, interval=0.35, wake=None):
+    """Stay on the same attachment throughout the observation."""
     with task._state:
-        if task.phase != 'active' and not (task.phase == 'unconfirmed' and task._private_binding):
+        if task.phase != 'active':
             raise EngineError('task_cancelled')
         target = task.engine.target
-        if not same_destination(task, target, spec):
-            raise EngineError('private_destination_changed')
         deadline = task.clock() + spec.get('seconds', MAX_WAIT)
         task.observation_end = deadline
         task.observation_signal = None
@@ -202,8 +193,6 @@ def observe_attached(task, relay, sid, spec, *, announce=None, interval=0.35, re
             else:
                 try:
                     state, doc = page_status(task, relay, sid, spec)
-                    if state == 'verification_pending' and rejected and rejected():
-                        state = 'site_rejected'
                 except EngineError:
                     raise
                 except Exception:
@@ -218,13 +207,13 @@ def observe_attached(task, relay, sid, spec, *, announce=None, interval=0.35, re
                         continue
                     task.observation_signal = (
                         state
-                        if state in ('dialog_pending', 'child_pending', 'verification_pending', 'not_ready')
+                        if state in ('dialog_pending', 'child_pending', 'not_ready')
                         else None
                     )
                     if state in ('wrong_origin', 'account_mismatch', 'ambiguous'):
                         status = state
                         break
-                if state in ('verified', 'site_rejected'):
+                if state == 'verified':
                     sample = (state, doc, epoch)
                     if not doc or last != sample:
                         last = sample
@@ -253,7 +242,7 @@ def observe_attached(task, relay, sid, spec, *, announce=None, interval=0.35, re
                         announce(state)
             # A Chrome event can wake a pending check, never shorten the two proof samples.
             delay = min(interval, max(0, deadline - task.clock()))
-            if wake and phase == 'observing' and state in ('dialog_pending', 'verification_pending', 'not_ready'):
+            if wake and phase == 'observing' and state in ('dialog_pending', 'not_ready'):
                 wake(delay)
             else:
                 time.sleep(delay)
@@ -276,12 +265,9 @@ def observe_attached(task, relay, sid, spec, *, announce=None, interval=0.35, re
                     or task.engine.target != target
                     or target not in relay.owned_pages
                     or relay.owned_pages - (task._tabs or {target})
-                    or not same_destination(task, target, spec)
                     or task.clock() >= deadline
                 ):
                     status = 'unconfirmed'
-                if status == 'verified' and task._private_binding:
-                    clear_protection(task, relay)
                 task._phase = 'active' if status == 'verified' else 'unconfirmed'
             else:
                 if task._phase == 'paused' and task._prior == 'observing':
@@ -310,23 +296,15 @@ _PROOF = with_surfaces(r"""spec=>{
  });
  const layers=__SURFACES__(document);
  if(layers.blocked)return 'dialog_pending';
- if(layers.privateControls())return 'verification_pending';
- // Check the filled nodes and replacements rendered under the same field labels.
- if(spec.protectedLabels && layers.across('input,textarea,select').some(n=>n.value.length &&
-   (globalThis[Symbol.for('privateFields')]?.has(n) || spec.protectedLabels.includes(n.getAttribute('aria-label')) ||
-    spec.protectedLabels.includes(layers.referenced(n)) ||
-    [...(n.labels||[])].some(label=>spec.protectedLabels.includes(label.textContent.trim())))))
-   return 'verification_pending';
- if(layers.across(layers.privateInputs).some(n=>n.value.length))
-    return 'verification_pending';
+ const excluded='[contenteditable=true]';
  const hits=visible('h1,h2,h3,h4,h5,h6,[role=heading],[role=status]').filter(n=>
-    !n.closest('form,[contenteditable=true]') && n.innerText.trim()===spec.expect);
+    !n.closest(excluded) && n.innerText.trim()===spec.expect);
  // Some sites expose the signed-in identity only on their account menu.
  // Require that exact expected menu and still verify the unique account below.
  if(!hits.length && spec.account){
     const menus=layers.accounts();
     for(const n of visible(':is(button,[role=button]):is([aria-haspopup=menu],[aria-haspopup=true])')){
-      if(!n.closest('form,[contenteditable=true]') && menus.includes(n) &&
+      if(!n.closest(excluded) && menus.includes(n) &&
          (n.getAttribute('aria-label')===spec.expect || n.innerText.trim()===spec.expect))hits.push(n);
     }
  }

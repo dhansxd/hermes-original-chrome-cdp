@@ -8,5 +8,5 @@ hermes original-chrome-engine install
 hermes config set browser.cloud_provider original-chrome-default
 echo 'Original Chrome installed. Enable remote debugging in Chrome and macOS Accessibility for Hermes.'
 echo 'New chat: “Check Original Chrome setup and explain what is missing for my chosen features.”'
-echo 'Optional Telegram: one bot, separate HTTPS endpoints for Kredensial and Live Browser; Live also uses WebRTC.'
+echo 'Optional Telegram: Live Browser uses one bot, HTTPS and WebRTC.'
 echo 'Check: hermes original-chrome-engine status · Skill: original-chrome-default:chrome-profiles → references/setup.md'

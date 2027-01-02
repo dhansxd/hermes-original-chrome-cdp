@@ -5,36 +5,8 @@ from .surfaces import with_surfaces
 DOM = with_surfaces(r"""(spec => {
   const surfaces=__SURFACES__;
   if(spec.mode==='summary'){
-    const layers=surfaces(document), state=layers.summary();
-    if(['http:','https:'].includes(location.protocol) && (!state.interruption ||
-       state.interruption==='private_or_verification'))state.origin=location.origin;
-    if(state.interruption!=='private_or_verification'||layers.nestedPrivate||
-       location.protocol!=='https:'||window!==top||!spec.labels)return state;
-    // Only match public names understood by the private form. Never read a
-    // value or return arbitrary text. The private binder still checks the
-    // empty field, submit routes, purpose and account in its isolated world.
-    const inputs=[...document.querySelectorAll('input')].filter(n=>layers.visible(n));
-    state.private_fields=[];
-    spec.labels.forEach(([kind,label],index)=>{
-      const hits=inputs.filter(n=>n.getAttribute('aria-label')===label||layers.referenced(n)===label||
-        Array.from(n.labels||[]).some(l=>l.textContent.trim()===label));
-      if(hits.length!==1)return;
-      const n=hits[0], otp=n.matches('[autocomplete~=one-time-code i]');
-      if(n.matches(':disabled,[readonly]')||layers.inside(n,'[aria-disabled=true]'))return;
-      if(kind==='otp'? !otp||!['text','tel','password'].includes(n.type) : otp||n.type!=='password')return;
-      const r=n.getBoundingClientRect();
-      if(!r.width||!r.height||document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)!==n)return;
-      // Mirror the existing private form contract. A missing HTML method
-      // defaults to GET even if a page normally handles submission in JS.
-      if(n.form&&n.form.method!=='post'){state.private_form='post_required';return;}
-      if(n.form&&URL.parse(n.form.action,location.href)?.origin!==location.origin){
-        state.private_form='wrong_origin';return;
-      }
-      const current=n.matches('[autocomplete~=current-password i]');
-      const fresh=n.matches('[autocomplete~=new-password i]');
-      if(current&&fresh)return;
-      state.private_fields.push([index,otp?'verification':fresh?'signup':current?'login':null]);
-    });
+    const state=surfaces(document).summary();
+    if(!state.interruption && ['http:','https:'].includes(location.protocol))state.origin=location.origin;
     return state;
   }
   const visible = n => n.checkVisibility({opacityProperty:true,visibilityProperty:true})
@@ -78,34 +50,6 @@ DOM = with_surfaces(r"""(spec => {
     page.section=selected.map(n=>items.indexOf(n)).join(',');
   }
   const layers=surfaces(document);
-  if(spec.mode==='passkey_prompt'){
-    // Only the site's sign-in launcher, not a credential, picker or confirmation.
-    if(location.protocol!=='https:' || location.origin!==spec.origin)return status('origin_changed');
-    if(spec.document && spec.document!==page.document)return status('document_changed');
-    if(layers.blocked)return status('dialog_pending');
-    if(layers.privateControls())return status('private_or_verification');
-    const email=spec.trigger==='empty_email'||spec.trigger==='focused_email';
-    const controls=email
-      ? layers.across('input').filter(n=>layers.visible(n) && (n.type==='email' ||
-          (n.type==='text' && (n.inputMode==='email' || /\bemail\b/i.test(n.getAttribute('aria-label')||'')))))
-      : layers.across('button').filter(n=>layers.visible(n) && n.textContent.trim()==='Sign in with a passkey');
-    if(!controls.length)return status('no_control');
-    if(controls.length!==1)return status('ambiguous_control');
-    const n=controls[0];
-    if(email && (n.readOnly || n.value!==''))return status('effect_conflict');
-    if(spec.trigger==='focused_email' && (!document.hasFocus() || !n.matches(':focus')))
-      return status('email_focus_changed');
-    if(layers.inside(n,':disabled,[aria-disabled=true],[contenteditable=true]'))return status('disabled');
-    // The dedicated passkey button can be a form's default submitter. Never
-    // dispatch the form itself or carry a filled account into a different flow.
-    if(n.form && n.type==='submit' && [...n.form.elements].some(field=>
-        field.matches('input:not([type=hidden]),textarea') && field.value.length))
-      return status('effect_conflict');
-    if(!spec.press)n.scrollIntoView({block:'center',inline:'nearest',behavior:'instant'});
-    if(!n.contains(layers.center(n)))return status('obstructed');
-    const b=n.getBoundingClientRect();
-    return {status:'ready',document:page.document,x:b.x+b.width/2,y:b.y+b.height/2};
-  }
   const area=n=>layers.title(n)||layers.heading(n)?.innerText.trim()||layers.notices.get(n)?.data.trim();
   if(spec.mode==='preference'){
     if(location.protocol!=='https:' || location.origin!==spec.origin || String(top.performance.timeOrigin)!==spec.document)
@@ -138,8 +82,6 @@ DOM = with_surfaces(r"""(spec => {
       }
       return matches;
     };
-    if(layers.privateControls())
-      return status('private_or_verification');
     // Check the same component scopes both before a press and when confirming it.
     const proof=matching(layers.across('h1,h2,h3,[role=heading],[role=status]'),spec.expect);
     if(!proof)return status('ambiguous_result');
@@ -174,12 +116,6 @@ DOM = with_surfaces(r"""(spec => {
   if (layers.blocked&&!front){
     if(spec.mode==='page'&&!title)return {status:'dialog_pending',origin:page.origin,document:page.document};
     return status('dialog_pending');
-  }
-  // A sign-in field is not a page-wide lock. Ordinary browsing can use
-  // public controls; a verification workflow still needs its own proof.
-  if(layers.privateControls()){
-    if(!(spec.browse || spec.page?.form))return status('private_or_verification');
-    page.form=true;
   }
   if(front){
     page.front=true;
@@ -275,7 +211,7 @@ DOM = with_surfaces(r"""(spec => {
     const top=Math.max(0,b.top), bottom=Math.min(document.defaultView.innerHeight,b.bottom);
     return left<right && top<bottom ? [(left+right)/2,(top+bottom)/2] : null;
   }
-  const publicControl=n=>!layers.inside(n,'form,[contenteditable],[role=textbox]')&&exposed(n,layers);
+  const publicControl=n=>!layers.inside(n,'[contenteditable],[role=textbox]')&&exposed(n,layers);
   // A decorative icon can contribute its ligature to innerText. Use the
   // same rendered caption for finding, pressing and verifying the control.
   const caption=n=>publicText(n).join(' ');
@@ -355,7 +291,7 @@ DOM = with_surfaces(r"""(spec => {
       if(n.form && n.type==='submit')row.submit=true;
       if(spec.compact){
         Object.assign(row,controlState(n));
-        if(label && (role==='link'||role==='button') && !row.submit && !row.disabled){
+        if(label && (role==='link'||role==='button') && !row.disabled){
           row.node=nodeToken(n);
           delete row.point;
         }
@@ -412,7 +348,6 @@ DOM = with_surfaces(r"""(spec => {
   if (layers.inside(n,'[hidden],[aria-hidden=true],[inert],:disabled,[aria-disabled=true],[contenteditable=true]'))
     return status('disabled');
   const form=n.form && n.type==='submit';
-  if (form && spec.effect==='navigate') return status('effect_conflict');
   if(spec.destination && n.href!==spec.destination)return status('link_scope_changed');
   if(n.matches('a[href]')){
     if(n.origin!==page.origin){
@@ -518,8 +453,7 @@ DOM = with_surfaces(r"""(spec => {
   if(!title)return query(document,location,performance,innerWidth);
   if(outer.blocked && (!framedChoice || outer.nodes.length || !outer.decisionFrame))
     return status('dialog_pending');
-  if(outer.privateControls() || (framedChoice && location.protocol!=='https:'))
-    return status('private_or_verification');
+  if(framedChoice && location.protocol!=='https:')return status('origin_changed');
   const frames=(framedChoice ? outer.across('iframe[title]').filter(outer.visible) :
     find(document,'iframe[title]')).filter(n=>n.title===title);
   if(frames.length!==1)return status('frame_unavailable');

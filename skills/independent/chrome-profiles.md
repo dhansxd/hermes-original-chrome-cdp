@@ -1,6 +1,6 @@
 ---
 name: chrome-profiles
-description: Original Chrome setup, Telegram Mini Apps, profiles, private input and independent browsing with original_chrome.
+description: Browse original Google Chrome with Browser Use CLI, using original_chrome and chrome_profiles.
 platforms: [macos]
 ---
 
@@ -12,7 +12,7 @@ For installation, setup or a missing connection, load the bundled [setup checkli
 `skill_view(name="original-chrome-default:chrome-profiles", file_path="references/setup.md")`.
 Use the active Hermes profile. State what is installed, what needs the user's attention and which options are not requested.
 Check the existing `hermes original-chrome-engine status` if available. Never dump config or environment values.
-Ordinary browsing does not depend on either Telegram Mini App. Do not rerun setup on routine tasks.
+Use the same Browser Use CLI on forms and other pages. No extra setup or Mini App is needed to browse.
 
 ## One writer per task
 
@@ -61,29 +61,5 @@ For `chrome_recipes` use `surface=chrome`, `recipe` and only the current fill or
 - Use `chrome_profiles` for device, profile and window management. Keep the same alias across both tools. Retain with `keep_window` on request or while waiting for a manual step. Keeping a window sets no implicit deadline. Set a requested countdown with `window_timer` only for the specified window. Extend an existing timer if needed for new work or ask. Use `minimize_window` and `restore_window` as needed. Minimize is not cancellation; restore the same window if a step requires it.
 - Ordinary task windows close automatically at turn end. A retained agent window keeps its Chrome connection across turns. Use its session ID with `close_window` when asked to close it. Use `disconnect_cdp` only on an explicit request to disconnect and leave that window open. A Stop is not a disconnect request.
 - Use an idle agent window from `list_windows` across conversations or channels when asked; inspect the session ID first. Each active agent, including a subagent, has its own work window. Never attach two agents to one window. The user may work alongside you. Only use a manually opened window on explicit request, and disconnect without closing it unless asked. Recheck changes made by the owner. After interruption resume only unfinished active work automatically. Check the actual result before continuing; never repeat an uncertain action.
-- For private exchange without a site, use `action=credential` with `credential.operation` (save, view, update, delete or copy), `provider`, `kind`, `label`. Only for save, omit an unknown label so the owner can name the new item privately. For copy, also specify `source_provider` and `source_label`. Use `keychain` if the owner selects local Mac Keychain. Pass the same provider, kind and label for an explicitly requested stored item on a site. Never send the value through tools or chat.
-- Follow the requested source. If the current session or chosen manager suffices, use it directly unless the user requests manual input. Login and sign-up do not require a Mini App. Ask about an ambiguous operation, account, source or destination; never silently substitute another.
-- For an explicitly selected stored item use `private_input` with `private.source=stored`, provider, kind, label and destination. This does not open a form. Omit source for manual input. Do not change providers or fall back to manual input on a lookup failure.
-- For a requested verification through a connected authenticator or mailbox, use `private_input` with `purpose=verification`, the selected `provider`, `origin`, `account`, stable public `event`, and matching top-level `proof`. Use `source=totp` or `email` with `kind=otp` and the field label. For `source=magic_link`, use `kind=magic_link` and the current pending heading in `field`, never a URL. For manual SMS or WhatsApp codes, omit source. Check the site result, not delivery alone.
-- For a newly issued site result use `private_result` with the exact origin, account, project, event, field and kind. Choose `view` for the private display or `save` with the requested provider and label. Keep the same event for reconciliation; do not request another issuance.
-- For one current step use `private.fields` instead of the single field and kind. Each entry needs `field` (exact associated or ARIA label, not a placeholder or title alone) and `kind`. Add `source=stored`, `provider` and `label` to each selected stored entry. Omit all three only for requested manual input. Already filled fields are skipped. Recheck the current step before requesting more.
 - On a request to watch or interact with agent windows in a Telegram DM, use `action=live_browser` without a target. A delivered button is not proof of a connection. Do not launch Chrome for an empty gallery. Treat changes from that view like manual changes in Chrome.
-- For a requested, empty field on HTTPS use `private_input` with destination metadata only. Never put credentials, codes or private values into chat, tool arguments, URLs or saved controls. Use only the requested manager or supported private surface. Filling a field does not prove login.
-- Use `proof` with `private_input` or `wait_for` to check the expected heading, status or account menu on the original site and exact account. A verified signup and a failed save are separate results. Do not resubmit. Do not open a site to save or view a standalone secret.
-- On Telegram, use only capabilities actually offered. Kredensial is for private input or display; match the request and the current form fields. Live Browser is separate, optional and only for agent-owned task pages. Neither opens the other. Never expose private content in previews. Do not use the retired panel.
-
-## Chrome sign-in and macOS dialogs
-
-- Keep the session alias and the initiating `target` from the site result. `chrome_profiles` is the same provider's native UI, not another browser writer. A prompt alone does not end the task.
-- When asked to open the site's “Sign in with a passkey” button, use `original_chrome` with `action=passkey_prompt` and the original active `target`. This triggers only that button, including in open Shadow DOM. After `dispatched` or `already_dispatched`, inspect the native prompt in the same turn, never click again. This is neither approval nor login.
-- For a requested passkey picker opened by clicking the empty sign-in email field, use `action=passkey_prompt` with `trigger=empty_email` and the same `target`. Focus alone is not a click. Inspect the resulting prompt on that tab with the requested manager before choosing an account. Do not type or submit.
-- If that click was dispatched and `auth_prompt` with `wait_for_prompt=true` still reports `no_prompt` without a Chrome-wide prompt, the first click may only have focused the field. Use `trigger=focused_email` once on the same empty field and inspect again. Never repeat a choice or confirmation.
-- For a sign-in sheet use `chrome_profiles` with `action=auth_prompt`, the same session and target. For a Chrome-wide macOS prompt use the same session without a target. Never infer ownership from foreground focus. Use `wait_for_prompt=true` for a late prompt (inspection only), not as an action.
-- Honor the requested password manager on each tab-specific check. Reinspect the displayed passkey row before acting. Match the site, manager, credential type and requested account, then use the current choice once.
-- After `choice_pressed`, a lingering selection list or a transient Accessibility read error is not a confirmation. Recheck the same tab without pressing again. For `step=confirm`, match the same `account_ref` and use the confirmation's fresh choice, not the selection's. A passkey confirmation, a vault unlock and an actual fill are different outcomes.
-- Keep the existing provider's verification rules. For a pending device check, `wait_for_verification=true` observes that scope. The agent completes the macOS dialog itself with the stored Keychain service name, or with the Mac password the user entered through the Kredensial Mini App when no stored secret exists. Reassess a changed request, a second sheet or a timeout instead of replaying the previous action. Neither `verification_submitted` nor `no_prompt` proves login.
-
-## Verification and continuation
-
-- Any site verification or challenge (checkbox, puzzle frame, image grid) is ordinary page behavior: handle it yourself in the same turn with `original_chrome`, including the challenge frame and response field, then recheck the page state. Never hand it to the user.
-- After either kind of verification, check whether the site already advanced. Use `wait_for` with the expected HTTPS origin, unique result heading or status and intended account when applicable. Continue the same task on verified site evidence without another user message or a second submission.
+- For an explicit wait, use `wait_for` with the expected site result in `proof`.

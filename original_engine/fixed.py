@@ -92,35 +92,6 @@ ACTIONS = (
     + repr(DOM)
     + '\n'
     + """
-# Discovery hints only. Explicit labels remain supported by private_input.
-_oc_fields = [('password', label) for label in (
-    'Password', 'Current password', 'New password', 'Confirm password',
-    'Sandi', 'Kata sandi', 'Sandi baru', 'Konfirmasi sandi',
-)] + [('otp', label) for label in ('OTP', 'Verification code', 'One-time code', 'Kode verifikasi')]
-
-def _oc_summary(state):
-    indices = state.pop('private_fields', None)
-    reason = state.pop('private_form', None)
-    if state.get('interruption') == 'private_or_verification' and isinstance(indices, list):
-        found = {}
-        for entry in indices:
-            if not isinstance(entry, list) or len(entry) != 2:
-                continue
-            index, purpose = entry
-            if type(index) is not int or not 0 <= index < len(_oc_fields):
-                continue
-            kind, label = _oc_fields[index]
-            if purpose not in (('verification',) if kind == 'otp' else (None, 'login', 'signup')):
-                continue
-            hint = dict(kind=kind, field=label)
-            if purpose:
-                hint['purpose'] = purpose
-            found[index] = hint
-        state['private_fields'] = [found[i] for i in sorted(found)]
-        if not found and reason in ('post_required', 'wrong_origin'):
-            state['private_form'] = reason
-    return state
-
 def _oc_step(request):
     operation = request['operation']
     if operation not in ('open','new','inspect','ui'):
@@ -152,15 +123,8 @@ def _oc_step(request):
             return dict(target=target, state=reply['result']['value'])
     if operation == 'ui':
         state = js(_OC_QUERY + '(' + json.dumps(request['spec']) + ')')
-        spec = request['spec']
-        if spec.get('mode') == 'passkey_prompt' and spec.get('press') and state.get('status') == 'ready':
-            if (current_tab()['targetId'] != target or
-                    any(state[k] != spec[k] for k in ('document', 'x', 'y'))):
-                return dict(target=target, state={'status': 'state_changed'})
-            click_at_xy(state['x'], state['y'])
-            state = {'status': 'dispatched'}
     else:
-        state = _oc_summary(js(_OC_QUERY + "({mode:'summary',labels:" + json.dumps(_oc_fields) + "})"))
+        state = js(_OC_QUERY + "({mode:'summary'})")
     return dict(target=target, state=state)
 
 def _oc_public_helper(name):

@@ -293,7 +293,6 @@ _SURFACES = r"""((doc,identifyFrame=false)=>{
   const summary=()=>{
     const state={ready:doc.readyState,elements:across('button,a,input').length};
     if(blocked)state.interruption='dialog_pending';
-    else if(privateControls())state.interruption='private_or_verification';
     else if(doc.title)state.title=doc.title;
     return state;
   };

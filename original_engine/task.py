@@ -68,15 +68,12 @@ class Task:
         self._navigation = {}
         self._link_proofs = {}
         self._admit_navigation = admit_navigation
-        self._passkey_launches = set()
-        self._email_click = None
         self._view_epoch = 0
         self._viewer = Lock()
         self.pause_epoch = 0
         self.observation_end = None
         self.observation_signal = None
         self._expired_public_wait = None
-        self._private_binding = None
         self.engine.dispatch = self._dispatch
 
     @contextmanager
@@ -165,9 +162,6 @@ class Task:
             if self.lock.locked():
                 return False
             self._target = target or self.engine.target
-            if self._private_binding and self._target != self.engine.target:
-                self._target = None
-                return False
             if not self._target:
                 return False
             self._until = self.clock() + ttl if ttl is not None else None
@@ -178,7 +172,7 @@ class Task:
 
     def _idle_for_detach(self):
         return (not self.lock.locked() and not self._viewer.locked()
-                and self._private_binding is None and self.pending is None and self._handoff is None
+                and self.pending is None and self._handoff is None
                 and self._handback is None and self._inspection_target is None and self.observation_end is None
                 and self.router.outstanding is None and self.router.decisions.pending is None)
 
@@ -247,23 +241,21 @@ class Task:
             return True
 
     @contextmanager
-    def writer(self, *, read=False, private=False, inspect_target=...):
+    def writer(self, *, read=False, inspect_target=...):
         with self._state:
             if self.phase == 'stopped':
                 raise EngineError('invalid_engine_lifecycle')
-            if self._private_binding and not private:
-                raise EngineError('private_pending')
             if self.phase != 'active' and not (read and self.phase == 'unconfirmed'):
                 raise EngineError('task_' + self.phase)
             # An agent command prepared before a manual step may repeat it.
             # Only a fresh, successful tab inspection acknowledges the handback.
             # Inspecting another tab changes the engine target. Check before dispatch,
             # not against the new target afterwards. Ellipsis is a non-inspect call.
-            current_read = read and not private and (
+            current_read = read and (
                 inspect_target is None
                 or (isinstance(inspect_target, str) and inspect_target == self.engine.target)
             )
-            if self._handback and (not read or private or (inspect_target is not ... and not current_read)):
+            if self._handback and (not read or (inspect_target is not ... and not current_read)):
                 raise EngineError('inspect_after_takeover')
             if not self.lock.acquire(blocking=False):
                 raise EngineError('writer_busy')
@@ -278,14 +270,6 @@ class Task:
                     and not old.relay.closed and not old.relay.disconnected and self.phase != 'stopped'):
                 old.close()
                 self.engine = self.router.engine = old.replacement(old.target)
-            # No new sample can begin with the writer held. Drain any old one
-            # before a private page can receive input, without blocking Stop.
-            if private:
-                if not self._viewer.acquire(timeout=1.5):
-                    raise EngineError('private_not_isolated')
-                self._viewer.release()
-                if self.phase not in ('active', 'unconfirmed'):
-                    raise EngineError('task_cancelled')
             yield
         except SelectionRejected:
             # A rejected selection or discarded read does not change the task phase.
@@ -295,7 +279,7 @@ class Task:
             # reply, but keep the same path to its opener as before the read.
             if current_read and str(error) == 'target_lost' and self._surviving_opener(self._inspection_target):
                 raise
-            if self.router.outstanding is not None or self._private_binding:
+            if self.router.outstanding is not None:
                 self._uncertain()
             raise
         finally:
@@ -317,7 +301,7 @@ class Task:
 
     @contextmanager
     def _native_lease(self):
-        """The caller holds this task's writer, including during private input."""
+        """The caller holds this task's writer."""
         import fcntl
 
         workspace = self.identity.prepare_workspace()
@@ -440,7 +424,7 @@ class Task:
         relay = old.relay
         requested = target or old.target
         checking = self.phase == 'unconfirmed' and relay.disconnected and requested == old.target
-        if (not relay.window_key or not requested or self._private_binding or self.pending
+        if (not relay.window_key or not requested or self.pending
                 or relay.private_phase or relay.private_residue or (self.phase != 'active' and not checking)):
             return
         # A selected popup can lose its connection just like a regular tab,
@@ -527,67 +511,7 @@ class Task:
                         guidance='Check this current page and account before continuing. No site action replayed.',
                         **result)
 
-    def passkey_prompt(self, target, *, trigger='button'):
-        """Open a site's native sign-in chooser once. No learning or credential selection."""
-        with self.writer():
-            if not target or target != self.engine.target:
-                raise SelectionRejected('target_lost')
-            origin = self._origins.get(target)
-            if not origin:
-                raise EngineError('origin_changed')
-            self.guard()
-            if self.router.decisions.pending:
-                raise EngineError('dialog_outcome_pending')
-            if self.engine.proc is None:
-                self.engine.__enter__()
-            spec = dict(mode='passkey_prompt', origin=origin, trigger=trigger)
-            deadline = self.clock() + 15
-            while True:
-                sample = self.engine.ui(spec)
-                status = sample['status']
-                if status not in ('no_control', 'disabled') or self.clock() >= deadline:
-                    break
-                time.sleep(0.25)
-                self.guard()
-            if status != 'ready':
-                raise EngineError(status)
-            receipt = (target, sample['document'])
-            # Site Extensions distinguishes gaining focus from opening the picker.
-            # A second field click is never a replay of the sign-in button.
-            point = (receipt, sample['x'], sample['y'])
-            if trigger == 'focused_email':
-                if self._email_click != point:
-                    raise EngineError('email_focus_changed')
-                receipt = (*receipt, 'focused_email')
-            if receipt in self._passkey_launches:
-                return dict(success=False, executor='independent', target=target, status='already_dispatched')
-            with self._native_lease():
-                self.guard()
-                self._passkey_launches.add(receipt)
-                outcome = self.engine.ui(
-                    dict(spec, press=True, document=sample['document'], x=sample['x'], y=sample['y'])
-                )
-                if outcome['status'] != 'dispatched':
-                    self._passkey_launches.remove(receipt)
-                    raise EngineError(outcome['status'])
-                self._email_click = point if trigger == 'empty_email' else None
-            return dict(success=True, executor='independent', target=target, status='dispatched')
-
     def perform(self, action, *, url=None, target=None, intent=None, catalog=None):
-        if self._private_binding:
-            if action == 'inspect' and url is None and target in (None, self.engine.target):
-                with self.writer(read=True, private=True):
-                    return dict(
-                        success=True,
-                        executor='independent',
-                        target=self.engine.target,
-                        state=dict(interruption='private_pending'),
-                    )
-            if action == 'open' and target is None and intent is None and catalog is None:
-                from .private_session import leave_private
-
-                return leave_private(self, url)
-            raise EngineError('private_pending')
         request = Intent.parse(intent) if action == 'act' else None
         direct = bool(request and request.direct_cli)
         if action == 'act' and self.phase == 'unconfirmed' and not direct and url is None and catalog is None:
@@ -864,9 +788,6 @@ class Task:
             # A first task may end here. Use the public landing origin, never the requested URL.
             if self.phase == 'active' and not result['state'].get('interruption'):
                 self.router.observe(result['state'].get('origin'))
-            if result['state'].get('interruption') != 'private_or_verification':
-                result['state'].pop('private_fields', None)
-                result['state'].pop('private_form', None)
             return dict(success=True, executor='independent', **result)
 
     def _sync_cli(self, request, result):

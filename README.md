@@ -2,7 +2,7 @@
 
 Use your signed-in Google Chrome profile with Hermes Main. Original Chrome (`original-chrome-default`) uses Browser Use CLI by default.
 
-[Setup guide](docs/TUTORIAL.md#first-install) · [Profiles and permissions](skills/independent/references/setup.md) · [Credentials](docs/CREDENTIAL-ENTRY.md) · [Telegram Mini Apps](skills/independent/references/setup.md#3-connect-the-requested-telegram-mini-app) · [Windows](docs/WINDOWS.md)
+[Setup guide](docs/TUTORIAL.md#first-install) · [Profiles and permissions](skills/independent/references/setup.md) · [Live Browser](skills/independent/references/setup.md#3-connect-the-requested-telegram-mini-app) · [Windows](docs/WINDOWS.md)
 
 ## Install on a fresh Hermes profile (macOS, Apple silicon)
 
@@ -12,11 +12,11 @@ Download [install.command](https://raw.githubusercontent.com/dhansxd/hermes-orig
 /bin/sh "$HOME/Downloads/install.command"
 ```
 
-This installs the pinned tip of **dev/prd-1.3**, not the older default branch. It uses the official Hermes plugin manager, enables the plugin, installs the official Browser Use CLI in the active profile and selects **Original Chrome · CDP**. Review Hermes's dependency prompt; leave the settings unchanged for independent mode. The skill, catalog, automations and optional Mini Apps ship with the plugin. No global CLI install or manual YAML edit is needed.
+This installs the pinned tip of **dev/prd-1.3**, not the older default branch. It uses the official Hermes plugin manager, enables the plugin, installs the official Browser Use CLI in the active profile and selects **Original Chrome · CDP**. Review Hermes's dependency prompt; leave the settings unchanged for independent mode. The skill, catalog, automations and optional Live Browser ship with the plugin. No global CLI install or manual YAML edit is needed.
 
 In Chrome, enable **Allow remote debugging for this browser instance** at `chrome://inspect/#remote-debugging`. In macOS **Privacy & Security → Accessibility**, allow the app running Hermes. Open a new Hermes chat and ask: “Open example.org and tell me the title.” [Full setup, permissions and updates](docs/TUTORIAL.md#first-install).
 
-**What else do I need?** Ask Hermes “Check Original Chrome setup for my profile.” The [setup checklist bundled with the skill](skills/independent/references/setup.md) covers saved logins, private storage, Telegram, bot setup, HTTPS and WebRTC. `hermes original-chrome-engine status` reports the selected provider, mode and missing Mini App settings without printing private values. No Telegram setup is needed to browse.
+**What else do I need?** Ask Hermes “Check Original Chrome setup for my profile.” The [setup checklist bundled with the skill](skills/independent/references/setup.md) covers Chrome access and optional Live Browser setup. `hermes original-chrome-engine status` reports the selected provider, mode and missing Mini App settings without printing private values. No Telegram setup is needed to browse.
 
 ## Which tool controls the page?
 
@@ -31,7 +31,7 @@ One writer controls a target. Do not switch executors on failure. In independent
 
 **Independent engine.** First setup uses the bundled Browser Use wheels manifest. Browser Use is the only browser CLI. The plugin uses macOS Accessibility directly for Chrome menus, toolbar and panel controls. No Peekaboo installation is required. Use `hermes original-chrome-engine status` to check the active version. Run `hermes original-chrome-engine update` for the latest official Browser Use release or append an exact version. `rebuild` repairs the selected release; `rollback` restores a verified prior runtime. Neither operation requires editing the plugin, updating Hermes or reinstalling site packages.
 
-**Telegram setup.** [Kredensial](docs/CREDENTIAL-ENTRY.md) handles private input and display, including standalone secrets. Live Browser is a separate optional Mini App for agent-owned task pages only. [Use one bot and choose each connection independently](skills/independent/references/setup.md#3-connect-the-requested-telegram-mini-app). The installer does not provision HTTPS, configure BotFather or start a relay.
+**Telegram setup.** [Live Browser](skills/independent/references/setup.md#3-connect-the-requested-telegram-mini-app) is optional and only mirrors agent-owned task pages. The installer does not provision HTTPS, configure BotFather or start a relay.
 
 ## Native compatibility reference
 
@@ -301,7 +301,6 @@ Home DM, then name the site and action in a later message in the same topic.
 Hermes provides a temporary handle for that task and checks the site before
 filling the form. The Chrome provider does not save a copy. Save a login in
 Hermes Vault explicitly if you want to reuse it across sessions.
-See [credential entry](docs/CREDENTIAL-ENTRY.md) for sign-in options.
 
 ### Native sign-in prompts on macOS
 
