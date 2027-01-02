@@ -7,6 +7,7 @@
 ## Selisih implementasi
 
 - [x] **R01–R02 · Instalasi satu paket (bagian T08/T10, V03).** [Pemasang](../install.command) menggunakan pengelola resmi, menyiapkan hanya Browser Use CLI beserta dependensinya dan memilih Original Chrome. Menu, toolbar, isian dan gulir aplikasi memakai Accessibility macOS dari plugin. Profil kosong memakai `independent` untuk skill, tindakan dan jadwal. [Panduan](../docs/TUTORIAL.md#first-install) disertakan. Riwayat pemasang `694b431` pada profil kosong di lab H3: sumber Git lokal, Browser Use 1.0.12, Peekaboo 4.11.1, tiga alat dan skill mandiri terdaftar tanpa menulis mode. Ini bukti pemasangan, bukan uji seluruh siklus V03 atau browsing. Uji impor API publik masih menolak `agent.browser_registry` seperti pada dasar `621b131`.
+- [x] **R01 · Penyiapan profil (T08/T10, V03).** Pemasang dan skill `chrome-profiles` merujuk ke [panduan penyiapan bawaan](../skills/independent/references/setup.md). Perintah `status` membedakan mesin, pilihan provider, konektor dan konfigurasi kedua Mini App tanpa mengeluarkan nilai privat atau mengklaim koneksi berhasil.
 
 - **T12, T15, T27 · Jendela manual dan formulir.** Satu sambungan untuk daftar → pilih → periksa tab yang sama. Di H3, uji komponen pada formulir sintetis membuktikan pembacaan kontrol publik, eksekusi CLI dan satu klik. Bukan bukti login ke akun nyata.
 

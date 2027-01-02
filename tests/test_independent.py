@@ -135,12 +135,14 @@ class IndependentTests(unittest.TestCase):
     def test_registration_is_additive_only(self):
         ctx, provider = Mock(), Mock()
         ctx.get_config.return_value = 'native'
+        provider.execution_mode.return_value = 'native'
         register_independent(ctx,provider)
         ctx.register_tool.assert_not_called()
         ctx.register_system_prompt_section.assert_called_once()
         self.assertEqual(ctx.register_system_prompt_section.call_args.args[0], 'original-chrome.mode')
         ctx, provider = Mock(), Mock()
         ctx.get_config.return_value = 'independent'
+        provider.execution_mode.return_value = 'independent'
         register_independent(ctx,provider)
         self.assertEqual(ctx.register_tool.call_args.kwargs['name'],'original_chrome')
         self.assertNotIn('override',ctx.register_tool.call_args.kwargs)
@@ -179,6 +181,7 @@ class IndependentTests(unittest.TestCase):
                 ctx, provider = Mock(), Mock()
                 ctx.get_config.return_value = mode
                 provider.name='chrome'
+                provider.execution_mode.return_value = mode
                 register_independent(ctx,provider)
                 guide=ctx.register_system_prompt_section.call_args.args[1]
                 cfg['browser']['cloud_provider']='other'
@@ -189,6 +192,7 @@ class IndependentTests(unittest.TestCase):
                 provider.is_available.return_value=True
                 self.assertIn(expected,guide({}))
                 self.assertNotIn(wrong,guide({}))
+                self.assertEqual('references/setup.md' in guide({}), mode == 'independent')
 
     def test_private_surface_dispatch_uses_local_source_without_cross_channel_fallback(self):
         from independent_tool import _delivery_surface

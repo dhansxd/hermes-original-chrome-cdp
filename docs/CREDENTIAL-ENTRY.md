@@ -2,6 +2,8 @@
 
 ## Independent mode · PRD 1.3.1
 
+For first setup see the [bundled checklist and Telegram configuration](../skills/independent/references/setup.md). The Kredensial and Live Browser connections are independent and optional.
+
 Use the [mode contract](prd-1.3/CONTRACT.md) and the capabilities available in this session. A credential can be any secret, not just a site login. If the account, operation, source or destination is ambiguous, ask before acting. Do not switch providers on failure.
 
 | Request | Expected behavior |

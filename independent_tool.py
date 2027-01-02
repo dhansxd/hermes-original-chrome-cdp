@@ -52,6 +52,8 @@ NATIVE_GUIDE = (
 )
 PROMPT = (
     'Hanya gunakan original_chrome untuk aksi halaman. Jangan beralih ke mesin lain jika gagal. '
+    'Untuk setup atau kendala konfigurasi, baca skill_view(name="original-chrome-default:chrome-profiles", '
+    'file_path="references/setup.md"). Kedua Mini App opsional. '
     'Panggil original_chrome langsung bila tersedia sebagai fungsi. Bila ada di katalog, gunakan tool_call '
     'dengan calls=[{"name":"original_chrome","arguments":{"action":"open","url":"https://docs.example/"}}]. '
     'Gunakan tool_search bila nama alat belum terlihat, tool_describe bila parameternya belum diketahui. '
@@ -460,6 +462,30 @@ def runtime(ctx):
     return Distribution(root)
 
 
+def _mini_app_setup(settings, *, live):
+    """Report configuration only. Do not open listeners, read keys or expose settings."""
+    if not settings:
+        return {'state': 'not_configured'}
+    if not isinstance(settings, dict):
+        return {'state': 'invalid_settings'}
+    tls = settings.get('tls_termination', 'local')
+    if tls not in ('local', 'proxy'):
+        return {'state': 'invalid_tls_termination'}
+    required = ['bot_id', 'bot_username', 'origin', 'listen']
+    if tls == 'local':
+        required += ['certificate', 'private_key']
+    missing = [name for name in required if not settings.get(name)]
+    info = {'state': 'incomplete' if missing else 'settings_present', 'tls_termination': tls}
+    if missing:
+        info['missing'] = missing
+    if live:
+        info['ice'] = ('cloudflare_turn' if settings.get('cloudflare_turn') else
+                       'ice_servers' if settings.get('ice_servers') else 'direct')
+    else:
+        info['signed_start'] = settings.get('signed_start') is True
+    return info
+
+
 def register_independent(ctx, provider, *, mode=None):
     def setup(parser):
         parser.add_argument('operation', choices=['install', 'update', 'status', 'rebuild', 'rollback'])
@@ -484,6 +510,14 @@ def register_independent(ctx, provider, *, mode=None):
         except Exception:
             raise SystemExit('runtime_operation_failed') from None
         result = {'engine': status}
+        if args.operation == 'status':
+            result['setup'] = {
+                'provider_selected': selected(),
+                'execution_mode': mode if mode in ('independent', 'native') else 'unknown',
+                'private_telegram': _mini_app_setup(ctx.get_config('private_telegram'), live=False),
+                'live_telegram': _mini_app_setup(ctx.get_config('live_telegram'), live=True),
+                'private_connectors_configured': bool(ctx.get_config('private_connectors')),
+            }
         if status in ('installed', 'already_current', 'ready', 'rolled_back'):
             result['version'] = release.version()
         print(json.dumps(result))

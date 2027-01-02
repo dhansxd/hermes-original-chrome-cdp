@@ -23,6 +23,30 @@ class ModeGuidanceTests(unittest.TestCase):
         skill, tools = self.registration(None)
         self.assertEqual(skill.args[1], root / 'skills/independent/chrome-profiles.md')
         self.assertIn('original_chrome', tools)
+        self.assertIn('setup', skill.kwargs['description'].lower())
+        for text in (skill.args[1].read_text(), PROMPT, (root / 'after-install.md').read_text()):
+            self.assertIn('references/setup.md', text)
+        guide = (skill.args[1].parent / 'references/setup.md').read_text()
+        settings = fast_safe_load(guide.split('```yaml\n', 1)[1].split('```', 1)[0])
+        apps = settings['plugins']['entries'][manifest['name']]['settings']
+        private, live = apps['private_telegram'], apps['live_telegram']
+        self.assertEqual(private['bot_id'], live['bot_id'])
+        self.assertTrue(private['signed_start'])
+        self.assertNotEqual(private['listen_port'], live['listen_port'])
+        from independent_tool import _mini_app_setup
+        for app in (private, live):
+            self.assertEqual(_mini_app_setup(app, live=app is live)['state'], 'settings_present')
+
+    def test_setup_reports_only_missing_names_and_network_choices(self):
+        from independent_tool import _mini_app_setup
+        self.assertEqual(_mini_app_setup({}, live=False), {'state': 'not_configured'})
+        config = dict(bot_id='example-id', bot_username='example-bot', listen='127.0.0.1',
+                      origin='https://test.invalid', private_key='/private/example', signed_start=True)
+        self.assertEqual(_mini_app_setup(config, live=False), dict(
+            state='incomplete', missing=['certificate'], tls_termination='local', signed_start=True))
+        config.update(tls_termination='proxy', ice_servers=[dict(credential='private-example')])
+        self.assertEqual(_mini_app_setup(config, live=True), dict(
+            state='settings_present', tls_termination='proxy', ice='ice_servers'))
 
     def test_engine_release_argument_does_not_trigger_hermes_global_version(self):
         from independent_tool import register_independent

@@ -4,6 +4,8 @@
 
 One install on a fresh Hermes profile must include the independent engine, its dependencies, built-in macOS Accessibility controls, matching skill and Chrome setup instructions. Existing explicit native selections are compatibility settings, not the default. Keep engine updates separate.
 
+The installer and bundled skill must explain first setup from the repository. Distinguish what is installed from required user actions and optional features. Explain each Mini App's connection independently. Configuration presence is not a connectivity test.
+
 Daily Hermes stays on the original Site Extensions branch. Keep the independent build in the same persistent H3 test profile across updates, with its own gateway and Telegram bot. Do not replace the daily installation when testing or publishing a candidate.
 
 Keep one healthy connection from manual window discovery through the first action. A sign-in field is not a reason to block ordinary browsing or public controls on the page. Reject syntax errors before running a CLI script without placing the task on hold.

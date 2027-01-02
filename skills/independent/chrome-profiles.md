@@ -1,10 +1,18 @@
 ---
 name: chrome-profiles
-description: If original_chrome is offered, use it for independent site actions, profiles and private input.
+description: Original Chrome setup, Telegram Mini Apps, profiles, private input and independent browsing with original_chrome.
 platforms: [macos]
 ---
 
 This is the independent mode guide, not permission to start a task. The page executor is the upstream Browser Use CLI through the Site Extensions relay. Check that Original Chrome is the selected provider and `original_chrome` is offered directly or in this session's catalog. If not, report the missing capability. Never switch engines, profiles or devices to work around a failure.
+
+## First setup or missing configuration
+
+For installation, setup or a missing connection, load the bundled [setup checklist](references/setup.md) with
+`skill_view(name="original-chrome-default:chrome-profiles", file_path="references/setup.md")`.
+Use the active Hermes profile. State what is installed, what needs the user's attention and which options are not requested.
+Check the existing `hermes original-chrome-engine status` if available. Never dump config or environment values.
+Ordinary browsing does not depend on either Telegram Mini App. Do not rerun setup on routine tasks.
 
 ## One writer per task
 

@@ -16,6 +16,8 @@ This installs the pinned tip of **dev/prd-1.3**, not the older default branch. I
 
 In Chrome, enable **Allow remote debugging for this browser instance** at `chrome://inspect/#remote-debugging`. In macOS **Privacy & Security → Accessibility**, allow the app running Hermes. Open a new Hermes chat and ask: “Open example.org and tell me the title.” [Full setup, permissions and updates](docs/TUTORIAL.md#first-install).
 
+**What else do I need?** Ask Hermes “Check Original Chrome setup for my profile.” The [setup checklist bundled with the skill](skills/independent/references/setup.md) covers saved logins, private storage, Telegram, bot setup, HTTPS and WebRTC. `hermes original-chrome-engine status` reports the selected provider, mode and missing Mini App settings without printing private values. No Telegram setup is needed to browse.
+
 ## Which tool controls the page?
 
 | `execution_mode` | Page actions | Guide |
@@ -29,7 +31,7 @@ One writer controls a target. Do not switch executors on failure. In independent
 
 **Independent engine.** First setup uses the bundled Browser Use wheels manifest. Browser Use is the only browser CLI. The plugin uses macOS Accessibility directly for Chrome menus, toolbar and panel controls. No Peekaboo installation is required. Use `hermes original-chrome-engine status` to check the active version. Run `hermes original-chrome-engine update` for the latest official Browser Use release or append an exact version. `rebuild` repairs the selected release; `rollback` restores a verified prior runtime. Neither operation requires editing the plugin, updating Hermes or reinstalling site packages.
 
-**Telegram design.** [Kredensial](docs/CREDENTIAL-ENTRY.md) handles private input and display, including standalone secrets. Live Browser is a separate optional Mini App for agent-owned task pages only. They have independent network settings. Neither is required for ordinary browsing. These are requirements, not a release announcement.
+**Telegram setup.** [Kredensial](docs/CREDENTIAL-ENTRY.md) handles private input and display, including standalone secrets. Live Browser is a separate optional Mini App for agent-owned task pages only. [Use one bot and choose each connection independently](skills/independent/references/setup.md#3-connect-the-requested-telegram-mini-app). The installer does not provision HTTPS, configure BotFather or start a relay.
 
 [Earlier task results](docs/prd-1.3/STATUS.md) · [Test boundaries](docs/prd-1.3/TESTING.md) · [Release on hold](docs/prd-1.3/G5.md)
 

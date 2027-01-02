@@ -1409,7 +1409,7 @@ def register(ctx):
         if mode == 'independent':
             # Main may defer every browser tool. Its skill gates see only the direct names.
             ctx.register_skill('chrome-profiles', root / 'skills' / 'independent' / 'chrome-profiles.md',
-                               description='If original_chrome is offered: sites, profiles and private input.',
+                               description='Original Chrome setup, Telegram Mini Apps, profiles and browsing with original_chrome.',
                                frontmatter={'platforms': ['macos']})
         else:
             ctx.register_skill('chrome-profiles', root / 'skills' / 'chrome-profiles' / 'SKILL.md',

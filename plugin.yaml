@@ -45,7 +45,7 @@ config_schema:
   private_telegram:
     type: dict
     default: {}
-    description: Optional owner DM and private HTTPS Mini App settings. Disabled unless configured.
+    description: Optional Kredensial Mini App. Use the gateway bot and its credential HTTPS endpoint. See the chrome-profiles setup checklist.
   private_connectors:
     type: dict
     default: {}
@@ -53,7 +53,7 @@ config_schema:
   live_telegram:
     type: dict
     default: {}
-    description: Optional Telegram Live Browser HTTPS and WebRTC settings. Separate from credential forms.
+    description: Optional Live Browser. May share the gateway bot, with a separate HTTPS listener and WebRTC. See the chrome-profiles setup checklist.
   default_device:
     type: str
     default: local

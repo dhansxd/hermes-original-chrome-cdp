@@ -1,8 +1,9 @@
-### Original Chrome · setup on macOS
+### Original Chrome · first setup
 
-1. Open Google Chrome in your usual profile. At `chrome://inspect/#remote-debugging`, enable **Allow remote debugging for this browser instance**.
-2. In **System Settings → Privacy & Security → Accessibility**, allow the app that runs Hermes.
-3. The full installer selects **Original Chrome · CDP** after installing Browser Use CLI. If using Hermes’s plugin manager directly, enable the plugin and select it in **hermes tools → Browser Automation**.
-4. Start a fresh chat and ask: “Open example.org and tell me the page title.”
+**Included:** the Chrome profile skill, site controls, automation and two optional Mini Apps. The full installer sets up Browser Use CLI and selects Original Chrome. If using the plugin manager alone, enable the plugin and select **Original Chrome · CDP** in **hermes tools → Browser Automation**. First use installs the runtime if missing.
 
-The default is independent Browser Use CLI. The Chrome profile skill is bundled. A first use after a direct manager install downloads the Browser Use runtime if missing into this profile. No global install or separate mode setup is needed.
+**For browsing:** in the intended Chrome profile, enable remote debugging at `chrome://inspect/#remote-debugging`. Allow the app running Hermes in macOS **Privacy & Security → Accessibility**. Follow restart prompts. In a new chat, ask Hermes to open example.org and report the title.
+
+**Optional:** saved logins can use your existing password manager. For Telegram, connect this profile's bot and gateway first. Kredensial (private forms) and Live Browser (agent windows) can share one bot. Each needs its own reachable HTTPS endpoint, via a proxy/tunnel or private network. Live also uses WebRTC. Neither is required for browsing.
+
+**Ask Hermes:** “Check Original Chrome setup. What is already installed, and what do I still need for the features I want?” The bundled `original-chrome-default:chrome-profiles` skill includes `references/setup.md`. Check configuration with `hermes original-chrome-engine status`. Never paste secrets into chat.
