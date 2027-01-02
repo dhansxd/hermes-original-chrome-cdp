@@ -1,13 +1,11 @@
 """Public Main adapter for a single independent browser writer."""
 
-from ipaddress import ip_address
 import json
 from pathlib import Path
-from urllib.parse import urlsplit
 
 if __package__:
     from .relay import RetainedTargetLost
-    from .original_engine.harness import EngineError, local_page
+    from .original_engine.harness import EngineError
     from .original_engine.task import Identity, Task
     from .original_engine.cards import Cards
     from .original_engine.channels import Channels
@@ -20,7 +18,7 @@ if __package__:
     from .standalone import open_task
 else:
     from relay import RetainedTargetLost
-    from original_engine.harness import EngineError, local_page
+    from original_engine.harness import EngineError
     from original_engine.task import Identity, Task
     from original_engine.cards import Cards
     from original_engine.channels import Channels
@@ -92,13 +90,13 @@ PROMPT = (
     'Bila hasilnya kontrol yang muncul, isi expect dengan nama persisnya '
     'dan expect_role dengan link atau button. Jika menu tampil di depan, baca kontrolnya tanpa mengeklik ulang. '
     'Cek kondisi terkini, lewati langkah yang sudah selesai. Untuk membaca isi publik: act dengan intent.effect=read, '
-    'expect=ready, action=read_page. read_controls bukan daftar lengkap. Bila belum cukup, baca DOM atau '
-    'aksesibilitas lewat CLI; screenshot terakhir bila keduanya belum cukup. Tanpa paket pun gunakan intent.cli '
-    'dengan helper dan argumen atau intent.cli.code berisi Python Browser Use CLI (print hasil). '
-    'Jika argumen helper belum jelas, lihat cli_parameters dari capabilities sebelum memanggilnya. '
-    'CLI tidak perlu label, prediksi hasil atau nama aksi buatan. executed berarti kode berjalan, bukan bukti hasil situs. '
-    'Jika ada aksi katalog yang cocok, sebutkan namanya. Untuk CLI klasifikasikan efek sebenarnya: '
-    'draft, submit atau transfer untuk perubahan tersebut, bukan read atau interact. '
+    'expect=ready, action=read_page. read_controls bukan daftar lengkap. '
+    'Gunakan kontrol atau otomasi katalog bila cocok. Untuk perintah Browser Use CLI langsung, '
+    'pakai act dengan intent.cli saja (helper beserta args/kwargs atau code Python; print hasil). '
+    'Tidak perlu membuka situs, mendaftarkan tombol, menebak hasil atau memasang paket lebih dulu. '
+    'Untuk dialog JavaScript gunakan page_info dan CDP pada tab yang memunculkannya. '
+    'executed berarti perintah selesai, bukan bukti hasil situs. Jangan ulangi aksi yang belum pasti. '
+    'Untuk aksi terpantau, sertakan efek dan bukti situs sesuai permintaan. '
     'Kolom sandi tidak menghalangi tombol publik. Gunakan read_controls atau CLI untuk melanjutkan tanpa membaca nilai rahasia. '
     'Jangan menebak kontrol, mengulangi aksi yang belum pasti '
     'atau beralih alat saat gagal. Tangani dialog terlebih dahulu sesuai preferensi pengguna. '
@@ -256,7 +254,7 @@ SCHEMA = {
                     'compact': {'type': 'boolean', 'description': 'Optional read_controls snapshot with short refs for visible public buttons and links.'},
                     'columns': {
                         'type': 'object', 'additionalProperties': {'type': 'string'},
-                        'description': 'Optional public read projection on a JSON record or list from read_page, CLI or reviewed job counts. Map field names to string, integer, number, boolean, array, object or null. Append ? to allow null. Check complete and issues.',
+                        'description': 'Optional public read projection on a JSON record or list from read_page, CLI or JSON from an installed step. Map field names to string, integer, number, boolean, array, object or null. Append ? to allow null. Check complete and issues.',
                     },
                     'since': {'type': 'string', 'description': 'Prior snapshot from the same read_controls query. If delta=true, merge changed rows by zero-based index. Otherwise use the new list.'},
                     'ref': {'type': 'string', 'description': 'Current snapshot ref instead of label for a named public navigation in this tab, frame and area. On stale_reference inspect fresh controls; never replay an uncertain action.'},
@@ -278,7 +276,7 @@ SCHEMA = {
                     'effect': {
                         'type': 'string',
                         'enum': ['navigate', 'draft', 'submit', 'read', 'interact', 'transfer'],
-                        'description': 'For content or a reviewed package check use read; expect ready or verified. For draft, submit and transfer across jobs use account, object, original event ID and expect. Public CLI without these can only recognize same-task retries.',
+                        'description': 'For content or a reviewed package check use read; expect ready or verified. For draft, submit and transfer across jobs use account, object, original event ID and expect. Direct CLI runs the supplied command once per call; check the result before retrying.',
                     },
                 },
                 'additionalProperties': False,
@@ -383,18 +381,6 @@ def action_error(args):
     return None
 
 
-def _loopback(url):
-    address = urlsplit(url)
-    if address.scheme not in ('http', 'https') or address.username is not None:
-        return False
-    if address.hostname == 'localhost':
-        return True
-    try:
-        return ip_address(address.hostname).is_loopback
-    except ValueError:
-        return False
-
-
 def admission_error(args, provider):
     """Check before taking ownership and again before dispatch. Never cache a URL decision."""
     if error := action_error(args):
@@ -410,19 +396,9 @@ def admission_error(args, provider):
                 return admission_error(dict(action='open', url=address), provider)
     if 'url' in args:
         try:
-            # These are local browser navigations, not HTTP fetches by Hermes.
-            internal = local_page(args['url'])
-            if (internal or _loopback(args['url'])) and provider.default_device() == 'local':
-                decision = provider.check_navigation(args['url'])
-                if decision['error'] is None and decision['url'] and (
-                    decision['url'] == args['url'] if internal else _loopback(decision['url'])
-                ):
-                    return None
-                return 'host_url_refused'
-
-            from tools.url_safety import is_safe_url
-
-            if is_safe_url(args['url']):
+            # Apply the selected host's policy once, for local pages and web URLs alike.
+            decision = provider.check_navigation(args['url'])
+            if decision['error'] is None and decision['url']:
                 return None
         except Exception:
             # A pre-tool exception may let the host run the handler. Refuse
@@ -434,7 +410,10 @@ def admission_error(args, provider):
 
 def can_start_task(args):
     """Called only after envelope validation. A supplied target is not a grant."""
-    return args['action'] in ('open', 'new_tab') or (args['action'] == 'inspect' and 'target' not in args)
+    return (args['action'] in ('open', 'new_tab')
+            or (args['action'] in ('inspect', 'capabilities') and 'target' not in args)
+            or (args['action'] == 'act' and 'target' not in args
+                and isinstance(args.get('intent'), dict) and bool(args['intent'].get('cli'))))
 
 
 def _delivery_surface(ctx, read, session_id):
@@ -793,7 +772,7 @@ def register_independent(ctx, provider, *, mode=None):
                 choice, task = admitted(name, task_id, session_id)
                 if task is None:
                     if choice.attachment and args['action'] != 'inspect' and not (
-                            provider.windows.can_select_tab(choice.attachment)
+                            (provider.windows.can_select_tab(choice.attachment) or choice.attachment['manual'])
                             and args['action'] in ('open', 'new_tab', 'capabilities', 'act')):
                         raise EngineError('inspect_window_first')
                     if not can_start_task(args) and not choice.attachment:
@@ -814,7 +793,10 @@ def register_independent(ctx, provider, *, mode=None):
                                               picker=choice if record['manual'] else None)
                             with session.ledger.reattach(session, record):
                                 task.engine.target = session.kept_target
-                                if not task.engine.resumable(session.kept_target, reconnect=record):
+                                # The relay already matched the Chrome process, window and tab.
+                                # A CLI call does not need an HTML document or a running JS timer.
+                                if (not record['manual'] and not args.get('intent', {}).get('cli')
+                                        and not task.engine.resumable(session.kept_target, reconnect=record)):
                                     raise EngineError('window_not_resumable')
                                 session.manual_window = session.detach_only = record['manual']
                                 task.resume_pages(record)
@@ -837,9 +819,6 @@ def register_independent(ctx, provider, *, mode=None):
                         task.telegram_actor = get_session_env('HERMES_SESSION_ACTOR_ID', '')
                     provider.independent[name] = task
                 task.router.dialog_preferences = ctx.get_config('dialog_preferences') or {}
-                limit = ctx.get_config('site_wait_seconds')
-                if limit is not None:
-                    task.engine.dialog_wait = limit if type(limit) is int and 1 <= limit <= MAX_WAIT else 0
             # A frozen page can thaw after the host's last wait event. Only a new
             # admitted check can release that hold; do not retry a previous operation.
             if task.phase == 'waiting' and not provider.resume_waiter(task):

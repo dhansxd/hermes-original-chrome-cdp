@@ -69,7 +69,7 @@ class BrowserUse:
 
     _entry = 'from browser_use.cli import main; raise SystemExit(main())'
 
-    def __init__(self, python, relay, *, workspace=None, timeout=30, dialog_wait=600):
+    def __init__(self, python, relay, *, workspace=None, timeout=30):
         self.python = Path(python)
         if not self.python.is_absolute() or not self.python.is_file():
             raise EngineError('engine_not_installed')
@@ -78,7 +78,6 @@ class BrowserUse:
         self.surface = NativeSurface(relay)
         self.dispatch = nullcontext
         self.timeout = timeout
-        self.dialog_wait = dialog_wait
         self.lock = threading.RLock()
         self.aborted = threading.Event()
         self._state = threading.Lock()
@@ -91,7 +90,7 @@ class BrowserUse:
 
     def replacement(self, target):
         fresh = type(self)(self.python, self.relay, workspace=self.workspace,
-                           timeout=self.timeout, dialog_wait=self.dialog_wait)
+                           timeout=self.timeout)
         fresh.target = target
         fresh.surface = self.surface
         fresh.dispatch = self.dispatch
@@ -191,13 +190,10 @@ class BrowserUse:
         """Require a live browser task queue, not just a matching ID in the inventory."""
         self._check(target)
         relay = self.relay
-        if (
-            self.aborted.is_set()
-            or relay.dialog_sessions
-            or relay.private_phase
-            or self.surface.check(target)
-        ):
+        if self.aborted.is_set() or relay.private_phase:
             return False
+        if relay.dialog_sessions:
+            return True  # An attached tab can answer its dialog even with JS suspended.
         wire = relay.wire
         try:
             sid = wire.call('Target.attachToTarget', dict(targetId=target, flatten=True), timeout=2)[
@@ -209,10 +205,8 @@ class BrowserUse:
                     return wire.call('Page.getFrameTree', {}, sid, timeout=2)['frameTree']['frame']
 
                 before = frame()
-                if before.get('unreachableUrl') or not (
-                    before['url'].startswith(('https://', 'http://')) or local_page(before['url'])
-                ):
-                    return False
+                if before.get('unreachableUrl'):
+                    return True  # The error page still belongs to this tab and can be navigated.
                 # A startup frame can be ready while Chrome's tab is navigating elsewhere.
                 # Keep a real blank tab resumable when both views agree.
                 if before['url'] == 'about:blank' and not any(
@@ -239,8 +233,7 @@ class BrowserUse:
                     return wire.call(
                         'Runtime.evaluate',
                         dict(expression="""new Promise(done=>setTimeout(()=>done(
-                        document.readyState==='complete' && !document.prerendering &&
-                        self===top && (location.origin!=='null'||location.protocol==='about:') &&
+                            document.readyState!=='loading' && !document.prerendering && self===top &&
                         (document.wasDiscarded?'discarded':true)
                     ),0))""",
                              contextId=world['executionContextId'], returnByValue=True, awaitPromise=True),
@@ -264,7 +257,7 @@ class BrowserUse:
                             return False
                     else:
                         # Wake the same retained page without switching the user's active tab.
-                        if not retained_public() or self.surface.check(target):
+                        if not retained_public():
                             return False
                         self._check(target)
                         if frame() != before or not retained_public():
@@ -288,16 +281,12 @@ class BrowserUse:
         self._check(target)
         return not relay.dialog_sessions and not relay.private_phase
 
-    def _exchange(self, client, payload, budget, *, job_target=None):
-        """Continue the same IPC exchange during a task-owned JavaScript dialog.
-
-        Never restart a command, extend a form lifetime, or supply a dialog answer.
-        The underlying browser or host can still end a pending operation sooner.
-        """
+    def _exchange(self, client, payload, budget=None, *, job_target=None):
+        """Poll the same invocation. Browser Use owns the deadline of a CLI program."""
         start = time.monotonic()
-        deadline = start + budget
+        deadline = start + budget if budget is not None else float('inf')
         next_probe = start + 2
-        remaining = self.dialog_wait
+        pending_before = set(self.relay.dialog_sessions)
         if isinstance(client, FixedClient):
             # Serialize only the bounded send with Pause/Stop, not the page's reply.
             with self.dispatch():
@@ -313,10 +302,11 @@ class BrowserUse:
                 # communicate resumes its original pipe I/O. Never pass input twice.
                 payload = None
                 now = time.monotonic()
-                if self.relay.dialog_sessions and not self.aborted.is_set():
-                    extra = min(remaining, now - start)
-                    deadline += extra
-                    remaining -= extra
+                if isinstance(client, FixedClient) and self.relay.dialog_sessions - pending_before:
+                    # Yield the writer so the agent can answer via the existing daemon.
+                    # Never resend the original command.
+                    client.pending = True
+                    raise EngineError('dialog_pending')
                 if now >= deadline or self.aborted.is_set():
                     raise
                 if job_target and now >= next_probe and not self.relay.dialog_sessions:
@@ -348,6 +338,9 @@ class BrowserUse:
                 raise EngineError('engine_lost')
             self._client = self.fixed.process
         try:
+            if self.fixed.pending:
+                self.fixed.communicate(None, timeout=self.timeout)
+                self.fixed.pending = False
             response = self._exchange(self.fixed, request.encode(), self.timeout)
             reply = json.loads(response)
             if (
@@ -357,7 +350,7 @@ class BrowserUse:
                 or (not new and reply['target'] != target)
             ):
                 raise ValueError('invalid_reply')
-        except DispatchRefused:
+        except EngineError:
             raise
         except (OSError, ValueError, RecursionError, subprocess.TimeoutExpired):
             self.aborted.set()
@@ -379,27 +372,17 @@ class BrowserUse:
         with self.lock:
             if self.proc is None:
                 raise EngineError('engine_lost')
-            if self.relay.dialog_sessions:
-                # JavaScript is suspended. A read is not harmless: it can exhaust the
-                # command timeout and incorrectly poison the only writer.
+            direct = operation == 'cli' and params.get('page') is None
+            if self.relay.dialog_sessions and not direct:
                 raise EngineError('dialog_pending')
             target = target or self.target
             before = self._check(target, selecting=operation == 'inspect' and target != self.target)
             spec = params.get('spec') or {}
-            if operation != 'ui' or spec.get('mode') in ('act', 'proof', 'dialog') or spec.get('press'):
-                # Guard again at dispatch: the browser may have opened a native
-                # choice since a DOM locator was resolved. Never select around it.
-                interruption = self.surface.check(self.target)
-                if not interruption and target != self.target:
-                    # A refused selection must not bind a hold to a tab we never selected.
-                    interruption = NativeSurface(self.relay).check(target)
-                if interruption:
-                    raise EngineError(interruption)
-                if self.relay.dialog_sessions:
-                    raise EngineError('dialog_pending')
+            if not direct and (operation in ('installed', 'cli') or spec.get('mode') in ('act', 'proof', 'dialog')
+                               or spec.get('press')):
+                if self.surface.check(target) == 'native_dialog_pending':
+                    raise EngineError('native_dialog_pending')
             request = json.dumps(dict(operation=operation, target=target, **params), allow_nan=False)
-            if operation != 'cli' and len(request) > 65536:
-                raise EngineError('request_too_large')
             if operation not in ('installed', 'cli'):
                 return self._fixed_call(request, target, operation == 'new')
             # Installed programs run in a short-lived CLI on the same verified socket.
@@ -418,20 +401,13 @@ class BrowserUse:
                     stderr=subprocess.DEVNULL,
                 )
             try:
-                if operation == 'installed' and params['payload']['mode'] in ('monitor', 'automation'):
-                    output = self._exchange(client, source.encode(), 180, job_target=target)
-                else:
-                    output = self._exchange(client, source.encode(), 180 if operation == 'installed' else self.timeout)
-            except DispatchRefused:
+                job = operation == 'installed' and params['payload']['mode'] in ('monitor', 'automation')
+                output = self._exchange(client, source.encode(), job_target=target if job else None)
+            except EngineError:
                 if client.poll() is None:
                     client.kill()
                 client.communicate()
                 raise
-            except subprocess.TimeoutExpired:
-                client.kill()
-                client.communicate()
-                self.aborted.set()
-                raise EngineError('outcome_unknown') from None
             except BaseException:
                 self.aborted.set()
                 if client.poll() is None:
@@ -441,39 +417,37 @@ class BrowserUse:
             finally:
                 with self._state:
                     self._client = None
-            if self.aborted.is_set() or client.returncode or (operation != 'cli' and len(output) > 1024 * 1024):
+            if self.aborted.is_set() or client.returncode:
                 raise EngineError('outcome_unknown')
             try:
-                result = json.loads(output.rsplit(b'OC_RESULT:', 1)[1])
+                result = json.loads(next(line[10:] for line in reversed(output.splitlines())
+                                         if line.startswith(b'OC_RESULT:')))
                 if not isinstance(result, dict) or 'target' not in result:
                     raise ValueError
-            except (ValueError, IndexError):
+            except (ValueError, StopIteration):
                 raise EngineError('invalid_engine_reply') from None
             state = result['state']
             call = params.get('call', {})
-            closing = set()
-            if call.get('helper') == 'close_tab' and state.get('status') == 'dispatched':
-                args = call.get('args', [])
-                requested = args[0] if args else call.get('kwargs', {}).get('target')
-                if isinstance(requested, dict):
-                    requested = requested.get('targetId') or requested.get('target_id')
-                if state.get('output') == (requested or target) and state['output'] in before:
-                    closing.add(state['output'])
-            elif 'code' in call:
-                # A script has arbitrary stdout. Only the relay knows which closes Chrome accepted.
-                closing = before.intersection(self.relay.cli_closed)
+            # Only the relay knows which close requests Chrome accepted, including
+            # close_tab(), release_tabs() and closes made from a Python program.
+            closing = before.intersection(self.relay.cli_closed) if operation == 'cli' else set()
             live = self._check(result['target'], closing=closing)
             closed = closing - live
             if 'code' in call:
                 # A script can create more than one tab. Only claim tabs attached by the CLI.
-                state['opened'] = list((live - before).intersection(state.pop('attached', ())))
-                if closed:
-                    state['closed_targets'] = sorted(closed)
-            if closed and (call.get('helper') == 'close_tab' or result['target'] in closed):
+                state['opened'] = sorted((live - before).intersection(state.pop('attached', ())))
+            if closed:
+                state['closed_targets'] = sorted(closed)
+            if closed and state.get('status') == 'dispatched' and (
+                    call.get('helper') == 'close_tab' or result['target'] in closed):
                 state['status'] = 'tab_closed'
             elif call.get('helper') == 'close_tab' and state.get('status') == 'dispatched':
                 state['status'] = 'unconfirmed'
             self.target = result['target']
+            if self.target in closed:
+                self.target = next((t for t in sorted(live) if t not in self.relay.children), None)
+            if self.relay.kept_target in closed:
+                self.relay.kept_target = self.target
             return result
 
     @staticmethod
@@ -507,8 +481,8 @@ class BrowserUse:
         frame = page['frame'].partition(':')[2]
         return dict(self.ui(dict(mode='read', page=page, frame=frame, area=area)), route='dom')
 
-    def upstream(self, page, call, *, preflight=None):
-        return self._call('cli', page=page, call=call, preflight=preflight)['state']
+    def upstream(self, page, call, *, preflight=None, origin=''):
+        return self._call('cli', page=page, call=call, preflight=preflight, origin=origin)['state']
 
     def close(self):
         self.aborted.set()
@@ -537,9 +511,15 @@ _CLIENT = (
 if request['operation']=='cli':
     target=request['target']
     switch_tab(target)
-    if current_tab()['targetId'] != target:
+    tab=current_tab()
+    if tab['targetId'] != target:
         raise RuntimeError('wrong task')
-    # The page may have changed while this CLI process started, even without a navigation.
+    # An explicit origin is a destination assertion, not an implicit DOM contract.
+    origin=request.get('origin')
+    if origin:
+        from urllib.parse import urlsplit
+        address=urlsplit(tab['url'])
+        actual='about:' if address.scheme=='about' else address.scheme+'://'+address.netloc
     preflight=request.get('preflight')
     check=dict(status='page',page=None)
     if request['page'] is not None:
@@ -547,7 +527,9 @@ if request['operation']=='cli':
         if request['page'].get('form'):
             query=dict(query,browse=True)
         check=js(_OC_QUERY + '(' + json.dumps(query) + ')')
-    if preflight and check.get('status') != 'page':
+    if origin and origin != actual:
+        reply=dict(target=target,state=dict(status='origin_changed',not_dispatched=True))
+    elif preflight and check.get('status') != 'page':
         reply=dict(target=target,state=dict(check,not_dispatched=True))
     elif check.get('status') != 'page' or check['page'] != request['page']:
         reply=dict(target=target,state={'status':'document_changed','not_dispatched':True})
@@ -562,8 +544,13 @@ if request['operation']=='cli':
         else:
             import contextlib, io
             stream=io.StringIO()
-            with contextlib.redirect_stdout(stream):
-                exec(program, globals().copy())
+            state=dict(status='dispatched')
+            try:
+                with contextlib.redirect_stdout(stream):
+                    exec(program, globals().copy())
+            except Exception as error:
+                # A program can fail after sending earlier steps. Do not replay or leak its arguments.
+                state=dict(status='cli_runtime_error',error=type(error).__name__)
             attached=[t['targetId'] for t in list_tabs() if t['owner']=='you']
             if attached:
                 try:
@@ -571,7 +558,7 @@ if request['operation']=='cli':
                 except RuntimeError:
                     # A script may have closed the tab it switched to. Do not request a new one.
                     pass
-            reply=dict(target=target,state=dict(status='dispatched',output=stream.getvalue(),attached=attached))
+            reply=dict(target=target,state=dict(state,output=stream.getvalue(),attached=attached))
     else:
         call=request['call']
         helper=globals().get(call['helper'])
@@ -598,17 +585,21 @@ if request['operation']=='cli':
                 reply=dict(target=target,state={'status':'helper_arguments_mismatch',
                                                 'output':call['helper']+str(signature)})
             else:
-                value=helper(*args,**kwargs)
-                if call['helper']=='new_tab':
-                    target=value
-                elif call['helper']=='switch_tab':
-                    target=current_tab()['targetId']
-                if isinstance(value,(bytes,bytearray,memoryview)):
-                    import base64 as _oc_base64
-                    value=dict(encoding='base64',data=_oc_base64.b64encode(value).decode('ascii'))
-                elif hasattr(value,'__fspath__'):
-                    value=str(value)
-                reply=dict(target=target,state={'status':'dispatched','output':value})
+                try:
+                    value=helper(*args,**kwargs)
+                except Exception as error:
+                    reply=dict(target=target,state=dict(status='cli_runtime_error',error=type(error).__name__))
+                else:
+                    if call['helper']=='new_tab':
+                        target=value
+                    elif call['helper']=='switch_tab':
+                        target=current_tab()['targetId']
+                    if isinstance(value,(bytes,bytearray,memoryview)):
+                        import base64 as _oc_base64
+                        value=dict(encoding='base64',data=_oc_base64.b64encode(value).decode('ascii'))
+                    elif hasattr(value,'__fspath__'):
+                        value=str(value)
+                    reply=dict(target=target,state=dict(status='dispatched',output=value))
 elif request['operation']=='installed':
     import sys
     target=request['target']
@@ -620,6 +611,7 @@ elif request['operation']=='installed':
     reply=dict(target=target,state=installed(request['payload'],globals()))
 else:
     reply=_oc_step(request)
+print()
 print('OC_RESULT:' + json.dumps(reply))
 """
 )

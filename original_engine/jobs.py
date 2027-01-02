@@ -1,7 +1,6 @@
 """Contracts for existing site steps, code jobs and monitors on an owned Harness task."""
 
 import json
-import re
 import uuid
 from contextlib import nullcontext
 from pathlib import Path
@@ -47,9 +46,8 @@ def review(workspace, origin, path, package, job, effect, *, fields=()):
         return
     if (
         effect not in ('navigate', 'draft', 'submit', 'read', 'transfer', 'scheduled')
-        or len(fields) > 20
         or (fields and effect != 'scheduled')
-        or not all(re.fullmatch('[a-z][a-z_]{0,31}', field) for field in fields)
+        or not all(isinstance(field, str) and field for field in fields)
     ):
         raise EngineError('invalid_automation_contract')
     file.parent.mkdir(mode=0o700, exist_ok=True)
@@ -73,12 +71,16 @@ def reviewed(view, origin, path, package, version, job, *, scheduled=False, dire
     if file.parent.is_symlink() or file.is_symlink():
         raise EngineError('invalid_policy_path')
     if not file.exists():
-        if direct and not scheduled and not file.with_suffix('.scheduled.json').exists():
+        if direct and not scheduled:
             return dict(pin=pin(view, package, version), effect=direct, grant='installed')
         return None
     item = json.loads(file.read_text())
-    if item['effect'] == 'revoke' or (item['effect'] == 'scheduled') != scheduled:
+    if item['effect'] == 'revoke':
         return None
+    if scheduled and item['effect'] != 'scheduled':
+        return None
+    if not scheduled and item['effect'] == 'scheduled':
+        return dict(pin=pin(view, package, version), effect=direct, grant='installed') if direct else None
     if item['pin'] != pin(view, package, version):
         if scheduled:
             # A previous version's model fields do not apply to the new job.
@@ -134,11 +136,12 @@ def workflow(router, page, package, intent):
         if intent.effect == 'read':
             if not active() or policy() != rule:
                 return 'inactive'
-            return reply if len(reply) > 1 and reply['status'] in ('ready', 'verified') else reply['status']
+            return reply if 'output' in reply else reply['status']
         if (intent.effect, reply['status']) in (('draft', 'prepared'), ('transfer', 'attached')):
             return reply if active() and policy() == rule else 'inactive'
-        if reply['status'] in ('completed', 'verified', 'dispatched', 'ready'):
-            return 'dispatched'  # the router still requires site proof
+        if reply['status'] in ('ok', 'completed', 'verified', 'dispatched', 'ready'):
+            # The router still requires site proof, but keeps the package's result.
+            return reply if 'output' in reply else 'dispatched'
         return reply['status']
 
     return run
@@ -183,7 +186,7 @@ def scheduled(task, mode, name, binding_id, binding, *, home=None, complete=None
         policy = reviewed(view, binding['origin'], binding['route'], name, version, job, scheduled=True)
         attempt = uuid.uuid4().hex
         port = None
-        if policy and policy['effect'] == 'scheduled' and policy['fields'] and complete:
+        if mode == 'automation' and policy and policy['fields'] and complete:
 
             def allowed():
                 return (

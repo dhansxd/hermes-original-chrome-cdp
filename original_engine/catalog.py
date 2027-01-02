@@ -9,10 +9,9 @@ from contextlib import closing, contextmanager
 
 from .effects import key
 
-_LOCATOR = re.compile(
-    r'(?:[a-z]{1,18}:nth-of-type\([1-9][0-9]{0,3}\)>){0,16}[a-z]{1,18}:nth-of-type\([1-9][0-9]{0,3}\)'
-)
-_ACTION = re.compile(r'[a-z][a-z_.-]{1,47}')
+_TAG = r'[a-z][a-z0-9_-]*:nth-of-type\([1-9][0-9]*\)'
+_LOCATOR = re.compile(rf'(?:{_TAG}>)*{_TAG}')
+_ACTION = re.compile(r'[\w.-]+')
 CHROME = 'application:chrome'
 
 
@@ -23,11 +22,7 @@ def _locator(site, value):
 
 
 def safe_action(name):
-    return (
-        isinstance(name, str)
-        and bool(_ACTION.fullmatch(name))
-        and not re.search('password|secret|token|auth|otp|passkey|sandi|credential', name)
-    )
+    return isinstance(name, str) and bool(_ACTION.fullmatch(name))
 
 
 def scope(page, action, role, label, area):
@@ -230,15 +225,6 @@ class Catalog:
             row = self._current(db, site, variant)
             if row and row['state'] in ('active', 'candidate') and _locator(site, row['locator']):
                 return dict(row)
-
-    def navigation_choices(self, site):
-        # Only current choices, never a disabled control's older copy.
-        with self.db() as db:
-            return db.execute(
-                'SELECT c.action,c.variant FROM controls c JOIN control_choice x '
-                'ON c.site=x.site AND c.variant=x.variant AND c.id=x.control_id '
-                "WHERE c.site=? AND c.state IN ('candidate','active')", (site,)
-            ).fetchall()
 
     @staticmethod
     def _position(db, site, variant, locator):

@@ -152,7 +152,7 @@ DOM = with_surfaces(r"""(spec => {
       return status('missing_dialog');
     }
     if(same.length>1 || proof.length)return status('ambiguous_dialog');
-    if(!modal || same[0]!==modal || layers.parts(modal,'input,textarea,select,form,iframe,[contenteditable]').length)
+    if(!modal || same[0]!==modal)
        return status('dialog_conflict');
     const notice=layers.notices.get(modal);
     if(!!notice!==!!spec.notice || (notice && !readable(notice,layers)))return status('dialog_conflict');
@@ -164,7 +164,7 @@ DOM = with_surfaces(r"""(spec => {
     const options=matching(layers.parts(modal,'button'),spec.label);
     if(!options||options.length!==1)return status('ambiguous_control');
     const n=options[0];
-    if(n.form || n.disabled || layers.inside(n,'form,:disabled,[aria-disabled=true],[contenteditable]') ||
+    if(n.disabled || layers.inside(n,':disabled,[aria-disabled=true],[contenteditable]') ||
        !exposed(n,layers))return status('obstructed');
     if(!spec.press)return {status:'ready',document:page.document};
     n.click();
@@ -285,16 +285,6 @@ DOM = with_surfaces(r"""(spec => {
     if(n.hasAttribute('aria-label')||!n.querySelector('[aria-hidden=true]'))
       return name(n);
     return caption(n)||name(n);
-  }
-  // A single CLI click can name a known public control without saving its coordinates.
-  if(spec.mode==='point_control'){
-    const n=document.elementFromPoint(...spec.point)?.closest(links+','+buttons);
-    if(!n || !root.contains(n) || !publicControl(n) || n.form || n.hasAttribute('download'))
-      return status('no_control');
-    const label=controlName(n);
-    if(!label)return status('no_control');
-    const actions=spec.controls.filter(c=>c.selectors.some(s=>n.matches(s))).map(c=>c.action);
-    return {status:'matched',label,role:n.matches(links)?'link':'button',actions};
   }
   function results(){
     if(!spec.expect)return [];
@@ -421,13 +411,10 @@ DOM = with_surfaces(r"""(spec => {
     return status(spec.locator?'stale':'semantic_conflict');
   if (layers.inside(n,'[hidden],[aria-hidden=true],[inert],:disabled,[aria-disabled=true],[contenteditable=true]'))
     return status('disabled');
-  const navigation=page.form && spec.effect==='navigate' && n.matches('button[type=button],a[href]');
-  const form=!navigation && (n.form || layers.inside(n,'form'));
-  if (form && !spec.area && !spec.object) return status('form_scope_required');
-  if (form && spec.effect==='navigate' && n.type==='submit') return status('effect_conflict');
+  const form=n.form && n.type==='submit';
+  if (form && spec.effect==='navigate') return status('effect_conflict');
   if(spec.destination && n.href!==spec.destination)return status('link_scope_changed');
   if(n.matches('a[href]')){
-    if(n.hasAttribute('download'))return status('link_scope_changed');
     if(n.origin!==page.origin){
       if(title || form || spec.effect!=='navigate' || spec.role!=='link' || spec.account || spec.object ||
          control.selectors || !['http:','https:'].includes(n.protocol) || n.username || n.password)

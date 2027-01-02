@@ -268,15 +268,6 @@ class NativeSurface:
                 self.status = self._observe(target, dict(identity))
             except Exception:
                 self.status = 'native_surface_unverified'
-            if self.status == 'native_surface_unverified' and getattr(relay, 'main_window', None) is not None:
-                try:
-                    info = relay.wire.call('Browser.getWindowForTarget', {'targetId': target}, timeout=1)
-                    if info['windowId'] == relay.main_window and info['bounds']['windowState'] == 'minimized':
-                        from .windows import visibility
-                        visibility(relay, target, 'normal')
-                        self.status = self._observe(target, dict(identity))
-                except Exception:
-                    self.status = 'native_surface_unverified'
             return self.status
         finally:
             self.lock.release()

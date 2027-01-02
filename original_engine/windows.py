@@ -465,7 +465,7 @@ class Windows:
                         if row.get('borrowed') and _active(row):
                             owned.update(row['borrowed'])
                         if (manual and known and row['writer'] and current.window_key == (name, row['writer'])
-                                and not row['manual'] and row['operation'] == 'public'):
+                                and row['operation'] == 'public'):
                             current_window = row['window']
                             with current.lock:
                                 owned.update(current.owned_pages)
@@ -528,7 +528,7 @@ class Windows:
         with self.transaction() as rows:
             row = rows.get(name)
             if (not row or row['writer'] != writer or row['chrome'] != process(relay.identity)
-                    or row['manual'] or row['operation'] != 'public' or row['window'] != relay.main_window
+                    or row['operation'] != 'public' or row['window'] != relay.main_window
                     or row['context'] != relay.context or row['profile_id'] != list(relay.profile_identity)
                     or (row['deadline'] is not None and row['deadline'] <= time.time())):
                 raise RuntimeError('Chrome window ownership changed.')

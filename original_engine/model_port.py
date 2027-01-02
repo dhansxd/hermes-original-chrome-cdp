@@ -36,15 +36,8 @@ class ModelPort:
             data = item.get('data')
             instructions = item.get('instructions')
             if (
-                not isinstance(data, dict)
-                or not data
-                or not data.keys() <= self.fields
-                or not isinstance(instructions, str)
-                or not instructions.strip()
-                or len(instructions) > 8192
-                or not all(isinstance(v, (str, int, float, bool))
-                           or (isinstance(v, list) and all(isinstance(text, str) for text in v))
-                           for v in data.values())
+                not isinstance(instructions, str) or not instructions.strip()
+                or not isinstance(data, dict) or not data.keys() <= self.fields
             ):
                 return {'status': 'invalid_step'}
             try:
@@ -56,7 +49,7 @@ class ModelPort:
                 )
             except Exception:
                 return {'status': 'model_unavailable'}
-            if not self.valid() or not isinstance(answer, str) or not answer.strip() or len(answer) > 16384:
+            if not self.valid() or not isinstance(answer, str) or not answer.strip():
                 return {'status': 'model_unavailable'}
             return {'status': 'completed', 'text': answer, 'next': self.nonce}
 
@@ -74,7 +67,7 @@ class ModelPort:
                         conn, _ = listener.accept()
                         with conn, conn.makefile('rb') as reader:
                             conn.settimeout(2)
-                            result = self.process(json.loads(reader.readline(65536)))
+                            result = self.process(json.loads(reader.readline()))
                             conn.sendall(json.dumps(result).encode() + b'\n')
                     except (TimeoutError, ValueError, OSError, RuntimeError):
                         continue
@@ -99,11 +92,9 @@ def complete(port, instructions, data):
         conn.connect(port['address'])
         wire = dict(owner=port['owner'], nonce=port.pop('nonce', None), instructions=instructions, data=data)
         request = json.dumps(wire, allow_nan=False).encode()
-        if len(request) >= 65535:
-            raise RuntimeError('model_input_too_large')
         conn.sendall(request + b'\n')
         with conn.makefile('rb') as reader:
-            response = json.loads(reader.readline(131072))
+            response = json.loads(reader.readline())
     if response.get('status') != 'completed':
         raise RuntimeError('model_unavailable')
     port['nonce'] = response['next']

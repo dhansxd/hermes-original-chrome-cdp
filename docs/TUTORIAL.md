@@ -21,7 +21,13 @@ In independent mode use the [independent skill](../skills/independent/chrome-pro
 
 Learn and repair from verified use without overwriting installed packages. Ask before disabling or removing. For private input or storage, see the [credential guide](CREDENTIAL-ENTRY.md). The separate Live Browser Mini App is optional and is not a credential form.
 
-The catalog and direct CLI use the same engine. Give the matching catalog action when known. Label CLI drafts, submissions and transfers by their actual effect; arbitrary Python is not interpreted as a workflow or a guarantee of exactly-once delivery.
+The catalog and direct CLI use the same engine. To call an installed Browser Use helper directly, supply its usual arguments:
+
+```json
+{"action":"act","intent":{"cli":{"helper":"page_info"}}}
+```
+
+For a Python program use `intent.cli.code` and print the result. No page, catalog, expected heading or action name is required first. Use `capabilities` to see the installed helper signatures. A direct call runs once per request on the task's Chrome connection. A syntax or argument error does not lock the task. If a program fails during execution, check the page before retrying: earlier steps may already have run.
 
 A Live Browser viewer is matched to the Telegram actor supplied by Hermes for the task. Tasks from other platforms can be shown to a sole Telegram operator identified by Hermes (`TELEGRAM_ALLOWED_USERS`); the plugin does not link accounts. A visible frame that cannot be checked for private input suspends the preview, not the task.
 

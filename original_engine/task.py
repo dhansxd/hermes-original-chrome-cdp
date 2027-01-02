@@ -76,7 +76,6 @@ class Task:
         self.observation_end = None
         self.observation_signal = None
         self._expired_public_wait = None
-        self._awaiting_read = None
         self._private_binding = None
         self.engine.dispatch = self._dispatch
 
@@ -90,10 +89,9 @@ class Task:
                 raise DispatchRefused('task_' + phase)
             yield
 
-    def _uncertain(self, *, awaiting_read=None):
+    def _uncertain(self):
         with self._state:
             self._expired_public_wait = None
-            self._awaiting_read = awaiting_read
             if self._phase == 'paused':
                 if self._prior == 'active':
                     self._prior = 'unconfirmed'
@@ -147,9 +145,8 @@ class Task:
             raise EngineError('dialog_pending')
         if self.popup(selected_child=selected_child):
             raise EngineError('child_pending')
-        interruption = self.engine.surface.check(self.engine.target)
-        if interruption:
-            raise EngineError(interruption)
+        if self.engine.surface.check(self.engine.target) == 'native_dialog_pending':
+            raise EngineError('native_dialog_pending')
 
     def hold(self, reason, *, target=None, ttl=None):
         with self._state:
@@ -274,6 +271,13 @@ class Task:
                 self._inspection_target = self.engine.target
             self._view_epoch += 1
         try:
+            # A dead CLI worker is not a failed Chrome session. Start its replacement
+            # lazily on the next request, without resending the previous operation.
+            old = self.engine
+            if (old.proc is not None and (old.aborted.is_set() or old.proc.poll() is not None)
+                    and not old.relay.closed and not old.relay.disconnected and self.phase != 'stopped'):
+                old.close()
+                self.engine = self.router.engine = old.replacement(old.target)
             # No new sample can begin with the writer held. Drain any old one
             # before a private page can receive input, without blocking Stop.
             if private:
@@ -291,13 +295,7 @@ class Task:
             # reply, but keep the same path to its opener as before the read.
             if current_read and str(error) == 'target_lost' and self._surviving_opener(self._inspection_target):
                 raise
-            if str(error) in (
-                'invalid_engine_reply',
-                'outcome_unknown',
-                'relay_lost',
-                'target_lost',
-                'engine_lost',
-            ):
+            if self.router.outstanding is not None or self._private_binding:
                 self._uncertain()
             raise
         finally:
@@ -332,10 +330,7 @@ class Task:
         except OSError:
             raise EngineError('focus_unavailable') from None
         with os.fdopen(fd, 'r+') as stream:
-            try:
-                fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            except BlockingIOError:
-                raise EngineError('focus_busy') from None
+            fcntl.flock(stream, fcntl.LOCK_EX)
             yield
 
     def _check_target(self, target):
@@ -427,6 +422,9 @@ class Task:
 
         relay = self.engine.relay
         self._tabs.update(relay.owned_pages.difference(record.get('children', {})))
+        for page in relay._inventory():
+            if page['targetId'] in self._tabs:
+                self._origins[page['targetId']] = display_origin(page.get('url'))
         if record['manual'] or record.get('operation') != 'public' or not record.get('navigation'):
             return
         for page in relay._inventory():
@@ -590,13 +588,9 @@ class Task:
 
                 return leave_private(self, url)
             raise EngineError('private_pending')
-        if (
-            action == 'act'
-            and self.phase == 'unconfirmed'
-            and url is None
-            and catalog is None
-        ):
-            request = Intent.parse(intent)
+        request = Intent.parse(intent) if action == 'act' else None
+        direct = bool(request and request.direct_cli)
+        if action == 'act' and self.phase == 'unconfirmed' and not direct and url is None and catalog is None:
             if self.router.outstanding is not None:
                 return self._reconcile(request, target)
             # A missing navigation receipt does not hide the current public page.
@@ -625,28 +619,31 @@ class Task:
                 if result['status'] == 'verified':
                     with self._state:
                         if (self._phase == 'unconfirmed' and self.engine.target
-                                and self.engine.target in (self._awaiting_read, self._expired_public_wait)):
+                                and self.engine.target == self._expired_public_wait):
                             self._remember_landing(request)
                             self._phase = 'active'
-                            self._awaiting_read = self._expired_public_wait = None
+                            self._expired_public_wait = None
                 return dict(success=result['status'] == 'verified', executor='independent',
                             previous='unconfirmed', **result)
         if action in ('act', 'capabilities', 'catalog'):
             # Listing capabilities reads the current tab without navigating. Pause can
             # bind it like inspect, but only inspect acknowledges a prior handback.
             listing = action == 'capabilities'
-            with self.writer(read=listing, inspect_target=None if listing else ...):
+            with self.writer(read=listing or (direct and not self._handback), inspect_target=None if listing else ...):
+                if (direct or listing) and self.engine.proc is None:
+                    self.engine.__enter__()
+                    if self.engine.target and self.engine.target not in self.engine.relay.children:
+                        self._tabs.add(self.engine.target)
                 if self.engine.target is None or url is not None or (target is not None and action == 'catalog'):
                     raise EngineError('open_site_first')
                 self._check_target(target)
-                # Nothing has been sent. Leave the opener available for explicit inspection.
-                if not self.engine.relay.dialog_sessions and self._surviving_opener(self.engine.target):
-                    raise SelectionRejected('target_lost')
-                self.guard(selected_child=action in ('act', 'capabilities'))
+                if not direct and not listing:
+                    if not self.engine.relay.dialog_sessions and self._surviving_opener(self.engine.target):
+                        raise SelectionRejected('target_lost')
+                    self.guard(selected_child=action in ('act', 'capabilities'))
                 if self.engine.proc is None:
                     self.engine.__enter__()
                 if action == 'act':
-                    request = Intent.parse(intent)
                     peer = request.profile_target
 
                     def active():
@@ -669,63 +666,37 @@ class Task:
                                 and not self.router.decisions.pending and not self.router.outstanding
                                 and self._surviving_opener(before)):
                             raise SelectionRejected('target_lost') from error
-                        # Lost CLI reply: inspect the original tab before continuing.
-                        # A tracked write still needs its own receipt via _reconcile.
-                        if (str(error) != 'outcome_unknown' or not request.cli
-                                or not self.engine.relay.disconnected or self.router.outstanding):
-                            raise
-                        self._uncertain(awaiting_read=before)
-                        return dict(success=False, executor='independent', error=str(error), target=before)
+                        raise
                     if request.cli and result.get('route') == 'browser_use':
-                        self._tabs.update(result.get('opened', ()))
-                        closed = result.get('closed_targets', ())
-                        if result['status'] == 'tab_closed' and not closed:
-                            closed = [result['output']]
-                        for tab in closed:
-                            self._navigation.pop(tab, None)
-                            self._link_proofs.pop(tab, None)
-                            self._origins.pop(tab, None)
+                        self._sync_cli(request, result)
                         if result['status'] == 'tab_closed':
-                            if self.engine.target not in closed:
-                                result['target'] = self.engine.target
+                            result['target'] = self.engine.target
                             return dict(success=True, executor='independent', **result)
-                        if (request.cli.get('helper') == 'new_tab' and self.engine.target != before
-                                and self.engine.target in self.engine.relay.owned_pages):
-                            from .preview import display_origin
-
-                            opened = self.engine.target
-                            self._tabs.add(opened)
-                            args = request.cli.get('args', [])
-                            address = args[0] if args else request.cli.get('kwargs', {}).get('url')
-                            # Only recover an explicit navigation, never a blank tab or script.
-                            if address and address != 'about:blank':
-                                try:
-                                    self.engine.validate_navigation(address)
-                                except (EngineError, ValueError):
-                                    pass
-                                else:
-                                    self._navigation[opened] = address
-                                    self._origins[opened] = display_origin(address)
                         if result['status'] == 'dispatched':
                             # A completed CLI invocation is not a website receipt.
                             status = 'unconfirmed' if request.expect else 'executed'
                             result.update(target=self.engine.target, status=status, dispatched=True)
-                    interruption = self.engine.surface.check(self.engine.target)
+                    interruption = ('dialog_pending' if self.engine.relay.dialog_sessions else
+                                    None if direct else self.engine.surface.check(self.engine.target))
                     if interruption:
                         result['interruption'] = interruption
-                    if (request.effect == 'navigate' and self.phase == 'active'
-                            and self.popup(selected_child=True)):
-                        # Only the relay can establish ownership. Never return a
-                        # popup URL (it may contain a one-time sign-in grant).
+                    # An owned popup is useful context, not a veto on the CLI command.
+                    # Only expose the child ID, never the popup URL.
+                    children = []
+                    if direct:
+                        children = [child for child, opener in self.engine.relay.children.copy().items()
+                                    if opener == self.engine.target and child in self.engine.relay.owned_pages]
+                    elif (request.effect == 'navigate' and self.phase == 'active'
+                          and self.engine.target in self.engine.relay.owned_pages and self.popup(selected_child=True)):
                         children = [p['targetId'] for p in self.engine.relay._inventory()
                                     if p['type'] == 'page' and p['targetId'] not in self._tabs
                                     and self._opener(p) == self.engine.target]
                         result['status'] = 'child_pending'
-                        if len(children) == 1:
-                            result['child_target'] = children[0]
-                        elif children:
-                            result['child_targets'] = children
-                    if result.get('status') in ('verified', 'executed') and not self._active(selected_child=True):
+                    if len(children) == 1:
+                        result['child_target'] = children[0]
+                    elif children:
+                        result['child_targets'] = children
+                    if not direct and result.get('status') in ('verified', 'executed') and not self._active(selected_child=True):
                         result['status'] = 'unconfirmed'
                         if request.effect == 'read':
                             result.pop('content', None)
@@ -738,9 +709,8 @@ class Task:
                     result = self.router.manage(**catalog)
                 else:
                     raise EngineError('invalid_catalog_operation')
-                if result.get('status') == 'unconfirmed' or (
-                        result.get('status') == 'held' and self.router.outstanding is not None):
-                    self._uncertain(awaiting_read=self.engine.target if result.get('dispatched') else None)
+                if result.get('status') in ('unconfirmed', 'held') and self.router.outstanding is not None:
+                    self._uncertain()
                 return dict(
                     success=result['status'] in ('executed', 'verified', 'updated', 'exported', 'available'),
                     executor='independent',
@@ -774,15 +744,14 @@ class Task:
                 self.engine.__enter__()
             decisions = 0
             if action != 'inspect' and (previous or self._tabs or self.engine.relay.kept_target):
-                self.guard()
-                if not self.router.decisions.reconcile(self.engine, self._active):
-                    raise EngineError('dialog_outcome_pending')
-                state = self.engine.ui({'mode': 'page'})
-                if state['status'] == 'dialog_pending':
-                    decisions = self.router.decisions.prioritize(
-                        self.engine, self._active, self.router.dialog_preferences, state
-                    )
-                    self.guard()
+                if self.router.decisions.pending:
+                    self.router.decisions.reconcile(self.engine, self._active)
+                if self.router.dialog_preferences and self._active():
+                    state = self.engine.ui({'mode': 'page'})
+                    if state['status'] == 'dialog_pending':
+                        decisions = self.router.decisions.prioritize(
+                            self.engine, self._active, self.router.dialog_preferences, state
+                        )
                     if self.phase != 'active':
                         raise EngineError('task_cancelled')
             if action == 'inspect':
@@ -845,7 +814,11 @@ class Task:
                     )
                 self._tabs.add(self.engine.target)
                 result = self.engine.navigate(url, new=create)
-                self.opened(result['target'], url)
+                if not (result['state'].get('download') or result['state'].get('navigation_error')):
+                    self.opened(result['target'], url)
+                else:
+                    self._tabs.add(result['target'])
+                    return dict(success=not result['state'].get('navigation_error'), executor='independent', **result)
                 interruption = self.engine.surface.check(result['target'])
                 if interruption:
                     result['state']['interruption'] = interruption
@@ -874,12 +847,11 @@ class Task:
                     # or a public wait. It is not proof of the previous outcome.
                     tab, state = result['target'], result['state']
                     if (self._phase == 'unconfirmed' and tab and tab == self.engine.target
-                            and ((tab == self._awaiting_read and state.get('ready') == 'complete')
-                                 or (tab == self._expired_public_wait and state.get('origin')))
+                            and tab == self._expired_public_wait and state.get('origin')
                             and not state.get('interruption')
                             and not self.router.outstanding and not self.pending):
                         self._phase = 'active'
-                        self._awaiting_read = self._expired_public_wait = None
+                        self._expired_public_wait = None
                         result = dict(result, previous='unconfirmed')
                     if (
                         self._handback
@@ -896,6 +868,42 @@ class Task:
                 result['state'].pop('private_fields', None)
                 result['state'].pop('private_form', None)
             return dict(success=True, executor='independent', **result)
+
+    def _sync_cli(self, request, result):
+        """Track actual tab changes without translating or repeating the CLI instruction."""
+        from .preview import display_origin
+
+        relay = self.engine.relay
+        closed = result.get('closed_targets', ())
+        for tab in closed:
+            self._tabs.discard(tab)
+            self._navigation.pop(tab, None)
+            self._link_proofs.pop(tab, None)
+            self._origins.pop(tab, None)
+        self._tabs.update(tab for tab in result.get('opened', ()) if tab not in relay.children)
+        current = self.engine.target
+        if current and current in relay.owned_pages and current not in relay.children:
+            self._tabs.add(current)
+        if result.get('status') not in ('dispatched', 'verified'):
+            return
+        helper = request.cli.get('helper')
+        if helper in ('goto_url', 'new_tab') and current in self._tabs:
+            args = request.cli.get('args') or ()
+            address = args[0] if args else request.cli.get('kwargs', {}).get('url')
+            nav = result.get('output')
+            if isinstance(nav, dict) and (nav.get('errorText') or nav.get('isDownload')):
+                return
+            if address and address != 'about:blank':
+                self.opened(current, address)
+        if 'code' in request.cli or helper in ('new_tab', 'goto_url', 'switch_tab'):
+            try:
+                pages = relay._inventory()
+            except (RuntimeError, OSError):
+                return  # Bookkeeping cannot invalidate a completed CLI command.
+            for page in pages:
+                tab = page['targetId']
+                if tab in self._tabs:
+                    self._origins[tab] = display_origin(page.get('url') or '')
 
     def stop(self):
         with self._state:

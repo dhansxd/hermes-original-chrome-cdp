@@ -25,7 +25,7 @@ In Chrome, enable **Allow remote debugging for this browser instance** at `chrom
 | `independent` (default) | `original_chrome` → upstream Browser Use CLI → Site Extensions relay → original Chrome | [Independent skill](skills/independent/chrome-profiles.md) |
 | `native` (explicit compatibility setting) | Hermes `browser_exec`, with the installed host's capabilities | [Native skill](skills/chrome-profiles/SKILL.md) |
 
-One writer controls a target. Do not switch executors on failure. In independent mode, a site without a package still has CLI/DOM access. Dyra can learn and repair controls and automations from verified use, without overwriting package sources. Disabling or deleting them requires prior approval.
+One writer controls a target. Do not switch executors on failure. In independent mode, `original_chrome` can start with `act` + `intent.cli` (a helper or a Python program). Direct commands go to Browser Use CLI as supplied, even if the site has a catalog. Named controls and automations are shortcuts on the same engine. Dyra can learn and repair controls and automations from verified use, without overwriting package sources. Disabling or deleting them requires prior approval.
 
 **Provider selection.** Original Chrome blocks other browser executors while selected in independent mode. When you select another provider, Hermes handles its browser routing and Original Chrome will not run.
 

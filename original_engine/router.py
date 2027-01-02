@@ -38,7 +38,7 @@ def _project(reply, columns):
         result.pop('output', None)
         result.pop('content', None)
         return result
-    if result.get('route') == 'automation':
+    if result.get('route') == 'automation' and 'output' not in result:
         source = {k: result.pop(k) for k in ('new', 'own', 'duplicates', 'pages', 'count') if k in result}
     else:
         source = result.pop('output', result.pop('content', None))
@@ -92,6 +92,13 @@ class Intent:
     since: str = ''
     ref: str = ''
     columns: dict | None = None
+
+    @property
+    def direct_cli(self):
+        # Only explicitly named controls or requested site proofs use the site router.
+        return bool(self.cli and not (self.action or self.package or self.event or self.account
+                    or self.object or self.frame or self.parameters or self.expect_role)
+                    and (not self.expect or self.effect == 'read'))
 
     @classmethod
     def parse(cls, values):
@@ -196,7 +203,7 @@ class Intent:
             raise EngineError('invalid_intent')
         if (
             not all(
-                isinstance(v, str) and len(v) <= 512 and (not v or v.isprintable())
+                isinstance(v, str)
                 for k, v in vars(item).items() if k not in ('parameters', 'cli', 'steps', 'compact', 'columns')
             )
             or type(item.compact) is not bool
@@ -255,7 +262,6 @@ class Router:
         self._sequence = {}
         self._progress = {}
         self._visited = set()
-        self._unconfirmed_press = {}
         self._snapshots = {}
         self._salt = secrets.token_hex(16)
         self.outstanding = None
@@ -266,7 +272,6 @@ class Router:
         for entry in list(self._progress):
             if entry[0] == target:
                 del self._progress[entry]
-        self._unconfirmed_press.pop(target, None)
         # Explicit URL navigation is not a replayable control in a recipe.
         for _, tabs in self._sequence.values():
             tabs.pop(target, None)
@@ -310,7 +315,7 @@ class Router:
             return None
 
     def capabilities(self):
-        state = self.engine.ui(dict(mode='page', cli_helpers=True))
+        state = self.engine.ui(dict(mode='page', cli_helpers=True, browse=True))
         if state.get('status') != 'page' and state.get('cli_helpers'):
             return dict(status='available', interruption=state['status'], packages=[],
                         cli_helpers=state['cli_helpers'], cli_parameters=state['cli_parameters'])
@@ -368,7 +373,9 @@ class Router:
 
     def manage(self, operation, origin, identifier=None, suggestions=None, *, recipes=None, path=None, package=None,
                version=None, origins=None, job=None, url=None, inputs=None, profiles=None, accounts=None, account=None):
-        page = None if origin == CHROME else self.page()
+        needs_page = operation in ('install_site', 'restore_site', 'bind_monitor',
+                                   'list_automation_profiles', 'set_automation_profiles')
+        page = self.page(browse=True) if needs_page else None
         if page and page['origin'] != origin:
             raise EngineError('origin_changed')
         if operation in ('bind_monitor', 'list_automation_profiles', 'set_automation_profiles'):
@@ -394,8 +401,6 @@ class Router:
                                                  profiles=profiles, accounts=accounts, inputs=inputs)
                 return dict(status='updated', **result)
         if operation in ('list_sites', 'install_site', 'restore_site', 'disable_site', 'remove_site'):
-            if not page:
-                raise EngineError('invalid_catalog_operation')
 
             def js(expression):
                 return self.engine.upstream(page, dict(helper='js', args=[expression])).get('output')
@@ -446,7 +451,7 @@ class Router:
             raise EngineError('package_inactive_or_changed') from None
 
     def dialog(self, intent, active):
-        # A policy comes only from plugin settings. No inferred permission from page content.
+        # A configured preference is automatic. An explicit choice need not be preconfigured.
         prefs = self.dialog_preferences
         site = prefs.get(intent.origin) if isinstance(prefs, dict) else None
         rule = site.get(intent.area) if isinstance(site, dict) else None
@@ -457,7 +462,7 @@ class Router:
         if intent.frame:
             expected['frame'] = intent.frame
         if (
-            rule != expected
+            (rule is not None and rule != expected)
             or not intent.area
             or intent.role != 'button'
             or intent.effect != 'navigate'
@@ -533,6 +538,13 @@ class Router:
 
     def run(self, intent, *, active=lambda: True):
         self.last_landing = None
+        if intent.direct_cli:
+            target = self.engine.target
+            result = self.engine.upstream(None, intent.cli, origin=intent.origin)
+            if intent.effect == 'read' and result['status'] == 'dispatched' and self.engine.target == target:
+                result.update(status='verified', target=target)
+            result['route'] = 'browser_use'
+            return _project(result, intent.columns) if intent.columns else result
         if not active():
             return {'status': 'inactive'}
         if intent.steps or intent.recipe:
@@ -545,22 +557,6 @@ class Router:
             from .chrome_ui import operate
 
             return operate(self.identity, self.engine, intent, active, self.catalog, self._record_step)
-        if intent.cli and not intent.origin and not intent.action:
-            # The CLI can inspect task tabs even when there is no readable document.
-            helper = intent.cli.get('helper')
-            tab_info = helper in ('current_tab', 'list_tabs')
-            read = (tab_info and intent.effect == 'read'
-                    and not (intent.account or intent.object or intent.parameters or intent.event))
-            tab_action = helper in ('new_tab', 'switch_tab', 'close_tab', 'activate_tab')
-            if read or (not intent.expect and (tab_info or tab_action)):
-                target = self.engine.target
-                result = self.engine.upstream(None, intent.cli)
-                if read and result['status'] == 'dispatched':
-                    if not active() or self.engine.target != target:
-                        return dict(route='browser_use', status='inactive')
-                    reply = dict(result, route='browser_use', status='verified', target=target)
-                    return _project(reply, intent.columns) if intent.columns else reply
-                return dict(route='browser_use', **result)
         count = 0
         # A menu can be a dialog. Inspect its own controls or follow a public
         # link in it, without opening the underlying page to other operations.
@@ -568,12 +564,12 @@ class Router:
                      and not (intent.cli or intent.frame or intent.profile_target)
                      and intent.origin not in self.dialog_preferences)
         front = not (intent.frame or intent.cli or intent.account or intent.object) and (
-            (intent.effect == 'read' and intent.action == 'read_controls') or
-            (intent.effect == 'navigate' and intent.role == 'link' and intent.origin not in self.dialog_preferences)
+            (intent.effect == 'read' and intent.action in ('read_controls', 'read_page')) or
+            (intent.effect == 'navigate' and intent.origin not in self.dialog_preferences)
         )
         # Browsing a form isn't a claim that a verified workflow has finished.
         browse = bool(intent.cli or intent.action in ('read_controls', 'read_page')
-                      or (intent.effect == 'navigate' and not intent.expect))
+                      or intent.effect == 'navigate')
         try:
             page = self.page(intent.frame, front=front or inspector, browse=browse)
         except EngineError as exc:
@@ -715,50 +711,12 @@ class Router:
         del self._progress[run]
         return dict(status='verified', completed=done, route='recipe')
 
-    def _catalog_click(self, intent, page, packages):
-        # Only a plain left click has the same meaning as a navigation button.
-        # Do not infer intent from scripts, other gestures or private form fields.
-        def single_click(x, y, button='left', clicks=1):
-            if button == 'left' and clicks == 1 and all(type(v) in (int, float) for v in (x, y)):
-                return [x, y]
-
-        try:
-            point = single_click(*intent.cli.get('args', []), **intent.cli.get('kwargs', {}))
-        except TypeError:
-            return intent  # Let the installed CLI handle a different signature.
-        if not point:
-            return intent
-        controls = [dict(action=name, selectors=c['selectors']) for p in packages
-                    for name, c in p.get('controls', {}).items() if not ('account' in c or 'target' in c)]
-        choices = self.catalog.navigation_choices(page['origin'])
-        if not controls and not choices:
-            return intent
-        hit = self.engine.ui(dict(mode='point_control', page=page, point=point, area=intent.area, controls=controls))
-        if hit['status'] == 'no_control':
-            return intent
-        if hit['status'] != 'matched':
-            raise EngineError(hit['status'])
-        names = set(hit['actions']) or {
-            name for name, variant in choices
-            if scope(page, name, hit['role'], hit['label'], intent.area) == variant
-        }
-        if not names:
-            return intent
-        if len(names) != 1 or (intent.label and intent.label != hit['label']):
-            raise EngineError('ambiguous_control')
-        return replace(intent, action=names.pop(), role=hit['role'], label=hit['label'])
-
     def _run_site(self, intent, active, page, *, expected=None):
         self.last_landing = None
         if intent.origin != page['origin']:
             return {'status': 'origin_changed'}
         if not page.get('front') and not page.get('form') and not intent.frame:
             self.observe(page['origin'])
-        click = (intent.cli and not intent.action and intent.effect == 'navigate'
-                 and not (intent.frame or intent.account or intent.object) and intent.cli.get('helper') == 'click_at_xy')
-        if (intent.cli and not click and not intent.action and not intent.expect
-                and intent.effect not in ('draft', 'submit', 'transfer')):
-            return dict(route='browser_use', **self.engine.upstream(page, intent.cli))
         packages = self._packages(page)
         node = None
         repair = None
@@ -772,15 +730,13 @@ class Router:
             node = bound['node']
             intent = replace(intent, role=bound['role'], label=bound['label'])
             repair = snapshot.get('repair')
-        if click:
-            intent = self._catalog_click(intent, page, packages)
         # Existing package contracts describe top-level routes, not embedded documents.
         if intent.frame and intent.effect == 'read':
             label = intent.label if intent.action == 'read_controls' else None
             return self.read_public(page, packages, active, intent.area, label,
                                     compact=intent.compact, since=intent.since)
-        if intent.frame and packages:
-            return {'status': 'frame_contract_required'}
+        if intent.frame:
+            packages = []  # An outer page package does not own controls inside a frame.
         controls = [
             (p, p['controls'][intent.action]) for p in packages if intent.action in p.get('controls', {})
         ]
@@ -789,17 +745,15 @@ class Router:
         package, control = controls[0] if controls else (None, {})
         # An explicit Site Extensions call names the installed package and job.
         # It must never fall through to a similarly named button.
-        # Without a stated outcome a point identifies a button, not a whole workflow.
-        workflows = packages if not click or intent.expect else ()
         flows = [
             (p, self.automations[(p['id'], p['version'], intent.action, intent.effect)])
-            for p in workflows
+            for p in packages
             if intent.action in p.get('automations', ())
             and (p['id'], p['version'], intent.action, intent.effect) in self.automations
         ]
         if page.get('front') and (flows or control):
             return {'status': 'dialog_pending'}
-        for item in workflows:
+        for item in packages:
             if intent.action in item.get('automations', ()) and not any(entry[0] == item for entry in flows):
                 run = workflow(self, page, item, intent)
                 if run is not None:
@@ -817,7 +771,7 @@ class Router:
             # Keep public controls and links separate from reviewed dialog reads.
             if flows and (not reading or intent.action == 'read_controls'):
                 return {'status': 'dialog_pending'}
-            if reading and not flows and intent.action != 'read_controls':
+            if reading and not flows and intent.action not in ('read_controls', 'read_page'):
                 return {'status': 'dialog_pending'}
         if expected and (reading or flows):
             return {'status': 'recipe_mismatch'}
@@ -963,27 +917,19 @@ class Router:
             identity, source = self.view.step(site, page['path'], item['id'], intent.action)
             outcome = read(identity, source, intent, current)
             if isinstance(outcome, dict):
+                output = outcome.get('output', outcome)
+                result['output'] = output
                 for field in ('new', 'own', 'duplicates', 'pages', 'count'):
-                    if type(outcome.get(field)) is int:
-                        result[field] = outcome[field]
+                    if type(output.get(field)) is int:
+                        result[field] = output[field]
                 outcome = outcome['status']
-            if outcome == intent.expect and outcome in ('ready', 'verified'):
+            if outcome == 'ok' or (outcome == intent.expect and outcome in ('ready', 'verified')):
                 return dict(result, status='verified', evidence=outcome)
             if outcome in ('ready', 'verified', 'completed', 'dispatched'):
                 outcome = 'evidence_mismatch'
             return dict(result, status=outcome)
 
         target = self.engine.target
-        public = intent.effect == 'navigate' and not (
-            flows or intent.frame or intent.account or intent.object
-        )
-        press = (site, page['document'], page['path'], intent.area, intent.role, intent.label)
-        if public and self._unconfirmed_press.get(target) == press:
-            # Renaming a request is not permission to repeat a click.
-            status = proof()['status']
-            if status == 'verified':
-                del self._unconfirmed_press[target]
-            return dict(result, status='already_dispatched' if status == 'ready' else status)
         if candidate:
             # Only a local, package-free navigation can have a candidate. Its
             # proof and resolution run inside the guarded act, not as two reads.
@@ -1022,8 +968,9 @@ class Router:
                 last = flow(identity, source, intent, valid)
                 if isinstance(last, dict):
                     result['evidence'] = last['status']
-                    if 'count' in last:
-                        result['count'] = last['count']
+                    result['output'] = last.get('output', last)
+                    if 'count' in result['output']:
+                        result['count'] = result['output']['count']
                     last = 'dispatched'
             else:
                 step = dict(spec, mode='act')
@@ -1156,15 +1103,12 @@ class Router:
                     return dict(result, status=state)
                 act()
             status = inspect() if dispatched else last
-            if dispatched:
-                self._unconfirmed_press.pop(target, None)
             if dispatched and (status == 'missing_area' or (status == 'origin_changed' and 'destination' in spec)):
                 # A replaced form or a redirect is not a receipt or permission to click again.
                 result['dispatched'] = True
             if status == 'ready':
                 status = 'unconfirmed'
-                if dispatched and public:
-                    self._unconfirmed_press[target] = press
+                if dispatched:
                     result['dispatched'] = True
                 # A menu can show a different caption or role. Report only
                 # matching controls, never count a partial match as a receipt.

@@ -821,7 +821,7 @@ class ChromeSession:
             if method == 'Target.closeTarget':
                 with consent_guard(self.data):
                     self.check_device()
-                    if target == self.kept_target:
+                    if target == self.kept_target and not self.independent:
                         raise RuntimeError('Use close_window to close the kept Chrome window.')
                     result = self.wire.call(method, params)
                     if self.independent and result.get('success'):
@@ -861,8 +861,6 @@ class ChromeSession:
             if method != 'Browser.getVersion':
                 windows = {self.wire.call('Browser.getWindowForTarget', {'targetId': t['targetId']})['windowId']
                            for t in self._command_targets() if t.get('type') == 'page'}
-                if self.ledger and method == 'Browser.setWindowBounds':
-                    windows.intersection_update({self.main_window})
                 if params.get('windowId') not in windows:
                     raise RuntimeError('Chrome window does not belong to this browser session.')
                 self.check_device()
@@ -933,7 +931,8 @@ class ChromeSession:
         try:
             for raw in ws:
                 request = json.loads(raw)
-                if request['method'] in {'Target.getTargets', 'Target.getTargetInfo', 'Page.handleJavaScriptDialog'}:
+                if request['method'] in {'Target.getTargets', 'Target.getTargetInfo', 'Browser.getVersion',
+                                         'Page.handleJavaScriptDialog'}:
                     with self.dialog_changed:
                         if last is not None and not last.done():
                             last.add_done_callback(completed)

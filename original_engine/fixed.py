@@ -13,11 +13,10 @@ from .dom import DOM
 
 
 class FixedClient:
-    LIMIT = 1024 * 1024
-
     def __init__(self, argv, root, env):
         self.channel, child = socket.socketpair()
         self.sequence = 0
+        self.pending = False
         self.buffer = bytearray()
         try:
             with child, tempfile.TemporaryFile(dir=root) as program:
@@ -61,7 +60,7 @@ class FixedClient:
                 part = self.channel.recv(65536)
             except TimeoutError:
                 raise subprocess.TimeoutExpired('task', timeout) from None
-            if not part or len(self.buffer) + len(part) > self.LIMIT:
+            if not part:
                 raise ValueError('invalid_reply')
             self.buffer.extend(part)
             if b'\n' in part:
@@ -134,8 +133,10 @@ def _oc_step(request):
         target = new_tab()
     if operation in ('new', 'open'):
         nav = goto_url(request['url'])
-        if nav.get('errorText') or nav.get('isDownload'):
-            raise RuntimeError('navigation not confirmed')
+        if nav.get('isDownload'):
+            return dict(target=target,state=dict(download=True))
+        if nav.get('errorText'):
+            return dict(target=target,state=dict(navigation_error=nav['errorText']))
         wait_for_load()
     if current_tab()['targetId'] != target:
         raise RuntimeError('target changed')
@@ -199,12 +200,12 @@ def _oc_loop():
         with channel.makefile('rb') as pipe:
             sequence = 0
             while True:
-                line=pipe.readline(65600)
+                line=pipe.readline()
                 if not line:
                     return
                 seq,sep,data=line.partition(b'\t')
                 sequence+=1
-                if not sep or not line.endswith(b'\n') or seq!=str(sequence).encode() or len(data)>65537:
+                if not sep or not line.endswith(b'\n') or seq!=str(sequence).encode():
                     return
                 # Emptying the stack between calls also avoids retaining prior page results.
                 request=json.loads(data)

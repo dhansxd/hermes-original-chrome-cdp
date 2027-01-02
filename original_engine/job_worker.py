@@ -11,7 +11,6 @@ from types import SimpleNamespace
 from site_packages import PackageView, _step_active, _index
 from site_reader import list_controls, resolve_control
 import site_runner as jobs
-from original_engine import installed_steps
 from original_engine.dom import DOM
 from original_engine.jobs import reviewed
 from original_engine.model_port import complete
@@ -26,7 +25,7 @@ def _visit(helpers, url):
 
 
 class BoundJob(jobs._Context):
-    """One trusted package, with no evaluator for runtime browser strings."""
+    """Site Extensions context for an installed package on its own task tab."""
 
     def __init__(self, identity, helpers, request):
         super().__init__(None, *identity)
@@ -64,27 +63,8 @@ class BoundJob(jobs._Context):
         cdp('Browser.setWindowBounds', windowId=window['windowId'], bounds={'windowState': 'normal'})
         return js(frame)
 
-    def invoke(self, source, job, inputs):
-        package, key, version = self.identity
-        fields = set(self.helpers) | {
-            'package',
-            'key',
-            'version',
-            'binding',
-            'account',
-            'inputs',
-            'visit',
-            'list_controls',
-            'resolve_control',
-            'effect',
-        }
-        prepared = installed_steps.link(source, fields)
-        self.check()
-        return jobs._invoke(prepared, package, version, job, self, inputs)
-
-    def browser(self, program, *, _steps=()):
+    def browser(self, program):
         original = self.check()
-        function, params = installed_steps.resolve(program, _steps)
         package, key, version = self.identity
         visit = partial(_visit, self.helpers)
         if self.first:
@@ -98,7 +78,7 @@ class BoundJob(jobs._Context):
             raise jobs._Inactive()
         self.check()
         self.first = False
-        namespace = dict(self.helpers, **params)
+        namespace = dict(self.helpers)
         namespace.update(
             package=package,
             key=key,
@@ -111,7 +91,9 @@ class BoundJob(jobs._Context):
             resolve_control=partial(resolve_control, after_reveal=self._after_reveal),
             effect=partial(jobs._effect, *self.identity),
         )
-        result = function(namespace)
+        # Match Site Extensions: only the digest-checked package calls context.browser.
+        exec(compile(program, f'{package}/{version}/{original["job"]}', 'exec'), namespace)
+        result = namespace['result']
         self.check()
         return result
 
@@ -286,7 +268,7 @@ def _execute(request, helpers, view):
         return jobs.scan_monitor(js, partial(_visit, helpers), name, key, request['attempt'])
     ctx = BoundJob((name, key, version), helpers, request)
     ctx.check()
-    result = ctx.invoke(active[2], job, binding['inputs'])
+    result = jobs._invoke(active[2], name, version, job, ctx, binding['inputs'])
     ctx.check()
     return result
 
@@ -299,36 +281,17 @@ def run(request, helpers):
     except jobs._Inactive:
         return {'status': 'inactive'}
     except RuntimeError as error:
-        if str(error) in ('model_unavailable', 'unsupported_browser_step'):
+        if str(error) == 'model_unavailable':
             return {'status': str(error)}
         return {'status': 'unconfirmed'}
-    # Never surface arbitrary module output, drafts, page content or exceptions.
+    # Preserve the installed package's JSON result. Routing status belongs to
+    # the adapter, not to arbitrary keys returned by the module.
     if not isinstance(value, dict):
         return {'status': 'unconfirmed'}
+    if request['mode'] == 'step':
+        return {'status': value.get('status', 'unconfirmed'), 'output': value}
+    # Background reports contain progress, not page contents or drafts.
     status = value.get('status')
-    if request['mode'] == 'step' and (request.get('effect'), status) in (
-        ('draft', 'prepared'), ('transfer', 'attached')
-    ):
-        receipt = {'status': status}
-        if type(value.get('count')) is int and value['count'] >= 0:
-            receipt['count'] = value['count']
-        return receipt
-    if request.get('effect') == 'read' and request['mode'] == 'step' and type(status) is str and status in (
-        'account_required',
-        'channel_required',
-        'channel_mismatch',
-        'studio_required',
-        'no_dialog',
-        'upload_limit',
-        'upload_error',
-        'no_editor',
-        'ambiguous_editor',
-        'editor_occupied',
-        'picker_unconfirmed',
-        'extra_destination',
-    ):
-        # These are outcomes of an inspection, not an uncertain change to the site.
-        return {'status': status}
     job_states = (
         'ok', 'partial', 'interrupted', 'unconfirmed', 'blocked', 'obscured', 'disabled', 'no_control',
         'ambiguous_control', 'offscreen', 'no_package', 'account_required', 'account_mismatch',
@@ -355,7 +318,7 @@ def run(request, helpers):
         status = 'reported' if 'new' in value else 'unconfirmed'
 
     def counters(data, names):
-        return {k: data[k] for k in names if type(data.get(k)) is int and 0 <= data[k] < 10**8}
+        return {k: data[k] for k in names if type(data.get(k)) is int and 0 <= data[k]}
 
     report = dict(status=status, **counters(value, ('new', 'own', 'duplicates', 'pages', 'count')))
     if job_states:
