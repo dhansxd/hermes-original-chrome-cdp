@@ -6,6 +6,8 @@
 
 ## Selisih implementasi
 
+- [x] **T13 · Provider pilihan saja.** Original Chrome mandiri: izinkan `original_chrome`, tolak jalur browser native sebelum eksekusi, tanpa pindah mesin ketika gagal. Provider lain: tolak kendali Chrome dari plugin dan biarkan Hermes memakai pilihannya. Mode kompatibilitas ditentukan operator, bukan agent. Bukti: [tes perutean](../tests/test_provider.py) dan hook `pre_tool_call` Hermes Main di H3 dengan dua pilihan provider.
+
 **Empat perbaikan audit setelah `ea0fbc0` · H3.** Centang di sini hanya untuk perilaku berikut, bukan untuk seluruh tahap atau rilis harian.
 
 - [x] **T11–T12** — Pulihkan alamat tab CLI yang hilang tanpa mengulang `new_tab`. Jangan menebak alamat tab kosong.

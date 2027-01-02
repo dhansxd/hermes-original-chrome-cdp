@@ -16,6 +16,7 @@ class RetainedRotation(unittest.TestCase):
         tmp = TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         root = Path(tmp.name)
+        self.config = {'browser': {'cloud_provider': plugin.NAME}}
         self.provider = p = plugin.ChromeProvider({'execution_mode': 'independent'}.get, data=root)
         self.addCleanup(p.unload)
         task = self.task = Task(Identity(root, 'old', 'window', 'local', 'Default'), sys.executable, Mock())
@@ -128,7 +129,7 @@ class RetainedRotation(unittest.TestCase):
              patch.object(self.task.engine, 'resumable', return_value=available):
             return self.provider.prepare_call(
                 'chrome_profiles', dict(action='select', profile='Default', session='window'),
-                'next', 'new', 'whatsapp', turn_id='another')
+                'next', 'new', 'whatsapp', turn_id='another', config=self.config)
 
     def test_failed_check_never_transfers_owner(self):
         self.assertEqual(self.select(False)['action'], 'block')
@@ -142,7 +143,7 @@ class RetainedRotation(unittest.TestCase):
         self.assertFalse(self.choice.parked)
         self.assertEqual(self.provider.prepare_call(
             'chrome_profiles', dict(action='select', profile='Default', session='window'),
-            'other', 'other', 'telegram', turn_id='parallel')['action'], 'block')
+            'other', 'other', 'telegram', turn_id='parallel', config=self.config)['action'], 'block')
 
     def test_handover_cannot_inherit_pending_action(self):
         self.task.router.outstanding = object()

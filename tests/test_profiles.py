@@ -162,7 +162,8 @@ class ProfileRoutingTests(ChromeFixture):
         provider.data = self.data
         self.addCleanup(provider.unload)
         handler = ctx.register_tool.call_args.kwargs['handler']
-        result = provider.prepare_call(plugin.PROFILE_TOOL, {'action': 'list'}, 'A', session_id='chat-A')
+        result = provider.prepare_call(plugin.PROFILE_TOOL, {'action': 'list'}, 'A', session_id='chat-A',
+                                       config=self.config)
         text = handler({'action': 'list', **result['args']}, task_id='A', session_id='chat-A')
         self.assertIsInstance(text, str)
         self.assertTrue(json.loads(text)['success'])

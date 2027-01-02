@@ -25,6 +25,47 @@ class ProviderTests(unittest.TestCase):
     def config(self):
         return {'browser': {'cloud_provider': plugin.NAME, 'auto_local_for_private_urls': False}}
 
+    def test_independent_mode_rejects_native_calls_even_before_the_first_session(self):
+        provider = plugin.ChromeProvider({'execution_mode': 'independent'}.get)
+        self.addCleanup(provider.unload)
+        owner = dict(task_id='task', session_id='chat', config=self.config())
+        for tool, args in (
+            ('browser_exec', {}), ('browser_exec', {'local': True, 'session': 'other'}),
+            ('browser_cdp', {}), ('browser_dialog', {}), ('browser_vault', {'action': 'fill'}),
+        ):
+            with self.subTest(tool=tool, args=args):
+                result = provider.prepare_call(tool, args, **owner)
+                self.assertEqual(result['action'], 'block')
+                self.assertIn(plugin.TOOL, result['message'])
+        self.assertIsNone(provider.prepare_call('browser_vault', {'action': 'list'}, **owner))
+        self.assertFalse(provider.profile_choices or provider.owners)
+        with patch.object(provider, '_allocate') as allocate:
+            self.assertIn('.invalid/', provider.create_session('task')['cdp_url'])
+            allocate.assert_not_called()
+
+        provider.check_navigation = Mock(return_value={'url': 'https://example.org/', 'error': None})
+        request = dict(action='open', url='https://example.org/')
+        self.assertEqual(provider.prepare_call(plugin.TOOL, request, **owner)['action'], 'modify')
+        self.assertEqual(provider.prepare_call('browser_exec', {'session': 'new'}, **owner)['action'], 'block')
+
+    def test_unreadable_mode_does_not_fall_back_to_another_browser(self):
+        provider = plugin.ChromeProvider(Mock(side_effect=OSError('unreadable')))
+        self.addCleanup(provider.unload)
+        result = provider.prepare_call('browser_exec', {}, 'task', config=self.config())
+        self.assertEqual(result['action'], 'block')
+        self.assertIn('.invalid/', provider.create_session('task')['cdp_url'])
+
+    def test_other_provider_keeps_its_browser_and_cannot_drive_original_chrome(self):
+        provider = plugin.ChromeProvider({'execution_mode': 'independent'}.get)
+        self.addCleanup(provider.unload)
+        other = {'browser': {'cloud_provider': 'other'}}
+        for tool in ('browser_exec', 'browser_cdp', 'browser_dialog'):
+            self.assertIsNone(provider.prepare_call(tool, {}, 'task', config=other))
+        for tool, action in ((plugin.TOOL, 'open'), (plugin.PROFILE_TOOL, 'close_window')):
+            result = provider.prepare_call(tool, {'action': action}, 'task', config=other)
+            self.assertEqual(result['action'], 'block')
+        self.assertFalse(provider.profile_choices or provider.owners)
+
     def call(self, task, alias='', **extra):
         with patch.dict(os.environ, {}, clear=True):
             return plugin.prepare_call('browser_exec', {'session': alias, **extra}, task,

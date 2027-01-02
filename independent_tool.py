@@ -51,7 +51,7 @@ NATIVE_GUIDE = (
     'Jangan sertakan kredensial dalam kode atau keluaran.'
 )
 PROMPT = (
-    'Jelajahi situs dengan Original Chrome. Gunakan satu mesin browser untuk seluruh sesi. '
+    'Hanya gunakan original_chrome untuk aksi halaman. Jangan beralih ke mesin lain jika gagal. '
     'Panggil original_chrome langsung bila tersedia sebagai fungsi. Bila ada di katalog, gunakan tool_call '
     'dengan calls=[{"name":"original_chrome","arguments":{"action":"open","url":"https://docs.example/"}}]. '
     'Gunakan tool_search bila nama alat belum terlihat, tool_describe bila parameternya belum diketahui. '

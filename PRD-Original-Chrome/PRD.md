@@ -209,7 +209,7 @@ P0 = syarat keselamatan data dan fondasi untuk menyatakan kesetaraan; pemasangan
 
 Satu tujuan masuk ke mesin. Pemilihan profil, operasi paket dan administrasi sesi tetap dapat memiliki alat tersendiri. Pengguna tidak diminta memilih antara DOM dan ekstensi. Satu alat per tombol atau per situs tidak dibutuhkan. Alat generik untuk kompatibilitas bukan jalur tersembunyi untuk mengeksekusi pekerjaan yang sudah tertahan.
 
-Jalur native Hermes tetap tersedia sesuai kontrak provider. Registrasi provider saja tidak mengganti pelaksana `browser_exec`. Pada mode mandiri, adapter mengarahkan pekerjaan ke mesin sendiri melalui alat publik milik plugin dan petunjuk penggunaan, tanpa mengubah handler Hermes. Buktikan pemilihan ini lewat perintah biasa, bukan hanya panggilan alat langsung. Dua jalur tidak boleh mengendalikan tab yang sama serentak. Bila Hermes memilih alat native, hasil harus dikenali sebagai native, bukan dihitung sebagai keberhasilan jalur mandiri.
+Pilihan provider di Hermes mengikat agent, bukan sekadar saran. Saat Original Chrome dipilih dalam mode mandiri, hanya `original_chrome` yang menjalankan aksi halaman lewat Browser Use CLI. Alat native seperti `browser_exec` boleh tetap terlihat tetapi ditolak sebelum eksekusi, bahkan pada panggilan pertama atau sesi baru. Jika aksi gagal, jangan beralih ke Chromium atau mesin lain. Mode native tetap tersedia sebagai konfigurasi operator, bukan pilihan agent. Jika provider lain dipilih, plugin tidak boleh mengendalikan Chrome atau mengganggu jalur provider tersebut. Jangan mengubah handler Hermes. Buktikan pemilihan ini lewat perintah biasa, bukan hanya panggilan alat langsung. Hasil native bukan bukti jalur mandiri.
 
 ### Satu katalog untuk situs dan aplikasi Chrome
 

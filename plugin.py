@@ -240,6 +240,12 @@ class ChromeProvider(BrowserProvider):
     def create_session(self, task_id):
         # Startup failures stay on this provider's CDP endpoint. A create_session
         # exception would make Hermes fall back to packaged Chromium.
+        try:
+            independent_mode = self.get_setting('execution_mode') == 'independent'
+        except Exception:
+            return self._unavailable_session()
+        if independent_mode:
+            return self._unavailable_session()
         with self.lock:
             name = task_id.removeprefix('bu-named-').split('@', 1)[0]
             choice = self.profile_choices.get(self.profile_routes.get(name))
@@ -419,24 +425,39 @@ class ChromeProvider(BrowserProvider):
             self.finish(session_name=key, expected_turn=turn, completed=True)
 
     def prepare_call(self, tool_name, args, task_id, session_id='', session_key='', **kwargs):
-        if tool_name not in {'browser_exec', PROFILE_TOOL, TOOL}:
+        # Native vault list/unlock do not act on a browser page.
+        vault_page = tool_name == 'browser_vault' and args.get('action') in ('fill', 'enter_code', 'save_login')
+        if tool_name not in {'browser_exec', 'browser_cdp', 'browser_dialog', PROFILE_TOOL, TOOL} and not vault_page:
             return None
-        if tool_name == TOOL and self.get_setting('execution_mode') != 'independent':
-            return {'action': 'block', 'message': 'Independent browser mode is not enabled.'}
-        if tool_name in {'browser_exec', TOOL}:
+        try:
             config = kwargs.get('config')
             if config is None:
                 from hermes_cli.config import load_config_readonly
                 config = load_config_readonly()
-            if config.get('browser', {}).get('cloud_provider') != NAME:
-                if tool_name == TOOL:
-                    return {'action': 'block', 'message': 'Original Chrome is not the selected browser.'}
+            selected = config.get('browser', {}).get('cloud_provider') == NAME
+            independent_mode = selected and self.get_setting('execution_mode') == 'independent'
+        except Exception:
+            # A hook exception would let Hermes run the native tool.
+            return {'action': 'block', 'message': 'Cannot read the browser selection. No action was sent.'}
+        if not selected:
+            if tool_name in {TOOL, PROFILE_TOOL}:
+                return {'action': 'block', 'message': 'Original Chrome is not the selected browser.'}
+            return None
+
+        # Enforce the operator's route before allocating a session, even for a fresh alias.
+        if tool_name == TOOL:
+            if not independent_mode:
+                return {'action': 'block', 'message': 'Independent browser mode is not enabled.'}
+            if error := admission_error(args, self):
+                return {'action': 'block', 'message': error}
+            if args['action'] in ('credential', 'live_browser'):
+                return None
+        elif tool_name != PROFILE_TOOL:
+            if independent_mode:
+                return {'action': 'block', 'message': 'Use original_chrome for browser actions. No action was sent.'}
+            if tool_name != 'browser_exec':
                 return None
             kwargs['config'] = config
-            if tool_name == TOOL and (error := admission_error(args, self)):
-                return {'action': 'block', 'message': error}
-            if tool_name == TOOL and args['action'] in ('credential', 'live_browser'):
-                return None
         if tool_name == PROFILE_TOOL and args.get('action') in WINDOW_ACTIONS + INDEPENDENT_WINDOWS:
             if args['action'] == 'auth_prompt':
                 # Hermes supplies the turn to the pre-tool hook but not the profile handler.
