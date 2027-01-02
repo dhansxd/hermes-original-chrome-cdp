@@ -7,7 +7,7 @@ Peninjau menandai `[x]` bila rumusan sudah jelas. Kotak kosong bukan kekurangan 
 ## Ruang lingkup dan batas
 
 - [ ] CHK001 Apakah keputusan Dani, usulan riset, contoh dan bukti lama dibedakan sehingga contoh tidak menjadi kewajiban? [PRD · Batas kerja, `3–4]
-- [ ] CHK002 Apakah pembagian tugas Hermes, plugin, Browser Use CLI dan Peekaboo jelas, termasuk akses tanpa katalog dan satu pengendali per sasaran? [R01–R04, R07 · Kontrak `1–3]
+- [ ] CHK002 Apakah pembagian tugas Hermes, plugin, Browser Use CLI dan Accessibility bawaan macOS jelas, termasuk akses tanpa katalog dan satu pengendali per sasaran? [R01–R04, R07 · Kontrak `1–3]
 - [ ] CHK003 Apakah pemilik jendela, koneksi CDP dan pekerjaan aktif dibedakan saat berganti sesi, bekerja bersama, minimize atau pulih dari gangguan? [R03, R07 · T11–T12]
 - [ ] CHK004 Apakah lingkup dua Mini App tetap berbeda dan opsional, termasuk jendela yang boleh dibagikan serta data yang tidak boleh terlihat? [R09–R11, R15 · Kontrak `7]
 

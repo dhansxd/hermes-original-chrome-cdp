@@ -58,6 +58,25 @@ class UpstreamArguments(unittest.TestCase):
         self.assertEqual(worker['reply'], dict(target='second', state=dict(status='dispatched',
                          output='first\nsecond\n', attached=['second'])))
 
+    def test_cli_syntax_error_does_not_block_the_next_action(self):
+        click = Mock()
+        request = dict(operation='cli', target='task', page=None, call={'code': 'click()\nif ('})
+        worker = dict(json=json, request=request, click=click, print=lambda _: None,
+                      switch_tab=lambda _: None, current_tab=lambda: {'targetId': 'task'},
+                      list_tabs=lambda: [dict(targetId='task', owner='you')])
+        exec(_CLIENT, worker)
+        state = worker['reply']['state']
+        self.assertEqual((state['status'], state['line'], state['not_dispatched']), ('cli_syntax_error', 2, True))
+        click.assert_not_called()
+        request['call']['code'] = 'click()'
+        exec(_CLIENT, worker)
+        self.assertEqual(worker['reply']['state']['status'], 'dispatched')
+        click.assert_called_once()
+        # Errors raised after an action must not be called a parse failure.
+        request['call']['code'] = 'click()\nraise SyntaxError()'
+        with self.assertRaises(SyntaxError):
+            exec(_CLIENT, worker)
+
     def dispatch(self, helper, args, kwargs):
         request = dict(operation='cli', target='task', page={'document': 'a'},
                        call=dict(helper='measure', args=args, kwargs=kwargs))

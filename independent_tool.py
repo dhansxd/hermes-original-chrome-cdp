@@ -464,19 +464,11 @@ def register_independent(ctx, provider, *, mode=None):
     def setup(parser):
         parser.add_argument('operation', choices=['install', 'update', 'status', 'rebuild', 'rollback'])
         parser.add_argument('engine_version', nargs='?', help='Upstream version for update (default: latest)')
-        parser.add_argument('--peekaboo', action='store_true', help='Manage only the macOS application UI CLI')
         parser.add_argument('--wheelhouse', type=Path, help='Offline pinned wheels only')
 
     def manage(args):
         try:
-            if getattr(args, 'peekaboo', False):
-                if __package__:
-                    from .original_engine.peekaboo_runtime import PeekabooRuntime
-                else:
-                    from original_engine.peekaboo_runtime import PeekabooRuntime
-                release = PeekabooRuntime(ctx.state.data_dir / 'peekaboo')
-            else:
-                release = runtime(ctx)
+            release = runtime(ctx)
             if args.operation == 'update':
                 status = release.install(version=args.engine_version or 'latest', offline=args.wheelhouse)
             elif args.engine_version is not None:

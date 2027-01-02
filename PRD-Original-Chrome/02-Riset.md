@@ -12,7 +12,7 @@
 |---|---|---|
 | [Browser Use CLI](https://github.com/browser-use/browser-use) | Mesin resmi tanpa modifikasi kode. Plugin mengelola versi; Site Extensions menghubungkannya ke Chrome asli. Browser Harness merupakan dependensi, bukan pengganti CLI. | [G2 · tangkapan halaman](../docs/prd-1.3/G2.md#L435) mencatat PNG dari CLI. [G2 · perubahan versi](../docs/prd-1.3/G2.md#L559) mencatat pembaruan dan rollback di H3. Uji itu tidak menilai apakah Dyra membaca isi gambar. |
 | [OpenCLI](https://github.com/jackwener/OpenCLI) | Rujukan untuk memisahkan adapter tiap situs dari inti. | Lihat pembandingan adapter di bawah. Rujukan desain, bukan mesin browser kedua atau paket yang wajib dipasang. |
-| [Peekaboo](https://github.com/openclaw/Peekaboo) | Pelengkap untuk aksesibilitas antarmuka Chrome di macOS, misalnya toolbar dan menu. Satu pengarah tindakan, bukan agent tambahan. | [G2 · pemulihan versi](../docs/prd-1.3/G2.md#L572) mencatat uji mandiri di H3. Akses toolbar tidak membuktikan seluruh antarmuka didukung. |
+| [Peekaboo](https://github.com/openclaw/Peekaboo) | Referensi saja untuk kontrol toolbar dan menu lewat Accessibility macOS. Plugin tidak memasang atau menjalankan Peekaboo. | [G2 · pemulihan versi](../docs/prd-1.3/G2.md#L572) mencatat uji mandiri di H3. Akses toolbar tidak membuktikan seluruh antarmuka didukung. |
 
 Keputusan aktif ada di [PRD, R02 dan R04](PRD.md) serta [kontrak pengamatan](03-Kontrak.md#pengamatan-dan-tindakan). DOM atau aksesibilitas didahulukan; screenshot untuk pengamatan Dyra adalah opsi terakhir. Rekomendasi di bagian berikut tetap disajikan sesuai tanggal riset awal.
 

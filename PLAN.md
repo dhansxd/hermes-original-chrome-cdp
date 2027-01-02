@@ -2,11 +2,11 @@
 
 ## Active plan · PRD 1.3.1
 
-One install on a fresh Hermes profile must include the independent engine, its dependencies, Chrome UI helper, matching skill and Chrome setup instructions. Existing explicit native selections are compatibility settings, not the default. Keep engine updates separate.
+One install on a fresh Hermes profile must include the independent engine, its dependencies, built-in macOS Accessibility controls, matching skill and Chrome setup instructions. Existing explicit native selections are compatibility settings, not the default. Keep engine updates separate.
 
 Daily Hermes stays on the original Site Extensions branch. Keep the independent build in the same persistent H3 test profile across updates, with its own gateway and Telegram bot. Do not replace the daily installation when testing or publishing a candidate.
 
-Keep one healthy connection from manual window discovery through the first action. A sign-in field is not a reason to block ordinary browsing or public controls on the page.
+Keep one healthy connection from manual window discovery through the first action. A sign-in field is not a reason to block ordinary browsing or public controls on the page. Reject syntax errors before running a CLI script without placing the task on hold.
 
 Preserve the official Browser Use CLI unchanged. Compare a task through the CLI and the independent adapter before adding code. A missing catalog entry or empty control list does not imply an upstream limitation. Use DOM or accessibility first, then screenshots only when needed. Learn each new site from verified use without requiring a preinstalled package.
 

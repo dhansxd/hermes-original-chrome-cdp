@@ -81,6 +81,23 @@ class TabSelection(unittest.TestCase):
         relay._open_owned_tab.assert_not_called()
         fresh.navigate.assert_not_called()
 
+    def test_cli_parse_failure_leaves_the_same_task_ready_for_navigation(self):
+        relay, _ = self.recovery()
+        relay.owned_pages = {'active', 'own'}
+        self.engine.surface.check = Mock(return_value=None)
+        page = dict(origin='https://example.org', path='/', frame='main', form=True)
+        self.engine.ui = Mock(return_value=dict(status='page', page=page))
+        self.engine.upstream = Mock(side_effect=[
+            dict(status='cli_syntax_error', not_dispatched=True, line=1, offset=3),
+            dict(status='dispatched'),
+        ])
+        error = self.task.perform('act', intent=dict(cli=dict(code='if (')))
+        self.assertTrue(error['not_dispatched'])
+        self.assertEqual(self.task.phase, 'active')
+        result = self.task.perform('act', intent=dict(cli=dict(helper='goto_url', args=['https://example.org/'])))
+        self.assertEqual(result['status'], 'executed')
+        self.assertEqual(self.engine.target, 'active')
+
     def test_disconnected_cli_can_check_the_result_after_inspecting_the_original_tab(self):
         relay, fresh = self.recovery()
         relay.owned_pages = {'active', 'own'}

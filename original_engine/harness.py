@@ -553,18 +553,25 @@ if request['operation']=='cli':
         reply=dict(target=target,state={'status':'document_changed','not_dispatched':True})
     elif 'code' in request['call']:
         # This executes inside the upstream CLI, on its existing tab and helper namespace.
-        import contextlib, io
-        stream=io.StringIO()
-        with contextlib.redirect_stdout(stream):
-            exec(request['call']['code'], globals().copy())
-        attached=[t['targetId'] for t in list_tabs() if t['owner']=='you']
-        if attached:
-            try:
-                target=current_tab()['targetId']
-            except RuntimeError:
-                # A script may have closed the tab it switched to. Do not request a new one.
-                pass
-        reply=dict(target=target,state=dict(status='dispatched',output=stream.getvalue(),attached=attached))
+        # A parse failure cannot have sent any action. A runtime error can.
+        try:
+            program=compile(request['call']['code'], '<browser-use>', 'exec')
+        except SyntaxError as error:
+            reply=dict(target=target,state=dict(status='cli_syntax_error',line=error.lineno,
+                                                offset=error.offset,not_dispatched=True))
+        else:
+            import contextlib, io
+            stream=io.StringIO()
+            with contextlib.redirect_stdout(stream):
+                exec(program, globals().copy())
+            attached=[t['targetId'] for t in list_tabs() if t['owner']=='you']
+            if attached:
+                try:
+                    target=current_tab()['targetId']
+                except RuntimeError:
+                    # A script may have closed the tab it switched to. Do not request a new one.
+                    pass
+            reply=dict(target=target,state=dict(status='dispatched',output=stream.getvalue(),attached=attached))
     else:
         call=request['call']
         helper=globals().get(call['helper'])
