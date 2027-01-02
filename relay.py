@@ -329,7 +329,7 @@ class ChromeSession:
         return connect_with_consent(endpoint, self.data,
             lambda *a, **kw: connect(*a, **kw, logger=self.logger, max_size=64 * 1024 * 1024))
 
-    def reconnect(self, record, *, selected=None, closing=False):
+    def reconnect(self, record, *, selected=None, closing=False, picker=None):
         """Rebind an existing target; never run the seed launcher on this path."""
         with self.start_lock, consent_guard(self.data):
             self.check_device()
@@ -339,13 +339,19 @@ class ChromeSession:
                 raise RuntimeError('The original Chrome process has ended.')
             self.channel = record.get('channel')
             self.manual_window = record['manual']
-            client = window_wire.join_existing(self.channel)
-            if client is None:
-                self.channel = None
-                if self.ledger and record.get('ax_key'):
-                    self.ledger.prepare_reconnect(self.identity, record)
-                client = self._connect_mac(self.identity['endpoint'])
-            self.wire = Connection(client, self._event)
+            pending = picker.manual_wire if self.manual_window and picker else None
+            if pending and pending[0] == self.identity and not pending[1].closed:
+                self.wire = pending[1]
+                picker.manual_wire = None
+                self.wire.on_event = self._event
+            else:
+                client = window_wire.join_existing(self.channel)
+                if client is None:
+                    self.channel = None
+                    if self.ledger and record.get('ax_key'):
+                        self.ledger.prepare_reconnect(self.identity, record)
+                    client = self._connect_mac(self.identity['endpoint'])
+                self.wire = Connection(client, self._event)
             pages = self.wire.call('Target.getTargets')['targetInfos']
             owned = {p['targetId'] for p in pages if p.get('type') == 'page'
                      and p.get('browserContextId') == record['context'] and p['targetId'] in record['tabs']}

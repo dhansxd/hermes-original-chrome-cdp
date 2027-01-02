@@ -6,6 +6,8 @@
 
 ## Selisih implementasi
 
+- **T12, T15, T27 · Jendela manual dan formulir.** Satu sambungan untuk daftar → pilih → periksa tab yang sama. Di H3, uji komponen pada formulir sintetis membuktikan pembacaan kontrol publik, eksekusi CLI dan satu klik. Bukan bukti login ke akun nyata.
+
 - Selesai (bagian) · **T13 · Provider pilihan saja.** Original Chrome mandiri: izinkan `original_chrome`, tolak jalur browser native sebelum eksekusi, tanpa pindah mesin ketika gagal. Provider lain: tolak kendali Chrome dari plugin dan biarkan Hermes memakai pilihannya. Mode kompatibilitas ditentukan operator, bukan agent. Bukti: [tes perutean](../tests/test_provider.py) dan hook `pre_tool_call` Hermes Main di H3 dengan dua pilihan provider.
 
 **Empat perbaikan audit setelah `ea0fbc0` · H3.** Catatan bagian ini bukan centang tugas penuh atau keputusan rilis harian. Hanya baris tugas utama yang dihitung.

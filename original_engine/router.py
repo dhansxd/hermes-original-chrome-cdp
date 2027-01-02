@@ -271,8 +271,10 @@ class Router:
         for _, tabs in self._sequence.values():
             tabs.pop(target, None)
 
-    def page(self, frame='', *, front=False):
+    def page(self, frame='', *, front=False, browse=False):
         query = {'mode': 'page', 'frame': frame} if frame else {'mode': 'page'}
+        if browse:
+            query['browse'] = True
         if front:
             query['front'] = True
         return self._checked_page(self.engine.ui(query), frame)
@@ -569,8 +571,11 @@ class Router:
             (intent.effect == 'read' and intent.action == 'read_controls') or
             (intent.effect == 'navigate' and intent.role == 'link' and intent.origin not in self.dialog_preferences)
         )
+        # Browsing a form isn't a claim that a verified workflow has finished.
+        browse = bool(intent.cli or intent.action in ('read_controls', 'read_page')
+                      or (intent.effect == 'navigate' and not intent.expect))
         try:
-            page = self.page(intent.frame, front=front or inspector)
+            page = self.page(intent.frame, front=front or inspector, browse=browse)
         except EngineError as exc:
             if str(exc) != 'dialog_pending' or not self.dialog_preferences:
                 raise
@@ -584,7 +589,7 @@ class Router:
             )
             if not count or not active():
                 raise EngineError('dialog_pending') from None
-            page = self.page(intent.frame)
+            page = self.page(intent.frame, browse=browse)
         if intent.cli and not intent.origin:
             intent = replace(intent, origin=page['origin'])
         result = self._run_site(intent, active, page)
@@ -747,7 +752,7 @@ class Router:
         self.last_landing = None
         if intent.origin != page['origin']:
             return {'status': 'origin_changed'}
-        if not page.get('front') and not intent.frame:
+        if not page.get('front') and not page.get('form') and not intent.frame:
             self.observe(page['origin'])
         click = (intent.cli and not intent.action and intent.effect == 'navigate'
                  and not (intent.frame or intent.account or intent.object) and intent.cli.get('helper') == 'click_at_xy')
@@ -871,7 +876,7 @@ class Router:
             return {'status': 'unverified_scope'}
         site = page['origin']
         variant = scope(page, intent.action, intent.role, intent.label, intent.area)
-        learn = not flows
+        learn = not flows and not page.get('form')
         if control or intent.effect != 'navigate':
             variant = key(variant, intent.effect, bool(intent.account), bool(intent.object),
                           package['id'] if package else None, package['version'] if package else None)
@@ -1231,7 +1236,8 @@ class Router:
         # A read may finish after a tab switch, including during the final page probe.
         if not active() or self.engine.target != target:
             return 'inactive'
-        observed = self.page(page['frame'].partition(':')[2], front=bool(page.get('front')))
+        observed = self.page(page['frame'].partition(':')[2], front=bool(page.get('front')),
+                             browse=page.get('form', False))
         if not active() or self.engine.target != target or self._packages(page) != packages:
             return 'inactive'
         return 'verified' if observed == page else 'unconfirmed'
@@ -1266,7 +1272,7 @@ class Router:
             return proof()
 
         def dispatch():
-            if not valid() or self.page() != page:
+            if not valid() or self.page(browse=page.get('form', False)) != page:
                 if external:
                     reply['status'] = 'document_changed'
                     return NOT_DISPATCHED

@@ -543,7 +543,10 @@ if request['operation']=='cli':
     preflight=request.get('preflight')
     check=dict(status='page',page=None)
     if request['page'] is not None:
-        check=js(_OC_QUERY + '(' + json.dumps(preflight or {'mode':'page'}) + ')')
+        query=preflight or {'mode':'page'}
+        if request['page'].get('form'):
+            query=dict(query,browse=True)
+        check=js(_OC_QUERY + '(' + json.dumps(query) + ')')
     if preflight and check.get('status') != 'page':
         reply=dict(target=target,state=dict(check,not_dispatched=True))
     elif check.get('status') != 'page' or check['page'] != request['page']:

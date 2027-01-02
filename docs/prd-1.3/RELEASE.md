@@ -6,7 +6,7 @@ Jalankan `python3 -B scripts/release_gate.py` untuk membaca checklist tanpa meng
 
 ## Tindak lanjut audit `368a4d8` · P1–P3
 
-- **A02–A04, A21–A23** — selaraskan pilihan provider dan mode pada panggilan baru, pemulihan, galeri dan pekerjaan terjadwal. Perintah yang terlanjur terkirim tidak diulang.
+- **A02–A04, A21–A23** — selaraskan mode eksekusi dengan provider pilihan pada panggilan baru, pemulihan, galeri dan pekerjaan terjadwal. Perintah yang terlanjur terkirim tidak diulang.
 - **A05, A07–A11** — bedakan timer gagal dari penutupan, periksa identitas jendela tersimpan, pulihkan asal dan alamat tab, bersihkan penghubung jadwal yang kehilangan penulis.
 - **A06, A12–A15, A29** — periksa tujuan navigasi terstruktur dan bukti akun/objek. Lepas reservasi baru hanya jika aksi belum dikirim. Minta persetujuan untuk perubahan yang dapat memutus jadwal; lewati impor saran identik.
 - **A16–A20** — saring gambar, judul dan pemilik galeri. Hitung ukuran isian privat dalam byte sebelum mengirim dan sesuaikan waktu tunggu operasi simpan.

@@ -25,6 +25,48 @@ class ProviderTests(unittest.TestCase):
     def config(self):
         return {'browser': {'cloud_provider': plugin.NAME, 'auto_local_for_private_urls': False}}
 
+    def test_manual_list_attach_inspect_share_one_consent_and_reader(self):
+        import relay
+        from original_engine.windows import Windows
+
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        provider = plugin.ChromeProvider({'execution_mode': 'independent'}.get, data=root)
+        provider.windows = Windows(root)
+        self.addCleanup(provider.unload)
+        owner = dict(task_id='task', session_id='chat', turn_id='turn')
+        def profile(action, **kw):
+            args = dict(action=action, **kw)
+            change = provider.prepare_call(plugin.PROFILE_TOOL, args, config=self.config(), **owner)
+            return provider.profiles(dict(args, **change['args']), **owner)
+
+        identity = dict(pid=7, started=42, endpoint='ws://test')
+        self.enterContext(patch('relay.startup.endpoint_identity', return_value=identity))
+        self.enterContext(patch('relay.startup.process_alive', return_value=False))
+        self.enterContext(patch('relay.consent_guard'))
+        dial = self.enterContext(patch('relay.connect_with_consent'))
+        wire = self.enterContext(patch('relay.Connection')).return_value
+        wire.closed = False
+        wire.call.side_effect = lambda method, *_: (
+            dict(targetInfos=[dict(type='page', targetId='tab', browserContextId='ctx')])
+            if method == 'Target.getTargets' else dict(windowId=8))
+        self.assertEqual(profile('list_manual_windows')['tabs'], [dict(window=8, target='tab')])
+        attached = profile('attach_window', target='tab', profile='Default')
+        choice = provider.profile_choices[attached['session']]
+        session = relay.ChromeSession(root, 'Default')
+        session.reconnect(choice.attachment, selected='tab', picker=choice)
+        self.assertEqual(session.kept_target, 'tab')
+        self.assertIs(session.wire, wire)
+        self.assertEqual(wire.on_event, session._event)
+        dial.assert_called_once()
+        provider.ended(**owner, completed=True)
+        wire.close.assert_not_called()
+        session.close()
+        wire.close.assert_called_once()
+        # A list with no subsequent attachment releases only its unused socket.
+        profile('list_manual_windows')
+        provider.ended(**owner, completed=True)
+        self.assertEqual(wire.close.call_count, 2)
+
     def test_profile_list_does_not_shadow_a_kept_alias(self):
         provider = plugin.ChromeProvider({'execution_mode': 'independent'}.get)
         self.addCleanup(provider.unload)

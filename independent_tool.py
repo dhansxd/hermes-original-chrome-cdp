@@ -97,7 +97,8 @@ PROMPT = (
     'CLI tidak perlu label, prediksi hasil atau nama aksi buatan. executed berarti kode berjalan, bukan bukti hasil situs. '
     'Jika ada aksi katalog yang cocok, sebutkan namanya. Untuk CLI klasifikasikan efek sebenarnya: '
     'draft, submit atau transfer untuk perubahan tersebut, bukan read atau interact. '
-    'Gunakan tab tugas tanpa rahasia. Jangan menebak kontrol, mengulangi aksi yang belum pasti '
+    'Kolom sandi tidak menghalangi tombol publik. Gunakan read_controls atau CLI untuk melanjutkan tanpa membaca nilai rahasia. '
+    'Jangan menebak kontrol, mengulangi aksi yang belum pasti '
     'atau beralih alat saat gagal. Tangani dialog terlebih dahulu sesuai preferensi pengguna. '
     'Gunakan private_input hanya untuk kolom kosong yang diminta pada halaman HTTPS. '
     'Kolom terisi belum berarti berhasil masuk. Jangan masukkan nilai privat ke dalam argumen alat. '
@@ -781,7 +782,8 @@ def register_independent(ctx, provider, *, mode=None):
                     if choice.attachment:
                         record = choice.attachment
                         try:
-                            session.reconnect(record, selected=args.get('target') if args['action'] == 'inspect' else None)
+                            session.reconnect(record, selected=args.get('target') if args['action'] == 'inspect' else None,
+                                              picker=choice if record['manual'] else None)
                             with session.ledger.reattach(session, record):
                                 task.engine.target = session.kept_target
                                 if not task.engine.resumable(session.kept_target, reconnect=record):

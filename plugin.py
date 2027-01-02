@@ -60,6 +60,7 @@ class SessionProfile:
     requested_target: str | None = None
     draft_directory: Path | None = None
     attachment: dict | None = None
+    manual_wire: tuple | None = None
     recover_on_start: bool = False
 
     def kept_window_info(self):
@@ -462,7 +463,10 @@ class ChromeProvider(BrowserProvider):
             if tool_name != 'browser_exec':
                 return None
             kwargs['config'] = config
-        if tool_name == PROFILE_TOOL and args.get('action') in WINDOW_ACTIONS + INDEPENDENT_WINDOWS:
+        # A manual listing starts a selection, not a writer. Keep its connection
+        # on the same turn's profile choice through attach_window and inspect.
+        if (tool_name == PROFILE_TOOL and args.get('action') in WINDOW_ACTIONS + INDEPENDENT_WINDOWS
+                and args.get('action') != 'list_manual_windows'):
             if args['action'] == 'auth_prompt':
                 # Hermes supplies the turn to the pre-tool hook but not the profile handler.
                 return {'action': 'modify', 'args': {'_auth_turn_id': kwargs.get('turn_id', '')}}
@@ -660,9 +664,11 @@ class ChromeProvider(BrowserProvider):
                            and c.browser_name in self.independent and (c.alias == (name or 'default')
                                                                        or c.browser_name == name)]
                 current = matches[0] if len(matches) == 1 else None
-                return {'success': True, 'tabs': [dict(window=r['window'], target=r['target'])
-                                                  for r in self.windows.inventory(self.data, manual=True,
-                                                                                  current=current)]}
+                choice = self.profile_choices.get(name)
+                if choice and choice.owner != owner:
+                    raise ValueError('This Chrome session belongs to another task.')
+                tabs = self.windows.inventory(self.data, manual=True, current=current, picker=choice)
+                return {'success': True, 'tabs': [dict(window=r['window'], target=r['target']) for r in tabs]}
             if action == 'list_windows':
                 # Cross-conversation inventory belongs to independent mode, not the native provider.
                 windows = [{**choice.kept_window_info(), 'alias': choice.alias,
@@ -921,7 +927,7 @@ class ChromeProvider(BrowserProvider):
                                 'next_action': 'inspect'}
                     if choice.browser_name in self.owners or choice.attachment:
                         raise RuntimeError('Use a fresh task for the requested manual window.')
-                    matches = [r for r in self.windows.inventory(self.data, manual=True)
+                    matches = [r for r in self.windows.inventory(self.data, manual=True, picker=choice)
                                if r['target'] == args.get('target')]
                     if len(matches) != 1:
                         raise ValueError('Specify the requested tab from list_manual_windows.')
@@ -1037,7 +1043,9 @@ class ChromeProvider(BrowserProvider):
                          and (session_name is None or session_name in {base, choice.browser_name})
                          and choice.browser_name not in self.owners}
             for base in forgotten:
-                self.profile_choices.pop(base)
+                choice = self.profile_choices.pop(base)
+                if choice.manual_wire:
+                    choice.manual_wire[1].close()
             self.profile_routes = {name: base for name, base in self.profile_routes.items() if base not in forgotten}
 
     def finish(self, task_id=None, session_id=None, completed=False, failed=False, interrupted=False,

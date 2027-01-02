@@ -6,7 +6,8 @@ DOM = with_surfaces(r"""(spec => {
   const surfaces=__SURFACES__;
   if(spec.mode==='summary'){
     const layers=surfaces(document), state=layers.summary();
-    if(!state.interruption && ['http:','https:'].includes(location.protocol))state.origin=location.origin;
+    if(['http:','https:'].includes(location.protocol) && (!state.interruption ||
+       state.interruption==='private_or_verification'))state.origin=location.origin;
     if(state.interruption!=='private_or_verification'||layers.nestedPrivate||
        location.protocol!=='https:'||window!==top||!spec.labels)return state;
     // Only match public names understood by the private form. Never read a
@@ -174,7 +175,12 @@ DOM = with_surfaces(r"""(spec => {
     if(spec.mode==='page'&&!title)return {status:'dialog_pending',origin:page.origin,document:page.document};
     return status('dialog_pending');
   }
-  if(layers.privateControls())return status('private_or_verification');
+  // A sign-in field is not a page-wide lock. Ordinary browsing can use
+  // public controls; a verification workflow still needs its own proof.
+  if(layers.privateControls()){
+    if(!(spec.browse || spec.page?.form))return status('private_or_verification');
+    page.form=true;
+  }
   if(front){
     page.front=true;
     page.section='front:'+(page.section||'');
@@ -415,7 +421,8 @@ DOM = with_surfaces(r"""(spec => {
     return status(spec.locator?'stale':'semantic_conflict');
   if (layers.inside(n,'[hidden],[aria-hidden=true],[inert],:disabled,[aria-disabled=true],[contenteditable=true]'))
     return status('disabled');
-  const form=n.form || layers.inside(n,'form');
+  const navigation=page.form && spec.effect==='navigate' && n.matches('button[type=button],a[href]');
+  const form=!navigation && (n.form || layers.inside(n,'form'));
   if (form && !spec.area && !spec.object) return status('form_scope_required');
   if (form && spec.effect==='navigate' && n.type==='submit') return status('effect_conflict');
   if(spec.destination && n.href!==spec.destination)return status('link_scope_changed');

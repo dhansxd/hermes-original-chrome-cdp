@@ -1088,6 +1088,39 @@ class Cases(unittest.TestCase):
         self.assertEqual(run('second', 'ready'), 'held')
         self.assertEqual(send.call_count, 2)
 
+    def test_public_controls_and_cli_on_a_form_share_the_current_page(self):
+        from original_engine.harness import _CLIENT
+
+        engine = Mock(target='tab')
+        router = Router(Identity(self.home, 'chat', 'form', 'local', 'Default'), engine)
+        page = dict(self.page, form=True)
+
+        def ui(query):
+            if query['mode'] == 'controls':
+                self.assertEqual(query['page'], page)
+                return dict(status='verified', content=[dict(role='button', label='Continue')])
+            if query.get('browse'):
+                return dict(status='page', page=page)
+            return dict(status='private_or_verification')
+
+        engine.ui.side_effect = ui
+        read = Intent.parse(dict(origin=self.origin, action='read_controls', effect='read', label='Continue'))
+        self.assertEqual(router.run(read)['content'][0]['label'], 'Continue')
+
+        def upstream(selected, call):
+            self.assertEqual(selected, page)
+            request = dict(operation='cli', target='tab', page=selected, call=call)
+            worker = dict(request=request, json=json, switch_tab=Mock(), current_tab=lambda: dict(targetId='tab'),
+                          list_tabs=lambda: [dict(targetId='tab', owner='you')],
+                          js=lambda expr: ui(json.loads(expr[len(worker['_OC_QUERY']) + 1:-1])))
+            with patch('sys.stdout'):
+                exec(_CLIENT, worker)
+            return worker['reply']['state']
+
+        engine.upstream.side_effect = upstream
+        reply = router.run(Intent.parse(dict(cli=dict(code='print("public")'))))
+        self.assertEqual(reply['output'], 'public\n')
+
     def test_cli_operations_do_not_need_site_metadata_or_catalog_names(self):
         engine = Mock(target='tab')
         router = Router(Identity(self.home, 'chat', 'cli', 'local', 'Default'), engine)

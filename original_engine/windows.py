@@ -166,7 +166,14 @@ def _minimized_windows(identity, *, restore=None):
 
 
 @contextmanager
-def _connection(data, identity, channel=None):
+def _connection(data, identity, channel=None, *, picker=None):
+    if picker and picker.manual_wire:
+        prior, wire = picker.manual_wire
+        if prior == identity and not wire.closed:
+            yield wire
+            return
+        picker.manual_wire = None
+        wire.close()
     if __package__ and '.' in __package__:
         from ..relay import Connection, connect, connect_with_consent
     else:
@@ -176,10 +183,15 @@ def _connection(data, identity, channel=None):
         identity['endpoint'], data, lambda *a, **kw: connect(
             *a, **kw, logger=logger, max_size=64 * 1024 * 1024))
     wire = Connection(ws, lambda event: None)
+    # A shared channel is owned by a different window. Only transfer a
+    # dedicated Chrome socket, never another task's client or writer.
+    if picker and not channel:
+        picker.manual_wire = (identity, wire)
     try:
         yield wire
     finally:
-        wire.close()
+        if not picker or channel:
+            wire.close()
 
 
 def visibility(relay, target, state):
@@ -375,7 +387,7 @@ class Windows:
             if record in rows.values() and (record['deadline'] is None or record['deadline'] > time.time()):
                 _minimized_windows(identity, restore=record['ax_key'])
 
-    def inventory(self, data, *, manual=False, current=None):
+    def inventory(self, data, *, manual=False, current=None, picker=None):
         if '.' in __package__:
             from ..relay import consent_guard, startup
         else:
@@ -422,8 +434,12 @@ class Windows:
                                      progress=row['progress'], deadline=row['deadline'], window=row['window'],
                                      display='minimized')
                                 for name, row in matched]
-            connection = nullcontext(current.wire) if known else (
-                _connection(data, identity, channel) if channel else _connection(data, identity))
+            if known:
+                connection = nullcontext(current.wire)
+            elif manual and picker:
+                connection = _connection(data, identity, channel, picker=picker)
+            else:
+                connection = _connection(data, identity, channel) if channel else _connection(data, identity)
             with connection as wire:
                 with self.transaction() as rows:
                     pages = {p['targetId']: p for p in wire.call('Target.getTargets')['targetInfos']
