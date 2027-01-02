@@ -1,4 +1,4 @@
-"""Atomic, explicit installs. Never run pip on the host or select ambient packages."""
+"""Profile-local installs and explicit updates. Never run pip on the host."""
 from functools import lru_cache
 import hashlib
 import json
@@ -320,6 +320,11 @@ class Distribution:
         python = self._verify(item)
         self._manifest(item)
         return python
+
+    def ensure_installed(self):
+        """Complete a fresh manager install. Never replace a selected or broken release."""
+        if not os.path.lexists(self.root / 'active.json'):
+            self.install()  # rechecks under the existing cross-process lock
 
     def _activate(self, item, before):
         # A rebuild of B after upgrading A -> B must preserve both the latest

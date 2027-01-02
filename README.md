@@ -4,18 +4,30 @@ Use your existing signed-in Chrome profile with Hermes Main. This development br
 
 [PRD](PRD-Original-Chrome/PRD.md) · [Checklist](PRD-Original-Chrome/04-Backlog.md) · [Verification](PRD-Original-Chrome/05-Verifikasi.md) · [Evidence matrix](PRD-Original-Chrome/14-Matriks-Audit.csv) · [HTML overview](PRD-Original-Chrome/Original-Chrome.html)
 
+## Install on a fresh Hermes profile (macOS, Apple silicon)
+
+Download [install.command](https://raw.githubusercontent.com/dhansxd/hermes-original-chrome-cdp/dev/prd-1.3/install.command) to Downloads. Review the file, then run it once in the Terminal where you use Hermes:
+
+```sh
+/bin/sh "$HOME/Downloads/install.command"
+```
+
+This installs the pinned tip of **dev/prd-1.3**, not the older default branch. It uses the official Hermes plugin manager, enables the plugin, installs Browser Use CLI and Peekaboo in the active profile and selects **Original Chrome · CDP**. Review Hermes's dependency prompt; leave the settings unchanged for independent mode. The skill, catalog, automations and optional Mini Apps ship with the plugin. No global CLI install or manual YAML edit is needed.
+
+In Chrome, enable **Allow remote debugging for this browser instance** at `chrome://inspect/#remote-debugging`. In macOS **Privacy & Security → Accessibility**, allow the app running Hermes. Open a new Hermes chat and ask: “Open example.org and tell me the title.” [Full setup, permissions and updates](docs/TUTORIAL.md#first-install).
+
 ## Which tool controls the page?
 
 | `execution_mode` | Page actions | Guide |
 |---|---|---|
-| `native` (current default) | Hermes `browser_exec`, with the installed host's capabilities | [Native skill](skills/chrome-profiles/SKILL.md) |
-| `independent` | `original_chrome` → upstream Browser Use CLI → Site Extensions relay → original Chrome | [Independent skill](skills/independent/chrome-profiles.md) |
+| `independent` (default) | `original_chrome` → upstream Browser Use CLI → Site Extensions relay → original Chrome | [Independent skill](skills/independent/chrome-profiles.md) |
+| `native` (explicit compatibility setting) | Hermes `browser_exec`, with the installed host's capabilities | [Native skill](skills/chrome-profiles/SKILL.md) |
 
 One writer controls a target. Do not switch executors on failure. In independent mode, a site without a package still has CLI/DOM access. Dyra can learn and repair controls and automations from verified use, without overwriting package sources. Disabling or deleting them requires prior approval.
 
 **Development revision.** The 0.23.0-dev.1 manifest identifies this development line; pin the full Git commit, not just the version, when comparing builds. Original Chrome blocks other browser executors while selected in independent mode. With another provider selected it refuses its own calls and leaves that provider's routing and fallback behavior to Hermes. Unknown execution modes do not select native.
 
-**Independent engine.** In the selected Hermes profile, `hermes original-chrome-engine install` uses the bundled wheels manifest for first setup only. Use `hermes original-chrome-engine status` to check the active version. Run `hermes original-chrome-engine update` for the latest official Browser Use release or append an exact version. Only this explicit update resolves upstream dependencies. The runtime stores its own verified manifest. `rebuild` repairs the selected release; `rollback` restores a verified prior runtime. Neither operation requires editing the plugin, updating Hermes or reinstalling site packages.
+**Independent engine.** First setup uses the bundled Browser Use wheels manifest. Peekaboo operates Chrome menus and toolbar controls, not web pages. Use `hermes original-chrome-engine status` to check the active version. Run `hermes original-chrome-engine update` for the latest official Browser Use release or append an exact version. Add `--peekaboo` to manage the UI helper instead. `rebuild` repairs the selected release; `rollback` restores a verified prior runtime. Neither operation requires editing the plugin, updating Hermes or reinstalling site packages.
 
 **Telegram design.** [Kredensial](docs/CREDENTIAL-ENTRY.md) handles private input and display, including standalone secrets. Live Browser is a separate optional Mini App for agent-owned task pages only. They have independent network settings. Neither is required for ordinary browsing. These are requirements, not a release announcement.
 

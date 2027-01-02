@@ -179,7 +179,7 @@ class ProviderTests(unittest.TestCase):
     def test_windows_mode_uses_only_remote_chrome_for_all_tasks(self):
         windows = {'pc': {'ssh_host': 'chrome-pc'}}
         remote = plugin.ChromeProfile('Default', 'Windows profile', (11, None, None))
-        provider = plugin.ChromeProvider({'windows_devices': windows, 'default_device': 'pc'}.get)
+        provider = plugin.ChromeProvider({'execution_mode': 'native', 'windows_devices': windows, 'default_device': 'pc'}.get)
         self.addCleanup(provider.unload)
         with patch('plugin.WindowsChrome') as factory:
             desktop = factory.return_value
@@ -205,7 +205,7 @@ class ProviderTests(unittest.TestCase):
             self.assertIn('inactive', rejected['error'])
 
     def test_profile_selection_applies_to_first_native_call_with_same_alias(self):
-        settings = {'windows_devices': {'pc': {'ssh_host': 'chrome-pc'}}, 'default_device': 'pc'}
+        settings = {'execution_mode': 'native', 'windows_devices': {'pc': {'ssh_host': 'chrome-pc'}}, 'default_device': 'pc'}
         remote = plugin.ChromeProfile('Profile 1', 'Windows profile', (11, None, None))
         provider = plugin.ChromeProvider(settings.get)
         self.addCleanup(provider.unload)
@@ -232,7 +232,7 @@ class ProviderTests(unittest.TestCase):
                 self.assertEqual(provider.profile_choices[peer['args']['session']].device, 'pc')
 
     def test_device_switch_is_global_and_requires_old_owned_sessions_to_finish(self):
-        settings = {'windows_devices': {'pc': {'ssh_host': 'chrome-pc'}}}
+        settings = {'execution_mode': 'native', 'windows_devices': {'pc': {'ssh_host': 'chrome-pc'}}}
         provider = plugin.ChromeProvider(settings.get, set_setting=settings.__setitem__)
         self.addCleanup(provider.unload)
         owner = {'session_id': 'chat', 'turn_id': 'turn', 'config': self.config()}
@@ -259,7 +259,7 @@ class ProviderTests(unittest.TestCase):
             self.assertIsNone(provider.desktop('local'))
 
     def test_unavailable_windows_is_reported_before_any_local_profile_or_browser_opens(self):
-        settings = {'windows_devices': {'pc': {'ssh_host': 'chrome-pc'}}, 'default_device': 'pc'}
+        settings = {'execution_mode': 'native', 'windows_devices': {'pc': {'ssh_host': 'chrome-pc'}}, 'default_device': 'pc'}
         provider = plugin.ChromeProvider(settings.get)
         self.addCleanup(provider.unload)
         with patch('plugin.WindowsChrome') as factory, patch.dict(os.environ, {}, clear=True), \
@@ -273,7 +273,7 @@ class ProviderTests(unittest.TestCase):
             chrome_session.assert_not_called()
 
     def test_stale_chrome_endpoint_rejects_commands_after_device_setting_changes(self):
-        settings = {'windows_devices': {'pc': {'ssh_host': 'chrome-pc'}}}
+        settings = {'execution_mode': 'native', 'windows_devices': {'pc': {'ssh_host': 'chrome-pc'}}}
         provider = plugin.ChromeProvider(settings.get)
         self.addCleanup(provider.unload)
         identifier = provider.create_session('local-task')['bb_session_id']
@@ -285,7 +285,7 @@ class ProviderTests(unittest.TestCase):
             launch.assert_not_called()
 
     def test_last_profile_selection_before_opening_applies_to_the_one_window(self):
-        provider = plugin.ChromeProvider()
+        provider = plugin.ChromeProvider({'execution_mode': 'native'}.get)
         self.addCleanup(provider.unload)
         owner = {'session_id': 'chat', 'turn_id': 'turn', 'config': self.config()}
         for profile in ('Profile 1', 'Profile 2'):
@@ -311,8 +311,8 @@ class ProviderTests(unittest.TestCase):
         self.assertEqual(current, repeated)
 
     def test_reload_keeps_session_names_separate_from_retired_provider(self):
-        previous = plugin.ChromeProvider()
-        current = plugin.ChromeProvider()
+        previous = plugin.ChromeProvider({'execution_mode': 'native'}.get)
+        current = plugin.ChromeProvider({'execution_mode': 'native'}.get)
         self.addCleanup(previous.unload)
         self.addCleanup(current.unload)
         with patch.dict(os.environ, {}, clear=True):
@@ -326,7 +326,7 @@ class ProviderTests(unittest.TestCase):
         self.assertEqual(new, repeated)
 
     def test_live_turn_reuses_its_exact_endpoint_after_native_release(self):
-        provider = plugin.ChromeProvider()
+        provider = plugin.ChromeProvider({'execution_mode': 'native'}.get)
         self.addCleanup(provider.unload)
         name = provider.prepare_call('browser_exec', {}, 'task', session_id='chat',
                                      turn_id='turn', config=self.config())['args']['session']
@@ -347,7 +347,7 @@ class ProviderTests(unittest.TestCase):
 
     def test_release_of_unpublished_ready_endpoint_closes_its_window(self):
         # Remote startup can open its seed before Hermes publishes the cache entry.
-        provider = plugin.ChromeProvider()
+        provider = plugin.ChromeProvider({'execution_mode': 'native'}.get)
         self.addCleanup(provider.unload)
         name = provider.prepare_call('browser_exec', {}, 'task', session_id='chat',
                                      turn_id='turn', config=self.config())['args']['session']
@@ -363,7 +363,7 @@ class ProviderTests(unittest.TestCase):
         from tools.browser_supervisor import SUPERVISOR_REGISTRY
         for same_endpoint in (True, False):
             with self.subTest(same_endpoint=same_endpoint):
-                provider = plugin.ChromeProvider()
+                provider = plugin.ChromeProvider({'execution_mode': 'native'}.get)
                 self.addCleanup(provider.unload)
                 name = provider.prepare_call('browser_exec', {}, 'task', session_id='chat',
                                              turn_id='turn', config=self.config())['args']['session']
@@ -378,7 +378,7 @@ class ProviderTests(unittest.TestCase):
 
     def test_retiring_task_supervisor_does_not_stop_concurrent_replacement(self):
         from tools.browser_supervisor import SUPERVISOR_REGISTRY
-        provider = plugin.ChromeProvider()
+        provider = plugin.ChromeProvider({'execution_mode': 'native'}.get)
         self.addCleanup(provider.unload)
         name = provider.prepare_call('browser_exec', {}, 'task', session_id='chat',
                                      turn_id='turn', config=self.config())['args']['session']
@@ -395,7 +395,7 @@ class ProviderTests(unittest.TestCase):
     def test_registered_stop_uses_native_route_payload_and_preserves_peer(self):
         from gateway.session_context import scoped_session_key
         ctx = Mock()
-        ctx.get_config.return_value = None
+        ctx.get_config.side_effect = {'execution_mode': 'native'}.get
         plugin.register(ctx)
         provider = ctx.register_browser_provider.call_args.args[0]
         self.addCleanup(provider.unload)
@@ -430,7 +430,7 @@ class ProviderTests(unittest.TestCase):
 
     def test_stop_snapshot_preserves_replacement_admitted_before_cleanup(self):
         ctx = Mock()
-        ctx.get_config.return_value = None
+        ctx.get_config.side_effect = {'execution_mode': 'native'}.get
         plugin.register(ctx)
         provider = ctx.register_browser_provider.call_args.args[0]
         self.addCleanup(provider.unload)
@@ -455,7 +455,7 @@ class ProviderTests(unittest.TestCase):
             self.assertIn(replacements[0], provider.owners)
 
     def test_late_turn_end_closes_only_the_ended_turn(self):
-        provider = plugin.ChromeProvider()
+        provider = plugin.ChromeProvider({'execution_mode': 'native'}.get)
         self.addCleanup(provider.unload)
         old, replacement = (
             provider.prepare_call('browser_exec', {}, 'A', session_id='chat',
@@ -472,7 +472,7 @@ class ProviderTests(unittest.TestCase):
         self.assertIn(replacement, provider.owners)
 
     def test_named_continuation_uses_only_live_parked_windows_in_its_conversation(self):
-        provider = plugin.ChromeProvider()
+        provider = plugin.ChromeProvider({'execution_mode': 'native'}.get)
         self.addCleanup(provider.unload)
 
         def browse(task, session='chat', route='route', name='reading'):
@@ -508,7 +508,7 @@ class ProviderTests(unittest.TestCase):
         self.assertEqual(browse('three')['args']['session'], second)
 
     def test_reselection_preserves_profile_and_conversation_ownership(self):
-        provider = plugin.ChromeProvider()
+        provider = plugin.ChromeProvider({'execution_mode': 'native'}.get)
         self.addCleanup(provider.unload)
 
         def prepare(tool, task, args, chat='chat'):
@@ -541,7 +541,7 @@ class ProviderTests(unittest.TestCase):
         self.assertEqual(prepare('browser_exec', 'two', {'session': 'reading'})['args']['session'], first)
 
     def test_switch_device_requires_confirmation_that_parked_pages_are_gone(self):
-        settings = {'windows_devices': {'pc': {'ssh_host': 'test-pc'}}}
+        settings = {'execution_mode': 'native', 'windows_devices': {'pc': {'ssh_host': 'test-pc'}}}
         provider = plugin.ChromeProvider(settings.get, set_setting=settings.__setitem__)
         self.addCleanup(provider.unload)
         context = dict(task_id='agent', session_id='chat', turn_id='first', config=self.config())
@@ -572,7 +572,7 @@ class ProviderTests(unittest.TestCase):
         self.assertNotIn(name, provider.owners)
 
     def test_interrupted_kept_window_is_closed_without_parking(self):
-        provider = plugin.ChromeProvider()
+        provider = plugin.ChromeProvider({'execution_mode': 'native'}.get)
         self.addCleanup(provider.unload)
         session = Mock(lock=threading.RLock(), closed=False, disconnected=False,
                        owned={'page'}, owned_window=Mock(return_value=('page', 'Fixture')))
@@ -591,7 +591,7 @@ class ProviderTests(unittest.TestCase):
         self.assertEqual(provider.window_control('list_windows', None, 'B', 'chat')['windows'], [])
 
     def test_disconnected_session_retires_exact_name_before_replacement(self):
-        provider = plugin.ChromeProvider()
+        provider = plugin.ChromeProvider({'execution_mode': 'native'}.get)
         self.addCleanup(provider.unload)
 
         def prepare(task):
@@ -627,7 +627,7 @@ class ProviderTests(unittest.TestCase):
 
     def test_finalized_native_session_stays_retired_after_replacement_is_admitted(self):
         from tools import browser_session
-        provider = plugin.ChromeProvider()
+        provider = plugin.ChromeProvider({'execution_mode': 'native'}.get)
         self.addCleanup(provider.unload)
         with patch.dict(os.environ, {}, clear=True):
             old_name = provider.prepare_call('browser_exec', {'session': 'same'}, 'A',
@@ -668,7 +668,7 @@ class ProviderTests(unittest.TestCase):
 
     def test_only_explicit_observation_session_records_active_cron(self):
         ctx = Mock()
-        ctx.get_config.return_value = None
+        ctx.get_config.side_effect = {'execution_mode': 'native'}.get
         data = Path(self.enterContext(tempfile.TemporaryDirectory()))
         ctx.state.data_dir = data
         ctx.current_cron_execution.return_value = None
@@ -693,7 +693,7 @@ class ProviderTests(unittest.TestCase):
     def test_interruption_removes_only_the_owned_sessions_temporary_draft(self):
         from site_model import _ticket, _key
         ctx = Mock()
-        ctx.get_config.return_value = None
+        ctx.get_config.side_effect = {'execution_mode': 'native'}.get
         data = Path(self.enterContext(tempfile.TemporaryDirectory()))
         ctx.state.data_dir = data
         ctx.current_cron_execution.return_value = Mock(job_id='job', execution_id='run',
@@ -712,7 +712,7 @@ class ProviderTests(unittest.TestCase):
 
     def test_observation_storage_failure_preserves_native_routing(self):
         ctx = Mock()
-        ctx.get_config.return_value = None
+        ctx.get_config.side_effect = {'execution_mode': 'native'}.get
         data = Path(self.enterContext(tempfile.TemporaryDirectory()))
         ctx.state.data_dir = data
         (data / 'observations.sqlite3').mkdir()
@@ -769,7 +769,7 @@ class ProviderTests(unittest.TestCase):
         self.assertEqual(provider.get_setup_schema()['name'], 'Original Chrome · CDP')
 
     def test_finish_cleans_only_the_calling_agents_native_names(self):
-        provider = plugin.ChromeProvider()
+        provider = plugin.ChromeProvider({'execution_mode': 'native'}.get)
         self.addCleanup(provider.unload)
         with patch.dict(os.environ, {}, clear=True):
             a = provider.prepare_call('browser_exec', {}, 'A', session_id='chat', config=self.config())['args']['session']
@@ -788,7 +788,7 @@ class ProviderTests(unittest.TestCase):
             self.assertIn(b, provider.owners)
 
     def test_provider_creates_endpoint_without_launching_chrome(self):
-        provider = plugin.ChromeProvider()
+        provider = plugin.ChromeProvider({'execution_mode': 'native'}.get)
         with patch('relay.startup.launch') as launch:
             info = provider.create_session('agent-a')
             self.assertTrue(info['cdp_url'].startswith('ws://127.0.0.1:'))
@@ -797,7 +797,7 @@ class ProviderTests(unittest.TestCase):
             self.assertFalse(provider.sessions)
 
     def test_slow_cleanup_leaves_other_agents_hooks_available(self):
-        provider = plugin.ChromeProvider()
+        provider = plugin.ChromeProvider({'execution_mode': 'native'}.get)
         self.addCleanup(provider.unload)
         config = self.config()
         with patch.dict(os.environ, {}, clear=True):
@@ -837,7 +837,7 @@ class ProviderTests(unittest.TestCase):
                     peer.join(3)
 
     def test_closing_agent_refuses_late_native_session_without_fallback(self):
-        provider = plugin.ChromeProvider()
+        provider = plugin.ChromeProvider({'execution_mode': 'native'}.get)
         self.addCleanup(provider.unload)
         provider.finishing.add('fixture-a')
         with patch('plugin.ChromeSession') as create:
@@ -846,7 +846,7 @@ class ProviderTests(unittest.TestCase):
         self.assertEqual(info['bb_session_id'], 'unloaded')
 
     def test_unload_rejects_new_sessions_and_stale_tool_hooks(self):
-        provider = plugin.ChromeProvider()
+        provider = plugin.ChromeProvider({'execution_mode': 'native'}.get)
         provider.create_session('agent-a')
         entered, release = threading.Event(), threading.Event()
         original_close = provider.close_session
@@ -878,7 +878,7 @@ class ProviderTests(unittest.TestCase):
 
     def test_late_native_session_creation_cannot_fall_back_to_chromium(self):
         from tools import browser_session
-        provider = plugin.ChromeProvider()
+        provider = plugin.ChromeProvider({'execution_mode': 'native'}.get)
         self.assertTrue(provider.unload())
         with patch.object(browser_session, '_create_local_session') as local, \
                 patch('plugin.ChromeSession') as create:
@@ -892,7 +892,7 @@ class ProviderTests(unittest.TestCase):
         self.assertFalse(provider.sessions)
 
     def test_finish_retains_owner_after_supervisor_failure_and_retries(self):
-        provider = plugin.ChromeProvider()
+        provider = plugin.ChromeProvider({'execution_mode': 'native'}.get)
         self.addCleanup(provider.unload)
         provider.owners['fixture-a'] = ('agent-a', 'chat')
         provider.create_session('bu-named-fixture-a@fixture-home')
@@ -905,7 +905,7 @@ class ProviderTests(unittest.TestCase):
             self.assertEqual(stop.call_count, 2)
 
     def test_finish_retries_unconfirmed_provider_cleanup(self):
-        provider = plugin.ChromeProvider()
+        provider = plugin.ChromeProvider({'execution_mode': 'native'}.get)
         provider.owners['fixture-a'] = ('agent-a', 'chat')
         info = provider.create_session('bu-named-fixture-a@fixture-home')
         identifier = info['bb_session_id']
@@ -923,7 +923,7 @@ class ProviderTests(unittest.TestCase):
 
     def test_unload_keeps_failed_cleanup_registered_for_process_exit(self):
         with patch('plugin.atexit.register') as register, patch('plugin.atexit.unregister') as unregister:
-            provider = plugin.ChromeProvider()
+            provider = plugin.ChromeProvider({'execution_mode': 'native'}.get)
             info = provider.create_session('agent-a')
             identifier = info['bb_session_id']
             try:

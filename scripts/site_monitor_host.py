@@ -74,7 +74,7 @@ def open_task(attempt, provider=None):
 def dispatch_job(kind, package, identifier, binding):
     """Bridge old launchers in place. Only explicit native mode may take the native path."""
     provider = _provider()
-    mode = provider.get_setting('execution_mode') or 'native'
+    mode = provider.get_setting('execution_mode') or 'independent'
     if mode == 'native':
         return None
     if mode != 'independent':

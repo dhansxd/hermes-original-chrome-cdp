@@ -1,5 +1,18 @@
 # Tutorial
 
+## First install
+
+Use a new Hermes Main profile on an Apple silicon Mac with Google Chrome in `/Applications`, Git, an internet connection and Hermes running on CPython 3.11–3.14. The installation uses the active Hermes profile. A configured Hermes model is required for chat, not for installation.
+
+1. Open the Chrome profile you want to use. In `chrome://inspect/#remote-debugging`, turn on **Allow remote debugging for this browser instance**. In **System Settings → Privacy & Security → Accessibility**, allow the app that launches Hermes. If macOS requests a restart, follow that prompt.
+2. Download [install.command](https://raw.githubusercontent.com/dhansxd/hermes-original-chrome-cdp/dev/prd-1.3/install.command) to Downloads, review it, and run `/bin/sh "$HOME/Downloads/install.command"` once. Approve the dependencies in Hermes. Answer **No** to **Edit these now?** to keep the defaults. No separate engine or skill commands are required.
+3. The installer resolves the current commit of `dev/prd-1.3`, enables it through Hermes, installs Browser Use CLI and the Chrome UI helper Peekaboo in separate profile directories, then selects **Original Chrome · CDP**. A failure before selection stops the installer. Follow any restart notice from Hermes for the relevant gateway.
+4. In a fresh chat ask: “Open example.org in Chrome and report its title.” The expected title is **Example Domain**. The provider uses `original_chrome` and the bundled `chrome-profiles` skill. If needed, ask Hermes to list profiles and choose the intended one. No Telegram, VPN, cloud browser or external password manager is required for this check.
+
+**Using the Hermes plugin manager directly:** install this development revision, enable it and select **Original Chrome · CDP** in **hermes tools → Browser Automation**. Select the intended provider yourself: enabling a plugin is not a provider selection. An ordinary URL without a revision still fetches GitHub's default branch. When the full installer wasn't used, the first browser task installs a missing Browser Use runtime automatically; the first Chrome UI action does the same for Peekaboo. Explicit `native` configurations remain native. A failed install never switches to a different engine.
+
+**After setup:** see [pinned plugin updates](#update) and [switch back, disable and uninstall](#switch-back-disable-and-uninstall). Engine updates are separate from plugin updates. Use `hermes original-chrome-engine status` and `hermes original-chrome-engine status --peekaboo` for diagnostics. The optional Telegram Mini Apps use their own account and endpoint settings; the installer does not create accounts or configure them.
+
 ## Choose the guide for the selected mode
 
 Follow the [PRD 1.3.1 contract](prd-1.3/CONTRACT.md). In independent mode use the [independent skill](../skills/independent/chrome-profiles.md). For a site task, check the profile, origin, account and task tab. Use `original_chrome` with Browser Use CLI through the Site Extensions relay. Prefer an applicable automation, then a verified control, then CLI/DOM if neither covers the step. Verify the result before continuing. Do not substitute the native examples below on failure.

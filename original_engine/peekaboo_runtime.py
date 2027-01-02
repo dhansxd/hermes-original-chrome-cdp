@@ -1,4 +1,4 @@
-"""Profile-local upstream Peekaboo CLI. Only an explicit management command installs it."""
+"""Profile-local upstream Peekaboo CLI for the Chrome application UI."""
 
 import hashlib
 import json

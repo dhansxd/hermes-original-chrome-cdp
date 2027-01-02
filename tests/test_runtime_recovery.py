@@ -22,6 +22,21 @@ class RecoveryTests(unittest.TestCase):
         self.runtime = distribution.Distribution(self.root)
         self.enterContext(patch.object(distribution, '_build', self.build))
 
+    def test_first_use_installs_once_and_respects_the_selected_release(self):
+        self.assertEqual(self.runtime.status(), 'engine_not_installed')
+        self.assertFalse(self.root.exists())
+        self.runtime.ensure_installed()
+        self.assertEqual(self.runtime.status(), 'ready')
+        self.runtime.install(version='1.0.11')
+        selected = self.runtime.python()
+        with patch.object(self.runtime, 'install') as install:
+            self.runtime.ensure_installed()
+            self.assertEqual(self.runtime.python(), selected)
+            (self.root / 'active.json').write_text('broken')
+            self.runtime.ensure_installed()
+            self.assertEqual(self.runtime.status(), 'invalid_runtime_pointer')
+            install.assert_not_called()
+
     @staticmethod
     def build(slot, scratch, offline, lock, version):
         path = slot / 'bin/python'

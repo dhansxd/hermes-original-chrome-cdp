@@ -530,7 +530,7 @@ def register_independent(ctx, provider, *, mode=None):
     )
 
     if mode is None:
-        mode = ctx.get_config('execution_mode')
+        mode = provider.execution_mode()
     connectors = ctx.get_config('private_connectors') if mode == 'independent' else None
     bindings = connectors.get('hermes') if isinstance(connectors, dict) else None
     if not isinstance(bindings, dict):
@@ -558,7 +558,7 @@ def register_independent(ctx, provider, *, mode=None):
     if mode != 'independent':
         return
 
-    provider.independent_selected = lambda: selected() and provider.get_setting('execution_mode') == 'independent'
+    provider.independent_selected = lambda: selected() and provider.execution_mode() == 'independent'
     provider.check_navigation = lambda url: ctx.policy.check_navigation(url)
 
     def run_bound_job(kind, package, identifier, binding, attempt, complete, track):
@@ -772,7 +772,9 @@ def register_independent(ctx, provider, *, mode=None):
                         raise EngineError('inspect_window_first')
                     if not can_start_task(args) and not choice.attachment:
                         raise EngineError('open_site_first')
-                    python = runtime(ctx).python()
+                    release = runtime(ctx)
+                    release.ensure_installed()
+                    python = release.python()
                     identity = Identity(
                         ctx.state.data_dir, session_id, name, choice.device, choice.profile.id
                     )

@@ -168,7 +168,9 @@ def operate(identity, engine, intent, active, catalog, record_step):
     relay, target = engine.relay, engine.target
     if sys.platform != 'darwin' or getattr(relay, 'desktop', None) is not None:
         raise EngineError('peekaboo_requires_macos')
-    binary = PeekabooRuntime(identity.workspace / 'peekaboo').executable()
+    release = PeekabooRuntime(identity.workspace / 'peekaboo')
+    release.ensure_installed()
+    binary = release.executable()
     chrome = dict(relay.identity)
     pid = chrome['pid']
 

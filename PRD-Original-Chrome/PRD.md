@@ -3,6 +3,8 @@
 **PRD 1.3.1 · 1 Januari 2027 (WIB) · Cabang `dev/prd-1.3`**
 Satu plugin untuk Hermes Main: Original Chrome / Site Extensions, ID tetap `original-chrome-default`.
 
+**R01–R02 · Instalasi baru.** Dari profil Hermes kosong, [sekali menjalankan pemasang](../install.command) harus memasang dan mengaktifkan plugin melalui pengelola Hermes, menyiapkan Browser Use CLI resmi beserta dependensinya, Peekaboo untuk antarmuka Chrome, skill dan panduan pengaturan Chrome, lalu memilih Original Chrome. Mode awal `independent` untuk chat dan jadwal; `native` hanya bila dipilih eksplisit. Tidak ada langkah pemasangan mesin terpisah bagi pengguna. Pembaruan tiap komponen tetap mandiri. Izin sistem, pilihan profil dan koneksi akun opsional tetap milik pengguna.
+
 **Pemulihan dan bukti tindakan.** Jika tab tugas yang dibuka lewat `new_tab` hilang, gunakan alamat eksplisit tab itu, bukan alamat tab lain atau pengulangan skrip. Saat tindakan CLI menyebut akun, objek dan peristiwa, cocokkan akun dan objek sebelum bertindak dan saat memeriksa hasil. Judul sukses di tempat lain bukan bukti. CLI biasa tetap dapat digunakan tanpa paket situs.
 
 **Jendela dan Live Browser.** Jika proses timer terhenti sebelum mengirim perintah tutup, baca ulang identitas jendela dan tenggat sebelum melanjutkan. Jika perintah sudah mungkin terkirim, jangan mengulangnya atau mengklaim berhasil tanpa bukti. Live Browser hanya menerima input dengan gambar yang masih berlaku. Saat siaran diam, perbarui gambar tanpa mengubah fokus dan tetap periksa privasi halaman.

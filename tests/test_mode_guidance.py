@@ -15,6 +15,15 @@ URL = 'https://example.com'
 
 
 class ModeGuidanceTests(unittest.TestCase):
+    def test_fresh_install_selects_the_independent_skill_and_manifest_default(self):
+        from utils import fast_safe_load
+        root = Path(__file__).resolve().parents[1]
+        manifest = fast_safe_load((root / 'plugin.yaml').read_text())
+        self.assertEqual(manifest['config_schema']['execution_mode']['default'], 'independent')
+        skill, tools = self.registration(None)
+        self.assertEqual(skill.args[1], root / 'skills/independent/chrome-profiles.md')
+        self.assertIn('original_chrome', tools)
+
     def test_engine_release_argument_does_not_trigger_hermes_global_version(self):
         from independent_tool import register_independent
         ctx = Mock()
@@ -58,11 +67,11 @@ class ModeGuidanceTests(unittest.TestCase):
         return skill, tools
 
     def test_independent_mode_preserves_native_schema_and_adds_only_window_controls(self):
-        default, old = self.registration(None)
-        native, legacy = self.registration('native')
+        default, fresh = self.registration(None)
+        native, old = self.registration('native')
         independent, new = self.registration('independent')
-        self.assertEqual(default, native)
-        self.assertEqual(old, legacy)
+        self.assertEqual(default, independent)
+        self.assertEqual(fresh, new)
         self.assertEqual(set(new), set(old) | {'original_chrome'})
         self.assertEqual(native.args[1].name, 'SKILL.md')
         self.assertIn('browser_exec', native.kwargs['description'])

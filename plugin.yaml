@@ -28,8 +28,8 @@ provides_hooks:
 config_schema:
   execution_mode:
     type: str
-    default: native
-    description: Opt into independent execution with independent; native retains upstream tools.
+    default: independent
+    description: Browser Use CLI is the default. Set native explicitly for Hermes compatibility.
   engine_runtime:
     type: str
     default: ""
@@ -73,3 +73,4 @@ config_schema:
 python_dependencies:
   - psutil>=5.9,<8; sys_platform == 'darwin'
   - websockets>=15,<17; sys_platform == 'darwin'
+  - aiortc>=1.14,<2; sys_platform == 'darwin'

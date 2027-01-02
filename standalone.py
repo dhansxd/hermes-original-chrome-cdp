@@ -24,7 +24,9 @@ def open_task(identity, runtime, data, *, desktop=None, selected_device, session
                 or desktop is not None and desktop.device != identity.device):
             raise EngineError('device_changed')
     require_device()
-    python = Distribution(runtime).python()
+    release = Distribution(runtime)
+    release.ensure_installed()
+    python = release.python()
     profile = desktop.profile(identity.profile) if desktop else get_profile(identity.profile, data)
     if profile.id != identity.profile:
         raise EngineError('profile_changed')

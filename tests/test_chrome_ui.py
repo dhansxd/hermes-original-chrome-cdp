@@ -86,6 +86,7 @@ class AppControls(unittest.TestCase):
                 ),
             ],
         }
+        self.enterContext(patch.object(ui.PeekabooRuntime, 'ensure_installed'))
         self.enterContext(patch.object(ui.PeekabooRuntime, 'executable', return_value=root / 'peekaboo'))
         self.enterContext(patch.object(ui, '_same_process', return_value=True))
         self.enterContext(patch.object(ui.sys, 'platform', 'darwin'))

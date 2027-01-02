@@ -4,7 +4,9 @@ On `dev/prd-1.3`, use the approved [PRD 1.3.1](../../PRD-Original-Chrome/PRD.md)
 
 **Live acceptance.** Only a real Hermes Main agent turn (9router → Flagship) may drive the installed candidate on real sites. Isolate the Hermes profile, not the user's already running, signed-in Chrome. Never launch another Chrome, copy browser data or replace the native CDP endpoint. **R08** preserves the completed [Apple Passwords flow](../../PRD-Original-Chrome/07-Apple-Passwords.md): the Mac password sheet is attached to the passkey confirmation in the original tab. The agent confirms it and continues sign-in there. Separate macOS windows are not the requested feature. CAPTCHA is out of scope. Historical evidence is scoped to its revision. Skip Windows. Report the actual results. The test matrix is not a prerequisite for the requested publication and installation.
 
-| Subject | Native compatibility (default during development) | Explicit independent mode |
+The [fresh-profile installer](../TUTORIAL.md#first-install) uses the official Hermes manager and selects Original Chrome after installing its runtimes. With no mode configured, registration, task routing, skill selection and scheduled jobs all use independent mode. Keep explicit native settings intact.
+
+| Subject | Native compatibility (explicit only) | Independent mode (default) |
 |---|---|---|
 | Writer | Hermes `browser_exec` and the [native skill](../../skills/chrome-profiles/SKILL.md). | The [independent skill](../../skills/independent/chrome-profiles.md) uses `original_chrome` → official Browser Use CLI → Site Extensions relay → the task's Chrome tab, including site jobs. Keep the full upstream CLI; the Harness it ships is a dependency, not a second executor. |
 | Integration | Preserve the existing provider, profiles, tools and job contracts. | Hermes Main supplies conversation, identity, reasoning, scheduling and public plugin APIs. The plugin owns its browser runtime and workspace. Do not patch host handlers or schemas. |

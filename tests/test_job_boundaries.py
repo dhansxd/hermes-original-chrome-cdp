@@ -116,6 +116,18 @@ effect(root,'https://app.example','owner','draft','report','one',active=lambda:T
             self.assertEqual(host.dispatch_job('automation', 'feed', 'id', {})['status'], 'unknown_mode')
             start.assert_not_called()
 
+    def test_fresh_profile_jobs_use_the_independent_provider(self):
+        from scripts import site_monitor_host as host
+        with patch.object(host, '_provider') as load, patch.object(host, 'open_task') as start, \
+                patch('tools.url_safety.is_safe_url', return_value=True):
+            provider = load.return_value
+            provider.get_setting.return_value = None
+            provider.run_bound_job.return_value = {'status': 'ok'}
+            start.return_value.__enter__.return_value = (None, provider, Mock(), Mock())
+            result = host.dispatch_job('automation', 'feed', 'id', {'url': 'https://example.org/'})
+            self.assertEqual(result, {'status': 'ok'})
+            provider.run_bound_job.assert_called_once()
+
     def test_no_empty_draft_or_provider_exception_output(self):
         for fn in (Mock(return_value='  '), Mock(side_effect=RuntimeError('sensitive-marker'))):
             port = ModelPort('a', ['count'], fn, lambda: True)

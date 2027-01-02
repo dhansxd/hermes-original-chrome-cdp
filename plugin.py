@@ -1,4 +1,4 @@
-"""Original Chrome as a native Hermes browser provider, with task-owned sessions."""
+"""Original Chrome with task-owned sessions and an independent page executor."""
 import atexit
 from contextlib import nullcontext
 from contextvars import copy_context
@@ -102,6 +102,10 @@ class ChromeProvider(BrowserProvider):
     def is_available(self):
         # Keep routing to this provider even when the selected browser is unavailable.
         return sys.platform == 'darwin' and (self.default_device() != 'local' or CHROME.exists())
+
+    def execution_mode(self):
+        # Hermes does not apply plugin.yaml defaults to get_config().
+        return self.get_setting('execution_mode') or 'independent'
 
     def get_setup_schema(self):
         return {'name': self.display_name, 'badge': 'local',
@@ -243,7 +247,7 @@ class ChromeProvider(BrowserProvider):
         # Startup failures stay on this provider's CDP endpoint. A create_session
         # exception would make Hermes fall back to packaged Chromium.
         try:
-            mode = self.get_setting('execution_mode') or 'native'
+            mode = self.execution_mode()
         except Exception:
             return self._unavailable_session()
         if mode != 'native':
@@ -437,7 +441,7 @@ class ChromeProvider(BrowserProvider):
                 from hermes_cli.config import load_config_readonly
                 config = load_config_readonly()
             selected = (config.get('browser', {}).get('cloud_provider') or '').strip().lower() == NAME
-            mode = (self.get_setting('execution_mode') or 'native') if selected else None
+            mode = self.execution_mode() if selected else None
             if selected and mode not in ('native', 'independent'):
                 return {'action': 'block', 'message': 'Unknown Original Chrome execution mode. No action was sent.'}
             independent_mode = mode == 'independent'
@@ -1398,7 +1402,7 @@ def register(ctx):
     provider.observation_context = observation_context
     ctx.register_browser_provider(provider)
     root = Path(__file__).parent
-    mode = ctx.get_config('execution_mode') or 'native'
+    mode = provider.execution_mode()
     if mode == 'independent':
         provider.windows = Windows(ctx.state.data_dir / 'chrome-windows')
     if hasattr(ctx, 'register_skill'):

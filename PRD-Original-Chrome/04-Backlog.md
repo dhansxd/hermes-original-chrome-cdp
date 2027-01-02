@@ -6,6 +6,8 @@
 
 ## Selisih implementasi
 
+- [x] **R01–R02 · Instalasi satu paket (bagian T08/T10, V03).** [Pemasang](../install.command) menggunakan pengelola resmi, menyiapkan kedua runtime dan memilih Original Chrome. Profil kosong memakai `independent` untuk skill, tindakan dan jadwal. [Panduan](../docs/TUTORIAL.md#first-install) disertakan. Profil uji kosong di lab H3: sumber Git lokal, Browser Use 1.0.12, Peekaboo 4.11.1, tiga alat dan skill mandiri terdaftar tanpa menulis mode. Ini bukti pemasangan, bukan uji seluruh siklus V03 atau browsing. Uji impor API publik masih menolak `agent.browser_registry` seperti pada dasar `621b131`.
+
 - **T12, T15, T27 · Jendela manual dan formulir.** Satu sambungan untuk daftar → pilih → periksa tab yang sama. Di H3, uji komponen pada formulir sintetis membuktikan pembacaan kontrol publik, eksekusi CLI dan satu klik. Bukan bukti login ke akun nyata.
 
 - Selesai (bagian) · **T13 · Provider pilihan saja.** Original Chrome mandiri: izinkan `original_chrome`, tolak jalur browser native sebelum eksekusi, tanpa pindah mesin ketika gagal. Provider lain: tolak kendali Chrome dari plugin dan biarkan Hermes memakai pilihannya. Mode kompatibilitas ditentukan operator, bukan agent. Bukti: [tes perutean](../tests/test_provider.py) dan hook `pre_tool_call` Hermes Main di H3 dengan dua pilihan provider.
