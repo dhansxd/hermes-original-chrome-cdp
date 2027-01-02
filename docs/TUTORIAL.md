@@ -9,7 +9,7 @@ Use a new Hermes Main profile on an Apple silicon Mac with Google Chrome in `/Ap
 3. The installer resolves the current commit of `dev/prd-1.3`, enables it through Hermes, installs the official Browser Use CLI in the selected profile, then selects **Original Chrome · CDP**. A failure before selection stops the installer. Follow any restart notice from Hermes for the relevant gateway.
 4. In a fresh chat ask: “Open example.org in Chrome and report its title.” The expected title is **Example Domain**. The provider uses `original_chrome` and the bundled `chrome-profiles` skill. If needed, ask Hermes to list profiles and choose the intended one. No Telegram, VPN, cloud browser or external password manager is required for this check.
 
-**Using the Hermes plugin manager directly:** install this development revision, enable it and select **Original Chrome · CDP** in **hermes tools → Browser Automation**. Select the intended provider yourself: enabling a plugin is not a provider selection. An ordinary URL without a revision still fetches GitHub's default branch. When the full installer wasn't used, the first browser task installs a missing Browser Use runtime automatically. The plugin operates Chrome menus and toolbar controls with macOS Accessibility, without another CLI. Explicit `native` configurations remain native. A failed install never switches to a different engine.
+**Using the Hermes plugin manager directly:** install the desired revision with `--ref`, enable it and select **Original Chrome · CDP** in **hermes tools → Browser Automation**. Select the intended provider yourself: enabling a plugin is not a provider selection. An ordinary URL without a revision still fetches GitHub's default branch. When the full installer wasn't used, the first browser task installs a missing Browser Use runtime automatically. The plugin operates Chrome menus and toolbar controls with macOS Accessibility, without another CLI. Explicit `native` configurations remain native. A failed install never switches to a different engine.
 
 **Ask the agent:** “Check Original Chrome setup. Which steps are still needed for my profile?” The [bundled setup checklist](../skills/independent/references/setup.md) explains `hermes original-chrome-engine status`, Chrome permissions, private input and storage, and optional Telegram connections. It includes a one-bot configuration example for the two independent Mini Apps, proxy and private-network options, and Live Browser media settings. The installer does not create accounts or configure endpoints.
 
@@ -17,7 +17,7 @@ Use a new Hermes Main profile on an Apple silicon Mac with Google Chrome in `/Ap
 
 ## Choose the guide for the selected mode
 
-Follow the [PRD 1.3.1 contract](prd-1.3/CONTRACT.md). In independent mode use the [independent skill](../skills/independent/chrome-profiles.md). For a site task, check the profile, origin, account and task tab. Use `original_chrome` with Browser Use CLI through the Site Extensions relay. Prefer an applicable automation, then a verified control, then CLI/DOM if neither covers the step. Verify the result before continuing. Do not substitute the native examples below on failure.
+In independent mode use the [independent skill](../skills/independent/chrome-profiles.md). For a site task, check the profile, origin, account and task tab. Use `original_chrome` with Browser Use CLI through the Site Extensions relay. Prefer an applicable automation, then a verified control, then CLI/DOM if neither covers the step. Verify the result before continuing. Do not substitute the native examples below on failure.
 
 Learn and repair from verified use without overwriting installed packages. Ask before disabling or removing. For private input or storage, see the [credential guide](CREDENTIAL-ENTRY.md). The separate Live Browser Mini App is optional and is not a credential form.
 
@@ -26,8 +26,6 @@ The catalog and direct CLI use the same engine. Give the matching catalog action
 A Live Browser viewer is matched to the Telegram actor supplied by Hermes for the task. Tasks from other platforms can be shown to a sole Telegram operator identified by Hermes (`TELEGRAM_ALLOWED_USERS`); the plugin does not link accounts. A visible frame that cannot be checked for private input suspends the preview, not the task.
 
 ## Native compatibility walkthrough
-
-The setup, scripts and examples below describe native mode and earlier test builds, not the current acceptance procedure. Their example commands do not authorize any installation, publication, package removal or schedule change.
 
 This walkthrough connects Hermes's native browser tools to your original Google
 Chrome profile on macOS. It uses your own local Chrome installation and sign-ins.
@@ -70,9 +68,7 @@ hermes plugins enable original-chrome-default
 hermes plugins list
 ```
 
-The command above installs the default branch. To install the macOS sign-in
-build, add `--ref` followed by the full commit SHA from
-[`codex/chrome-login-verification`](https://github.com/dhansxd/hermes-original-chrome-cdp/commits/codex/chrome-login-verification).
+The command above installs the default branch for native mode. For independent mode, use the [first install instructions](#first-install).
 See [Update](#update) for an existing pinned installation.
 
 Hermes displays source-scan and dependency information during installation or
@@ -145,7 +141,7 @@ A new session or gateway restart clears the temporary details.
 
 ### Check a Mac prompt
 
-The [Apple Passwords flow](../PRD-Original-Chrome/07-Apple-Passwords.md) uses the passkey confirmation in the initiating tab. When the nested sheet asks for the Mac password, the existing flow confirms it and resumes on that tab. Check the signed-in account on the site. A separate system prompt is not that sheet.
+The Apple Passwords flow uses the passkey confirmation in the initiating tab. When the nested sheet asks for the Mac password, the existing flow confirms it and resumes on that tab. Check the signed-in account on the site. A separate system prompt is not that sheet.
 
 ## Use another Chrome profile
 
@@ -224,15 +220,15 @@ If several kept windows share the name, use the ID. Close by ID to release the
 task's tabs and popup windows. Its pages remain available while the Hermes process and
 Chrome connection are running.
 
-## Manage experimental site catalogs
+## Manage site catalogs
 
 The package operations below are examples. Before disabling or deleting a control, automation or package, ask the user and wait for approval.
 
-On `codex/chrome-site-extensions`, tell Hermes which site and controls
+In native mode, tell Hermes which site and controls
 you want to reuse. For example, “Map the inbox link on this site and save
 it for my next visit.” Hermes inspects the page, chooses stable selectors,
 writes the JSON and calls `install_site` to save it in the active Hermes
-profile. On that branch, ordinary browsing leaves the catalog unchanged.
+profile. In this mode, ordinary browsing leaves the catalog unchanged.
 
 Format 1 supports one control selector inside an identified item for an
 account. Use [format 2](#manage-format-2-extensions) for several named
@@ -240,7 +236,7 @@ controls or a custom workflow. Disabling a catalog keeps its versions
 available for restoration. Use `remove_site` to delete all versions of
 one catalog.
 
-The following example shows the format Hermes writes for a test inbox.
+The following example shows the format Hermes writes for a sample inbox.
 The account and item IDs are supplied at lookup time.
 
 ```json
@@ -315,7 +311,7 @@ directory containing `manifest.json`. A minimal search form needs one file.
 }
 ```
 
-For the [research example](superpowers/specs/2026-12-16-site-extensions-design.md#rancangan-paket-situs),
+For a package that offers automations,
 include `automation.py` with a top-level function for each name in
 `automations`. Installation checks selector syntax and function declarations
 without importing the module. Change the version when editing either file.
@@ -429,8 +425,7 @@ that could duplicate an attachment, post or message.
 The list gives the package ID, name and required inputs for each control
 declared on this origin and route. It does not scan the page. Once the
 user's request identifies the control, resolve it immediately before
-the native action. This example includes the expected page check for
-the [local test site](../tests/live_site_packages.py).
+the native action. This example checks that the requested order opens.
 
 ```python
 hit = resolve_control(js, "pesanan", "rincian_pesanan", target="A17")
@@ -509,16 +504,14 @@ actual cron state. These helpers alone never open Chrome or start a job.
 
 ### Run an extension without a model
 
-On the experimental branch, a trusted format 2 directory can supply
+A trusted format 2 directory can supply
 `automation.py` and an `automations` list in its manifest. Each listed
 function takes `context, inputs`. Review the whole module before use.
 It runs with the local job's permissions, including any top-level code.
 Installation and control lookup leave it dormant.
 
-For example, the [research fixture](../tests/fixtures/sites/riset/automation.py)
-reads stable IDs after opening the latest view. The [integration test](../tests/live_site_no_agent.py)
-sets the manifest origin to the loopback server in a temporary copy.
-After installing the copy, use the plugin directory on the import path
+For example, suppose you have a package called `riset` that reads stable IDs after opening the latest view.
+After installing the package, use the plugin directory on the import path
 in the selected Hermes profile. For a new independent launcher, bind
 the requested operation once. To change which profiles run the operation,
 use [profile selection](#choose-chrome-profiles-for-a-standalone-automation)
@@ -536,8 +529,8 @@ Pass `account=` when the operation needs a stable site account ID and
 `inputs=` for JSON parameters. These values stay in the local binding.
 Keep secrets and page contents out of it. Binding creates a launcher only.
 Give Hermes cron the returned filename as `script`, `no_agent=True`, the
-Hermes Python interpreter and the requested schedule. Use local delivery
-for the test. Reuse that launcher across checks.
+Hermes Python interpreter and the requested schedule.
+Reuse that launcher across checks.
 
 - `context.browser(code)` opens the bound URL on the first call and runs
   trusted Python in native `browser_exec` on the job's own task. Set
@@ -547,8 +540,8 @@ for the test. Reuse that launcher across checks.
   count newly seen by this binding. A first read of just A17 returns
   `{"status": "ok", "new": 1}` from the example job. Later reads return zero
   until another entry appears. Separate bindings have separate progress.
-- For a change to the site, the [form fixture](../tests/fixtures/sites/formulir/automation.py)
-  uses `effect(kind, target, event, inspect, act)` inside the native call.
+- For a change to the site, a form automation can
+  use `effect(kind, target, event, inspect, act)` inside the native call.
   The extension checks the account, row and event. Only `ready` permits
   a new attempt. The helper records intent before the click and checks
   for `verified` evidence afterwards. A lost confirmation leaves the
@@ -571,10 +564,10 @@ schedules in Hermes too. A leftover schedule can still start its script.
 
 ### Use a model for one step
 
-The same [research package](../tests/fixtures/sites/riset/manifest.json)
+Suppose the same `riset` package
 offers the direct control `terbaru`, the counter `hitung_baru` and the
 optional summary `ringkas_baru`. Use a separate launcher and schedule for
-each requested job. For the test server with the package installed, bind
+each requested job. With the package installed, bind
 the summary in the same profile as the counter.
 
 ```python
@@ -590,7 +583,7 @@ with the same native controls. The summary job collects the titles for
 IDs it has yet to process. A duplicate ID appears only once per batch.
 Pause the summary schedule to keep just the counter and direct control.
 
-In [the extension](../tests/fixtures/sites/riset/automation.py),
+In `automation.py`,
 `context.process_new(ids, process)` calls `process(fresh_ids)` only when
 new entries exist. The callback passes fixed instructions and the new
 titles to `context.complete(instructions, data)`. Hermes receives two
@@ -607,17 +600,16 @@ model request and before recording progress can cause another request.
 
 **Model selection.** Hermes owns the endpoint and authentication. The
 plugin registers one shared auxiliary task, `original_chrome_automation`.
-The test profile used the main model by default. To choose another
+To choose a model
 source, use the Hermes auxiliary model settings for **Chrome site
-automation**. In the loopback tests the corresponding
-`auxiliary.original_chrome_automation` block used `provider`, `model`,
+automation**. The
+`auxiliary.original_chrome_automation` block uses `provider`, `model`,
 `base_url` and, for an authenticated endpoint, `key_env` naming a
 variable in the Hermes profile. Keep credentials out of the package,
 launcher and job arguments.
 
 **Retries and fallback.** One call to `context.complete` can result in
-multiple HTTP requests. In the [F6 tests](superpowers/plans/2026-12-16-site-extension-host.md#hasil-uji-f6),
-Hermes retried HTTP 503 and sent the same input to the main model as a
+multiple HTTP requests. Hermes may retry or use a configured
 fallback. Selecting a local endpoint alone does not guarantee local-only
 processing. Check all configured routes before using private data.
 The plugin leaves the profile's retry and fallback policy unchanged.
@@ -667,9 +659,7 @@ playback timer and caption in the preview. A short auxiliary video does
 not establish that the canvas is playing. `prepared` confirms editor values.
 
 For `processing`, `file_unconfirmed`, caption errors or interrupted calls,
-inspect the same editor before any retry. During the [original live upload](superpowers/plans/2026-12-18-social-uploads.md#publikasi-di-lima-platform)
-the transfer had already started. Continue on the existing attachment.
-The [local tests](../tests/live_tiktok_upload.py) exercise both layouts.
+inspect the same editor before any retry. If the transfer has started, continue on the existing attachment.
 The package does not submit, save or schedule a post. Ask Hermes
 to keep the window open if you want to resume it later.
 
@@ -731,11 +721,7 @@ selected visibility. It confirms the requested editor values only. For
 the existing video before retrying. Studio may allow editing while encoding
 continues. The package follows the first video ID in the dialog and waits
 for editable fields. If the editor stays busy, use the returned `video_id`
-when present to locate the same video. Confirm server state separately. The
-[browser test](../tests/live_youtube_upload.py) uses two local origins for
-the file and metadata steps. On a [live upload](superpowers/plans/2026-12-18-social-uploads.md#publikasi-di-lima-platform),
-Hermes continued in the same dialog after `processing` and verified the
-saved metadata, public visibility and playback for the resulting Shorts ID.
+when present to locate the same video. Confirm server state separately.
 
 Use `disable_site("youtube")`, `restore_site(js, "youtube", "1.1")` or
 `remove_site("youtube")` without changing the provider or other packages.
@@ -837,9 +823,7 @@ Both packages use the Indonesian controls observed in Chrome. `prepared`
 confirms the editor state only. For `processing`, a mismatch or a timeout,
 inspect the **same** attachment before retrying. Check the media, caption,
 AI disclosure, destinations and audience again before an authorized
-publication. Verify the resulting post separately. The [Instagram
-test](../tests/live_instagram_upload.py) and [Facebook
-test](../tests/live_facebook_upload.py) use local media and loopback pages.
+publication. Verify the resulting post separately.
 
 Use `disable_site(package_id)`, `restore_site(js, package_id, version)` or
 `remove_site(package_id)` separately for `instagram` and `facebook`.
@@ -920,9 +904,6 @@ files and the new image and video previews inside the same dialog. The step
 does not click Post or open a reply or message. Inspect that dialog before
 any retry after an interruption, error or `processing` result.
 
-The [local browser test](../tests/live_threads_media.py) covers file selection
-and previews. A [live video test](superpowers/plans/2026-12-18-social-uploads.md#uji-unggah-nyata-di-threads)
-confirmed playback and a successful upload response without publishing.
 Check the transfer separately because the preview can appear first.
 
 ### Manage Threads requests and replies separately
@@ -997,9 +978,7 @@ of that list. A partial or unconfirmed list keeps its last confirmed progress.
 The scanner waits for the account marker. A missing marker at timeout
 returns `account_unconfirmed`, multiple visible markers return
 `account_ambiguous`, and a different account returns `account_mismatch`.
-These checks protect both lists. The job leaves help dialogs untouched. A populated
-requests list still needs verification on the live site. The
-[loopback test](../tests/live_threads_monitor.py) uses synthetic rows.
+These checks protect both lists. The job leaves help dialogs untouched.
 
 ### Read an open Threads conversation
 
@@ -1132,7 +1111,7 @@ and statuses only.
 ### Check a Threads link
 
 The optional [Threads navigation catalog](examples/threads-navigation.json)
-was tested on the desktop site in a temporary Hermes profile. It has no
+is for the desktop site. It has no
 active jobs or actions. It covers the entire listed origin, so another
 catalog on that origin can cause a conflict. Install the file only in the
 profile where you want it available.
@@ -1145,17 +1124,15 @@ present. For a post, use the exact relative link on its timestamp.
 Keep account and post links outside the shared catalog.
 
 A match identifies the icon, label or timestamp inside the requested link.
-It does not check pointer access. In the [live check](superpowers/plans/2026-12-16-site-compatibility.md)
-the requests tab matched while clipped. Check for overlays, bring the
+It does not check pointer access. A link can match even when clipped.
+Check for overlays, bring the
 requested link into view and check its destination before navigating.
 The example cannot identify a message, a request row or a parent comment.
 
-## Observe simulated lists on a schedule
+## Observe lists on a schedule
 
-The experimental branch can count incoming requests, DMs and comments on
-controlled test pages. This stage makes no changes to an inbox. It creates
-no schedule at installation. The [scheduled test](../tests/live_site_observer.py)
-creates one Hermes job in a temporary profile with local delivery.
+Hermes can count incoming requests, DMs and comments on
+pages that match the catalog. Observation does not change the inbox. Installation does not create a schedule.
 
 Add an optional top-level `observation` field to the catalog above. This
 example expects a conversation ID and an author ID on each item. The
@@ -1220,17 +1197,14 @@ The active Hermes profile's plugin data directory keeps
 hashed identifiers, timestamps, versions and counts. Page text and message
 bodies are excluded. Two Chrome profiles using the same site account share
 deduplication inside that Hermes profile. Separate Hermes data directories
-cannot coordinate. This test covers simulated lists with explicit page
-boundaries. It does not establish the read behavior of any live inbox.
+cannot coordinate.
 
 ### Monitor a list without an agent
 
-On the experimental branch, Hermes can schedule a read-only format 1
+Hermes can schedule a read-only format 1
 list with zero model calls. Install the catalog first. When the user
 requests a scheduled check, import the helper from the installed plugin
-as above and create one launcher for the chosen job. For the local
-[test fixture](../tests/live_site_no_agent.py), `origin` is the server's
-loopback origin and `dm` is the installed catalog ID.
+as above and create one launcher for the chosen job. In this example, `origin` is the site origin and `dm` is the installed catalog ID.
 
 ```python
 from site_runner import bind_monitor
@@ -1261,160 +1235,13 @@ ticket or scheduled instant. The original agent-driven observation and
 action ledger remains separate.
 
 The [standalone script](../scripts/site_monitor_host.py) uses the Hermes
-host dispatcher and session hooks tested on Hermes 1.0.2. The plugin
-validator flags these imports as private. Run the [integration tests](../tests/live_site_no_agent.py)
-after Hermes upgrades. The browser provider does not import that script.
+host dispatcher and session hooks. Check compatibility after Hermes upgrades.
 
 Ordinary completion, errors and graceful interruption close the task
 window. If Hermes force-kills a running script, its marked tab can stay
 open until the next active monitor in the same Hermes and Chrome profile
 connects to the same Chrome process. Recovery checks the target ID and
 skips markers locked by live monitors.
-
-## Simulate request acceptance and DM replies
-
-The four social operations belong to the removable [sosial test extension](../tests/fixtures/sites/sosial/automation.py).
-It works only on synthetic pages at `127.0.0.1`. The [simulation test](../tests/live_site_actions.py)
-supplies the local pages, a disposable Hermes profile and a scripted model.
-Use test text throughout. The provider does not install any example.
-
-Use a copy of the [format 2 package](../tests/fixtures/sites/sosial/manifest.json).
-Set its origin to the fixture origin including the port. Install it with
-`install_site(js, folder)` and install one format 1 observation catalog per
-route before the first lookup. The catalogs supply the account, row,
-button and local selector data. Only the installed extension knows how
-to act. For the `requests` catalog, set `observation.kind` to `request`
-and `observation.standalone` to `true`. Add this top-level field.
-
-```json
-{
-  "simulation": {"conversation": "section", "request": "data-request"}
-}
-```
-
-The request row contains the accept control. Its replacement must be a
-unique active conversation with the same request ID and a conversation ID
-in the attribute named by `observation.parent`.
-
-For `observation.kind` equal to `dm`, use this field instead.
-
-```json
-{
-  "simulation": {"conversation": "section", "body": "span", "editor": "textarea"}
-}
-```
-
-The conversation and its message rows carry the same parent ID. Within the
-conversation, message rows appear newest first, each with a unique ID,
-author and body. The catalog control selects the send button in this
-conversation. The fixture uses a plain textarea.
-
-### One scheduled simulation
-
-Use the same scheduled `site-observe` session after establishing the baseline
-and observing new events. Import `run_site_step` from `site_runner` inside
-native `browser_exec`. This helper invokes a declared operation in the
-current tab. The host checks the package, version, installation, origin
-and path. Only invoke trusted code intended for this context.
-
-| Operation | Call |
-|---|---|
-| Accept a request | `run_site_step(js, "sosial", "accept", dict(package="requests", account=account_id, target=request_id))` |
-| Reply with supplied test text | `run_site_step(js, "sosial", "reply", dict(package="dm", account=account_id, target=thread_id, text="fixed"))` |
-| Prepare a model request | `run_site_step(js, "sosial", "reply", dict(package="dm", account=account_id, target=thread_id))` |
-| Apply the resulting draft | `run_site_step(js, "sosial", "reply", dict(package="dm", account=account_id, target=thread_id, draft=draft_ticket))` |
-
-For `needs_draft`, pass just the returned ticket to `site_model` in the
-same cron execution. This generic helper calls the [Hermes model route](#use-a-model-for-one-step)
-without tools or chat history. The extension supplies the instructions
-and minimum input. Only JSON with one nonempty `text` field yields a
-`completed` result and a fresh ticket. Pass that ticket back to the same
-operation. Keep the model's text out of the controller. The test uses a
-local fake server. The earlier `site_draft` tool has been removed.
-
-A reply covers consecutive new incoming messages in the target thread.
-New input requires another observation and a new draft. A human reply or
-nonempty editor takes precedence. The helper records intent in the local
-observation database before clicking and checks the page for a new outgoing
-message with the expected author, order and text. Only `verified` counts
-as success. On `uncertain` or `held`, the helper checks existing evidence
-on the next attempt. Keep the same target and avoid a manual retry.
-
-One-use tickets refer to temporary local files containing synthetic messages
-or draft text. They are valid for 120 seconds and consumed on use. Normal end
-or interruption of the task cleans up unused tickets. The durable effect
-records contain hashes and status. A process killed without cleanup may
-leave temporary files. The next draft request in the same profile removes
-expired tickets. The test deletes its entire disposable profile on exit.
-
-## Simulate comment replies and scheduled posts
-
-Use the same [sosial extension](#simulate-request-acceptance-and-dm-replies),
-native `site-observe` session and observation database. The [test pages](../tests/live_site_publishing.py)
-use one observation catalog per route. Use the fixture origin including its port,
-`header[data-id]` for the account, `article[data-id]` for each item and
-`button` for the scoped control. Install the packages before the first
-lookup. Establish the baseline with `observe_site` as above.
-
-For the comment route, add these fields to the catalog.
-
-```json
-{
-  "observation": {
-    "kind": "comment", "parent": "data-post", "author": "data-author",
-    "next": "a.next", "end": "footer"
-  },
-  "simulation": {
-    "children": ".child", "reply_to": "data-reply-to",
-    "body": ":scope > span", "editor": "textarea"
-  }
-}
-```
-
-After observing a new comment, call
-`run_site_step(js, "sosial", "comment", dict(package="comment", account=account_id, target=comment_id, post_id=post_id, text="fixed"))`.
-Omit `text` to use the same two-ticket draft procedure as for DMs. Keep
-both IDs unchanged. The parent must still exist. A matching new reply
-must appear inside it with the expected post, parent, author and body.
-A top-level comment does not count as a reply.
-
-For the publishing route, use the feed ID as the parent on each post.
-
-```json
-{
-  "observation": {
-    "kind": "post", "parent": "data-post", "author": "data-author",
-    "next": "a.next", "end": "footer"
-  },
-  "simulation": {
-    "composer": "form", "body": ":scope > span", "editor": "textarea"
-  }
-}
-```
-
-In a one-time or recurring Hermes job, call
-`run_site_step(js, "sosial", "publish", dict(package="post", account=account_id, target=plan_id, text="fixed"))`.
-Use a stable plan ID and supplied test text. A successful publication
-requires one new post ID with the expected author and text. An existing
-post cannot verify another publication. A repeat of the same plan and
-scheduled UTC instant cannot cause another click. A later instant can
-use the same text.
-
-The local test allows 60 seconds from the scheduled instant, including
-browser startup. An early call returns `not_due`. A manual run without
-a scheduled instant returns `no_schedule`. Expired slots are recorded
-as `missed` and skipped. An unresolved attempt holds later posts for
-that plan. Only a check of the original slot can reconcile its evidence.
-Disable a single route with `disable_site(package_id)` or pause the
-corresponding job in Hermes. Disable the entire example with
-`disable_site("sosial")` or detach its code with `remove_site("sosial")`.
-The read-only catalogs keep working until separately removed. Delete or
-pause their schedules in Hermes as needed.
-
-These four simulations need a host-recorded cron occurrence. The
-`no_agent` launcher has no such occurrence and returns `no_run` for this
-example. The research and form examples use the independent
-[script interface](#run-an-extension-without-a-model).
 
 ## Update
 

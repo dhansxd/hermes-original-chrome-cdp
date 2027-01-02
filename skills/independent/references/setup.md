@@ -24,7 +24,7 @@ For setup, use `hermes original-chrome-engine status` in that profile if availab
 |---|---|
 | Browse, use the catalog or learn site controls | None. No Telegram, VPN or external vault required. |
 | Use a saved login | Select the intended profile and requested manager, e.g. Google Password Manager or Apple Passwords. Make sure the manager is available there. No Mini App required. |
-| Store or view a secret without a site | Use the chosen store, e.g. local `keychain`, with private input/display. Interactive CLI/TUI and supported desktop sessions do not need Telegram. For a trusted external store use `private_connectors`; see the repository's [MCP/CLI contract](../../../docs/prd-1.3/G4.md#pertukaran-privat-dengan-hermes-main). |
+| Store or view a secret without a site | Use the chosen store, e.g. local `keychain`, with private input/display. Interactive CLI/TUI and supported desktop sessions do not need Telegram. For a trusted external store use `private_connectors`; see [external credential providers](../../../docs/CREDENTIAL-ENTRY.md#external-credential-providers). |
 | Chat with Hermes on Telegram | Configure Telegram in `hermes gateway setup` for this profile. Set the bot token privately in Hermes, authorize the user, run the gateway and check a normal bot DM first. Ordinary chat does not require either Mini App. |
 | Enter or view a secret privately from Telegram | **Kredensial** only: `private_telegram`. For a site use the current form. Saving or viewing an item alone does not require a browser. |
 | See or interact with the agent's Chrome windows | **Live Browser** only: `live_telegram`, HTTPS and a WebRTC path. No credential entry through the preview. Manual windows are not mirrored. |

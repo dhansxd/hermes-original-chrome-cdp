@@ -1,8 +1,8 @@
 # Original Chrome for Hermes
 
-Use your existing signed-in Chrome profile with Hermes Main. This development branch keeps the Site Extensions provider `original-chrome-default`. See the [PRD 1.3.1 contract](docs/prd-1.3/CONTRACT.md) for requirements and [candidate evidence](docs/prd-1.3/VERIFICATION.md) for what has actually been tested.
+Use your signed-in Google Chrome profile with Hermes Main. Original Chrome (`original-chrome-default`) uses Browser Use CLI by default.
 
-[PRD](PRD-Original-Chrome/PRD.md) · [Checklist](PRD-Original-Chrome/04-Backlog.md) · [Verification](PRD-Original-Chrome/05-Verifikasi.md) · [Evidence matrix](PRD-Original-Chrome/14-Matriks-Audit.csv) · [HTML overview](PRD-Original-Chrome/Original-Chrome.html)
+[Setup guide](docs/TUTORIAL.md#first-install) · [Profiles and permissions](skills/independent/references/setup.md) · [Credentials](docs/CREDENTIAL-ENTRY.md) · [Telegram Mini Apps](skills/independent/references/setup.md#3-connect-the-requested-telegram-mini-app) · [Windows](docs/WINDOWS.md)
 
 ## Install on a fresh Hermes profile (macOS, Apple silicon)
 
@@ -27,31 +27,23 @@ In Chrome, enable **Allow remote debugging for this browser instance** at `chrom
 
 One writer controls a target. Do not switch executors on failure. In independent mode, a site without a package still has CLI/DOM access. Dyra can learn and repair controls and automations from verified use, without overwriting package sources. Disabling or deleting them requires prior approval.
 
-**Development revision.** The 0.23.0-dev.1 manifest identifies this development line; pin the full Git commit, not just the version, when comparing builds. Original Chrome blocks other browser executors while selected in independent mode. With another provider selected it refuses its own calls and leaves that provider's routing and fallback behavior to Hermes. Unknown execution modes do not select native.
+**Provider selection.** Original Chrome blocks other browser executors while selected in independent mode. When you select another provider, Hermes handles its browser routing and Original Chrome will not run.
 
 **Independent engine.** First setup uses the bundled Browser Use wheels manifest. Browser Use is the only browser CLI. The plugin uses macOS Accessibility directly for Chrome menus, toolbar and panel controls. No Peekaboo installation is required. Use `hermes original-chrome-engine status` to check the active version. Run `hermes original-chrome-engine update` for the latest official Browser Use release or append an exact version. `rebuild` repairs the selected release; `rollback` restores a verified prior runtime. Neither operation requires editing the plugin, updating Hermes or reinstalling site packages.
 
 **Telegram setup.** [Kredensial](docs/CREDENTIAL-ENTRY.md) handles private input and display, including standalone secrets. Live Browser is a separate optional Mini App for agent-owned task pages only. [Use one bot and choose each connection independently](skills/independent/references/setup.md#3-connect-the-requested-telegram-mini-app). The installer does not provision HTTPS, configure BotFather or start a relay.
 
-[Earlier task results](docs/prd-1.3/STATUS.md) · [Test boundaries](docs/prd-1.3/TESTING.md) · [Release on hold](docs/prd-1.3/G5.md)
-
 ## Native compatibility reference
 
-The remaining setup, task and verification examples describe the stable provider or the indicated historical branch. They are not independent-mode instructions or permission to install in a daily profile.
-
 The following instructions apply when `execution_mode` is `native`.
-The stable plugin supplies device and profile selection, connection to Chrome, and
+The plugin supplies device and profile selection, connection to Chrome, and
 isolated task windows. Hermes registers and runs its own `browser_exec` tool.
 Use the helpers described by the installed Hermes version for all page interactions.
 
-See the [setup tutorial](docs/TUTORIAL.md) and the [stable provider contract](PLAN.md).
-On `codex/chrome-site-extensions`, Hermes can [create, update and remove a site package](docs/TUTORIAL.md#try-a-complete-package-lifecycle) independently of the provider. Ask Hermes to map the controls you want. Ordinary browsing leaves those mappings unchanged.
+See the [setup tutorial](docs/TUTORIAL.md#native-compatibility-walkthrough).
+In native mode, Hermes can [create, update and remove a site package](docs/TUTORIAL.md#try-a-complete-package-lifecycle) independently of the provider. Ask Hermes to map the controls you want. Ordinary browsing leaves those mappings unchanged.
 
 A package can offer [named controls](docs/TUTORIAL.md#use-named-controls), [code-only jobs](docs/TUTORIAL.md#run-an-extension-without-a-model) and [optional model steps](docs/TUTORIAL.md#use-a-model-for-one-step). Hermes manages schedules. Installing a package starts no jobs. The provider works with an empty catalog.
-
-The [social test extension](tests/fixtures/sites/sosial/manifest.json) supplies [requests and DM replies](docs/TUTORIAL.md#simulate-request-acceptance-and-dm-replies) and [comments and scheduled posts](docs/TUTORIAL.md#simulate-comment-replies-and-scheduled-posts) on synthetic loopback pages only. It requires a scheduled native session. The separate `no_agent` launcher has no verified scheduled instant. No examples are enabled by default. See the [F7 results](docs/superpowers/plans/2026-12-16-site-extension-host.md#hasil-uji-f7). The [earlier button catalog](https://github.com/dhansxd/hermes-original-chrome-cdp/tree/restore-native-browser) is a historical reference.
-
-An upgrade to stable leaves existing experimental data on disk. Stable does not load it.
 
 The plugin connects through Chrome DevTools Protocol (CDP). Each agent session gets
 its own Chrome window and owned tabs in the selected existing profile. Saved website
@@ -103,7 +95,7 @@ Hermes can start Chrome on the next browser request. The plugin handles Chrome's
 separate connection dialog during startup. See the
 [detailed Chrome setup](docs/TUTORIAL.md#enable-chrome-remote-debugging-once).
 
-Install from the public GitHub repository and enable it through Hermes.
+The following commands install the **default branch** for native mode. For the independent plugin, use the [installer above](#install-on-a-fresh-hermes-profile-macos-apple-silicon) instead.
 
 ```sh
 hermes plugins install https://github.com/dhansxd/hermes-original-chrome-cdp
@@ -111,11 +103,7 @@ hermes plugins enable original-chrome-default
 hermes tools
 ```
 
-The command above installs the default branch. For the macOS sign-in
-features in 0.22.0, use the full 40-character commit SHA from
-[`codex/chrome-login-verification`](https://github.com/dhansxd/hermes-original-chrome-cdp/commits/codex/chrome-login-verification)
-with `hermes plugins install --ref`. For an existing pinned installation,
-follow the [update steps](docs/TUTORIAL.md#update).
+For a pinned installation, follow the [update steps](docs/TUTORIAL.md#update).
 
 Review the source and dependency prompts that Hermes displays. In Browser Automation,
 select **Original Chrome · CDP**. Enable the native Browser Automation and Terminal
@@ -124,7 +112,6 @@ toolsets on the surface where you will use the agent.
 **Manual browser selection.** After enabling the plugin, select **Original Chrome · CDP** in
 `hermes tools → Browser Automation`. Hermes saves that choice for subsequent sessions. Before
 disabling or removing the plugin, restore the profile's previous browser settings manually.
-[Hermes browser provider guide](https://github.com/NousResearch/hermes-agent/blob/main/website/docs/developer-guide/browser-provider-plugin.md)
 
 ## Configure
 
@@ -244,7 +231,7 @@ changes, parallel sessions, updates, and switching back to the built-in browser.
 
 ## Keep a window available across turns
 
-This section describes native retention. For independent work, see [ownership and continuity](docs/prd-1.3/CONTRACT.md#chrome-ownership-and-continuity).
+This section covers native mode. For independent mode, see the [window and task instructions](skills/independent/chrome-profiles.md).
 
 Only when the user asks to leave the window open, call `chrome_profiles`
 with `{"action":"keep_window"}` and the current browser `session`.
@@ -314,7 +301,7 @@ Home DM, then name the site and action in a later message in the same topic.
 Hermes provides a temporary handle for that task and checks the site before
 filling the form. The Chrome provider does not save a copy. Save a login in
 Hermes Vault explicitly if you want to reuse it across sessions.
-See [credential entry](docs/CREDENTIAL-ENTRY.md) for the tested paths.
+See [credential entry](docs/CREDENTIAL-ENTRY.md) for sign-in options.
 
 ### Native sign-in prompts on macOS
 
@@ -364,14 +351,14 @@ still use the native Hermes browser. An unlinked window or an ambiguous
 choice needs the user. The plugin does not store credentials or return full
 account identifiers. After a selection, verify sign-in in the same tab.
 
-The [macOS requirement](PRD-Original-Chrome/07-Apple-Passwords.md) concerns only the Mac password sheet inside an Apple Passwords passkey confirmation on the initiating tab. The existing flow confirms it once and checks the resulting sign-in and account on that tab. A closed sheet alone is not evidence of success.
+For Apple Passwords, the Mac password sheet appears inside the passkey confirmation on the initiating tab. The plugin confirms it once and checks the resulting sign-in and account on that tab. A closed sheet alone is not evidence of success.
 
 After a press, `verification_submitted` means the prompt closed.
 `verification_pending` means closure could not be confirmed. In either
 case check the original page before doing anything else. A separate
 ambiguous system observation cannot undo or replace a tab selection.
 
-The native implementation also contains a separate, Chrome-wide system path. This is not the passkey sheet or a requirement of R08. Its presence does not establish which tab made a request. A private Mini App handoff to that native path is not established by the historical passkey result.
+A Chrome-wide system prompt is separate from the passkey sheet. Its presence does not establish which tab made a request.
 
 If the user asks to keep the window, pass the same `session` and `target` to
 `keep_window`. Only an owned page can be retained as the target, even while
@@ -488,24 +475,6 @@ Chrome or an operating-system permission can reject a connection. Report a faili
 case with plugin, Hermes, Chrome, and macOS versions, the startup state, and a
 redacted error. Keep credentials, browser data, page contents, and unredacted logs
 out of issue reports.
-
-## Development and verification
-
-From a checkout of this repository, use the Hermes Python environment.
-
-```sh
-hermes --run-module unittest discover -s tests -p 'test_*.py'
-```
-
-Real-site regression checks use the native Hermes dispatcher in a temporary Hermes profile:
-
-```sh
-hermes --run-module unittest discover -s tests -p live_click_and_input.py
-hermes --run-module unittest discover -s tests -p live_file_transfer.py
-hermes --run-module unittest discover -s tests -p live_native_auth.py
-hermes --run-module unittest discover -s tests -p live_verification.py
-hermes --run-module unittest discover -s tests -p live_saved_login.py
-```
 
 ## License
 

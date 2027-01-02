@@ -1,10 +1,10 @@
 # Credential entry in Original Chrome
 
-## Independent mode · PRD 1.3.1
+## Independent mode
 
 For first setup see the [bundled checklist and Telegram configuration](../skills/independent/references/setup.md). The Kredensial and Live Browser connections are independent and optional.
 
-Use the [mode contract](prd-1.3/CONTRACT.md) and the capabilities available in this session. A credential can be any secret, not just a site login. If the account, operation, source or destination is ambiguous, ask before acting. Do not switch providers on failure.
+Use the capabilities available in this session. A credential can be any secret, not just a site login. If the account, operation, source or destination is ambiguous, ask before acting. Do not switch providers on failure.
 
 | Request | Expected behavior |
 |---|---|
@@ -13,11 +13,31 @@ Use the [mode contract](prd-1.3/CONTRACT.md) and the capabilities available in t
 | Enter values via chat | Offer the requested private input. Match the current fields and stage, requesting only the missing values. Recheck the target on return. A filled field does not prove login. |
 | Receive a site result | Show it privately or save to the selected destination as requested. Return status, not the value. |
 
-On Telegram the Kredensial button opens the matching request. Live Browser is a separate optional Mini App, not a way to transmit or display a secret. Each has its own HTTPS provider and network choice. Keep values out of messages, tool arguments, model context, logs and previews. T25/V35 require marker checks before real private input during verification.
+On Telegram the Kredensial button opens the matching request. Live Browser is a separate optional Mini App, not a way to transmit or display a secret. Each has its own HTTPS provider and network choice. Keep values out of messages, tool arguments, model context, logs and previews.
 
-## Native compatibility and historical host support
+## External credential providers
 
-The remaining examples describe the named host builds, not requirements for Hermes Main. Native vault operations depend on the actual schema. The custom gateway's temporary DM handle is not the Kredensial Mini App.
+To use a trusted MCP server already configured in Hermes or a compatible local CLI, merge the relevant entries into your profile settings. Replace the example server, tool names and executable path with your own. Use a unique alias for each store, distinct from `keychain` and existing providers.
+
+```yaml
+plugins:
+  entries:
+    original-chrome-default:
+      mcp_allowlist: [vault_tim]
+      settings:
+        private_connectors:
+          hermes:
+            kerja: {mcp: vault_tim, read: baca_privat, write: tambah_privat}
+            lokal: {cli: /opt/tools/vault-helper, read: get, write: add}
+```
+
+Choose the store by alias, not by sending a secret in chat. Configure `read`, `write` or both. For a CLI, use an absolute path and one operation argument. Requests and results use MCP tool arguments and results or CLI standard input and output. Do not put secret values in command arguments or environment variables.
+
+Requests include `kind`, `label` and, for a site, `origin`. A read returns `{"secret":"…"}` or `{"status":"not_found"}`. A write also receives `secret` and returns `{"status":"saved"}` or `{"status":"label_exists"}` without overwriting an item. Use a provider that does not record private values in logs or progress messages.
+
+## Native compatibility
+
+The following instructions apply only if the installed Hermes tools support these operations. A custom gateway's temporary DM handle is not the Kredensial Mini App.
 
 Identify the requested form before choosing a credential source. One page
 can offer registration and sign-in side by side. A vault login is bound
@@ -55,7 +75,7 @@ The user can request a local note or a Vault save separately.
 | Sign-out | Use the site's sign-out control and check the resulting account state. |
 | Email or SMS code | Use `enter_code` without a handle. This requests the sent code through Hermes even when the account also has a saved authenticator key. |
 | Authenticator or generic code field | Use `enter_code` with the matching handle, even after a Chrome fill. Hermes uses a stored authenticator key or requests the code. Without a matching login, omit the handle for a code prompt. |
-| Apple Passwords asks for the Mac password inside the passkey confirmation | Keep the [existing flow](../PRD-Original-Chrome/07-Apple-Passwords.md) on the original tab. The agent confirms once, then checks the account and result on the site. Never include a password in chat. |
+| Apple Passwords asks for the Mac password inside the passkey confirmation | Keep the passkey flow on the original tab. The agent confirms once, then checks the account and result on the site. Never include a password in chat. |
 | A separate system prompt is visible | It is not the Apple Passwords passkey sheet. Its presence is not evidence of a request by this tab or a successful login. |
 | The user declines saving or code entry | Respect `save_declined` or `code_declined`. Do not repeat the prompt. |
 | A required prompt is unavailable | Continue the available steps for the requested credential source. If the installed tool lacks the required inputs and the manager cannot fill the field, report what remains. |
@@ -78,54 +98,3 @@ A saved Vault login remains available to the same Hermes profile. A saved
 authenticator key enables TOTP for that site. A single code cannot generate
 a later code. Temporary DM data lasts for the current conversation in the
 running gateway. The plugin does not maintain a second credential store.
-
-## Why the skill is the right place
-
-Hermes 1.0.2 can expose `browser_exec` directly while listing
-`chrome_profiles` and `browser_vault` in tool search. The skills index
-checks directly visible tool names. Requiring `chrome_profiles` hid the
-skill in that configuration. The registration now requires `browser_exec`
-and keeps the description within the default 60-character limit. A session
-without browser tools gets no Chrome skill entry. The model decides whether
-to read the skill. The exact name for `skill_view` is
-`original-chrome-default:chrome-profiles`.
-
-The initial proposal assumed that Hermes' password guidance applied only
-to one input helper. In the tested build, Hermes attaches that guidance to
-the entire `browser_exec` description when the vault is available. A text
-insertion also follows the focused field, which can change during sign-in.
-A plugin-wide prompt would affect unrelated sessions and could persist in
-cached prompts after unloading. The user's acceptance of credentials in
-Hermes history, including tool arguments, does not change those behaviors.
-
-## Verification
-
-Run `hermes --run-module unittest discover -s tests -p 'live_native_auth.py' -k SignInSkill -v`
-on the Mac. The test renders the Hermes skills index with direct and deferred
-profile controls, without browsing and after unloading the plugin.
-`ORIGINAL_CHROME_TEST_SOURCE` can point to an archived comparison revision.
-
-Run `hermes --run-module unittest discover -s tests -p 'live_saved_login.py' -v`
-for the form regression tests. These use the native dispatcher in original
-Chrome with a temporary Hermes home and a loopback site. They cover a split
-login with a saved account or a simulated first-time save prompt, logout
-and a second login, missing prompts, and registration alongside sign-in.
-One fixture asks for an emailed code despite a saved TOTP key. A simulated
-Hermes prompt supplies six digits beginning with zero. The form submits
-automatically on the last digit. The registration fixture simulates a
-manager filling both password fields on focus. It checks the adjacent
-form, the registration receipt and the vault inventory. These tests call
-no model.
-
-For the model comparison, use fresh temporary Hermes homes and generated
-logins on a loopback site. Ask Hermes to sign in and report the active
-account and a random receipt shown only after both submissions succeed.
-Leave tool selection to the model. Run saved TOTP, first-time interactive
-entry, chat with and without prompt support, cancellation, plain chat and a
-file read without browser tools. Record which prompts the test supplied.
-Keep the test values and raw transcripts out of Git.
-
-See [the plan](../PLAN.md#unattended-sign-in) for results and remaining
-work. Native passkey selection and macOS device approval are separate from these
-web credential checks. Any site challenge is part of the browser task and is
-handled by the agent itself in the task tab.
